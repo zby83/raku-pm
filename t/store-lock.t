@@ -1,0 +1,57 @@
+use Test;
+use RakuPM::Distribution;
+use RakuPM::Store;
+use RakuPM::Installer;
+use RakuPM::Lock;
+
+# 每个测试用独立临时目录
+my $tmp = "./_t-store-lock-{$*PID}";
+END { rm-tree($tmp.IO) if $tmp.IO.d }
+
+sub rm-tree(IO::Path $d) {
+    for $d.dir -> $e { $e.d ?? rm-tree($e) !! $e.unlink }
+    $d.rmdir;
+}
+
+plan 11;
+
+my $store = RakuPM::Store.new(:root("$tmp/store".IO));
+my $inst  = RakuPM::Installer.new(:target($tmp.IO), :store($store));
+my $lock  = RakuPM::Lock.new(:path("$tmp/raku-pm.lock".IO));
+
+sub json-dist($v) {
+    RakuPM::Distribution.new(:name("JSON"), :version($v), :auth("demo"), :provides(["JSON"]));
+}
+
+# --- Store：多版本共存 ---
+$store.put(json-dist("1.0.0"), "repo/JSON".IO);
+$store.put(json-dist("2.0.0"), "repo/JSON2".IO);
+is-deeply $store.cached-versions("JSON").sort.List, ("1.0.0", "2.0.0"), 'store 多版本共存';
+
+# --- Store：内容指纹校验 ---
+ok $store.verify("JSON", "1.0.0"), '未篡改时校验通过';
+is $store.digest-of("JSON", "1.0.0").chars, 32, '指纹是 32 位十六进制';
+
+# --- Installer：版本切换 ---
+$inst.install(json-dist("1.0.0"));
+is $inst.installed-version("JSON"), "1.0.0", '安装 1.0.0 并激活';
+$inst.install(json-dist("2.0.0"));
+is $inst.installed-version("JSON"), "2.0.0", '切换到 2.0.0';
+is $inst.list-installed.elems, 1, '重复安装不产生重复条目（回归 bug）';
+
+# --- Installer：卸载清理 ---
+$inst.uninstall("JSON");
+is $inst.list-installed.elems, 0, '卸载后无记录';
+nok "$tmp/lib/JSON.rakumod".IO.e, '卸载后模块文件被清除';
+
+# --- Lock：生成与读取 ---
+my @dists = (json-dist("1.0.0"),);
+$lock.write(@dists, :store($store));
+ok $lock.exists, '锁文件已生成';
+is $lock.locked-version("JSON"), "1.0.0", '锁文件记录精确版本';
+
+# --- Lock：严格模式拦截版本漂移 ---
+my @conflict = (json-dist("2.0.0"),);
+dies-ok { $lock.enforce(@conflict) }, '锁与实际解析不一致时报错';
+
+done-testing;

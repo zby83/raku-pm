@@ -1,0 +1,8 @@
+# 统一使用 LF 换行，避免跨平台协作时的行尾差异
+* text=auto eol=lf
+
+# 二进制文件不做转换
+*.png binary
+*.jpg binary
+*.gif binary
+*.ico binary

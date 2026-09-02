@@ -1,0 +1,77 @@
+#!/usr/bin/env raku
+# raku-pm — 一个教学用 Raku 包管理器
+#
+# 命令：
+#   install <模块> [约束] [--version=X] [--locked] [--dry]   安装模块及依赖
+#   upgrade <模块名> [--dry]                                 升级到最新
+#   uninstall <模块名>                                       卸载
+#   list                                                     仓库可安装的包
+#   installed                                                已安装
+#   store                                                    查看本地存储
+#   lock                                                     查看锁文件
+#   verify                                                   校验已装包完整性
+#
+# 目录布局：
+#   $RAKUPM_TARGET/
+#     ├── store/<name>/<version>/    包存储（多版本共存）
+#     ├── lib/                       模块搜索路径（激活版本）
+#     ├── installed.json             已安装清单
+#     └── raku-pm.lock               锁文件
+#
+# 设计上仿 zef 的分层架构：
+#   bin/raku-pm (CLI) → RakuPM::Client (编排) → Resolver + Store + Installer + Lock
+
+use lib $*PROGRAM.parent.parent.add('lib').Str;
+use RakuPM::Client;
+
+sub MAIN(*@args) {
+    die "用法：raku-pm <install|upgrade|uninstall|list|installed|store|lock|verify> [...]" unless @args;
+
+    my $cmd = @args.shift;
+
+    my $repo-root = %*ENV<RAKUPM_REPO>   // '.';
+    my $target    = (%*ENV<RAKUPM_TARGET> // ($*HOME ~ '/.raku-pm')).IO;
+
+    # 解析 --key 或 --key=value 形式的选项
+    my (%opts, @positional);
+    for @args -> $a {
+        if $a.starts-with('--') {
+            my ($k, $v) = $a.substr(2).split('=', 2);
+            %opts{$k} = $v // True;
+        }
+        else {
+            @positional.push($a);
+        }
+    }
+
+    my $client = RakuPM::Client.new(:repo-root($repo-root), :target($target));
+
+    given $cmd {
+        when 'install' {
+            die "请指定要安装的模块名" unless @positional;
+            my $module = @positional.shift;
+            my $constraint = @positional.elems ?? @positional.join(' ') !! '';
+            $client.install(
+                $module,
+                $constraint,
+                :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
+                :locked(?%opts<locked>),
+                :dry(?%opts<dry>),
+            );
+        }
+        when 'upgrade' {
+            die "请指定要升级的模块名" unless @positional;
+            $client.upgrade(@positional[0], :dry(?%opts<dry>));
+        }
+        when 'uninstall' {
+            die "请指定要卸载的模块名" unless @positional;
+            $client.uninstall(@positional[0]);
+        }
+        when 'list'      { $client.list-available; }
+        when 'installed' { $client.list-installed; }
+        when 'store'     { $client.show-store; }
+        when 'lock'      { $client.show-lock; }
+        when 'verify'    { $client.verify-all; }
+        default          { die "未知命令 '$cmd'"; }
+    }
+}

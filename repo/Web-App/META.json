@@ -1,0 +1,11 @@
+{
+  "name": "Web-App",
+  "version": "2.0.0",
+  "auth": "demo:raku",
+  "description": "Web 应用，依赖 HTTP-Client 和 JSON",
+  "provides": ["Web::App"],
+  "depends": {
+    "HTTP::Client": ">= 1.0.0",
+    "JSON": ">= 1.0.0"
+  }
+}

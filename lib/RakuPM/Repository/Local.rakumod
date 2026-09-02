@@ -1,0 +1,70 @@
+# RakuPM::Repository::Local — 本地目录仓库
+#
+# 一个目录下每个子目录是一个「发行版」，里面带 META.json。
+# 用于安装本地开发中的包（zef install . 那种场景）。
+
+use RakuPM::Distribution;
+use RakuPM::Repository;
+
+unit class RakuPM::Repository::Local does RakuPM::Repository;
+
+has IO::Path $.root is required;
+
+method id(--> Str) { "local:{$!root}" }
+
+# 扫描 root 下所有含 META.json 的子目录，构建索引。
+# 注意：目录名不重要，身份由 META.json 里的 name+version 决定。
+# 这样同一个发行版的多个版本可以放在任意目录（如 JSON/ 与 JSON2/）。
+method !index(--> Hash) {
+    my %providers;                     # module => @dist-names
+    my %dist-version;                  # dist-name => @versions
+    my %dist-meta;                     # dist-name => @metas (每个版本一份)
+    my %source-dir;                    # "name\0version" => 源码目录
+
+    if $!root.d {
+        for $!root.dir.grep(*.d) -> $dir {
+            my $meta = $dir.add('META.json');
+            next unless $meta.e;
+            my $dist = RakuPM::Distribution.from-meta-file($meta);
+            my $name = $dist.name;
+            %dist-meta{$name}.push($dist);
+            %dist-version{$name}.push($dist.version);
+            %source-dir{"$name\0{$dist.version}"} = $dir;
+            for @($dist.provides) -> $mod {
+                %providers{$mod}.push($name);
+            }
+        }
+    }
+    return %(providers => %providers, versions => %dist-version,
+             metas => %dist-meta, source-dirs => %source-dir);
+}
+
+# 某发行版某版本的源码目录（仓库内部才知道布局，不该由 Client 猜）
+method source-dir-for(Str $name, Str $version --> IO::Path) {
+    my %idx = self!index;
+    %idx<source-dirs>{"$name\0$version"} // IO::Path
+}
+
+method find-providers(Str $module --> List) {
+    my %idx = self!index;
+    @(%idx<providers>{$module} // [])
+}
+
+method all-distributions(--> List) {
+    my %idx = self!index;
+    %idx<versions>.keys.List
+}
+
+method available-versions(Str $name --> List) {
+    my %idx = self!index;
+    @(%idx<versions>{$name} // [])
+}
+
+method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
+    my %idx = self!index;
+    my @metas = @(%idx<metas>{$name} // []);
+    for @metas -> $d {
+        return $d if $d.version eq $version;
+    }
+    die "仓库 {self.id} 中找不到 $name 版本 $version";
+}
