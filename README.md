@@ -1,7 +1,10 @@
 # raku-pm — 一个教学用 Raku 包管理器
 
 仿照 Raku 官方包管理器 [zef](https://github.com/ugexe/zef) 的分层可插拔架构，
-用约 400 行 Raku 实现了一个最小可用（MVP）的包管理器，用于理解包管理器的核心原理。
+用约 830 行 Raku（不含空行与注释）实现了一个最小可用（MVP）的包管理器，
+用于理解包管理器的核心原理。
+
+> 仓库地址：<https://gitee.com/skyter10086/raku-pm>
 
 ## 架构总览
 
