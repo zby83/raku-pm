@@ -51,7 +51,12 @@ method !resolve-one(Str $module, Str $constraint) {
 
     # 找能提供这个模块的发行版
     my $dist = self!find-best($module, $constraint);
-    die "找不到模块 '$module'" ~ ($constraint && $constraint.trim ne '' ?? " (约束 $constraint)" !! '') unless $dist;
+    unless $dist {
+        my $extra = $constraint && $constraint.trim ne '' ?? " (约束 $constraint)" !! '';
+        die "本地仓库找不到模块 '$module'$extra。\n"
+          ~ "  提示：教学版目前只支持本地 repo/ 扫描。\n"
+          ~ "  想装远程包请直接传 git URL：`raku-pm install https://github.com/<owner>/<repo>.git`";
+    }
 
     @!stack.push($module);
     %!chosen{$module} = $dist;

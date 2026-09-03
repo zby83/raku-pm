@@ -27,13 +27,24 @@ has RakuPM::Lock      $.lock;
 # 把 Git Bash / MSYS 风格的路径（/c/Users/foo）转成 Windows 原生路径（C:\Users\foo）。
 # 否则 Raku 会把 /c/Users/foo 当字面相对路径，写到 C:\c\Users\foo 这种鬼位置。
 # PowerShell/CMD 直接传 C:\... 时不会触发。
-sub normalize-path(Str $p --> IO::Path) {
+our sub normalize-path(Str $p --> IO::Path) {
+    # 用 \x5C = 反斜杠，\x2F = 正斜杠（避免 Raku 把 / 当 regex 分界符）
+    my $BS = "\x5C";
+    my $SL = "\x2F";
+
+    # MSYS / Git Bash 风格：/c/Users/foo
     if $p ~~ m{^ '/' (<[a..z]>) '/'} {
         my $drive = $0.uc;
-        my $rest  = $p.substr(3).subst('/', '\\', :g);
-        return ($drive ~ ':' ~ '\\' ~ $rest).IO;
+        my $rest  = $p.substr(3).comb.map({ $_ eq $SL ?? $BS !! $_ }).join('');
+        return IO::Path.new: $drive ~ ':' ~ $BS ~ $rest;
     }
-    $p.IO.absolute
+    # 已经是 Windows 路径：c:\foo 或 C:\foo（也容忍 forward slash）
+    if $p ~~ m{^ (<[a..z A..Z]>) ':' <[\\ \x2F]>} {
+        my $clean = $p.substr(2).comb.map({ $_ eq $SL ?? $BS !! $_ }).join('');
+        return IO::Path.new: $0.uc ~ ':' ~ $clean;
+    }
+    # 纯相对路径：交给 IO 抽象层
+    IO::Path.new($p)
 }
 
 submethod TWEAK(:$repo-root) {
