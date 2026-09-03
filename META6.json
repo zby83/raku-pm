@@ -25,7 +25,8 @@
         "runtime": {
             "requires": [
                 "JSON::Fast",
-                "Digest::MD5"
+                "Digest::MD5",
+                "HTTP::Tiny"
             ]
         }
     },

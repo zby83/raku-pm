@@ -1,45 +1,104 @@
-# RakuPM::Repository::Ecosystem — 远程 JSON 生态仓库
+# RakuPM::Repository::Ecosystem — 远程 JSON 生态仓库（真实可用）
 #
-# 仿 zef 的 Ecosystem：一个 JSON 索引文件列出了所有发行版的元数据和下载地址。
-# 我们这里设计一个简化的索引格式：
-#   {
-#     "distributions": [
-#       { "name":"...", "version":"...", "auth":"...", "provides":[...],
-#         "depends":{...}, "url":"https://.../name-version.tar.gz" }
-#     ]
-#   }
-# 实际上我们不需要真的联网下载，这里演示「如何把远端索引解析成可查询的仓库」。
+# 仿 zef 的 Ecosystem：向一个生态索引（默认 https://360.zef.pm）发 HTTP 请求，
+# 索引本身是一个 JSON 数组，每条是一个发行版记录：
+#
+#   { "name":"File::Temp", "version":"0.0.12", "auth":"zef:...",
+#     "provides":{"File::Temp":"lib/File/Temp.rakumod"},
+#     "depends":{ "runtime": { "requires": [ "File::Directory::Tree:ver<0.2+>:auth<...>" ] } },
+#     "path":"F/IL/FILE_TEMP/9e97....tar.gz" }
+#
+# 我们把索引缓存到本地（cache-root/index-<host>.json），作为可查询的「仓库」。
+# 安装某版本时，按 path 拼出 tar 包 URL，下载并解压到 cache-root/dist/<name>/<ver>/，
+# 返回含 META6.json + lib/ 的源码目录。
 
 use RakuPM::Distribution;
 use RakuPM::Repository;
 use JSON::Fast;
+use HTTP::Tiny;
 
 unit class RakuPM::Repository::Ecosystem does RakuPM::Repository;
 
-has Str $.index-url is required;
-has Str $.index-json = '';      # 缓存下来的索引内容
+has Str      $.index-url  is required;          # 如 https://360.zef.pm
+has Str      $.base-url   = self!derive-base($!index-url);
+has IO::Path $.cache-root is required;          # 索引 + tar 包 + 解压目录
+has Bool     $.refresh    = False;              # 强制重新拉取索引
 
-# 拉取并缓存索引（演示用：如果 index-url 指向本地文件就直接读，否则用 HTTP）
-method refresh(--> Nil) {
-    if $!index-url.starts-with('http') {
-        # 简化：不真正实现 HTTP，留给读者扩展（zef 用 curl/wget 插件）
-        die "本教程版暂不联网，请用本地文件作为 index-url";
+has @!rows;                                     # 缓存的索引数组
+has Bool $!loaded;
+
+submethod BUILD(:$!index-url!, :$!cache-root!, :$!refresh = False,
+                :$!base-url = self!derive-base($!index-url)) {
+    $!base-url = $!base-url || self!derive-base($!index-url);
+}
+
+# 由索引 URL 推出 tar 包的基础地址：取 scheme://host（去掉路径部分）。
+# 例如 https://360.zef.pm      -> https://360.zef.pm
+#      https://a.b/x.json      -> https://a.b
+method !derive-base(Str $u --> Str) {
+    if $u ~~ /^ ( 'https://' | 'http://' ) ( <-[/]>+ ) / {
+        return $0 ~ $1;
     }
-    $!index-json = $!index-url.IO.slurp;
+    $u
+}
+
+# 索引缓存文件：用 host 命名，避免多个生态互相覆盖
+method !index-cache-file(--> IO::Path) {
+    my $host = $!index-url;
+    $host ~~ s{^ 'https://' | ^ 'http://' } = '';
+    $host ~~ s{ '/' .* $ } = '';
+    $!cache-root.add("index-{$host}.json")
+}
+
+# 拉取并缓存索引（仅在未加载时执行一次）
+method refresh(--> Nil) {
+    return if $!loaded;
+    my $cache = self!index-cache-file;
+    if !$!refresh && $cache.e {
+        @!rows = from-json($cache.slurp);
+        $!loaded = True;
+        return;
+    }
+    say "==> 拉取生态索引：{$!index-url}";
+    my $text = self!http-get-text($!index-url);
+    @!rows = from-json($text);
+    $!loaded = True;
+    $!cache-root.mkdir;
+    $cache.spurt($text);
 }
 
 method !rows(--> List) {
-    self.refresh unless $!index-json;
-    my $data = from-json($!index-json);
-    $data<distributions> // []
+    self.refresh unless $!loaded;
+    @!rows
 }
 
-method id(--> Str) { "ecosystem:{$!index-url}" }
+method id(--> Str) { "eco:{$!index-url}" }
+
+# provides 可能是 Hash（模块=>路径）或数组（模块名列表），统一取模块名列表
+method !norm-provides($p --> List) {
+    return () unless $p.defined;
+    return $p.keys.List if $p ~~ Hash;
+    return @$p.List    if $p ~~ Positional;
+    ()
+}
+
+# 注意：找不到时返回【空 Hash】而不是 Nil / Hash 类型对象。
+# 调用方写的是 `my %row = self!row-for(...)`：
+#   - 返回 Hash 类型对象或 Nil（会被 `-->` 约束强制成 Hash 类型对象）时，
+#     赋值语句本身就抛 "Odd number of elements found where hash initializer expected"，
+#     后面的 `unless %row` 判空根本执行不到；
+#   - 返回 {} 则是安全的空 Hash，布尔上下文中为 False。
+method !row-for(Str $name, Str $version --> Hash) {
+    for self!rows -> %row {
+        return %row if %row<name> eq $name && %row<version> eq $version;
+    }
+    {}
+}
 
 method find-providers(Str $module --> List) {
     my @names;
-    for self!rows -> $row {
-        @names.push($row<name>) if $module (elem) ($row<provides> // []);
+    for self!rows -> %row {
+        @names.push(%row<name>) if $module (elem) self!norm-provides(%row<provides>);
     }
     @names.unique.List
 }
@@ -49,25 +108,127 @@ method all-distributions(--> List) {
 }
 
 method available-versions(Str $name --> List) {
-    self!rows.grep({ $^r<name> eq $name }).map(*<version>).List
-}
-
-# 远程仓库的包不在本地磁盘上，需先下载（本教程版未实现联网）
-method source-dir-for(Str $name, Str $version --> IO::Path) {
-    IO::Path
+    self!rows.grep(*<name> eq $name).map(*<version>).unique.List
 }
 
 method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
-    for self!rows -> $row {
-        if $row<name> eq $name && $row<version> eq $version {
-            return RakuPM::Distribution.new:
-                :name($row<name>),
-                :version($row<version>),
-                :auth($row<auth> // 'unknown'),
-                :description($row<description> // ''),
-                :provides($row<provides> // []),
-                :depends($row<depends> // {});
-        }
+    my %row = self!row-for($name, $version);
+    die "生态 {self.id} 中找不到 $name 版本 $version" unless %row;
+    RakuPM::Distribution.new:
+        :name(%row<name>),
+        :version(%row<version>),
+        :auth(%row<auth> // 'unknown'),
+        :description(%row<description> // ''),
+        :provides(self!norm-provides(%row<provides>)),
+        :depends(RakuPM::Distribution.normalize-dependencies(%row<depends> // {}));
+}
+
+# search 子命令用：返回匹配关键词的发行版精简记录
+method search-rows(Str $q --> List) {
+    my $lc = $q.lc;
+    self!rows.grep({
+        .<name>.lc.contains($lc) || (.<description> // '').lc.contains($lc)
+    }).map({
+        %( name => .<name>, version => .<version>,
+           auth => .<auth> // '?', description => .<description> // '' )
+    }).List
+}
+
+# 下载 tar 包并解压，返回含 META6.json / lib 的源码目录。
+# 已存在则直接复用（缓存命中，不重复下载）。
+method source-dir-for(Str $name, Str $version --> IO::Path) {
+    my %row = self!row-for($name, $version);
+    # 该发行版不在本生态里：返回未定义的 IO::Path，让 Client 落到下一个仓库
+    # （例如本地 repo/），而不是在这里直接 die。
+    return IO::Path unless %row;
+
+    my $safe = $name.subst('::', '-', :g);
+    my $dest = $!cache-root.add('dist').add($safe).add($version);
+
+    my $cached = self!find-source($dest);
+    return $cached if $cached.defined;
+
+    my $path = %row<path> // die "生态中 $name $version 缺少 tar 包 path 字段";
+    my $url  = $!base-url ~ '/' ~ $path;
+    my $tarball = $!cache-root.add('dist').add($safe).add("$version.tar.gz");
+
+    say "==> 下载源码包：$url";
+    $tarball.parent.mkdir;
+    self!http-download($url, $tarball);
+
+    $dest.mkdir;
+    # 注意：Windows 上 GNU tar 会把参数里 `C:/...` 的 `C:` 当成远程主机
+    # （host:file 语法同时作用于 -C 与目标文件），导致 "Cannot connect to C:"。
+    # 规避办法：切到目标目录 $dest，以【相对文件名】../<ver>.tar.gz 调用 tar，
+    # 把内容解压进 $dest（tar 包顶层目录会变成 $dest 的子目录，便于后续定位 lib/）。
+    my $rel = $tarball.relative($dest).Str.subst('\\', '/', :g);
+    my $proc = run(self!tar-exe, '-xzf', $rel, :cwd($dest.Str), :out, :err);
+    unless $proc.exitcode == 0 {
+        die "解压失败：$url\n" ~ ($proc.err.slurp(:close) // '');
     }
-    die "生态 {self.id} 中找不到 $name 版本 $version";
+
+    my $src = self!find-source($dest) // $dest;
+    die "解压后未在 $dest 找到 META6.json / lib" unless $src.defined;
+    $src
+}
+
+# 在 dest（或其直接子目录）里定位含 META6.json / lib 的源码根
+method !find-source(IO::Path $dir --> IO::Path) {
+    return IO::Path unless $dir.d;
+    return $dir if $dir.add('META6.json').e || $dir.add('lib').d;
+    for $dir.dir.grep(*.d) -> $sub {
+        return $sub if $sub.add('META6.json').e || $sub.add('lib').d;
+    }
+    IO::Path
+}
+
+# 找一个可用的 tar 可执行文件（Windows 上优先用 Git 自带的 GNU tar）
+method !tar-exe(--> Str) {
+    return 'tar' if %*ENV<RAKUPM_TAR>.defined;     # 允许用户显式指定
+    for 'tar',
+        'C:/Program Files/Git/usr/bin/tar.exe',
+        'C:/Program Files (x86)/Git/usr/bin/tar.exe' -> $c {
+        return $c if $c eq 'tar' || $c.IO.e;
+    }
+    'tar'
+}
+
+# 找一个可用的 curl（Windows 上优先用 Git 自带的 curl）
+method !curl-exe(--> Str) {
+    return 'curl' if %*ENV<RAKUPM_CURL>.defined;   # 允许用户显式指定
+    for 'curl',
+        'C:/Program Files/Git/usr/bin/curl.exe',
+        'C:/Program Files (x86)/Git/usr/bin/curl.exe' -> $c {
+        return $c if $c eq 'curl' || $c.IO.e;
+    }
+    'curl'
+}
+
+# 拉取文本（索引 JSON）。优先 curl（TLS 兼容性最好，zef 也用 curl/wget 插件），
+# 失败再退回纯 Raku 的 HTTP::Tiny。
+method !http-get-text(Str $url --> Str) {
+    my $proc = run(self!curl-exe, '-sSL', '--max-time', '120', $url, :out, :err);
+    if $proc.exitcode == 0 {
+        return $proc.out.slurp(:close);
+    }
+    note "curl 拉取 $url 失败（exit={$proc.exitcode}），回退 HTTP::Tiny";
+    my $res = HTTP::Tiny.new.get($url);
+    die "生态索引请求失败（{$!index-url}）：status={$res<status>}" unless $res<success>;
+    return $res<content> ~~ Blob ?? $res<content>.decode('utf-8') !! $res<content>.Str;
+}
+
+# 下载二进制文件（tar 包）到指定路径
+method !http-download(Str $url, IO::Path $dest --> Nil) {
+    my $proc = run(self!curl-exe, '-sSL', '--max-time', '120', '-o', $dest.Str, $url,
+                   :out, :err);
+    return if $proc.exitcode == 0;
+    note "curl 下载 $url 失败（exit={$proc.exitcode}），回退 HTTP::Tiny";
+    my $res = HTTP::Tiny.new.get($url);
+    die "源码包下载失败（$url）：status={$res<status>}" unless $res<success>;
+    if $res<content> ~~ Blob {
+        $dest.spurt($res<content>, :bin);
+    }
+    else {
+        $dest.spurt($res<content>.Str);
+    }
 }

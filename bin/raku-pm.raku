@@ -29,19 +29,26 @@ sub help-text() {
 用法：raku-pm <命令> [参数]
 
 命令：
-  install <模块> [约束] [--version=X] [--locked] [--dry]   安装模块及依赖
-  install <git-url> [--locked] [--dry]                     从 git URL 安装叶子包
-  upgrade <模块名> [--dry]                                 升级到最新
-  uninstall <模块名>                                       卸载
-  list                                                     列出仓库可安装的包
-  installed                                                列出已安装
-  store                                                    查看本地存储
-  lock                                                     查看锁文件
-  verify                                                   校验已装包完整性
+  install <模块> [约束] [--version=X] [--locked] [--no-test] [--dry]   安装模块及依赖
+  install <git-url> [--locked] [--no-test] [--dry]                     从 git URL 安装叶子包
+  search  <关键词>                                                    在生态里搜索发行版
+  upgrade <模块名> [--dry]                                           升级到最新
+  uninstall <模块名>                                                 卸载
+  list                                                               列出仓库可安装的包
+  installed                                                          列出已安装
+  store                                                              查看本地存储
+  lock                                                               查看锁文件
+  verify                                                             校验已装包完整性
+
+说明：
+  install 默认从远程生态（RAKUPM_ECOSYSTEM，默认 https://360.zef.pm）
+  按模块名解析、下载 tar 包、递归解析依赖，自底向上跑测试→构建→激活。
+  依赖解析失败或测试不通过会中止（--no-test 跳过测试）。
 
 环境变量：
-  RAKUPM_REPO     本地仓库根（扫描其下 META.json）        默认: 当前目录
-  RAKUPM_TARGET   安装目标根（store / lib / 锁文件）       默认: ~/.raku-pm
+  RAKUPM_ECOSYSTEM   远程生态索引地址      默认: https://360.zef.pm
+  RAKUPM_REPO        本地仓库根（扫描其下 META.json）  默认: 当前目录
+  RAKUPM_TARGET      安装目标根（store / lib / 锁文件） 默认: ~/.raku-pm
 HELP
 }
 
@@ -87,6 +94,7 @@ sub MAIN(*@args) {
                     $spec,
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
+                    :no-test(?%opts<no-test>),
                 );
             }
             else {
@@ -98,12 +106,17 @@ sub MAIN(*@args) {
                     :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
+                    :no-test(?%opts<no-test>),
                 );
             }
         }
         when 'upgrade' {
             die "请指定要升级的模块名" unless @positional;
             $client.upgrade(@positional[0], :dry(?%opts<dry>));
+        }
+        when 'search' {
+            die "请指定搜索关键词" unless @positional;
+            $client.search(@positional.join(' '));
         }
         when 'uninstall' {
             die "请指定要卸载的模块名" unless @positional;

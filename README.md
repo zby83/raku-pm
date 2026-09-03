@@ -102,16 +102,60 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         └── RakuPM::Lock            锁文件（精确版本 + 指纹，保证可复现）
 ```
 
-## 安装流程（四阶段）
+## 安装流程（五阶段）
 
 ```
-解析 resolve → 入存储 store → 激活 install → 写锁 lock
+解析 resolve → 抓取 fetch → 入存储 store → 测试 test → 构建 build → 激活 install → 写锁 lock
 ```
+
+1. **resolve**：在各仓库里查找能提供目标模块的发行版，按约束挑最高版本，
+   递归展开依赖成一棵树，再做拓扑排序得到「依赖优先」的自底向上顺序。
+2. **fetch**：本地仓库直接指向目录；生态仓库按索引里的 `path` 拼 URL，
+   用 HTTP 下载 tar 包并解压到 `cache/dist/<发行版>/<版本>/`。
+3. **store**：源码目录入库（内容指纹 MD5），一次下载可反复部署。
+4. **test**：在源码目录上跑 `t/*.t` 与 `t/*.rakutest`（`-I lib -I target/lib`，
+   依赖此时已装在 `target/lib`）。任一用例失败即中止安装，`--no-test` 可跳过。
+5. **build + install**：预编译提供的模块，再从 store 激活到 `target/lib`。
+6. **lock**：写入精确版本 + 指纹。
+
+## 远程生态仓库
+
+默认生态索引是 <https://360.zef.pm>（zef 官方生态的镜像，一个约 10MB 的 JSON
+数组，含七千多个发行版）。可用 `RAKUPM_ECOSYSTEM` 覆盖：
+
+```bash
+export RAKUPM_ECOSYSTEM=https://360.zef.pm   # 默认值
+```
+
+索引每条记录长这样（已按 `depends` 的两种写法分别举例）：
+
+```json
+{ "name": "File::Temp",
+  "version": "0.0.12",
+  "auth": "zef:raku-community-modules",
+  "provides": { "File::Temp": "lib/File/Temp.rakumod" },
+  "depends": { "runtime": { "requires": [ "File::Directory::Tree:ver<0.2+>" ] } },
+  "path": "F/IL/FILE_TEMP/9e97bc86....tar.gz" }
+```
+
+要点：
+
+- **索引缓存**：首次使用会拉到 `cache/index-<host>.json`，之后直接读缓存。
+- **下载**：优先 `curl`（zef 也用 curl/wget 插件），失败回退纯 Raku 的
+  `HTTP::Tiny`。之所以不只用 `HTTP::Tiny`：它在该站点的 TLS 握手会失败
+  （status 599, SSLv3 alert handshake failure）。
+- **约束语法**：除了 `>=1.0` 这类，还要支持 zef 的 `0.2+`（至少 0.2）和
+  `Module:ver<0.2+>:auth<...>` 这种带冒号后缀的写法。
+- **回退**：生态里没有的发行版（比如你自己的本地包）会让 `source-dir-for`
+  返回未定义，Client 自动落到下一个仓库（`$RAKUPM_REPO` 本地目录）。
 
 ## 本地目录布局
 
 ```
 $RAKUPM_TARGET/                   默认 ~/.raku-pm
+├── cache/                        生态索引 + 下载的 tar 包与解压目录
+│   ├── index-360.zef.pm.json
+│   └── dist/<发行版>/<版本>/
 ├── store/                        「下载下来」的包的家
 │   └── <发行版名>/<版本>/          多版本共存
 │       ├── META.json
@@ -233,6 +277,9 @@ export RAKUPM_TARGET=~/.raku-pm  # 安装目标（含 store/ 与锁文件）
 ### 安装
 
 ```bash
+# 从默认生态（https://360.zef.pm）安装真实世界的包及其依赖
+raku -Ilib bin/raku-pm.raku install File::Temp
+
 # 安装模块及其依赖（取满足约束的最高版本）
 raku -Ilib bin/raku-pm.raku install Web::App
 
@@ -242,14 +289,24 @@ raku -Ilib bin/raku-pm.raku install JSON --version=1.0.0
 # 只解析不落地
 raku -Ilib bin/raku-pm.raku install Web::App --dry
 
+# 跳过 t/ 测试（某些包在 Windows 上测不过时用）
+raku -Ilib bin/raku-pm.raku install File::Temp --no-test
+
 # 严格模式：锁与解析结果不符就报错（CI 用）
 raku -Ilib bin/raku-pm.raku install Web::App --locked
+```
+
+装完之后把 `target/lib` 加进模块搜索路径即可使用：
+
+```bash
+RAKULIB=~/.raku-pm/lib raku -e 'use File::Temp; say tempfile'
 ```
 
 ### 查询
 
 ```bash
 raku -Ilib bin/raku-pm.raku list        # 仓库里可安装的包
+raku -Ilib bin/raku-pm.raku search Temp # 在生态里按名字/描述搜索
 raku -Ilib bin/raku-pm.raku installed   # 已安装及其版本
 raku -Ilib bin/raku-pm.raku store       # 本地存储（* 为激活版本）
 raku -Ilib bin/raku-pm.raku lock        # 锁文件内容
@@ -279,21 +336,46 @@ raku -Ilib bin/raku-pm.raku uninstall JSON  # 卸载
 ✓ 完成。锁文件已更新：./_demo/raku-pm.lock
 ```
 
+从生态装真实包的输出（含下载与测试阶段）：
+
+```
+将安装 2 个发行版（自底向上，依赖优先）：
+  · File::Directory::Tree:ver<0.2>:auth<zef:raku-community-modules>
+  · File::Temp:ver<0.0.12>:auth<zef:raku-community-modules>
+==> 下载源码包：https://360.zef.pm/F/IL/FILE_DIRECTORY_TREE/8f155b8a....tar.gz
+==> 存入存储：File::Directory::Tree 0.2 (24be1140)
+  · 运行测试：File::Directory::Tree 0.2
+    ✓ 01-basic.rakutest
+==> 已激活 File::Directory::Tree 0.2
+==> 下载源码包：https://360.zef.pm/F/IL/FILE_TEMP/9e97bc86....tar.gz
+==> 存入存储：File::Temp 0.0.12 (3ad733c0)
+  · 运行测试：File::Temp 0.0.12
+    ✓ 01-basic.rakutest
+    ✓ 02-gc.rakutest
+    ✓ 03-tempfile.rakutest
+==> 已激活 File::Temp 0.0.12
+✓ 完成。
+```
+
 ## 测试
 
 ```bash
-raku -Ilib t/version.t        # 版本解析与约束匹配（8 项）
+raku -Ilib t/version.t        # 版本解析与约束匹配（15 项）
 raku -Ilib t/store-lock.t     # 存储、版本切换、锁文件（11 项）
+raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（11 项）
+raku -Ilib t/depends.t        # depends 的多种写法归一化（11 项）
 ```
 
 ## 已实现 vs 待实现
 
-**已实现**：依赖解析（递归/冲突/循环检测/拓扑排序）、多版本共存存储、
-内容指纹校验、锁文件（含严格模式）、指定版本安装、升级、卸载清理。
+**已实现**：远程生态仓库（索引缓存 + HTTP 下载 + tar 解压）、META6.json 解析、
+依赖树解析（递归/冲突/循环检测/拓扑排序）、多版本共存存储、内容指纹校验、
+锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译构建。
 
 **待实现**（真实 zef 还有的能力）：
 
-1. **联网下载**：Ecosystem 仓库目前只读本地文件，可加 HTTP 后端（zef 用 curl/wget 插件）。
-2. **构建/测试阶段**：zef 有 `fetch → extract → build → test → install` 五阶段，这里做了 store+install。
-3. **多版本并行激活**：像 nix 那样让多个版本同时可用（当前 lib 里只激活一个）。
-4. **依赖树可视化**：`rdepends` 反查谁依赖了我。
+1. **卸载时的依赖回收**：zef 会提示「不再被依赖的包」，这里只卸载指定包。
+2. **多版本并行激活**：像 nix 那样让多个版本同时可用（当前 lib 里只激活一个）。
+3. **依赖树可视化**：`rdepends` 反查谁依赖了我。
+4. **Build.pm 钩子**：`Distribution::Builder` 那种自定义构建脚本（当前只做预编译）。
+5. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。

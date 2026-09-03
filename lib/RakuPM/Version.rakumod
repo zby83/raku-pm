@@ -11,15 +11,27 @@ has Int $.minor = 0;
 has Int $.patch = 0;
 has Str $.prerelease = '';
 
-# 从 "1.2.3" 或 "1.2.3-alpha" 解析
+# 从 "1.2.3" / "1.2.3-alpha" / "v0.2" 解析。
+# 生态索引里的版本号很脏（有 "v0.2"、"0.2rc1" 这类），而 pick-best 会对
+# 【所有候选版本】调用本方法，任何一个坏串都会让整个解析阶段崩掉，
+# 所以这里对非数字片段一律退化为 0，而不是抛异常。
 method from-string(Str $s --> RakuPM::Version) {
-    my ($core, $pre) = $s.split('-', 2);
+    my $t = ($s // '').trim;
+    $t ~~ s{^ <[vV]> } = '';                 # "v0.2" -> "0.2"
+    my ($core, $pre) = $t.split('-', 2);
     my @parts = $core.split('.');
     RakuPM::Version.new:
-        :major(+(@parts[0] // 0)),
-        :minor(+(@parts[1] // 0)),
-        :patch(+(@parts[2] // 0)),
+        :major(self!num-part(@parts[0])),
+        :minor(self!num-part(@parts[1])),
+        :patch(self!num-part(@parts[2])),
         :prerelease($pre // '');
+}
+
+# 取字符串开头的数字部分，取不到（空 / 非数字 / "2rc1"）就当 0
+method !num-part($x --> Int) {
+    my $n = ($x // '').trim;
+    return 0 unless $n.chars;
+    $n ~~ /^ (\d+) / ?? +$0 !! 0
 }
 
 # 数值化：转成可比较的元组。正式版 > 预发布版（同 core 时）
@@ -67,6 +79,13 @@ method satisfies(Str $constraint --> Bool) {
 
 # 解析单个子约束，如 ">= 1.0.0" -> (">=", "1.0.0")
 method parse-constraint-part(Str $p --> List) {
+    # zef 风格 "0.2+" 表示「至少 0.2」（at-least）。
+    # 仅当约束以数字开头、以 + 结尾时才按 at-least 处理，
+    # 避免误伤 ">=" 这类自身不带 + 的写法，也避免把 "1.0+" 当普通字符串。
+    if $p ~~ /^ \d .*? '+' $ / {
+        my $ver = $p.substr(0, $p.chars - 1).trim;
+        return ('>=', $ver) if $ver.chars;
+    }
     # 注意顺序：先匹配双字符运算符，再匹配单字符
     my @ops = ['>=', '<=', '==', '>', '<', '='];
     for @ops -> $op {
@@ -82,10 +101,11 @@ method parse-constraint-part(Str $p --> List) {
 # 从一组可用版本里挑出「满足约束的最高版本」（返回版本字符串或空串）
 method pick-best(Str $constraint, @versions --> Str) {
     my @ok = @versions
-        .map({ RakuPM::Version.from-string($_) })
-        .grep({ $_.satisfies($constraint) })
-        .sort({ $^b.cmp($^a) });          # 从高到低
+        .map({ ($_, RakuPM::Version.from-string($_)) })   # (原始串, Version 对象)
+        .grep({ .[1].satisfies($constraint) })
+        .sort({ $^b[1].cmp($^a[1]) });          # 从高到低
     return '' unless @ok;
-    my $b = @ok[0];
-    "{$b.major}.{$b.minor}.{$b.patch}"    # 返回规范化字符串
+    # 返回仓库里出现的「原始版本串」，而不是规范化后的 major.minor.patch，
+    # 否则像 "0.2" 会被归一成 "0.2.0"，与 available-versions 对不上导致找不到。
+    @ok[0][0]
 }

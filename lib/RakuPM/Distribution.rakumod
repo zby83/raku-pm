@@ -63,43 +63,102 @@ method !normalize-provides($p --> List) {
     ()
 }
 
-# depends 在两种格式里分别是平铺 Hash 与 {runtime:{requires:[...]}}
-# 解析 "Module:ver<X.Y+>:auth<...>" 这种带后缀的 require 条目。
+# depends 在真实生态里形态多样，统一归一化成 {模块名 => 约束字符串}：
+#   - 平铺 Hash：        { "Foo::Bar" => "1.0" }
+#   - META6 结构：       { runtime => { requires => [...] }, build => {...}, test => {...} }
+#   - 纯数组：           [ "MIME::Base64", "Foo::Bar:ver<1.0+>:auth<zef:x>" ]
+#   - 数组内 Hash 元素：  [ { :name<X>, :ver<1.0>, :auth<...> } ]
+# 约束字符串支持 "1.0" / ">=1.0" / "0.2+"（at-least）等写法。
 method !normalize-depends($d --> Hash) {
     return {} unless $d.defined;
 
-    # META6 风格：runtime.requires 数组
-    my @runtime-req;
-    if $d ~~ Hash && $d<runtime> ~~ Hash {
-        @runtime-req = @($d<runtime><requires> // []);
-    }
-    if @runtime-req.elems {
-        my %h;
-        for @runtime-req -> $req {
-            my $name = $req;
-            my $ver  = '';
-            # 解析 "Foo::Bar:ver<1.0+>:auth<...>" 这类带修饰符的 require 条目。
-            # 用 :ver<...> 作为锚点（最后一个）切一刀，避免 split(':',2) 把 :: 名字切坏。
-            if $req.contains(':ver<') {
-                my $i = $req.index(':ver<');
-                $name = $req.substr(0, $i);
-                $ver  = $req.substr($i + ':ver<'.chars);
-                my $gt = $ver.index('>');
-                $ver = $ver.substr(0, $gt) if $gt.defined;       # 去尾巴 :auth<...> 等
-            }
-            elsif $req ~~ /':' \w+ '<' / {
-                # 单冒号后接修饰符（:auth<...> / :api<...>），分离
-                ($name, $_) = $req.split(':', 2);
-            }
-            # 否则整体作为名字（可能含 ::，如 IO::Path）
-            %h{$name} = $ver eq '' ?? '*' !! $ver;
+    my @reqs;
+    if $d ~~ Hash {
+        # META6 分阶段依赖：安装时只关心 runtime.requires（构建/测试依赖留给测试阶段）。
+        if $d<runtime> ~~ Hash {
+            @reqs.append: |@($d<runtime><requires> // []);
         }
-        return %h;
+        # 若不是分阶段结构，则当作「平铺 Hash：模块 => 约束」
+        if @reqs.elems == 0 {
+            my %h;
+            for $d.kv -> $k, $v {
+                next if $k eq 'runtime' | 'build' | 'test';
+                %h{$k} = self!constraint-from($v);
+            }
+            return %h if %h.elems;
+        }
+    }
+    elsif $d ~~ Positional {
+        @reqs = @$d;
+    }
+    else {
+        @reqs = [$d.Str];
     }
 
-    # 平铺 Hash 风格（我们的 META.json）
-    return $d.Hash if $d ~~ Hash;
-    {}
+    my %h;
+    for @reqs -> $req {
+        if $req ~~ Hash {
+            my $n = $req<name> // $req<module> // next;
+            %h{$n} = self!constraint-from($req<ver> // $req<version> // '*');
+        }
+        else {
+            my ($n, $c) = self!parse-req-str($req.Str);
+            %h{$n} = $c;
+        }
+    }
+    %h
+}
+
+# 把约束值归一成字符串（处理 * / Str / {ver,auth} Hash 三种形态）
+method !constraint-from($v --> Str) {
+    return '*' unless $v.defined;
+    return '*' if $v eq '*' || $v eq '';
+    return $v.Str if $v ~~ Str;
+    if $v ~~ Hash {
+        return ($v<ver> // '*').Str;
+    }
+    $v.Str
+}
+
+# 从 "Foo::Bar:ver<1.0+>:auth<zef:x>" 这类 require 字符串里
+# 解析出 (模块名, 版本约束)。
+# 做法：扫描第一个「修饰符」——冒号后跟一个单词（ver/auth/api…），
+# 单词后紧跟 < 或 (。名字取修饰符之前的部分，ver 取 :ver<...> 里的内容。
+# 用逐字符扫描而非正则回溯，避免 Raku 正则对「较早冒号失败后再回溯到更后的冒号」
+# 的已知怪异行为。
+method !parse-req-str(Str $s --> List) {
+    my $ver  = '*';
+    my $name = $s;
+    my $i = 0;
+    while $i < $s.chars {
+        if $s.substr($i, 1) eq ':' {
+            my $p = $i + 1;
+            my $word = '';
+            while $p < $s.chars && $s.substr($p, 1) ~~ /<alnum>/ {
+                $word ~= $s.substr($p, 1);
+                $p++;
+            }
+            if $word.chars && $p < $s.chars
+               && ($s.substr($p, 1) eq '<' || $s.substr($p, 1) eq '(') {
+                $name = $s.substr(0, $i);
+                if $word eq 'ver' {
+                    my $open  = $s.substr($p, 1);
+                    my $close = $open eq '<' ?? '>' !! ')';
+                    my $e = $s.index($close, $p + 1);
+                    $ver = $s.substr($p + 1, $e - $p - 1) if $e.defined;
+                }
+                last;
+            }
+        }
+        $i++;
+    }
+    ($name.trim, $ver)
+}
+
+# 公开封装：供 RakuPM::Repository::Ecosystem 等外部在「不落地 META 文件」
+# 的情况下，直接把生态索引里的 depends 字段归一化成标准 Hash。
+method normalize-dependencies($d --> Hash) {
+    self!normalize-depends($d)
 }
 
 # 序列化成 META.json 内容

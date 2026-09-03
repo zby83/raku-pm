@@ -48,10 +48,22 @@ our sub normalize-path(Str $p --> IO::Path) {
 }
 
 submethod TWEAK(:$repo-root) {
-    @!repos = [ RakuPM::Repository::Local.new(:root(($repo-root // '.').IO)) ] unless @!repos;
-
     # 修正 Git Bash / MSYS 路径
     $!target = normalize-path($!target.Str);
+    my $rr     = normalize-path(($repo-root // '.').Str);
+
+    # 默认仓库 = 远程生态（默认 https://360.zef.pm）+ 本地 repo/ 扫描。
+    # 生态优先：先去真实生态里按名字解析；本地 repo/ 作为可覆盖的补充源。
+    unless @!repos.elems {
+        my $eco-url = %*ENV<RAKUPM_ECOSYSTEM> // 'https://360.zef.pm';
+        @!repos = [
+            RakuPM::Repository::Ecosystem.new(
+                :index-url($eco-url),
+                :cache-root($!target.add('cache')),
+            ),
+            RakuPM::Repository::Local.new(:root($rr)),
+        ];
+    }
 
     # 默认布局：target 下分 store/ 存包，锁文件放 target/raku-pm.lock
     $!store-root //= $!target.add('store');
@@ -64,12 +76,14 @@ submethod TWEAK(:$repo-root) {
 
 # ============ 安装 ============
 
-# 安装一个模块及其依赖
+# 安装一个模块及其依赖（自底向上：依赖先于被依赖者）
 # :version   精确指定版本（如 "1.2.0"）
 # :locked    lock 与解析结果不符时直接报错（CI 用）
 # :dry       只解析不落地
+# :no-test   跳过测试阶段（默认会跑 t/ 下的测试，失败则中止）
 method install(Str $module, Str $constraint = '',
-               Str :$version, Bool :$locked = False, Bool :$dry = False --> Nil) {
+               Str :$version, Bool :$locked = False, Bool :$dry = False,
+               Bool :$no-test = False --> Nil) {
 
     # 精确版本优先级高于范围约束
     my $effective = $version.defined ?? "= $version" !! $constraint;
@@ -84,7 +98,7 @@ method install(Str $module, Str $constraint = '',
     # 严格模式：lock 与解析结果必须一致
     $!lock.enforce(@order) if $locked && $!lock.exists;
 
-    say "将安装 {@order.elems} 个发行版：";
+    say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $dist {
         say "  · {$dist.identity()}";
     }
@@ -94,27 +108,81 @@ method install(Str $module, Str $constraint = '',
         return;
     }
 
-    # 阶段一：入 store（相当于下载缓存）
+    # 逐包：入 store → 跑测试 → 构建（预编译）→ 激活到 lib
     for @order -> $dist {
+        my $source = self!source-dir-for($dist);
+
         if $!store.has($dist.name, $dist.version) {
             say "==> 已在存储中：{$dist.name} {$dist.version}";
         }
         else {
-            my $source = self!source-dir-for($dist);
             my $digest = $!store.put($dist, $source);
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
         }
-    }
 
-    # 阶段二：从 store 激活到 lib
-    for @order -> $dist {
+        # 测试：在源码目录上跑 t/（依赖已在 target/lib 中）
+        unless $no-test {
+            self!run-tests($dist, $source);
+        }
+
+        # 构建：把提供的模块预编译进 target/lib
+        self!build($dist);
+
+        # 激活：从 store 复制到 target/lib
         $!installer.install($dist);
         say "==> 已激活 {$dist.name} {$dist.version}";
     }
 
-    # 阶段三：写锁文件
+    # 写锁文件
     $!lock.write(@order, :store($!store));
     say "✓ 完成。锁文件已更新：{$!lock-path}";
+}
+
+# 在源码目录上运行 t/ 下的测试（用 raku -I 同时加载源码 lib 与已装依赖）。
+# 任一测试失败即中止安装（除非调用方已传 :no-test 跳过）。
+method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
+    my $t = $source.add('t');
+    return unless $t.d;
+    # 两种扩展名都要收：老包用 t/foo.t，新包（zef 生态主流）用 t/foo.rakutest
+    my @tests = $t.dir.grep({ .extension.lc eq 't' || .extension.lc eq 'rakutest' })
+                      .sort;
+    return unless @tests.elems;
+
+    say "  · 运行测试：{$dist.name} {$dist.version}";
+    my $lib        = $source.add('lib');
+    my $target-lib = $!target.add('lib');
+    my $fail = 0;
+    for @tests -> $test {
+        my @cmd = 'raku', '-I', $lib.Str, '-I', $target-lib.Str, $test.Str;
+        my $proc = run(|@cmd, :out, :err);
+        if $proc.exitcode == 0 {
+            say "    ✓ {$test.basename}";
+        }
+        else {
+            $fail++;
+            note "    ✗ {$test.basename}";
+            note $proc.out.slurp(:close) if $proc.out;
+            note $proc.err.slurp(:close) if $proc.err;
+        }
+    }
+    if $fail {
+        die "测试失败：{$dist.name} 有 $fail 个用例未通过（用 --no-test 跳过）";
+    }
+}
+
+# 构建：把发行版提供的每个模块用 raku 预编译进 target/lib。
+# 预编译失败不致命（运行时仍可编译加载），仅提示。
+method !build(RakuPM::Distribution $dist --> Nil) {
+    my $target-lib = $!target.add('lib');
+    return unless $target-lib.d;
+    for $dist.provides -> $mod {
+        my $proc = run('raku', '-I', $target-lib.Str, "-M$mod", '-e',
+                       'note("# precomp ok")', :out, :err);
+        unless $proc.exitcode == 0 {
+            my $msg = ($proc.err.slurp(:close) // '').lines.head // '';
+            note "  ⚠ 预编译 $mod 失败（仍会安装，运行时再编译）：$msg";
+        }
+    }
 }
 
 # 升级：把已安装的包升到仓库中满足约束的最高版本
@@ -195,6 +263,35 @@ method list-available(--> Nil) {
     }
 }
 
+# 在生态里按名字/描述搜索发行版（同名只显示最新版本）
+method search(Str $q --> Nil) {
+    my @found;
+    for @!repos -> $repo {
+        next unless $repo.can('search-rows');
+        @found.append($repo.search-rows($q));
+    }
+    if @found.elems == 0 {
+        say "未找到匹配 '$q' 的发行版";
+        return;
+    }
+    my %best;
+    for @found -> %r {
+        my $name = %r<name>;
+        # 注意用 cmp 而不是 > ：RakuPM::Version 只实现了 cmp，
+        # 用 > 会去找 Real/Numeric 而报 "Cannot resolve caller Real(...)"。
+        unless %best{$name}:exists
+            && RakuPM::Version.from-string(%best{$name}<version>).cmp(
+                   RakuPM::Version.from-string(%r<version>)) != Less {
+            %best{$name} = %r;
+        }
+    }
+    say "匹配到 {%best.elems} 个发行版：";
+    for %best.values.sort(*<name>) -> %r {
+        say "  · {%r<name>} {%r<version>}  ({%r<auth> // '?'})";
+        say "    {%r<description> // ''}" if %r<description>;
+    }
+}
+
 # 展示锁文件内容
 method show-lock(--> Nil) {
     print $!lock.describe;
@@ -224,7 +321,8 @@ method uninstall(Str $name --> Nil) {
 # 流程：clone → 解析 META6.json → 入 store → 激活 → 写锁。
 # 不跑 Resolver：教学版 git 模式只装叶子包，依赖需要用户手动再装。
 method install-from-git(Str $url,
-                        Bool :$locked = False, Bool :$dry = False --> Nil) {
+                        Bool :$locked = False, Bool :$dry = False,
+                        Bool :$no-test = False --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
     # dry：只 clone 一份看看，不写 store/lock
@@ -253,6 +351,10 @@ method install-from-git(Str $url,
         say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
     }
 
+    unless $no-test {
+        self!run-tests($dist, $cache-dir);
+    }
+    self!build($dist);
     $!installer.install($dist);
     say "==> 已激活 {$dist.name} {$dist.version}";
 
