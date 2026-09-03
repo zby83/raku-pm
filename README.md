@@ -32,18 +32,39 @@ zef uninstall RakuPM               # 卸载
 
 > **小坑**：`raku-pm --help` 在 PowerShell 下会被 zef wrapper 拦截成"Usage: ..."的默认提示（wrapper 用 `*%` 命名参数吃掉了 `--help`），所以推荐用 `raku-pm help` 或直接 `raku-pm` 看完整帮助。
 
-不想安装、只想跑源码时，用开发模式（效果完全一样）：
+### 推荐：直接跑源码，不用 zef 装
 
 ```bash
 raku bin/raku-pm.raku list
 ```
+
+**这条路实际上比 `zef install .` 更稳**，建议在下面这些情况优先用它：
+
+- 机器上装了多个 raku（rakubrew / rakubrew 之类管多版本的）
+- 装完包但运行时报 `Missing or wrong version of dependency ...`
+
+原因是：直接跑源码时，预编译写在项目本地的 `lib/.precomp`，用的就是**当前这个 raku**，
+天然自洽；而 `zef install` 会把包装进 site/，预编译由 zef 当时用的那个 raku 来编 ——
+如果 zef 和运行时不是同一个 raku（多版本环境下很常见），指纹就对不上。
+
+想要 `raku-pm` 这个命令，自己写个 wrapper 即可，不必惊动 zef：
+
+```bash
+cat > ~/.local/bin/raku-pm <<'EOF'
+#!/usr/bin/env bash
+exec raku "$HOME/raku-pm/bin/raku-pm.raku" "$@"
+EOF
+chmod +x ~/.local/bin/raku-pm
+```
+
+（把 `$HOME/raku-pm` 换成你实际 clone 的路径。）
 
 两个环境变量控制路径，不设就用默认值：
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
 | `RAKUPM_REPO` | 本地仓库根（扫描其下 `META6.json` 或 `META.json`） | 当前目录 `.` |
-| `RAKUPM_TARGET` | 安装目标根（store/lib/锁文件/git-cache） | `~/.raku-pm` |
+| `RAKUPM_TARGET` | 安装目标根（store / site / git-cache / 锁文件） | `~/.raku-pm` |
 
 ### 从 git URL 安装
 
@@ -104,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.2.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.2.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`Digest::MD5`、`HTTP::Tiny`，zef 会自动先装依赖
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -534,7 +555,7 @@ method source-dir-for(Str $name, Str $version)  # 源码目录（本地仓库才
 
 ```bash
 export RAKUPM_REPO=repo          # 仓库目录
-export RAKUPM_TARGET=~/.raku-pm  # 安装目标（含 store/ 与锁文件）
+export RAKUPM_TARGET=~/.raku-pm  # 安装目标（store/ + site/ + 锁文件）
 ```
 
 ### 安装

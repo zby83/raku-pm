@@ -2,21 +2,31 @@
 # raku-pm — 一个教学用 Raku 包管理器
 #
 # 命令：
-#   install <模块> [约束] [--version=X] [--locked] [--dry]   安装模块及依赖
-#   upgrade <模块名> [--dry]                                 升级到最新
-#   uninstall <模块名>                                       卸载
-#   list                                                     仓库可安装的包
-#   installed                                                已安装
-#   store                                                    查看本地存储
-#   lock                                                     查看锁文件
-#   verify                                                   校验已装包完整性
+#   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-native-check] [--dry]
+#                                                               安装模块及依赖
+#   install <git-url> [--locked] [--no-test] [--dry]             从 git 仓库安装（含依赖）
+#   native <本地库>…                                             检查系统本地库是否可用
+#   upgrade <模块名> [--dry]                                     升级到最新
+#   uninstall <模块名>                                           卸载
+#   list                                                         仓库可安装的包
+#   installed                                                    已安装（多版本全列出）
+#   env                                                          打印 RAKULIB 该怎么设
+#   store                                                        查看本地存储
+#   lock                                                         查看锁文件
+#   verify                                                       校验已装包完整性
 #
 # 目录布局：
 #   $RAKUPM_TARGET/
 #     ├── store/<name>/<version>/    包存储（多版本共存）
-#     ├── lib/                       模块搜索路径（激活版本）
+#     ├── site/                      ★ 模块搜索路径：CompUnit::Repository::Installation
+#     │                                多版本并存，use Foo:ver<1.2.3> 由 Rakudo 自己解析
+#     ├── git-cache/                 git 安装的 clone 缓存
 #     ├── installed.json             已安装清单
 #     └── raku-pm.lock               锁文件
+#
+# 注意：包装在 site/ 里，要让 raku 找得到必须设
+#   RAKULIB="inst#$RAKUPM_TARGET/site"      ← 用 `raku-pm env` 生成
+# `inst#` 前缀不能省，少了它 Rakudo 会把 site/ 当普通目录，版本元数据就读不出来了。
 #
 # 设计上仿 zef 的分层架构：
 #   bin/raku-pm (CLI) → RakuPM::Client (编排) → Resolver + Store + Installer + Lock
@@ -30,22 +40,31 @@ sub help-text() {
 用法：raku-pm <命令> [参数]
 
 命令：
-  install <模块> [约束] [--version=X] [--locked] [--no-test] [--dry]   安装模块及依赖
-  install <git-url> [--locked] [--no-test] [--dry]                     从 git 仓库安装（含依赖）
-  native <本地库>…                                                     检查系统本地库是否可用
-  native --installed                                                   扫描已装发行版声明的本地库
-  search  <关键词>                                                    在所有仓库里搜索发行版
-  repos                                                               列出已配置的仓库
-  repos add <别名|URL>                                                 添加生态索引（rea/cpan/p6c/zef）
-  repos remove <名字|URL>                                              移除仓库
-  upgrade <模块名> [--dry]                                           升级到最新
-  uninstall <模块名>                                                 卸载
-  list                                                               列出仓库可安装的包
-  installed                                                          列出已安装（多版本会全列出来）
-  env                                                                打印 RAKULIB 该怎么设
-  store                                                              查看本地存储
-  lock                                                               查看锁文件
-  verify                                                             校验已装包完整性
+  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-native-check] [--dry]
+                                                        安装模块及依赖
+  install <git-url> [--locked] [--no-test] [--dry]      从 git 仓库安装（含依赖）
+  native <本地库>…                                      检查系统本地库是否可用
+  native --installed                                    扫描已装发行版声明的本地库
+  search  <关键词>                                      在所有仓库里搜索发行版
+  repos                                                 列出已配置的仓库
+  repos add <别名|URL>                                   添加生态索引（rea/cpan/p6c/zef）
+  repos remove <名字|URL>                                移除仓库
+  upgrade <模块名> [--dry]                               升级到最新
+  uninstall <模块名>                                     卸载
+  list                                                  列出仓库可安装的包
+  installed                                             列出已安装（多版本会全列出来）
+  env                                                   打印 RAKULIB 该怎么设
+  store                                                 查看本地存储
+  lock                                                  查看锁文件
+  verify                                                校验已装包完整性
+
+装完之后：包在 $RAKUPM_TARGET/site/ 里，要让 raku 找得到必须设 RAKULIB：
+  raku-pm env                      打印下面这行（直接复制执行即可）
+  export RAKULIB="inst#$RAKUPM_TARGET/site"
+
+  `inst#` 前缀不能省 —— 少了它 Rakudo 会把 site/ 当普通目录，
+  多版本元数据就读不出来，use Foo:ver<1.2.3> 也就失效了。
+  装了多个版本后可以用 `use Foo:ver<1.2.3>` 精确挑版本。
 
 仓库（可配置多个，按优先级从上到下依次查找）：
   repos                     列出已配置的仓库
@@ -58,9 +77,10 @@ sub help-text() {
 
 说明：
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
-  按模块名解析、下载 tar 包、递归解析依赖，自底向上跑测试→构建→激活。
+  按模块名解析、下载 tar 包、递归解析依赖，自底向上 跑测试→入库→装进 site/。
   多个索引的候选会合并，取满足约束的最高版本。
   依赖解析失败或测试不通过会中止（--no-test 跳过测试）。
+  预编译由 CompUnit::Repository::Installation 负责（它就是 zef 装包用的那套）。
 
   install <git-url> 走同一套流程：clone → 读 META6.json → 用其 depends
   【递归解析依赖】→ 自底向上把依赖逐个装完 → 最后装 git 上的这个包。
@@ -75,9 +95,15 @@ sub help-text() {
                               不切机器也能查「另一台机器该装什么」
 
 环境变量：
-  RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个    默认: https://360.zef.pm
-  RAKUPM_REPO        本地仓库根（扫描其下 META.json）  默认: 当前目录
-  RAKUPM_TARGET      安装目标根（store / lib / 锁文件） 默认: ~/.raku-pm
+  RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
+  RAKUPM_REPO        本地仓库根（扫描其下 META6.json    默认: 当前目录
+                     或 META.json）
+                     ※ 调用级设置，会覆盖 repositories.json 里存的本地路径
+  RAKUPM_TARGET      安装目标根                         默认: ~/.raku-pm
+                     （store/ + site/ + git-cache/ + 锁文件）
+
+  RAKULIB            ★ 要让 raku 找得到装好的包，得把它设成
+                     inst#<RAKUPM_TARGET>/site    （用 `raku-pm env` 生成）
 HELP
 }
 

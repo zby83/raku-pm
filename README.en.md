@@ -36,11 +36,35 @@ zef uninstall RakuPM               # uninstall
 > (its `*%` named-parameter signature eats `--help`), so you see Raku's default
 > "Usage: ..." instead. Use `raku-pm help` or plain `raku-pm` for the full help.
 
-Prefer running from source? Same behaviour:
+### Recommended: run from source, skip zef entirely
 
 ```bash
 raku bin/raku-pm.raku list
 ```
+
+**This is actually more robust than `zef install .`** — prefer it when:
+
+- you have several Raku installs on the box (rakubrew and friends), or
+- `raku-pm` dies at runtime with `Missing or wrong version of dependency ...`
+
+Why: running from source writes precompilation into the project's local
+`lib/.precomp`, produced by **the very raku you're running** — self-consistent by
+construction. `zef install` instead puts the package into `site/`, and its
+precompilation is produced by whichever raku **zef** happens to use. If those two
+are different builds (common with version managers), the source fingerprints
+don't match and loading fails.
+
+Want the `raku-pm` command anyway? A wrapper does it without involving zef:
+
+```bash
+cat > ~/.local/bin/raku-pm <<'EOF'
+#!/usr/bin/env bash
+exec raku "$HOME/raku-pm/bin/raku-pm.raku" "$@"
+EOF
+chmod +x ~/.local/bin/raku-pm
+```
+
+(Replace `$HOME/raku-pm` with wherever you cloned it.)
 
 Two environment variables control the paths; both have defaults:
 
@@ -119,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.2.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.2.1>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
