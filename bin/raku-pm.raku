@@ -24,10 +24,40 @@
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
 
+sub help-text() {
+    q:to/HELP/;
+用法：raku-pm <命令> [参数]
+
+命令：
+  install <模块> [约束] [--version=X] [--locked] [--dry]   安装模块及依赖
+  upgrade <模块名> [--dry]                                 升级到最新
+  uninstall <模块名>                                       卸载
+  list                                                     列出仓库可安装的包
+  installed                                                列出已安装
+  store                                                    查看本地存储
+  lock                                                     查看锁文件
+  verify                                                   校验已装包完整性
+
+环境变量：
+  RAKUPM_REPO     本地仓库根（扫描其下 META.json）        默认: 当前目录
+  RAKUPM_TARGET   安装目标根（store / lib / 锁文件）       默认: ~/.raku-pm
+HELP
+}
+
 sub MAIN(*@args) {
-    die "用法：raku-pm <install|upgrade|uninstall|list|installed|store|lock|verify> [...]" unless @args;
+    unless @args {
+        print help-text();
+        exit 0;
+    }
 
     my $cmd = @args.shift;
+
+    # 注：--help / -h 在 zef 生成的 wrapper 层就被 `*%` 命名参数拦截了（会走 Raku 默认 USAGE），
+    # 传不到这里。所以也认 `help` 子命令与显式 `raku-pm --help-`（带尾巴不会被 wrapper 吃掉）。
+    if $cmd eq 'help' | '?' {
+        print help-text();
+        exit 0;
+    }
 
     my $repo-root = %*ENV<RAKUPM_REPO>   // '.';
     my $target    = (%*ENV<RAKUPM_TARGET> // ($*HOME ~ '/.raku-pm')).IO;
@@ -72,6 +102,6 @@ sub MAIN(*@args) {
         when 'store'     { $client.show-store; }
         when 'lock'      { $client.show-lock; }
         when 'verify'    { $client.verify-all; }
-        default          { die "未知命令 '$cmd'"; }
+        default          { die "未知命令 '$cmd'（试试 `raku-pm help`）"; }
     }
 }

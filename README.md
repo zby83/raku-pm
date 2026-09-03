@@ -19,10 +19,14 @@ zef install .          # 先 --dry 干跑也行
 装完会多出一个 `raku-pm` 命令（Windows 下 zef 生成 `raku-pm.exe`，在 `site/bin` 里）：
 
 ```bash
-raku-pm list                      # 列出仓库可安装的包（需先把 repo/ 设为仓库根）
+raku-pm                      # 无参数：打印帮助，退出码 0
+raku-pm help                 # 同上（推荐）
+raku-pm list                 # 列出仓库可安装的包（需先把 repo/ 设为仓库根）
 RAKUPM_REPO=repo raku-pm install Web::App
-zef uninstall RakuPM              # 卸载
+zef uninstall RakuPM         # 卸载
 ```
+
+> **小坑**：`raku-pm --help` 在 PowerShell 下会被 zef wrapper 拦截成"Usage: ..."的默认提示（wrapper 用 `*%` 命名参数吃掉了 `--help`），所以推荐用 `raku-pm help` 或直接 `raku-pm` 看完整帮助。
 
 不想安装、只想跑源码时，用开发模式（效果完全一样）：
 
