@@ -6,6 +6,47 @@
 
 > 仓库地址：<https://gitee.com/skyter10086/raku-pm>
 
+## 安装本项目
+
+raku-pm 自己也是个标准的 Raku 发行版，根目录带 `META6.json`，所以能被 zef 安装：
+
+```bash
+git clone https://gitee.com/skyter10086/raku-pm.git
+cd raku-pm
+zef install .          # 先 --dry 干跑也行
+```
+
+装完会多出一个 `raku-pm` 命令（Windows 下 zef 生成 `raku-pm.exe`，在 `site/bin` 里）：
+
+```bash
+raku-pm list                      # 列出仓库可安装的包（需先把 repo/ 设为仓库根）
+RAKUPM_REPO=repo raku-pm install Web::App
+zef uninstall RakuPM              # 卸载
+```
+
+不想安装、只想跑源码时，用开发模式（效果完全一样）：
+
+```bash
+raku bin/raku-pm.raku list
+```
+
+两个环境变量控制路径，不设就用默认值：
+
+| 变量 | 作用 | 默认值 |
+| --- | --- | --- |
+| `RAKUPM_REPO` | 本地仓库根（扫描其下 `META.json`） | 当前目录 `.` |
+| `RAKUPM_TARGET` | 安装目标根（store/lib/锁文件） | `~/.raku-pm` |
+
+### META6.json 里写了什么
+
+`META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
+
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.1.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
+- `depends.runtime` → `JSON::Fast`、`Digest::MD5`，zef 会自动先装依赖
+- `bin` → `bin/raku-pm.raku`，装完变成可执行命令
+- `test-depends` → `Test`，所以 `zef install` 会先跑 `t/` 下的测试，挂了就不装
+
 ## 架构总览
 
 ```

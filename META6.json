@@ -1,0 +1,50 @@
+{
+    "name": "RakuPM",
+    "version": "0.1.0",
+    "auth": "gitee:skyter10086",
+    "api": "1",
+    "description": "一个教学用的 Raku 包管理器：依赖解析、内容寻址存储、锁文件、单版本激活",
+    "authors": [
+        "skyter10086"
+    ],
+    "license": "Artistic-2.0",
+    "raku": "6.d",
+    "provides": {
+        "RakuPM::Client": "lib/RakuPM/Client.rakumod",
+        "RakuPM::Distribution": "lib/RakuPM/Distribution.rakumod",
+        "RakuPM::Installer": "lib/RakuPM/Installer.rakumod",
+        "RakuPM::Lock": "lib/RakuPM/Lock.rakumod",
+        "RakuPM::Repository": "lib/RakuPM/Repository.rakumod",
+        "RakuPM::Repository::Ecosystem": "lib/RakuPM/Repository/Ecosystem.rakumod",
+        "RakuPM::Repository::Local": "lib/RakuPM/Repository/Local.rakumod",
+        "RakuPM::Resolver": "lib/RakuPM/Resolver.rakumod",
+        "RakuPM::Store": "lib/RakuPM/Store.rakumod",
+        "RakuPM::Version": "lib/RakuPM/Version.rakumod"
+    },
+    "depends": {
+        "runtime": {
+            "requires": [
+                "JSON::Fast",
+                "Digest::MD5"
+            ]
+        }
+    },
+    "test-depends": [
+        "Test"
+    ],
+    "bin": [
+        "bin/raku-pm.raku"
+    ],
+    "resources": [],
+    "tags": [
+        "package-manager",
+        "dependency-resolution",
+        "lockfile",
+        "tutorial"
+    ],
+    "source-url": "https://gitee.com/skyter10086/raku-pm.git",
+    "support": {
+        "source": "https://gitee.com/skyter10086/raku-pm.git",
+        "issues": "https://gitee.com/skyter10086/raku-pm/issues"
+    }
+}
