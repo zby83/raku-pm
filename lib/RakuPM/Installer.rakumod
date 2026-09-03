@@ -1,10 +1,24 @@
-# RakuPM::Installer — 把 store 里的包「激活」到目标目录
+# RakuPM::Installer — 把 store 里的包「激活」到 Raku 能找到的地方
 #
-# 职责变化：早期版本直接从源码目录复制；现在改为「从 Store 安装」。
-# 这样卸载后重装不需要再访问原始仓库，且同一份 store 内容可反复部署。
+# 【为什么不是简单地往 lib/ 里复制文件】
+# Raku 的 `use Foo:ver<1.2.3>` 是要按版本挑模块的，而一个平铺的
+# `target/lib/*.rakumod` 目录**没有任何版本元数据**——Raku 的
+# CompUnit::Repository::FileSystem 只能从文件路径推出模块名，推不出版本，
+# 于是 `:ver<>` 约束会被无条件满足：
 #
-# 「安装」= 把 store/<name>/<version>/lib 复制进 target/lib。
-# target/lib 是模块搜索路径，同一模块只保留一个激活版本（多版本共存由 store 保证）。
+#     lib/ 里是 2.0.0，写 `use MultiVer:ver<1.1.0>` 会【静默加载 2.0.0】。
+#
+# 这是最糟的一类失败——不报错，只是给你错的版本。
+#
+# 正确做法是用 Raku 官方的 **CompUnit::Repository::Installation**
+# （也就是 zef 装包用的那套机制，site / home / vendor 都是它）：
+#   · 它按「发行版」存元数据，同一模块的多个版本可以并存；
+#   · `use Foo:ver<1.1.0>` 由 Rakudo 自己解析，挑不到就报错；
+#   · 预编译（.precomp）由它管理，不用我们自己调 raku -M；
+#   · 卸载有原生支持。
+#
+# 所以「安装」= 把 store 里的发行版交给 CUR::Installation 装进
+# `$RAKUPM_TARGET/site/`；raku-pm 自己的 installed.json 只作账本用。
 
 use RakuPM::Distribution;
 use RakuPM::Store;
@@ -14,8 +28,19 @@ unit class RakuPM::Installer;
 
 has IO::Path $.target is required;       # 安装根目录，如 ~/.raku-pm
 has RakuPM::Store $.store is required;   # 包存储
+has $!cur;                               # CompUnit::Repository::Installation（惰性创建）
 
-# 从 store 激活某个包到 target
+# ============ 对外接口 ============
+
+# Raku 侧的仓库目录，也是用户要加进 RAKULIB 的那个路径
+method repo-prefix(--> IO::Path) { $!target.add('site') }
+
+# 用户要把这个串加进 RAKULIB 才能 use 到装好的包。
+# `inst#` 前缀是必须的：它告诉 Rakudo「按 Installation 仓库解析这个目录」，
+# 否则会被当成普通文件仓库，多版本元数据就读不出来了。
+method raku-lib-spec(--> Str) { 'inst#' ~ self.repo-prefix.absolute }
+
+# 从 store 激活某个包到 CUR::Installation
 method install(RakuPM::Distribution $dist --> Nil) {
     # 校验 store 中确有该版本且内容完整
     die "store 中没有 {$dist.name} {$dist.version}" unless $!store.has($dist.name, $dist.version);
@@ -23,28 +48,28 @@ method install(RakuPM::Distribution $dist --> Nil) {
         die "完整性校验失败：{$dist.name} {$dist.version} 内容已被修改";
     }
 
-    my $target-lib = $!target.add('lib');
-    $target-lib.mkdir;
+    my $dir  = $!store.path-for($dist.name, $dist.version);
+    my $meta = $dir.add('META6.json');
+    die "{$dist.name} {$dist.version} 缺少 META6.json（老版本 store，请重新入库）" unless $meta.e;
 
-    # 若此前装过别的版本，先移除其提供的模块文件（避免新旧混杂）
-    self!deactivate($dist.name);
-
-    # 复制本版本的 lib 内容
-    my $src-lib = $!store.path-for($dist.name, $dist.version).add('lib');
-    for $src-lib.dir -> $entry {
-        my $dest = $target-lib.add($entry.basename);
-        $entry.d ?? self!copy-tree($entry, $dest) !! $entry.copy($dest);
-    }
+    # Distribution::Path 会自己按 META6.json 里的 provides 把 lib/ 下的文件收进来
+    my $d6 = Distribution::Path.new($dir, :meta-file($meta));
+    # :force —— 重复安装同一版本时覆盖，而不是抛「已安装」
+    self!repo.install($d6, :force);
 
     self!record($dist);
 }
 
-# 卸载：从记录中移除，并清理它提供的模块文件
+# 卸载：从 CUR::Installation 摘掉，并更新账本
 method uninstall(Str $name --> Nil) {
+    # CUR 侧：该发行版的所有版本都摘掉
+    for self!repo.installed.grep({ .meta<name> eq $name }) -> $d {
+        self!repo.uninstall($d);
+    }
+
+    # 账本侧
     my $installed = $!target.add('installed.json');
     return unless $installed.e;
-    my $record = from-json($installed.slurp).first({ $_<name> eq $name });
-    self!deactivate($name);
     my @remaining = from-json($installed.slurp).grep({ $_<name> ne $name });
     $installed.spurt(to-json(@remaining, :sorted-keys));
 }
@@ -56,76 +81,51 @@ method list-installed(--> List) {
     from-json($installed.slurp).List
 }
 
-# 查某个包当前激活的版本
+# 查某个包当前激活的版本（装过多个版本时取最高的那个）
 method installed-version(Str $name --> Str) {
+    my @v = self.installed-versions($name);
+    @v ?? @v[*-1] !! Str
+}
+
+# 某个包已安装的【全部】版本（升序）。多版本共存后这才是真相，
+# installed-version 只是它的「取最高」视图。
+method installed-versions(Str $name --> List) {
     my $r = self.list-installed.first({ $_<name> eq $name });
-    $r.defined ?? $r<version> !! Str
+    return () unless $r.defined;
+    # 兼容老账本：早期只记单个 version 字段
+    my @v = |@($r<versions> // []), ($r<version> // '');
+    @v.grep(*.chars).unique.sort.List
 }
 
 # ============ 内部实现 ============
 
-# 记录安装信息。关键修复：同名包只保留一条（早期版本会 push 出重复条目）
+# 惰性创建 CUR::Installation（它是内置类型，不需要 use）
+method !repo {
+    return $!cur if $!cur.defined;
+    my $prefix = self.repo-prefix;
+    $prefix.mkdir;
+    $!cur = CompUnit::Repository::Installation.new(prefix => $prefix.absolute);
+}
+
+# 记录安装信息。同一包的多版本合并成一条：version 记最新，
+# versions 数组记全部——多版本共存后单看 version 是不够的。
 method !record(RakuPM::Distribution $dist --> Nil) {
     my $installed = $!target.add('installed.json');
     my @list = $installed.e ?? from-json($installed.slurp) !! ();
 
-    my $entry = %(
-        name         => $dist.name,
-        version      => $dist.version,
-        auth         => $dist.auth,
-        provides     => $dist.provides.List,
-        digest       => $!store.digest-of($dist.name, $dist.version),
-        installed-at => DateTime.now.Str,
-    );
-
-    # 已存在则替换，否则追加
     my $idx = @list.first({ $_<name> eq $dist.name }, :k);
-    $idx.defined ?? (@list[$idx] = $entry) !! @list.push($entry);
+    my %entry = $idx.defined ?? @list[$idx] !! %();
+
+    %entry<name>         = $dist.name;
+    %entry<version>      = $dist.version;
+    %entry<auth>         = $dist.auth;
+    %entry<provides>     = $dist.provides.List;
+    %entry<digest>       = $!store.digest-of($dist.name, $dist.version);
+    %entry<installed-at> = DateTime.now.Str;
+    my @vs = |@(%entry<versions> // []), $dist.version;
+    %entry<versions> = @vs.unique.sort.List;
+
+    $idx.defined ?? (@list[$idx] = %entry) !! @list.push(%entry);
 
     $installed.spurt(to-json(@list, :sorted-keys));
-}
-
-# 停用某个包：把它「提供」的模块文件从 target/lib 中移除
-method !deactivate(Str $name --> Nil) {
-    my $installed = $!target.add('installed.json');
-    return unless $installed.e;
-    my $record = from-json($installed.slurp).first({ $_<name> eq $name });
-    return unless $record.defined;
-
-    my $target-lib = $!target.add('lib');
-    for @($record<provides> // []) -> $mod {
-        # 模块名 Foo::Bar -> lib/Foo/Bar.rakumod 或 lib/Foo/Bar/ 目录
-        my @parts = $mod.split('::');
-        my $base  = $target-lib.add(@parts[0..*-2].join('/')).add(@parts[*-1]);
-        for ($base ~ '.rakumod', $base ~ '.pm6', $base ~ '.rakudoc', $base) -> $p {
-            my $io = $p.IO;
-            $io.d ?? self!rm-tree($io) !! $io.unlink if $io.e;
-        }
-        # 清理留下的空目录（如 lib/HTTP/）
-        self!prune-empty-dirs($target-lib.add(@parts[0..*-2].join('/'))) if @parts.elems > 1;
-    }
-}
-
-# 递归复制目录树
-method !copy-tree(IO::Path $src, IO::Path $dest --> Nil) {
-    $dest.mkdir;
-    for $src.dir -> $entry {
-        my $d = $dest.add($entry.basename);
-        $entry.d ?? self!copy-tree($entry, $d) !! $entry.copy($d);
-    }
-}
-
-# 递归删除目录树
-method !rm-tree(IO::Path $dir --> Nil) {
-    for $dir.dir -> $entry {
-        $entry.d ?? self!rm-tree($entry) !! $entry.unlink;
-    }
-    $dir.rmdir;
-}
-
-# 删除空的中间目录（自底向上）
-method !prune-empty-dirs(IO::Path $dir --> Nil) {
-    return unless $dir.d && $dir.absolute.contains('lib');
-    return if $dir.dir.elems > 0;
-    $dir.rmdir;
 }

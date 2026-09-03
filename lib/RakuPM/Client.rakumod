@@ -183,13 +183,12 @@ method !install-chain(@order, %source-override, Bool $no-test --> Nil) {
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
         }
 
-        # 测试：在源码目录上跑 t/（依赖已在 target/lib 中）
+        # 测试：在源码目录上跑 t/（依赖从 CUR::Installation 里加载）
         self!run-tests($dist, $source) unless $no-test;
 
-        # 构建：把提供的模块预编译进 target/lib
-        self!build($dist);
-
-        # 激活：从 store 复制到 target/lib
+        # 激活：交给 CUR::Installation 装进 target/site。
+        # 它 install 时默认 :precompile，预编译由 Rakudo 自己管，
+        # 不需要我们再跑一次 `raku -M<mod>`（那是平铺 lib/ 时代的土办法）。
         $!installer.install($dist);
         say "==> 已激活 {$dist.name} {$dist.version}";
     }
@@ -247,11 +246,12 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
     return unless @tests.elems;
 
     say "  · 运行测试：{$dist.name} {$dist.version}";
-    my $lib        = $source.add('lib');
-    my $target-lib = $!target.add('lib');
+    my $lib       = $source.add('lib');
+    # 依赖从 CUR::Installation 里加载（inst# 前缀不可省，否则读不到多版本元数据）
+    my $repo-spec = $!installer.raku-lib-spec;
     my $fail = 0;
     for @tests -> $test {
-        my @cmd = 'raku', '-I', $lib.Str, '-I', $target-lib.Str, $test.Str;
+        my @cmd = 'raku', '-I', $lib.Str, '-I', $repo-spec, $test.Str;
         my $proc = run(|@cmd, :out, :err);
         if $proc.exitcode == 0 {
             say "    ✓ {$test.basename}";
@@ -265,21 +265,6 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
     }
     if $fail {
         die "测试失败：{$dist.name} 有 $fail 个用例未通过（用 --no-test 跳过）";
-    }
-}
-
-# 构建：把发行版提供的每个模块用 raku 预编译进 target/lib。
-# 预编译失败不致命（运行时仍可编译加载），仅提示。
-method !build(RakuPM::Distribution $dist --> Nil) {
-    my $target-lib = $!target.add('lib');
-    return unless $target-lib.d;
-    for $dist.provides -> $mod {
-        my $proc = run('raku', '-I', $target-lib.Str, "-M$mod", '-e',
-                       'note("# precomp ok")', :out, :err);
-        unless $proc.exitcode == 0 {
-            my $msg = ($proc.err.slurp(:close) // '').lines.head // '';
-            note "  ⚠ 预编译 $mod 失败（仍会安装，运行时再编译）：$msg";
-        }
     }
 }
 
@@ -345,9 +330,36 @@ method list-installed(--> Nil) {
     }
     say "已安装：";
     for @list -> $r {
-        say "  · {$r<name>} {$r<version>}" ~
-            (($r<digest> // '') ?? "  digest={$r<digest>.substr(0,8)}" !! '');
+        # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标 *
+        my @vs = $!installer.installed-versions($r<name>);
+        my $top = $!installer.installed-version($r<name>);
+        for @vs -> $v {
+            my $mark = ($v eq $top) ?? '*' !! ' ';
+            say "  {$mark} {$r<name>} {$v}";
+        }
     }
+    say "";
+    say "（* = 不指定版本时 `use` 会拿到的那个；`use <模块>:ver<x.y.z>` 可精确选版本）";
+    say "（要让 raku 找得到这些包：{$!installer.raku-lib-spec}）";
+}
+
+# 打印让 raku 能找到已装包所需的环境变量设置。
+# 多版本解析依赖 CUR::Installation 的元数据，所以必须用 `inst#` 前缀——
+# 少了它，Rakudo 会把目录当普通文件仓库，`:ver<>` 约束就形同虚设。
+method show-env(--> Nil) {
+    my $spec = $!installer.raku-lib-spec;
+    say "# bash / zsh / Git Bash：";
+    say "export RAKULIB=\"$spec\"";
+    say "";
+    say "# PowerShell：";
+    say "\$env:RAKULIB = \"$spec\"";
+    say "";
+    say "# cmd.exe：";
+    my $w = $spec.subst('\\', '\\\\', :g);
+    say "set RAKULIB=$w";
+    say "";
+    say "# 或者每次运行临时指定：";
+    say "raku -I\"$spec\" your-script.raku";
 }
 
 method list-available(--> Nil) {

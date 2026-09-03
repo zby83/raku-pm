@@ -82,10 +82,49 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
     $dest-lib.mkdir;
     self!copy-tree($src-lib, $dest-lib);
 
-    # 计算并写入内容指纹
+    # 再写一份 Raku 标准 META6.json。
+    # 它是 CompUnit::Repository::Installation（zef 装包用的那套机制）唯一认的元数据，
+    # 而且 provides 是「模块名 => 相对路径」——比我们的 META.json 多一样东西。
+    $dest.add('META6.json').spurt(to-json(self!meta6-for($dist, $dest), :sorted-keys));
+
+    # 计算并写入内容指纹（放在最后：指纹覆盖 META.json + META6.json + lib 全部文件）
     my $digest = self!fingerprint($dest);
     $dest.add('.digest').spurt($digest);
     $digest
+}
+
+# 生成 Raku 标准的 META6.json 内容。
+# 与我们的 META.json 的差别就在 provides：META6 要求「模块名 => 相对路径」，
+# 而 RakuPM::Distribution.provides 只留了模块名（路径在解析索引时就被丢掉了），
+# 所以这里得从 lib/ 目录把路径反推回来。
+method !meta6-for(RakuPM::Distribution $dist, IO::Path $root --> Hash) {
+    %(
+        name     => $dist.name,
+        version  => $dist.version,
+        auth     => $dist.auth,
+        api      => '1',
+        provides => self!provides-with-paths($root.add('lib'), $dist.provides),
+        depends  => $dist.depends.keys.sort.List,
+    )
+}
+
+# 模块名 -> lib/ 下的相对路径，如 Foo::Bar → lib/Foo/Bar.rakumod。
+# 三种扩展名都认（老包用 .pm6）。找不到的模块直接跳过——
+# provides 里写了但文件不存在，写进 META6.json 只会让 CUR::Installation 装不上。
+method !provides-with-paths(IO::Path $lib, @modules --> Hash) {
+    my %h;
+    for @modules.unique -> $mod {
+        my @parts = $mod.split('::');
+        for '.rakumod', '.pm6', '.rakudoc' -> $ext {
+            my @seg  = 'lib', |@parts[0..*-2], @parts[*-1] ~ $ext;
+            my $rel  = @seg.join('/');           # 统一正斜杠：Windows 的 \ 会让 Distribution::Path 拼错路径
+            if $lib.add(@seg[1..*].join('/')).e {
+                %h{$mod} = $rel;
+                last;
+            }
+        }
+    }
+    %h
 }
 
 # 从 store 读出一个 Distribution

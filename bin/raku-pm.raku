@@ -41,7 +41,8 @@ sub help-text() {
   upgrade <模块名> [--dry]                                           升级到最新
   uninstall <模块名>                                                 卸载
   list                                                               列出仓库可安装的包
-  installed                                                          列出已安装
+  installed                                                          列出已安装（多版本会全列出来）
+  env                                                                打印 RAKULIB 该怎么设
   store                                                              查看本地存储
   lock                                                               查看锁文件
   verify                                                             校验已装包完整性
@@ -206,6 +207,7 @@ sub MAIN(*@args) {
         }
         when 'list'      { $client.list-available; }
         when 'installed' { $client.list-installed; }
+        when 'env'       { $client.show-env; }
         when 'store'     { $client.show-store; }
         when 'lock'      { $client.show-lock; }
         when 'verify'    { $client.verify-all; }

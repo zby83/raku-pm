@@ -130,7 +130,7 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │
         ├── RakuPM::Store           包存储（多版本共存 + 内容指纹）
         │
-        ├── RakuPM::Installer       安装器（从 store 激活到 lib）
+        ├── RakuPM::Installer       安装器（store → CUR::Installation 的 site/）
         │
         ├── RakuPM::NativeLib       系统本地库（:from<native>）探测
         │                           逻辑名 → 各系统文件名 + 搜索路径 + 安装命令
@@ -150,9 +150,11 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
 2. **fetch**：本地仓库直接指向目录；生态仓库按索引里的 `path` 拼 URL，
    用 HTTP 下载 tar 包并解压到 `cache/dist/<发行版>/<版本>/`。
 3. **store**：源码目录入库（内容指纹 MD5），一次下载可反复部署。
-4. **test**：在源码目录上跑 `t/*.t` 与 `t/*.rakutest`（`-I lib -I target/lib`，
-   依赖此时已装在 `target/lib`）。任一用例失败即中止安装，`--no-test` 可跳过。
-5. **build + install**：预编译提供的模块，再从 store 激活到 `target/lib`。
+4. **test**：在源码目录上跑 `t/*.t` 与 `t/*.rakutest`（`-I lib -I inst#<target>/site`，
+   依赖此时已装进 CUR::Installation）。任一用例失败即中止安装，`--no-test` 可跳过。
+5. **install**：交给 `CompUnit::Repository::Installation` 装进 `target/site/`。
+   它默认 `:precompile`，预编译由 Rakudo 自己管 —— 早期那套「跑 `raku -M<mod>`
+   把模块预编译进平铺 lib/」的做法已删除（既慢又缺版本元数据）。
 6. **lock**：写入精确版本 + 指纹。
 
 **git 安装走同一条流水线**，只是第 1、2 步的「目标包」换成 git clone 出来的目录：
@@ -335,25 +337,104 @@ $RAKUPM_TARGET/                   默认 ~/.raku-pm
 │   └── dist/<发行版>/<版本>/
 ├── store/                        「下载下来」的包的家
 │   └── <发行版名>/<版本>/          多版本共存
-│       ├── META.json
+│       ├── META.json             raku-pm 自己的规范化元数据
+│       ├── META6.json            Raku 标准元数据（CUR::Installation 只认这个）
 │       ├── lib/                  源码
 │       └── .digest               内容指纹（MD5，用于防篡改）
-├── lib/                          模块搜索路径（只放激活版本）
-├── installed.json                已安装清单
+├── site/                         ★ 模块搜索路径：CompUnit::Repository::Installation
+│   ├── precomp/                  Rakudo 管的预编译产物
+│   └── dist/                     按发行版存的元数据（多版本并存）
+├── installed.json                raku-pm 自己的已安装清单
 └── raku-pm.lock                  锁文件
 ```
 
-**为什么分 store 和 lib 两层**（仿 cargo 的 `registry/cache` + `src`）：
+**为什么分 store 和 site 两层**（仿 cargo 的 `registry/cache` + `src`）：
 - `store/` 是**缓存**，一次下载可反复部署，卸载后重装无需再访问仓库；
-- `lib/` 是**运行环境**，同一模块只保留一个激活版本，避免新旧混杂。
+- `site/` 是**运行环境**，交给 Raku 官方的 `CompUnit::Repository::Installation`
+  管理（zef 装包用的就是它），多版本由它按元数据解析。
+
+> 早期版本这里是个平铺的 `lib/*.rakumod` 目录。**那样做是错的**——平铺目录
+> 没有任何版本元数据，`use Foo:ver<1.1.0>` 会静默加载实际存在的 2.0.0。
+> 详见下一节。
 
 ## 版本管理
 
-- **多版本共存**：store 里可同时有 `JSON/1.0.0` 与 `JSON/2.0.0`，互不干扰。
+- **多版本共存**：store 里可同时有 `JSON/1.0.0` 与 `JSON/2.0.0`；装进 `site/`
+  后两个版本**都能被 `use` 到**，靠 `:ver<>` 精确选。
 - **指定版本**：`install JSON --version=1.0.0`（降级也是这个命令）。
 - **升级**：`upgrade JSON` 升到仓库中最高版本。
-- **版本共存 ≠ 版本冲突**：lib 里同时只激活一个版本；这是 apt/pacman 的模型，
-  与 nix 的「多版本并行激活」不同。
+- **版本共存 ≠ 版本冲突**：不指定版本时 `use` 拿到最高的那个；指定 `:ver<>`
+  时由 Rakudo 精确匹配。
+
+## 多版本与 `use Foo:ver<1.2.3>`
+
+Raku 支持 `use Module:ver<1.2.3>` 这种写法，但**光有目录里有文件是不够的** ——
+Raku 得知道每份文件的版本号才能做匹配。
+
+### 平铺 lib/ 是错的（以及它错得多隐蔽）
+
+如果装包只是把 `*.rakumod` 平铺复制到 `target/lib/`，那这个目录里
+**没有任何版本元数据**。Raku 的 `CompUnit::Repository::FileSystem` 只能从文件
+路径推出模块名（`lib/Foo/Bar.rakumod` → `Foo::Bar`），推不出版本，于是
+`:ver<>` 约束会被无条件满足：
+
+```
+lib/ 里实际是 2.0.0
+> use MultiVer:ver<1.1.0>
+我是 2.0.0          ← 不报错，静默给了错的版本
+```
+
+这是最糟的一类失败：**不报错，只是给你错的**。
+
+### 正确做法：CompUnit::Repository::Installation
+
+zef 装包用的就是它（`site` / `home` / `vendor` 都是这种仓库）。它按「发行版」
+存元数据，同一模块的多个版本可以并存，`use Foo:ver<1.1.0>` 由 Rakudo 自己解析，
+挑不到就明确报错。raku-pm 现在把包装进 `$RAKUPM_TARGET/site/`：
+
+```raku
+my $cur  = CompUnit::Repository::Installation.new(prefix => $target.add('site'));
+my $dist = Distribution::Path.new($store-dir, :meta-file($store-dir.add('META6.json')));
+$cur.install($dist, :force);       # :precompile 默认开，预编译由 Rakudo 管
+```
+
+于是：
+
+```
+$ raku-pm install Concurrent::Stack --version=1.1
+$ raku-pm install Concurrent::Stack            # 再装个 1.3
+
+$ raku-pm installed
+    Concurrent::Stack 1.1
+  * Concurrent::Stack 1.3
+（* = 不指定版本时 use 会拿到的那个）
+
+$ raku -I"inst#$HOME/.raku-pm/site" -e 'use Concurrent::Stack:ver<1.1>; ...'
+$ raku -I"inst#$HOME/.raku-pm/site" -e 'use Concurrent::Stack:ver<9.9>; ...'
+===SORRY!=== Could not find Concurrent::Stack:ver<9.9> in: ...
+```
+
+### 两个关键细节
+
+**1. `inst#` 前缀不能省。** 少写它，Rakudo 会把 `site/` 当成普通文件仓库，
+多版本元数据就白存了。让 `raku-pm env` 帮你生成：
+
+```bash
+$ raku-pm env
+# bash / zsh / Git Bash：
+export RAKULIB="inst#C:\Users\...\.raku-pm\site"
+# PowerShell：
+$env:RAKULIB = "inst#C:\Users\...\.raku-pm\site"
+```
+
+**2. store 里要多写一份标准 META6.json。** CUR::Installation 只认它，且它的
+`provides` 是「模块名 => 相对路径」，比我们自己的 META.json 多一样东西。
+麻烦在于 `RakuPM::Distribution.provides` 只保存了模块名列表 —— 路径在解析生态
+索引时就被丢掉了 —— 所以入库时要**扫一遍 `lib/` 把路径反推回来**
+（`Foo::Bar` → `lib/Foo/Bar.rakumod`，`.pm6` / `.rakudoc` 也认），
+并且统一用正斜杠（Windows 的反斜杠会让 `Distribution::Path` 拼错路径）。
+provides 里写了但文件不存在的模块会被跳过 —— 写进去只会让安装失败。
+
 
 ## 锁文件
 
@@ -474,10 +555,14 @@ raku -Ilib bin/raku-pm.raku install File::Temp --no-test
 raku -Ilib bin/raku-pm.raku install Web::App --locked
 ```
 
-装完之后把 `target/lib` 加进模块搜索路径即可使用：
+装完之后把 `inst#<target>/site` 加进模块搜索路径即可使用（`raku-pm env` 可直接给你这串）：
 
 ```bash
-RAKULIB=~/.raku-pm/lib raku -e 'use File::Temp; say tempfile'
+export RAKULIB="inst#$HOME/.raku-pm/site"
+raku -e 'use File::Temp; say tempfile'
+
+# 精确选版本（前提是用 --version 装过旧版）
+raku -e 'use File::Temp:ver<0.0.10>; say tempfile'
 ```
 
 ### 查询
@@ -580,6 +665,7 @@ raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化（29 项
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）
 raku -Ilib t/git-install.t    # git 安装的依赖闭包：递归 / 去重 / 冲突 / 自提供模块（17 项）
+raku -Ilib t/multi-version.t  # 多版本与 use :ver<>：真的挑到指定版本而不是静默给最新版（27 项）
 ```
 
 `t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、
@@ -595,12 +681,17 @@ raku -Ilib t/git-install.t    # git 安装的依赖闭包：递归 / 去重 / �
 跨根版本冲突能检出、目标包自己提供的模块不重复装。
 它测的是 `Client.resolve-deps-of`，不需要真的 git clone。
 
+`t/multi-version.t` 会**真的起 raku 子进程**去 `use MultiVer:ver<...>`，
+用「模块自己声明的 `:ver<>` 里写的版本号」来断言到底加载了哪一份。
+这是唯一能证明「没被静默换成最新版」的办法 —— 只查 installed.json 是不够的。
+
 ## 已实现 vs 待实现
 
 **已实现**：多索引仓库（配置持久化 + 别名 + 环境变量多值）、远程生态仓库
 （索引缓存 + HTTP 下载 + tar 解压）、META6.json 解析、依赖树解析
 （递归/冲突/环处理/拓扑排序，按「该版本是否真提供此模块」挑版本）、
 git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安装同一条流水线）、
+装进 `CompUnit::Repository::Installation`（**多版本共存 + `use :ver<>` 精确选版本**）、
 `:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
 按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
