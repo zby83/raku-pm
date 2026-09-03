@@ -121,13 +121,13 @@ method !ensure-configurable(--> Nil) {
 # :no-test           跳过测试阶段（默认会跑 t/ 下的测试，失败则中止）
 # :no-native-check   跳过本地库（:from<native>）探测（CI 里可能不想看到系统级告警）
 method install(Str $module, Str $constraint = '',
-               Str :$version, Bool :$locked = False, Bool :$dry = False,
+               Str :$version, Str :$auth, Bool :$locked = False, Bool :$dry = False,
                Bool :$no-test = False, Bool :$no-native-check = False --> Nil) {
 
     # 精确版本优先级高于范围约束
     my $effective = $version.defined ?? "= $version" !! $constraint;
 
-    my @order = self!resolve($module, $effective);
+    my @order = self!resolve($module, $effective, $auth);
 
     if @order.elems == 0 {
         note "没有需要安装的内容";
@@ -604,9 +604,9 @@ method !host-of(Str $url --> Str) {
 
 # ============ 内部 ============
 
-method !resolve(Str $module, Str $constraint --> List) {
+method !resolve(Str $module, Str $constraint, Str $auth = '' --> List) {
     my $resolver = RakuPM::Resolver.new(:repos(@!repos));
-    my @order = $resolver.resolve($module, $constraint);
+    my @order = $resolver.resolve($module, $constraint, :auth($auth));
     self!report-cycles($resolver.cycles);
     @order.List
 }

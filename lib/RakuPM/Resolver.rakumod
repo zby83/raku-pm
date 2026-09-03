@@ -36,16 +36,19 @@ method chosen(--> Hash) {
 }
 
 # 入口：解析一个模块名 + 可选版本约束，返回拓扑排序后的发行版列表
-method resolve(Str $module, Str $constraint = '' --> List) {
+# :auth 用于 zef 风格的 `Foo:ver<1.0>:auth<zef:x>` —— 只在候选里挑 auth 匹配的那份
+method resolve(Str $module, Str $constraint = '', Str :$auth = '' --> List) {
     # 注意：不能写成 `resolve-all([%( module => ..., constraint => ... )])`。
     # `[ ... ]` 会把 %() 展平成【两个独立的 Pair】，于是 resolve-all 收到的是
     # 两个「哈希」而不是一个含一个哈希的数组，%s<module> 拿到 Nil。
     # 用 `(%spec,)` 这种尾逗号写法才能构造出「单元素列表里的一个哈希」。
-    my %spec = %( module => $module, constraint => $constraint );
+    my %spec = %( module => $module, constraint => $constraint, auth => $auth );
     self.resolve-all((%spec,));
 }
 
 # 同时解析多个根模块。每项形如 %( module => 'Foo', constraint => '1.0+' )。
+# auth 可选（依赖串里也可能带 :auth<>，但生态数据里同一个模块通常只有一个 auth，
+# 所以只支持在顶层指定，传递依赖不按 auth 过滤）。
 #
 # 与「逐个调用 resolve 再把结果拼起来」的区别：整批共享同一份 %!chosen，
 # 所以
@@ -58,13 +61,13 @@ method resolve-all(@specs --> List) {
     @!stack  = ();
     @!cycles = ();
     for @specs -> %s {
-        self!resolve-one(%s<module>, %s<constraint> // '');
+        self!resolve-one(%s<module>, %s<constraint> // '', %s<auth> // '');
     }
     self!topo-sort;
 }
 
 # 递归解析单个模块
-method !resolve-one(Str $module, Str $constraint) {
+method !resolve-one(Str $module, Str $constraint, Str $auth = '') {
     # 【顺序很重要】先判「已选好」，再判环。
     # 生态里确实存在互相依赖的发行版，若先判环就会把它们全部误杀：
     #   解析 NativeLibs -> 其 provides 含 NativeHelpers::Blob
@@ -91,9 +94,10 @@ method !resolve-one(Str $module, Str $constraint) {
     }
 
     # 找能提供这个模块的发行版
-    my $dist = self!find-best($module, $constraint);
+    my $dist = self!find-best($module, $constraint, $auth);
     unless $dist {
         my $extra = $constraint && $constraint.trim ne '' ?? " (约束 $constraint)" !! '';
+        $extra ~= " (auth $auth)" if $auth.trim ne '';
         die "在所有已配置的仓库里都找不到模块 '$module'$extra。\n"
           ~ "  已配置的仓库：{@!repos.map(*.id).join(', ')}\n"
           ~ "  提示：\n"
@@ -122,7 +126,9 @@ method !resolve-one(Str $module, Str $constraint) {
 #   2) 不同发行版之间的版本号没有可比性 —— 优先选「发行版名与模块名一致」
 #      的正主（NativeLibs 模块应由 NativeLibs 发行版提供），再比版本高低。
 #   3) 版本比较必须走 semver，不能用字符串 cmp（"0.9" > "0.10" 是错的）。
-method !find-best(Str $module, Str $constraint --> RakuPM::Distribution) {
+#
+# $auth 非空时只在 auth 匹配的候选里挑 —— 对应 zef 的 `Foo:ver<1.0>:auth<x>`。
+method !find-best(Str $module, Str $constraint, Str $auth = '' --> RakuPM::Distribution) {
     # 找到所有「某版本曾提供过」该模块的发行版名字
     my @dist-names;
     for @!repos -> $repo {
@@ -159,12 +165,15 @@ method !find-best(Str $module, Str $constraint --> RakuPM::Distribution) {
             || ($a<name> cmp $b<name>)
     };
 
-    my $best-name = @sorted[0]<name>;
-    my $best-ver  = @sorted[0]<version>;
-
-    for @!repos -> $repo {
-        if $best-ver (elem) $repo.available-versions($best-name) {
-            return $repo.fetch-distribution($best-name, $best-ver);
+    # 按偏好顺序逐个物化，取第一个能拿到的。
+    # 要按 auth 过滤时在【已排序】的候选上自上而下挑，于是结果仍是
+    # 「满足约束且 auth 匹配的最高版本」——而不必为过滤 auth 去物化所有候选。
+    for @sorted -> $c {
+        for @!repos -> $repo {
+            next unless $c<version> (elem) $repo.available-versions($c<name>);
+            my $d = $repo.fetch-distribution($c<name>, $c<version>);
+            next unless $d.defined;
+            return $d if $auth.trim eq '' || $d.auth eq $auth;
         }
     }
     Nil

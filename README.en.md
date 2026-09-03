@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.2.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.3.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -615,6 +615,41 @@ export RAKUPM_REPO=repo          # repository directory
 export RAKUPM_TARGET=~/.raku-pm  # install root (store/ + site/ + lockfile)
 ```
 
+### Pinning a version (zef-compatible syntax)
+
+Install specs accept zef's phaser syntax, parsed by `Distribution.parse-spec` —
+the exact inverse of `identity()`:
+
+| Spelling | Meaning |
+| --- | --- |
+| `Foo:ver<1.2.3>` | **exactly** 1.2.3 |
+| `Foo@1.2.3` | `@` shorthand, same as above |
+| `Foo --version=1.2.3` | the traditional spelling |
+| `Foo:ver<1.2+>` | at least 1.2 (zef's `+` suffix) — highest matching version |
+| `Foo:ver<1.2.3>:auth<zef:someone>` | version + author |
+| `Foo:ver<1.2.3>:auth<zef:x>:api<1>` | version + author + api |
+
+Precedence: **`--version` > `:ver<>` in the spec > the positional constraint**.
+
+Two things worth knowing:
+
+- `:auth<>` **actually filters** — it isn't parsed and then ignored. A mismatched
+  auth is a hard error, never a silent substitution. That matters more than it
+  sounds: packages do change hands upstream. `Concurrent::Stack` 1.1 is
+  `cpan:JNTHN` while 1.3 is `zef:raku-community-modules`.
+- The `::` in a module name is never mistaken for a phaser (a phaser must carry
+  `<...>`).
+
+Installing an old version needs REA mounted — the zef index only carries current
+versions:
+
+```bash
+raku -Ilib bin/raku-pm.raku repos add rea
+raku -Ilib bin/raku-pm.raku install 'Concurrent::Stack:ver<1.1>'
+将安装 1 个发行版（自底向上，依赖优先）：
+  · Concurrent::Stack:ver<1.1>:auth<cpan:JNTHN>
+```
+
 ### Installing
 
 ```bash
@@ -624,8 +659,10 @@ raku -Ilib bin/raku-pm.raku install File::Temp
 # install a module and its deps (highest version matching the constraint)
 raku -Ilib bin/raku-pm.raku install Web::App
 
-# pin an exact version (this is also how you downgrade)
-raku -Ilib bin/raku-pm.raku install JSON --version=1.0.0
+# pin an exact version (this is also how you downgrade) — three equivalent spellings
+raku -Ilib bin/raku-pm.raku install 'Concurrent::Stack:ver<1.1>'
+raku -Ilib bin/raku-pm.raku install 'Concurrent::Stack@1.1'
+raku -Ilib bin/raku-pm.raku install Concurrent::Stack --version=1.1
 
 # resolve only, don't touch disk
 raku -Ilib bin/raku-pm.raku install Web::App --dry

@@ -82,6 +82,20 @@ sub help-text() {
   依赖解析失败或测试不通过会中止（--no-test 跳过测试）。
   预编译由 CompUnit::Repository::Installation 负责（它就是 zef 装包用的那套）。
 
+指定版本（三种写法等价，跟 zef 一致）：
+  raku-pm install 'Foo:ver<1.2.3>'      精确 1.2.3
+  raku-pm install 'Foo@1.2.3'           @ 简写，等价上面
+  raku-pm install Foo --version=1.2.3   传统写法
+
+  raku-pm install 'Foo:ver<1.2+>'      至少 1.2（zef 的 + 后缀，挑满足的最高版）
+  raku-pm install 'Foo:ver<1.2.3>:auth<zef:someone>'
+                                       再按作者过滤；auth 对不上会报错，
+                                       不会偷偷给你装另一份
+  raku-pm install 'Foo:ver<1.2.3>:auth<zef:x>:api<1>'
+                                       版本 + 作者 + api
+
+  优先级：--version > 规格串里的 :ver<> > 位置参数约束。
+
   install <git-url> 走同一套流程：clone → 读 META6.json → 用其 depends
   【递归解析依赖】→ 自底向上把依赖逐个装完 → 最后装 git 上的这个包。
   该包自己提供的模块不会被当成外部依赖，也不会再装一份。
@@ -154,12 +168,18 @@ sub MAIN(*@args) {
                 );
             }
             else {
-                my $module = $spec;
-                my $constraint = @positional.elems ?? @positional.join(' ') !! '';
+                # 解析 zef 风格规格串：Foo:ver<1.2.3>:auth<x> 或 Foo@1.2.3
+                my %s = RakuPM::Distribution.parse-spec($spec);
+                my $module = %s<module>;
+                # 约束来源优先级：规格里的 :ver<> > 命令行位置参数
+                my $constraint = %s<ver>.chars
+                    ?? %s<ver>
+                    !! (@positional.elems ?? @positional.join(' ') !! '');
                 $client.install(
                     $module,
                     $constraint,
                     :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
+                    :auth(%s<auth>),
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),

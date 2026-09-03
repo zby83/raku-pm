@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.2.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.3.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`Digest::MD5`、`HTTP::Tiny`，zef 会自动先装依赖
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -558,6 +558,38 @@ export RAKUPM_REPO=repo          # 仓库目录
 export RAKUPM_TARGET=~/.raku-pm  # 安装目标（store/ + site/ + 锁文件）
 ```
 
+### 指定版本（与 zef 语法一致）
+
+安装规格串支持 zef 的那套 phaser 写法，`Distribution.parse-spec` 负责解析 ——
+它正是 `identity()` 的逆操作：
+
+| 写法 | 含义 |
+| --- | --- |
+| `Foo:ver<1.2.3>` | **精确** 1.2.3 |
+| `Foo@1.2.3` | `@` 简写，等价上面 |
+| `Foo --version=1.2.3` | 传统写法，等价于上面两种 |
+| `Foo:ver<1.2+>` | 至少 1.2（zef 的 `+` 后缀），挑满足约束的最高版 |
+| `Foo:ver<1.2.3>:auth<zef:someone>` | 版本 + 作者 |
+| `Foo:ver<1.2.3>:auth<zef:x>:api<1>` | 版本 + 作者 + api |
+
+优先级：**`--version` > 规格串里的 `:ver<>` > 位置参数约束**。
+
+两个要点：
+
+- `:auth<>` **真的会过滤**，不是解析了就扔掉。auth 对不上会明确报错，不会偷偷
+  装另一份。这挺有用 —— 生态里同一个包换维护者的事并不少见，比如
+  `Concurrent::Stack` 的 1.1 是 `cpan:JNTHN`、1.3 是 `zef:raku-community-modules`。
+- 模块名里的 `::` 不会被误判成 phaser（`:ver<>` 必须带 `<...>` 才算）。
+
+装旧版本需要先挂 REA —— zef 索引只收录当前版本：
+
+```bash
+raku -Ilib bin/raku-pm.raku repos add rea
+raku -Ilib bin/raku-pm.raku install 'Concurrent::Stack:ver<1.1>'
+将安装 1 个发行版（自底向上，依赖优先）：
+  · Concurrent::Stack:ver<1.1>:auth<cpan:JNTHN>
+```
+
 ### 安装
 
 ```bash
@@ -567,8 +599,10 @@ raku -Ilib bin/raku-pm.raku install File::Temp
 # 安装模块及其依赖（取满足约束的最高版本）
 raku -Ilib bin/raku-pm.raku install Web::App
 
-# 指定精确版本（降级也是这个）
-raku -Ilib bin/raku-pm.raku install JSON --version=1.0.0
+# 指定精确版本（降级也是这个）—— 三种写法等价
+raku -Ilib bin/raku-pm.raku install 'Concurrent::Stack:ver<1.1>'
+raku -Ilib bin/raku-pm.raku install 'Concurrent::Stack@1.1'
+raku -Ilib bin/raku-pm.raku install Concurrent::Stack --version=1.1
 
 # 只解析不落地
 raku -Ilib bin/raku-pm.raku install Web::App --dry

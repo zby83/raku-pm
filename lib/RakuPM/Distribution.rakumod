@@ -152,6 +152,56 @@ method !constraint-from($v --> Str) {
     $v.Str
 }
 
+# 解析 zef 风格的**安装规格串**，是 identity() 的逆操作：
+#
+#   Foo::Bar                                   → 不指定版本
+#   Foo::Bar:ver<1.2.3>                        → 精确 1.2.3
+#   Foo::Bar:ver<1.2.3+>                       → 至少 1.2.3（zef 的 + 后缀）
+#   Foo::Bar:ver<1.2.3>:auth<zef:someone>      → 版本 + 作者
+#   Foo::Bar:ver<1.2.3>:auth<zef:x>:api<1>     → 再加 api
+#   Foo::Bar@1.2.3                             → @ 简写，等价于 :ver<1.2.3>
+#
+# 返回 %( module, ver, auth, api )，没写的字段是空串。
+#
+# 与 !parse-req-str 的区别：那个是给【依赖串】用的（要判 :from<native>），
+# 这个是给【命令行】用的（用户明确指定装哪个），所以不认 :from<>。
+# 同样用逐字符扫描，避开 Raku 正则在多个冒号上的回溯怪癖。
+method parse-spec(Str $spec --> Hash) {
+    my $s = $spec.trim;
+
+    # @ 简写先归一成 :ver<>，后面走同一条路
+    if $s ~~ /^ ( <-[@]>+ ) '@' ( <-[@]>+ ) $ / {
+        $s = $0.Str ~ ':ver<' ~ $1.Str ~ '>';
+    }
+
+    my %out = module => $s, ver => '', auth => '', api => '';
+    my $i = 0;
+    while $i < $s.chars {
+        if $s.substr($i, 1) eq ':' {
+            my $p    = $i + 1;
+            my $word = '';
+            while $p < $s.chars && $s.substr($p, 1) ~~ /<alnum>/ {
+                $word ~= $s.substr($p, 1);
+                $p++;
+            }
+            # 必须是 :word<...> 才算 phaser；模块名里的 :: 不带 < 所以不会被误伤
+            if $word.chars && $p < $s.chars && $s.substr($p, 1) eq '<' {
+                %out<module> = $s.substr(0, $i) if %out<ver>.chars == 0
+                                                && %out<auth>.chars == 0
+                                                && %out<api>.chars == 0;
+                my $e = $s.index('>', $p + 1);
+                my $val = $e.defined ?? $s.substr($p + 1, $e - $p - 1) !! '';
+                %out{$word} = $val if $word eq 'ver' | 'auth' | 'api';
+                $i = $e.defined ?? $e + 1 !! $s.chars;
+                next;
+            }
+        }
+        $i++;
+    }
+    %out<module> .= trim;
+    %out
+}
+
 # 从 "Foo::Bar:ver<1.0+>:auth<zef:x>" 这类 require 字符串里
 # 解析出 (name, ver, kind)。kind 是 'raku'（默认）或 'native'。
 # 用逐字符扫描而非正则回溯，避免 Raku 正则对「较早冒号失败后再回溯到更后的冒号」
