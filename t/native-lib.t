@@ -1,4 +1,5 @@
 use Test;
+use JSON::Fast;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::NativeLib;
 use RakuPM::Distribution;
@@ -146,7 +147,11 @@ is @checked.map(*<name>).sort.join(','), 'libffi,sqlite3',
 ok @checked.map(*<files>).all.contains('.dll'),
    'Windows 上两条 native 依赖都解析成 .dll 文件名';
 
-# 清理
-$tmp.add('fakeprobe123.dll').unlink;
-$meta.unlink;
-$tmp.rmdir;
+# 用 LEAVE 块清理，异常路径下也能跑（顺序固定：先删文件，再删目录）。
+# 否则 zef install 跑测试时会因 [FAIL] Failed to remove the directory ...
+# 把整个套件判失败，单跑 raku 时看不出问题。
+LEAVE {
+    try { $tmp.add('fakeprobe123.dll').unlink }
+    try { $meta.unlink }
+    try { $tmp.rmdir if $tmp.d }
+}

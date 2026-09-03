@@ -1,4 +1,5 @@
 use Test;
+use JSON::Fast;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
 use RakuPM::Version;
@@ -84,5 +85,12 @@ is $dist.native-libs.sort.join(','), 'sqlite3', '发行版对象可读出 native
 my $has-raku = $dist.depends<DB>.defined && $dist.depends<BitEnum>.defined;
 ok $has-raku, 'raku 依赖仍正确解析';
 nok $dist.depends<sqlite3>.defined, 'sqlite3 不在 raku 依赖里';
-$tmpd.rmdir if $tmpd.d;
-unlink $meta;
+
+# 用 LEAVE 块清理临时目录，异常路径也能跑。
+# 顺序必须是「先删文件，再删目录」—— Windows 上 .rmdir 在非空目录上静默失败，
+# 留下垃圾会让 zef install 的退出清理（[FAIL] Failed to remove the directory …）
+# 把整个测试套件判失败，但本地 `raku -I lib t/depends.t` 单独跑看不出来。
+LEAVE {
+    try { $meta.unlink if $meta.e }
+    try { $tmpd.rmdir if $tmpd.d }
+}
