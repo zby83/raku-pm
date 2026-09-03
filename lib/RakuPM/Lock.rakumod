@@ -64,6 +64,9 @@ method write(@dists, RakuPM::Store :$store --> Nil) {
                         ?? $store.digest-of($dist.name, $dist.version)
                         !! '',
             depends => $dist.depends.keys.sort.List,
+            # :from<native> 的本地库依赖也记进锁里，这样 `raku-pm native --installed`
+            # 能反查「已装的包需要哪些系统库」，不用重新解析一遍依赖树
+            native-libs => $dist.native-libs.sort.List,
         ));
     }
     $!path.spurt(to-json({
@@ -115,6 +118,14 @@ method enforce(@dists --> Nil) {
         $msg ~= "  · {$c<name>}: 锁定 {$c<locked>}，实际解析 {$c<resolved>}\n";
     }
     die $msg;
+}
+
+# 锁文件里所有发行版声明的本地库（去重排序）。
+# 老锁文件没有 native-libs 字段，这里用 // [] 兼容。
+method native-libs(--> List) {
+    self.entries.values
+        .map({ |@($_<native-libs> // []) })
+        .unique.sort.List
 }
 
 # 列出锁文件内容（供 CLI 展示）

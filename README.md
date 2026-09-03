@@ -103,7 +103,11 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │
         ├── RakuPM::Installer       安装器（从 store 激活到 lib）
         │
-        └── RakuPM::Lock            锁文件（精确版本 + 指纹，保证可复现）
+        ├── RakuPM::NativeLib       系统本地库（:from<native>）探测
+        │                           逻辑名 → 各系统文件名 + 搜索路径 + 安装命令
+        │
+        └── RakuPM::Lock            锁文件（精确版本 + 指纹 + native-libs，
+                                    保证可复现）
 ```
 
 ## 安装流程（五阶段）
@@ -141,6 +145,12 @@ Raku 世界不止一个生态索引，而且**收录范围差别很大**（2026-
 1. `$RAKUPM_TARGET/repositories.json`（`repos add/remove` 维护，持久化）
 2. `RAKUPM_ECOSYSTEM` 环境变量，支持逗号/分号分隔多个，每项可以是 URL 或上表别名
 3. 默认：`zef` 索引 + 本地 `$RAKUPM_REPO` 目录
+
+**一个容易踩的坑**：`RAKUPM_REPO` 是**调用级**设置（相当于"这次在哪个目录找本地包"），
+即使配置文件里已经存了 `local` 的路径，命令行显式指定时也会覆盖它。而
+`RAKUPM_ECOSYSTEM` 是**持久配置**的兜底，只有配置文件不存在时才生效。
+（否则 `RAKUPM_REPO=./vendor raku-pm install Foo` 会静默用回上次存下的路径，
+表现为"明明把包放进去了却找不到"。）
 
 ```bash
 raku -Ilib bin/raku-pm.raku repos                 # 列出已配置的仓库
@@ -214,13 +224,38 @@ role 里还有一份通用兜底（逐个版本物化后检查 provides）。
 2. 其次比版本高低（走 semver，**不是字符串 `cmp`** —— `"0.9" > "0.10"` 是错的）；
 3. 最后按名字字典序，保证结果稳定可复现。
 
-### 3. `:from<native>` 不是 Raku 包
+### 3. `:from<native>` 是系统本地库，而且各系统长得不一样
 
 `DB::SQLite` 依赖 `sqlite3:from<native>`，这是 zef 用来标记**系统本地库**的 phaser
-（要的是 libsqlite3，不是 CPAN 上的包）。raku-pm 不打包系统库，处理方式是：
+（要的是 libsqlite3，不是 Raku 包）。raku-pm 不打包系统库，处理方式是：
 
-- 解析时把这类依赖从 raku 依赖表里摘出来，绝不拿它去查仓库；
-- 安装前集中提示一次（Windows 用 vcpkg/chocolatey，Linux 用 apt/dnf/pacman，macOS 用 brew）。
+- 解析时把这类依赖从 Raku 依赖表里摘出来，绝不拿它去查仓库；
+- 安装时探测本机有没有，**只提示确实缺的那些**。
+
+关键在于**同一个逻辑名在不同系统上是不同的文件**：
+
+| 逻辑名 | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| `sqlite3` | `sqlite3.dll` | `libsqlite3.dylib` | `libsqlite3.so` |
+| `ssl` | `libssl-3-x64.dll` | `libssl.dylib` | `libssl.so` |
+| `libffi` | `libffi-8.dll` | `libffi.dylib` | `libffi.so` |
+| `zlib` | `zlib1.dll` | `libz.dylib` | `libz.so` |
+| 未知库 `foo` | `foo.dll` | `libfoo.dylib` | `libfoo.so` |
+
+注意 Windows 是**不需要 `lib` 前缀**的那一支，直接照搬 Unix 规则会全军覆没。
+
+**搜索路径**同样分系统：
+
+- Windows：`PATH` 上的目录 → `System32`/`SysWOW64` → vcpkg 的 `installed/*/bin`
+- macOS：`DYLD_LIBRARY_PATH` → `/opt/homebrew/lib`（Apple Silicon）→
+  `/usr/local/lib`（Intel）→ `/opt/local/lib`（MacPorts）→ `/usr/lib`
+- Linux：`LD_LIBRARY_PATH` → `/usr/local/lib`、`/usr/lib` →
+  Debian 系的多架构目录（`/usr/lib/x86_64-linux-gnu` 等，现代 Debian 把库全挪这儿了，
+  只搜 `/usr/lib` 会漏掉）→ 带版本号的 `.so.N` 用前缀匹配
+
+**安装命令**也分系统，Linux 还细分发行版族（apt / dnf / pacman / apk / zypper 的
+包名各不相同，给错命令等于没给）。认不出具体发行版时把各家族命令都列出来，
+而不是退化成某一条（更不能退成 Windows 的命令）。
 
 ```
 $ raku-pm install DB::SQLite
@@ -231,9 +266,32 @@ $ raku-pm install DB::SQLite
   · DB:ver<0.5>
   · DB::SQLite:ver<0.7>
 
-⚠  下列本地库依赖需自行安装（raku-pm 不打包系统库）：
-    · sqlite3
+本地库依赖检查（Windows，raku-pm 不打包系统库）：
+    ✓ sqlite3  已在 D:\raptor\sqlite3.dll
+    → 全部就绪。
 ```
+
+缺失时（以 Linux 为例）：
+
+```
+本地库依赖检查（Linux/Unix，raku-pm 不打包系统库）：
+    ✗ sqlite3  未找到 —— 本系统需要 libsqlite3.so / libsqlite3.so.0
+                  安装：apt install libsqlite3-dev
+⚠  Linux/Unix 上缺少 1 个本地库：sqlite3
+   Raku 代码照常会装好，但运行时加载这些库会失败，请先按上面的命令装好。
+```
+
+实现在 `RakuPM::NativeLib`，也可以单独查：
+
+```bash
+raku-pm native sqlite3                        # 本机有没有
+raku-pm native ssl curl --paths               # 一次查多个，--paths 打印搜索路径
+raku-pm native --installed                    # 扫锁文件，列出已装发行版声明的本地库
+raku-pm native sqlite3 --os=linux --distro=ubuntu   # 不切机器查另一台该装什么
+```
+
+最后一条能查别的系统，是因为 `os` / `distro` 可强制指定——这也让三套规则能在
+同一台机器上被测试完整覆盖（`t/native-lib.t`）。
 
 ## 本地目录布局
 
@@ -485,20 +543,26 @@ raku -Ilib t/version.t        # 版本解析与约束匹配（15 项）
 raku -Ilib t/store-lock.t     # 存储、版本切换、锁文件（11 项）
 raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（11 项）
 raku -Ilib t/depends.t        # depends 的多种写法归一化，含 :from<native>（18 项）
-raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化（26 项）
+raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化（29 项）
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
+raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）
 ```
 
 `t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、
 互相依赖、自环、跨发行版版本比较），并对「扫索引快路径」与「role 通用兜底」
 两种 `versions-providing` 实现跑同一组断言，确保二者行为一致。
 
+`t/native-lib.t` 覆盖本地库在 win32 / darwin / linux 三套系统上的文件名映射、
+搜索路径与安装命令。之所以能在同一台机器上测三套，是因为 `RakuPM::NativeLib`
+的 `os` / `distro` 可以强制指定（同时也是 `raku-pm native --os=...` 的实现基础）。
+
 ## 已实现 vs 待实现
 
 **已实现**：多索引仓库（配置持久化 + 别名 + 环境变量多值）、远程生态仓库
 （索引缓存 + HTTP 下载 + tar 解压）、META6.json 解析、依赖树解析
 （递归/冲突/环处理/拓扑排序，按「该版本是否真提供此模块」挑版本）、
-`:from<native>` 本地库依赖识别与提示、
+`:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
+按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
 锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译构建。
 

@@ -23,6 +23,7 @@
 
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
+use RakuPM::NativeLib;
 
 sub help-text() {
     q:to/HELP/;
@@ -31,6 +32,8 @@ sub help-text() {
 命令：
   install <模块> [约束] [--version=X] [--locked] [--no-test] [--dry]   安装模块及依赖
   install <git-url> [--locked] [--no-test] [--dry]                     从 git URL 安装叶子包
+  native <本地库>…                                                     检查系统本地库是否可用
+  native --installed                                                   扫描已装发行版声明的本地库
   search  <关键词>                                                    在所有仓库里搜索发行版
   repos                                                               列出已配置的仓库
   repos add <别名|URL>                                                 添加生态索引（rea/cpan/p6c/zef）
@@ -57,6 +60,14 @@ sub help-text() {
   按模块名解析、下载 tar 包、递归解析依赖，自底向上跑测试→构建→激活。
   多个索引的候选会合并，取满足约束的最高版本。
   依赖解析失败或测试不通过会中止（--no-test 跳过测试）。
+
+本地库（:from<native>）——同一个逻辑名在不同系统上是不同的文件：
+  native sqlite3              检查本机有没有（Windows 找 sqlite3.dll，
+                              macOS 找 libsqlite3.dylib，Linux 找 libsqlite3.so）
+  native ssl curl --paths     一次查多个，--paths 顺便打印搜索路径
+  native --installed          扫锁文件，列出已装发行版声明的全部本地库
+  native sqlite3 --os=linux --distro=ubuntu
+                              不切机器也能查「另一台机器该装什么」
 
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个    默认: https://360.zef.pm
@@ -108,6 +119,7 @@ sub MAIN(*@args) {
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
+                    :no-native-check(?%opts<no-native-check>),
                 );
             }
             else {
@@ -120,6 +132,7 @@ sub MAIN(*@args) {
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
+                    :no-native-check(?%opts<no-native-check>),
                 );
             }
         }
@@ -149,6 +162,42 @@ sub MAIN(*@args) {
                     $client.remove-repo(@positional[0]);
                 }
                 default { die "未知的 repos 子命令 '$sub'（list / add / remove）"; }
+            }
+        }
+        when 'native' {
+            # 本地库（:from<native>）探测。os / distro 可强制指定，
+            # 便于不切机器就查另一套系统该装什么。
+            my $os     = %opts<os>     ~~ Str ?? %opts<os>     !! '';
+            my $distro = %opts<distro> ~~ Str ?? %opts<distro> !! '';
+            my $nl = RakuPM::NativeLib.new(:os($os), :distro($distro));
+
+            my @libs = @positional;
+            if %opts<installed> {
+                @libs = (|@libs, |$client.lock.native-libs).unique;
+            }
+            unless @libs {
+                die "请指定本地库逻辑名（如 sqlite3），" ~
+                    "或用 --installed 扫描已装发行版声明的本地库";
+            }
+
+            say "系统：{$nl.os-label}    包管理器族：{$nl.package-key}";
+            say "";
+            for $nl.check(@libs) -> $r {
+                if $r<found> {
+                    say "  ✓ {$r<name>}   {$r<path>}";
+                }
+                else {
+                    say "  ✗ {$r<name>}   未找到（本系统需要 {$r<files>}）";
+                    say "      安装：{$r<hint>}";
+                }
+            }
+
+            if %opts<paths> {
+                say "";
+                say "搜索路径（{$nl.search-paths.elems} 个，* 表示目录存在）：";
+                for $nl.search-paths -> $p {
+                    say "    {$p.IO.d ?? '*' !! ' '} $p";
+                }
             }
         }
         when 'list'      { $client.list-available; }

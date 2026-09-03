@@ -55,11 +55,30 @@ method load(--> Nil) {
         my $data = try from-json($!config-file.slurp);
         if $data.defined && $data<repos> ~~ Positional {
             @!entries = |$data<repos>;
+            self!apply-env-overrides;
             return;
         }
         note "⚠ 仓库配置文件解析失败，改用默认配置：{$!config-file}";
     }
     @!entries = self!entries-from-env;
+}
+
+# $RAKUPM_REPO 是【调用级】设置（等价于「这次在哪个目录找本地包」），即使配置
+# 文件里已经存了 local 的路径，命令行显式指定时也必须听它的。
+# 否则 `RAKUPM_REPO=./vendor raku-pm install Foo` 会静默用回上次存下的路径，
+# 表现为「明明把包放进去了却找不到」。
+# 注意这与 $RAKUPM_ECOSYSTEM 不同：生态索引是用 repos add/remove 管理的
+# 【持久配置】，所以只有配置文件不存在时才用环境变量兜底。
+method !apply-env-overrides(--> Nil) {
+    my $repo = %*ENV<RAKUPM_REPO>;
+    return unless $repo.defined && $repo.trim;
+    my $i = @!entries.first({ .<type> eq 'local' }, :k);
+    if $i.defined {
+        @!entries[$i]<path> = $repo.trim;
+    }
+    else {
+        @!entries.push(%( name => 'local', type => 'local', path => $repo.trim ));
+    }
 }
 
 # 从环境变量 + 默认值构造条目（不读文件）

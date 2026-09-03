@@ -12,6 +12,7 @@ use RakuPM::Resolver;
 use RakuPM::Store;
 use RakuPM::Installer;
 use RakuPM::Lock;
+use RakuPM::NativeLib;
 use RakuPM::Distribution;
 use RakuPM::Version;
 
@@ -117,10 +118,11 @@ method !ensure-configurable(--> Nil) {
 # :version   精确指定版本（如 "1.2.0"）
 # :locked    lock 与解析结果不符时直接报错（CI 用）
 # :dry       只解析不落地
-# :no-test   跳过测试阶段（默认会跑 t/ 下的测试，失败则中止）
+# :no-test           跳过测试阶段（默认会跑 t/ 下的测试，失败则中止）
+# :no-native-check   跳过本地库（:from<native>）探测（CI 里可能不想看到系统级告警）
 method install(Str $module, Str $constraint = '',
                Str :$version, Bool :$locked = False, Bool :$dry = False,
-               Bool :$no-test = False --> Nil) {
+               Bool :$no-test = False, Bool :$no-native-check = False --> Nil) {
 
     # 精确版本优先级高于范围约束
     my $effective = $version.defined ?? "= $version" !! $constraint;
@@ -140,17 +142,8 @@ method install(Str $module, Str $constraint = '',
         say "  · {$dist.identity()}";
     }
 
-    # 提示：有的发行版依赖系统级本地库（如 DB::SQLite 需要 libsqlite3），
-    # 这些不是 Raku 包，我们装不了。集中打印一次，避免在每个包的输出里重复。
-    my @all-native = @order.map(*.native-libs).flat.unique;
-    if @all-native {
-        say "";
-        say "⚠  下列本地库依赖需自行安装（raku-pm 不打包系统库）：";
-        for @all-native -> $lib {
-            say "    · $lib";
-        }
-        say "    （在 Windows 上通常用 vcpkg / chocolatey，Linux 用 apt / dnf / pacman，macOS 用 brew）";
-    }
+    # :from<native> 不是 Raku 包，只是系统级本地库，逐个探测后按需提示
+    self!check-native-libs(@order) unless $no-native-check;
 
     if $dry {
         say "--dry：仅解析，未落盘";
@@ -185,6 +178,47 @@ method install(Str $module, Str $constraint = '',
     # 写锁文件
     $!lock.write(@order, :store($!store));
     say "✓ 完成。锁文件已更新：{$!lock-path}";
+}
+
+# ============ 本地库（:from<native>）检查 ============
+
+# 汇总一批发行版声明的本地库，逐个探测（返回详细信息供 CLI 展示）
+method check-native-libs(@dists --> List) {
+    my @libs = @dists.map(*.native-libs).flat.unique;
+    return () unless @libs;
+    RakuPM::NativeLib.new.check(@libs)
+}
+
+# 安装流程里的检查 + 打印。
+# 已装的不啰嗦（一行 ✓），缺的才展开说明并给本系统的安装命令。
+method !check-native-libs(@order --> Nil) {
+    return unless @order;
+    my @got = self.check-native-libs(@order);
+    return unless @got;
+
+    my $nl = RakuPM::NativeLib.new;
+    say "";
+    say "本地库依赖检查（{$nl.os-label}，raku-pm 不打包系统库）：";
+    for @got -> $r {
+        if $r<found> {
+            say "    ✓ {$r<name>}  已在 {$r<path>}";
+        }
+        else {
+            say "    ✗ {$r<name>}  未找到 —— 本系统需要 {$r<files>}";
+            say "                  安装：{$r<hint>}";
+        }
+    }
+
+    my @missing = @got.grep({ !$_<found> }).map(*<name>);
+    if @missing {
+        note "";
+        note "⚠  {$nl.os-label} 上缺少 {@missing.elems} 个本地库：{@missing.join(', ')}";
+        note "   Raku 代码照常会装好，但运行时加载这些库会失败，请先按上面的命令装好。";
+        note "   （`raku-pm native <名字>` 可单独查询；--no-native-check 可跳过本检查）";
+    }
+    else {
+        say "    → 全部就绪。";
+    }
 }
 
 # 在源码目录上运行 t/ 下的测试（用 raku -I 同时加载源码 lib 与已装依赖）。
@@ -376,7 +410,8 @@ method uninstall(Str $name --> Nil) {
 # 不跑 Resolver：教学版 git 模式只装叶子包，依赖需要用户手动再装。
 method install-from-git(Str $url,
                         Bool :$locked = False, Bool :$dry = False,
-                        Bool :$no-test = False --> Nil) {
+                        Bool :$no-test = False,
+                        Bool :$no-native-check = False --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
     # dry：只 clone 一份看看，不写 store/lock
@@ -385,6 +420,8 @@ method install-from-git(Str $url,
         my $dist      = self!distribution-from-git($url, $cache-dir);
         say "将安装 1 个发行版（git 叶子模式）：";
         say "  · {$dist.identity()}";
+        # git 叶子包同样可能依赖系统本地库，dry 模式也提示，别等运行时才炸
+        self!check-native-libs([$dist]) unless $no-native-check;
         say "--dry：仅解析，未落盘";
         return;
     }
@@ -394,6 +431,7 @@ method install-from-git(Str $url,
 
     say "将安装 1 个发行版（git 叶子模式）：";
     say "  · {$dist.identity()}";
+    self!check-native-libs([$dist]) unless $no-native-check;
 
     $!lock.enforce([$dist]) if $locked && $!lock.exists;
 

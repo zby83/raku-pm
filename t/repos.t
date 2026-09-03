@@ -3,7 +3,8 @@ use RakuPM::Repositories;
 use RakuPM::Client;
 use JSON::Fast;
 
-plan 26;
+# 用 done-testing 而不是 plan N：这里用例是按场景分块写的，
+# 写死数量每次加场景都要同步改，容易对不上。
 
 # ---------- 纯配置层 ----------
 
@@ -101,5 +102,32 @@ ok $eco1.id ne $eco2.id, '同主机上的两个索引 id 不同（缓存不会�
 my $eco3 = RakuPM::Repository::Ecosystem.new(
                :index-url(RakuPM::Repositories.index-aliases<zef>), :cache-root($cache));
 is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
+
+# 21 RAKUPM_REPO 要能覆盖配置文件里已存的 local 路径。
+# 否则 `RAKUPM_REPO=./vendor raku-pm install Foo` 会静默用回上次 add 时存下的路径，
+# 表现为「明明把包放进去了却找不到」。
+{
+    temp %*ENV<RAKUPM_ECOSYSTEM> = Any;    # 让它走配置文件分支
+    my $cfg = $tmp.add('repos-override.json');
+    $cfg.spurt(to-json(%( version => 1, repos => [
+        %( name => 'zef',   type => 'ecosystem', url => 'https://360.zef.pm' ),
+        %( name => 'local', type => 'local',     path => '/some/old/path' ),
+    ]), :sorted-keys));
+
+    my $r4 = RakuPM::Repositories.new(:config-file($cfg), :cache-root($cache),
+                                      :repo-root('/some/old/path'));
+    $r4.load;
+    my $before = $r4.entries.first({ .<type> eq 'local' })<path>;
+    is $before, '/some/old/path', '未设 RAKUPM_REPO 时沿用配置文件里的 local 路径';
+
+    temp %*ENV<RAKUPM_REPO> = '/fresh/new/path';
+    my $r5 = RakuPM::Repositories.new(:config-file($cfg), :cache-root($cache),
+                                      :repo-root('/some/old/path'));
+    $r5.load;
+    is $r5.entries.first({ .<type> eq 'local' })<path>, '/fresh/new/path',
+       'RAKUPM_REPO 覆盖了配置文件里已存的 local 路径';
+    is $r5.entries.grep({ .<type> eq 'local' }).elems, 1,
+       '覆盖时不重复插入 local 条目';
+}
 
 done-testing;
