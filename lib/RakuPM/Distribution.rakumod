@@ -14,13 +14,17 @@ has Str  $.description = '';     # 一句话描述
 has      @.provides;             # 这个发行版「提供」哪些模块（模块名列表）
 has      %!depends;              # 依赖：模块名 => 版本约束字符串
 has      @.native-libs;          # 非 Raku 的本地库依赖（zef 用 :from<native> 标记）
+has      @.resources;            # 随包分发的资源文件（%?RESOURCES 取的那批）
+                                 # 常见用途：native 库放在 resources/libraries/ 下
 
-# 用构造器把 %depends / @native-libs 接收进来
+# 用构造器把 %depends / @native-libs / @resources 接收进来
 submethod BUILD(:$!name!, :$!version!, :$!auth = 'unknown',
                 :$!description = '', :@provides = [$!name],
-                :%depends = {}, :@!native-libs = ()) {
+                :%depends = {}, :@!native-libs = (), :@!resources = ()) {
     @!provides    = @provides;
     %!depends     = %depends;
+    # 注意：@!native-libs 与 @!resources 用 :@!xxx 直接绑到属性上，
+    # 所以这里不能再写一遍 `@!resources = @resources` —— 没有 @resources 这个变量。
 }
 
 # 暴露只读的依赖视图
@@ -54,7 +58,18 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :description(%meta<description> // ''),
         :provides(self!normalize-provides(%meta<provides>)),
         :depends($dep-hash),
-        :native-libs($native-list);
+        :native-libs($native-list),
+        :resources(self!normalize-resources(%meta<resources>));
+}
+
+# resources 在 META6.json 里多数是数组（["data.txt", "libraries/libfoo.so"]），
+# 也有写成 Hash 的（{"libraries/libfoo.so": "..."}）。两种都要认：
+# 数组直接取元素，Hash 取键 —— 我们要的只是「有哪些资源」这个清单。
+method !normalize-resources($r --> List) {
+    return () unless $r.defined;
+    return $r.keys.sort.List       if $r ~~ Hash;
+    return $r.map(*.Str).sort.List if $r ~~ Positional;
+    ()                              # 其他形态（字符串、数字）当没有，别让整个解析挂掉
 }
 
 # Raku 标准的 META6.json 用同一解析逻辑（顶层字段名一致，只是子结构不同）

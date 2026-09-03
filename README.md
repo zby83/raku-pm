@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.3.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.4.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`Digest::MD5`、`HTTP::Tiny`，zef 会自动先装依赖
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -789,6 +789,8 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 `:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
 按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
+**resources/ 随包复制并在 META6.json 声明（装完 `%?RESOURCES` 可用，native 包的 .so/.dll 才能被找到）**、
+依赖冲突报错带**完整请求链**（谁要求了什么版本，一眼定位该 pin 哪边）、
 锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译。
 
 在 `CompUnit::Repository::Installation`（zef 装包用的就是它）里装包，多版本可并存，

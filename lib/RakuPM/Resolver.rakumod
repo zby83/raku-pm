@@ -18,6 +18,10 @@ has RakuPM::Repository @.repos;
 
 # 已选择的发行版：模块名 => Distribution（保证每个模块只装一份）
 has %!chosen;
+# 同一个模块被哪些「请求人」要求过什么版本？冲突时报错要把这个完整链打出来，
+# 光说「被选为 X、但要求 Y」没用 —— 用户没法决定该 pin 哪边、报告哪边。
+# 形状：Hash[Str, Array[Hash[Str,Str]]] = module => [ {requester => $dist.name, version => $constraint}, ... ]
+has %!wanted;
 # 正在解析中的栈，用于检测循环依赖
 has @!stack;
 # 解析过程中发现的依赖环。生态数据里真实存在互相依赖的发行版
@@ -58,6 +62,7 @@ method resolve(Str $module, Str $constraint = '', Str :$auth = '' --> List) {
 # git 安装就是典型场景：目标包的依赖是一组根，而不是单个根。
 method resolve-all(@specs --> List) {
     %!chosen = Hash.new;
+    %!wanted = Hash.new;
     @!stack  = ();
     @!cycles = ();
     for @specs -> %s {
@@ -67,7 +72,13 @@ method resolve-all(@specs --> List) {
 }
 
 # 递归解析单个模块
-method !resolve-one(Str $module, Str $constraint, Str $auth = '') {
+# $requester 是谁因为什么要把这个模块装上 —— 用于冲突时报错定位
+# （顶层的 resolve 传 ''，递归时传当前正在解析的发行版名）
+method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester = '') {
+    # 无论是否已选、是否冲突，都把这次请求记下来 —— 冲突时要从这里取完整链路
+    %!wanted{$module} //= [];
+    %!wanted{$module}.push: { requester => $requester, version => $constraint };
+
     # 【顺序很重要】先判「已选好」，再判环。
     # 生态里确实存在互相依赖的发行版，若先判环就会把它们全部误杀：
     #   解析 NativeLibs -> 其 provides 含 NativeHelpers::Blob
@@ -79,8 +90,7 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '') {
         if $constraint.trim ne '' && $constraint.trim ne '*' {
             my $v = RakuPM::Version.from-string($existing.version);
             unless $v.satisfies($constraint) {
-                die "依赖冲突：模块 '$module' 已被选为 {$existing.version}，" ~
-                    "但约束要求 '$constraint'";
+                self!die-conflict($module, $existing, $constraint, $requester);
             }
         }
         return;
@@ -109,15 +119,47 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '') {
     @!stack.push($module);
     %!chosen{$module} = $dist;
 
-    # 递归解析依赖
+    # 递归解析依赖（把当前发行版名传下去当请求人）
     for $dist.depends.kv -> $dep-module, $dep-constraint {
-        self!resolve-one($dep-module, $dep-constraint);
+        self!resolve-one($dep-module, $dep-constraint, '', $dist.name);
     }
 
     @!stack.pop;
 }
 
-# 在所有仓库里找到「满足约束的最佳发行版」。
+# 版本冲突时给出【完整】冲突信息，否则光说「X 选了 A、B 要 B」根本没法动手。
+# 形如：
+#   依赖冲突：模块 'ANSI' 同时被这些发行版要求不同版本
+#       Foo::Bar 1.0   →  ANSI:ver<0.0.25>
+#       Baz 2.3       →  ANSI:ver<0.0.24>
+#     最后选定的版本是 0.0.25
+#
+# 接下来你可以：pin 其中一边的版本让约束一致，或者报告上游。
+method !die-conflict(Str $module, RakuPM::Distribution $existing, Str $constraint, Str $requester --> Nil) {
+    # 取该模块被要求过的所有 {requester, version}，按 (请求人,版本) 排重
+    my %seen;
+    my @reqs;
+    for %!wanted{$module}.list -> %r {
+        my $key = (%r<requester> // '<top-level>') ~ "\0" ~ %r<version>;
+        next if %seen{$key}++;
+        # 注意：这里是 () 不是 : —— Raku 方法调用里 ":" 是命名参数语法，
+        # `push: %r` 会被当成 :r(%r) 而不是位置参数，%r 就不进数组。
+        @reqs.push(%r);
+    }
+
+    # 先说选定的，再说谁要什么 —— 顺序反了读者要先想一步「为什么这两条不相容」
+    my $msg = "依赖冲突：模块 '$module' 同时被这些发行版要求不同版本 — 无法同时满足\n";
+    $msg ~= "  最后选定的版本是 {$existing.version}（被 {$existing.name} 提供）\n";
+    $msg ~= "  冲突的版本要求：\n";
+    for @reqs.list -> %r {
+        # 用 %r<requester> 拿请求人名；%r<version> 拿约束串。
+        # 注意是 %r（参数）不是 $r —— $r 绑的是字符串，%r 才是 Hash（参数本身）。
+        # 顶层调用时 requester 是空串，falsy —— 用 || 触发默认；// 只对 undef 生效，对 '' 没用。
+        my $r = %r<requester> || '<top-level>';
+        $msg ~= "    {$r} → {$module} {%r<version>}\n";
+    }
+    die $msg;
+}
 #
 # 挑版本有三个坑，这里逐一处理：
 #   1) 同一发行版的 provides 会随版本变化 —— 必须先按「该版本确实提供此模块」

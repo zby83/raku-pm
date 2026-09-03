@@ -82,12 +82,26 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
     $dest-lib.mkdir;
     self!copy-tree($src-lib, $dest-lib);
 
+    # 复制 resources/（如果存在）。
+    # 之前只复制 lib/，结果装完之后 %?RESOURCES 指向一个不存在的文件 ——
+    # native 包常把 .so/.dll 放在 resources/libraries/ 下，这条缺失会直接废掉它们。
+    # 测试阶段看不出来（我们从源码目录跑测试，resources/ 就在旁边），
+    # 装完才暴露，属于很阴的一类 bug。
+    my $src-res = $source.add('resources');
+    if $src-res.d {
+        my $dest-res = $dest.add('resources');
+        $dest-res.mkdir;
+        self!copy-tree($src-res, $dest-res);
+    }
+
     # 再写一份 Raku 标准 META6.json。
     # 它是 CompUnit::Repository::Installation（zef 装包用的那套机制）唯一认的元数据，
     # 而且 provides 是「模块名 => 相对路径」——比我们的 META.json 多一样东西。
+    # resources 也必须写进去，否则 CUR::Installation 不知道这个包带了资源，
+    # %?RESOURCES 依然取不到（文件复制过去了也没用）。
     $dest.add('META6.json').spurt(to-json(self!meta6-for($dist, $dest), :sorted-keys));
 
-    # 计算并写入内容指纹（放在最后：指纹覆盖 META.json + META6.json + lib 全部文件）
+    # 计算并写入内容指纹（放在最后：指纹覆盖 META.json + META6.json + lib + resources 全部文件）
     my $digest = self!fingerprint($dest);
     $dest.add('.digest').spurt($digest);
     $digest
@@ -99,13 +113,23 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
 # 所以这里得从 lib/ 目录把路径反推回来。
 method !meta6-for(RakuPM::Distribution $dist, IO::Path $root --> Hash) {
     %(
-        name     => $dist.name,
-        version  => $dist.version,
-        auth     => $dist.auth,
-        api      => '1',
-        provides => self!provides-with-paths($root.add('lib'), $dist.provides),
-        depends  => $dist.depends.keys.sort.List,
+        name      => $dist.name,
+        version   => $dist.version,
+        auth      => $dist.auth,
+        api       => '1',
+        provides  => self!provides-with-paths($root.add('lib'), $dist.provides),
+        depends   => $dist.depends.keys.sort.List,
+        # 只声明「磁盘上真实存在」的资源：声明了却找不到会让 CUR::Installation
+        # 装不上，宁可少声明也别瞎声明（文件缺失属于包本身的问题，另说）。
+        resources => self!existing-resources($root.add('resources'), $dist.resources),
     )
+}
+
+# 从声明的 resources 清单里挑出真实存在的那些。
+# $dist.resources 是元数据里写的（可能不全、可能有笔误），磁盘才是真相。
+method !existing-resources(IO::Path $res-dir, @declared --> List) {
+    return () unless $res-dir.d;
+    @declared.unique.grep({ $res-dir.add($_).e }).sort.List
 }
 
 # 模块名 -> lib/ 下的相对路径，如 Foo::Bar → lib/Foo/Bar.rakumod。
