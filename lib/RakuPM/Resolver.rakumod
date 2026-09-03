@@ -37,10 +37,29 @@ method chosen(--> Hash) {
 
 # 入口：解析一个模块名 + 可选版本约束，返回拓扑排序后的发行版列表
 method resolve(Str $module, Str $constraint = '' --> List) {
+    # 注意：不能写成 `resolve-all([%( module => ..., constraint => ... )])`。
+    # `[ ... ]` 会把 %() 展平成【两个独立的 Pair】，于是 resolve-all 收到的是
+    # 两个「哈希」而不是一个含一个哈希的数组，%s<module> 拿到 Nil。
+    # 用 `(%spec,)` 这种尾逗号写法才能构造出「单元素列表里的一个哈希」。
+    my %spec = %( module => $module, constraint => $constraint );
+    self.resolve-all((%spec,));
+}
+
+# 同时解析多个根模块。每项形如 %( module => 'Foo', constraint => '1.0+' )。
+#
+# 与「逐个调用 resolve 再把结果拼起来」的区别：整批共享同一份 %!chosen，
+# 所以
+#   · 同一模块只会被选一次，不会装两份；
+#   · 跨依赖的版本冲突能被检出（A 要 Foo>=2，B 要 Foo<2 会报冲突）；
+#   · 拓扑排序一次完成，安装顺序是自底向上的全局顺序。
+# git 安装就是典型场景：目标包的依赖是一组根，而不是单个根。
+method resolve-all(@specs --> List) {
     %!chosen = Hash.new;
     @!stack  = ();
     @!cycles = ();
-    self!resolve-one($module, $constraint);
+    for @specs -> %s {
+        self!resolve-one(%s<module>, %s<constraint> // '');
+    }
     self!topo-sort;
 }
 

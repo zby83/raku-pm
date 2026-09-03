@@ -31,7 +31,7 @@ sub help-text() {
 
 命令：
   install <模块> [约束] [--version=X] [--locked] [--no-test] [--dry]   安装模块及依赖
-  install <git-url> [--locked] [--no-test] [--dry]                     从 git URL 安装叶子包
+  install <git-url> [--locked] [--no-test] [--dry]                     从 git 仓库安装（含依赖）
   native <本地库>…                                                     检查系统本地库是否可用
   native --installed                                                   扫描已装发行版声明的本地库
   search  <关键词>                                                    在所有仓库里搜索发行版
@@ -60,6 +60,10 @@ sub help-text() {
   按模块名解析、下载 tar 包、递归解析依赖，自底向上跑测试→构建→激活。
   多个索引的候选会合并，取满足约束的最高版本。
   依赖解析失败或测试不通过会中止（--no-test 跳过测试）。
+
+  install <git-url> 走同一套流程：clone → 读 META6.json → 用其 depends
+  【递归解析依赖】→ 自底向上把依赖逐个装完 → 最后装 git 上的这个包。
+  该包自己提供的模块不会被当成外部依赖，也不会再装一份。
 
 本地库（:from<native>）——同一个逻辑名在不同系统上是不同的文件：
   native sqlite3              检查本机有没有（Windows 找 sqlite3.dll，

@@ -151,8 +151,29 @@ method install(Str $module, Str $constraint = '',
     }
 
     # 逐包：入 store → 跑测试 → 构建（预编译）→ 激活到 lib
+    self!install-chain(@order, {}, $no-test);
+
+    # 写锁文件
+    $!lock.write(@order, :store($!store));
+    say "✓ 完成。锁文件已更新：{$!lock-path}";
+}
+
+# 自底向上把一批发行版落地：入 store → 跑测试 → 构建（预编译）→ 激活到 lib。
+# 仓库安装与 git 安装共用这一段，保证两条路径行为一致。
+#
+# %source-override 用于「源码目录不在任何仓库里」的包 —— 也就是 git 模式的目标包，
+# 它的源码就是 clone 出来的那份。键是 "<name>\0<version>"，值是源码目录；
+# 其余包仍由各自的仓库回答（Client 不该猜仓库内部布局）。
+method !install-chain(@order, %source-override, Bool $no-test --> Nil) {
     for @order -> $dist {
-        my $source = self!source-dir-for($dist);
+        my $key    = "{$dist.name}\0{$dist.version}";
+        my $source = %source-override{$key} // self!source-dir-for($dist);
+
+        # 早失败并说清楚是哪个包，别等到 store.put 里再抛个不相干的错误
+        unless $source.defined && $source.d {
+            die "找不到 {$dist.name} {$dist.version} 的源码目录" ~
+                "（已配置的仓库：{@!repos.map(*.id).join(', ')}）";
+        }
 
         if $!store.has($dist.name, $dist.version) {
             say "==> 已在存储中：{$dist.name} {$dist.version}";
@@ -163,9 +184,7 @@ method install(Str $module, Str $constraint = '',
         }
 
         # 测试：在源码目录上跑 t/（依赖已在 target/lib 中）
-        unless $no-test {
-            self!run-tests($dist, $source);
-        }
+        self!run-tests($dist, $source) unless $no-test;
 
         # 构建：把提供的模块预编译进 target/lib
         self!build($dist);
@@ -174,10 +193,6 @@ method install(Str $module, Str $constraint = '',
         $!installer.install($dist);
         say "==> 已激活 {$dist.name} {$dist.version}";
     }
-
-    # 写锁文件
-    $!lock.write(@order, :store($!store));
-    say "✓ 完成。锁文件已更新：{$!lock-path}";
 }
 
 # ============ 本地库（:from<native>）检查 ============
@@ -405,58 +420,74 @@ method uninstall(Str $name --> Nil) {
 
 # ============ 远程（git URL）安装 ============
 
-# 从 git URL 安装一个发行版。
-# 流程：clone → 解析 META6.json → 入 store → 激活 → 写锁。
-# 不跑 Resolver：教学版 git 模式只装叶子包，依赖需要用户手动再装。
+# 从 git URL 安装一个发行版【及其全部依赖】。
+#
+# 流程与仓库安装完全一致：clone → 解析 META6.json → 递归解析依赖
+# → 自底向上 入 store / 跑测试 / 构建 / 激活 → 写锁。
+# 唯一差别：目标包本身不在任何仓库里，它的源码目录是 clone 出来的那份，
+# 且它在安装顺序里必然是最后一个（它依赖前面那些）。
 method install-from-git(Str $url,
                         Bool :$locked = False, Bool :$dry = False,
                         Bool :$no-test = False,
                         Bool :$no-native-check = False --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
-    # dry：只 clone 一份看看，不写 store/lock
+    # clone（或复用已有 clone）并读出 META6.json
+    my $cache-dir = self!ensure-git-clone($url);
+    my $dist      = self!distribution-from-git($url, $cache-dir);
+
+    # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
+    my @deps  = self.resolve-deps-of($dist);
+    # 目标包接在最后 —— 它不在仓库里，Resolver 看不见它
+    my @order = (|@deps, $dist);
+
+    $!lock.enforce(@order) if $locked && $!lock.exists;
+
+    say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
+    for @order -> $d {
+        my $tag = $d === $dist ?? "   ← git: $url" !! '';
+        say "  · {$d.identity()}{$tag}";
+    }
+
+    # 本地库检查覆盖整条链：依赖包同样可能依赖系统库
+    self!check-native-libs(@order) unless $no-native-check;
+
     if $dry {
-        my $cache-dir = self!ensure-git-clone($url);
-        my $dist      = self!distribution-from-git($url, $cache-dir);
-        say "将安装 1 个发行版（git 叶子模式）：";
-        say "  · {$dist.identity()}";
-        # git 叶子包同样可能依赖系统本地库，dry 模式也提示，别等运行时才炸
-        self!check-native-libs([$dist]) unless $no-native-check;
         say "--dry：仅解析，未落盘";
         return;
     }
 
-    my $cache-dir = self!ensure-git-clone($url);
-    my $dist      = self!distribution-from-git($url, $cache-dir);
+    # 目标包的源码目录不在仓库里，用 clone 出来的那份
+    my %override = "{ $dist.name }\0{ $dist.version }" => $cache-dir;
+    self!install-chain(@order, %override, $no-test);
 
-    say "将安装 1 个发行版（git 叶子模式）：";
-    say "  · {$dist.identity()}";
-    self!check-native-libs([$dist]) unless $no-native-check;
-
-    $!lock.enforce([$dist]) if $locked && $!lock.exists;
-
-    if $!store.has($dist.name, $dist.version) {
-        say "==> 已在存储中：{$dist.name} {$dist.version}";
-    }
-    else {
-        my $digest = $!store.put($dist, $cache-dir);
-        say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
-    }
-
-    unless $no-test {
-        self!run-tests($dist, $cache-dir);
-    }
-    self!build($dist);
-    $!installer.install($dist);
-    say "==> 已激活 {$dist.name} {$dist.version}";
-
-    if $dist.depends.elems {
-        note "⚠  教学版 git 模式未解析依赖（{$dist.depends.keys.join('、')}），"
-           ~ "需要时请分别装：raku-pm install <url>";
-    }
-
-    $!lock.write([$dist], :store($!store));
+    $!lock.write(@order, :store($!store));
     say "✓ 完成。锁文件已更新：{$!lock-path}";
+}
+
+# 递归解析一个发行版的依赖，返回【不含它自己】的自底向上安装顺序。
+#
+# 用于 git 安装：目标包不在任何仓库里，Resolver 只能看见它的依赖，
+# 由调用方把目标包拼到最后。公开出来是为了可测，也方便外部拿到
+# 「某个发行版的完整依赖闭包」。
+method resolve-deps-of(RakuPM::Distribution $dist --> List) {
+    my @specs;
+    for $dist.depends.kv -> $module, $constraint {
+        # 自己提供的模块不算外部依赖（有些包的 META6 会把自己提供的模块也写进 depends）
+        next if $dist.provides-module($module);
+        @specs.push(%( module => $module, constraint => $constraint ));
+    }
+    return () unless @specs;
+
+    my $resolver = RakuPM::Resolver.new(:repos(@!repos));
+    my @order = $resolver.resolve-all(@specs);
+    self!report-cycles($resolver.cycles);
+
+    # 目标包自己也提供某些模块。若依赖树里出现了另一个「提供同一模块」的发行版，
+    # 以目标包为准 —— 用户明确指定要装 git 上的这一份。
+    @order.grep({
+        !$_.provides.first({ $dist.provides-module($_) })
+    }).List
 }
 
 # 检测 git 是否可用

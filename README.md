@@ -24,7 +24,7 @@ raku-pm help                       # 同上（推荐）
 raku-pm install Web::App           # 按模块名装（从本地仓库）
 RAKUPM_REPO=repo raku-pm install Web::App   # 显式指定仓库根
 raku-pm install https://github.com/raku-community-modules/File-Temp.git
-                                   # 直接从 git URL 装（叶子模式）
+                                   # 从 git 仓库装（含依赖，与仓库安装同流程）
 zef uninstall RakuPM               # 卸载
 ```
 
@@ -45,7 +45,8 @@ raku bin/raku-pm.raku list
 
 ### 从 git URL 安装
 
-raku-pm 可以直接从 git 仓库装一个发行版，**只装叶子包，不递归解析依赖**——这是和 zef 的最大区别。
+raku-pm 可以直接从 git 仓库装一个发行版，**并且会递归解析它的依赖**，
+走的是与仓库安装完全相同的一套流程。
 
 ```bash
 raku-pm install https://github.com/raku-community-modules/File-Temp.git
@@ -54,19 +55,47 @@ raku-pm install https://github.com/raku-community-modules/File-Temp.git
 输出：
 ```
 ==> 克隆到本地缓存：.../git-cache/github.com/raku-community-modules/File-Temp.git
-⚠  教学版 git 模式未解析依赖（File::Directory::Tree），需要时请分别装
-将安装 1 个发行版（git 叶子模式）：
-  · File::Temp:ver<0.0.0-ad3445e>:auth<git:github.com>
+将安装 2 个发行版（自底向上，依赖优先）：
+  · File::Directory::Tree:ver<0.2>:auth<zef:raku-community-modules>
+  · File::Temp:ver<0.0.0-ad3445e>:auth<git:github.com>   ← git: https://github.com/...
+==> 下载源码包 [zef]：https://360.zef.pm/F/IL/FILE_DIRECTORY_TREE/8f155b8a....tar.gz
+==> 存入存储：File::Directory::Tree 0.2 (24be1140)
+==> 已激活 File::Directory::Tree 0.2
 ==> 存入存储：File::Temp 0.0.0-ad3445e (be25c423)
 ==> 已激活 File::Temp 0.0.0-ad3445e
 ```
+
+两条安装路径的差异只有一处：**目标包的源码从哪来**。
+
+| | 仓库安装 | git 安装 |
+| --- | --- | --- |
+| 目标包从哪找 | 各生态索引 | `git clone` 出来的目录 |
+| 依赖从哪找 | 各生态索引 | 各生态索引（同一套 Resolver） |
+| 依赖解析 | 递归 + 拓扑排序 | **完全相同** |
+| 逐包动作 | 入 store → 跑测试 → 构建 → 激活 | **完全相同** |
+| 写锁 | 整条链 | 整条链 |
+
+实现上就是这么对齐的：`Client` 把「逐包落地」抽成了 `!install-chain`，
+接受一个 `%source-override`（键 `"<name>\0<version>"`）来指明
+「这个包的源码目录不在仓库里，用我给的这份」。git 模式只是往里塞了
+clone 目录这一项。
+
+三个细节：
+
+- **依赖是一组根，不是一个根**。所以给 `Resolver` 加了 `resolve-all(@specs)`：
+  整批共享同一份已选表，因此同一模块只装一份、跨依赖的版本冲突能被检出
+  （A 要 `Foo>=2` 而 B 要 `Foo<2` 会报冲突）；逐个调 `resolve` 再拼起来做不到这点。
+- **目标包自己提供的模块不算外部依赖**。有些包的 META6 会把自己提供的模块
+  也写进 `depends`；反过来，若依赖树里冒出另一个提供同名模块的发行版，
+  以 git 上这份为准（用户明确指定了要装它）。
+- **目标包必然排最后**——它依赖前面那些，它自己又不在任何仓库里，Resolver 看不见它。
 
 要点：
 
 - 仓库会被 `git clone --depth 1` 到 `$RAKUPM_TARGET/git-cache/<host>/<repo>.git/`，**下次装同一仓库走 `git pull --ff-only`**，不重新下载。
 - 版本号固定用 `0.0.0-<git-sha7>`，auth 用 `git:<host>`——因为我们不解析 git tag 当版本，纯粹拿 HEAD。
 - 解析 `META6.json`（Raku 标准格式）而非我们自己的 `META.json`。两种格式 `Distribution.from-meta-file` 都认。
-- **不解析依赖**：File::Temp 依赖 `File::Directory::Tree`，需要你分别 `raku-pm install <file-directory-tree-url>` 自己装。这是教学版简化，真实包管理器会递归 fetch 依赖链。
+- 依赖同样受 `--dry` / `--no-test` / `--locked` / `--no-native-check` 控制，锁文件记录整条链。
 - 仓库必须带 `META6.json` 才认；缺这个文件会报错。
 
 ### META6.json 里写了什么
@@ -125,6 +154,10 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
    依赖此时已装在 `target/lib`）。任一用例失败即中止安装，`--no-test` 可跳过。
 5. **build + install**：预编译提供的模块，再从 store 激活到 `target/lib`。
 6. **lock**：写入精确版本 + 指纹。
+
+**git 安装走同一条流水线**，只是第 1、2 步的「目标包」换成 git clone 出来的目录：
+`resolve` 时用 `META6.json` 里的 `depends` 当**一组根**递归解析（见下节），
+`fetch` 时目标包跳过下载、直接用 clone 目录，其余步骤逐字相同。
 
 ## 仓库：可配置的数组
 
@@ -546,6 +579,7 @@ raku -Ilib t/depends.t        # depends 的多种写法归一化，含 :from<nat
 raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化（29 项）
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）
+raku -Ilib t/git-install.t    # git 安装的依赖闭包：递归 / 去重 / 冲突 / 自提供模块（17 项）
 ```
 
 `t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、
@@ -556,11 +590,17 @@ raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、
 搜索路径与安装命令。之所以能在同一台机器上测三套，是因为 `RakuPM::NativeLib`
 的 `os` / `distro` 可以强制指定（同时也是 `raku-pm native --os=...` 的实现基础）。
 
+`t/git-install.t` 用内存假仓库（菱形依赖图：`App → LibA/LibB → Deep/Helper`）
+验证 git 安装的依赖闭包：递归到两层深、共享依赖只装一份、拓扑序正确、
+跨根版本冲突能检出、目标包自己提供的模块不重复装。
+它测的是 `Client.resolve-deps-of`，不需要真的 git clone。
+
 ## 已实现 vs 待实现
 
 **已实现**：多索引仓库（配置持久化 + 别名 + 环境变量多值）、远程生态仓库
 （索引缓存 + HTTP 下载 + tar 解压）、META6.json 解析、依赖树解析
 （递归/冲突/环处理/拓扑排序，按「该版本是否真提供此模块」挑版本）、
+git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安装同一条流水线）、
 `:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
 按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
