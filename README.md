@@ -87,11 +87,15 @@ bin/raku-pm.raku          CLI 入口（解析命令行）
         ▼
 RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │
+        ├── RakuPM::Repositories    仓库【列表】：配置持久化 + 别名 + 环境变量
+        │       │                   （repositories.json，决定挂哪几个索引）
+        │       ▼
         ├── RakuPM::Resolver       依赖解析器（递归解析 + 冲突检测 + 拓扑排序）
+        │       │                  先按「该版本是否真的提供此模块」筛，再择优
         │       │
         │       ├── RakuPM::Repository (role)   仓库抽象（可插拔）
         │       │       ├── Repository::Local        本地目录仓库
-        │       │       └── Repository::Ecosystem    远程 JSON 生态
+        │       │       └── Repository::Ecosystem    远程 JSON 生态（zef/rea/cpan…）
         │       │
         │       └── RakuPM::Version     语义化版本 + 约束匹配
         │
@@ -118,36 +122,118 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
 5. **build + install**：预编译提供的模块，再从 store 激活到 `target/lib`。
 6. **lock**：写入精确版本 + 指纹。
 
-## 远程生态仓库
+## 仓库：可配置的数组
 
-默认生态索引是 <https://360.zef.pm>（zef 官方生态的镜像，一个约 10MB 的 JSON
-数组，含七千多个发行版）。可用 `RAKUPM_ECOSYSTEM` 覆盖：
+Raku 世界不止一个生态索引，而且**收录范围差别很大**（2026-09 实测）：
+
+| 别名 | 索引 URL | 记录数 | 唯一发行版 | 特点 |
+|---|---|---:|---:|---|
+| `zef` | <https://360.zef.pm> | 7971 | 1617 | 当前版本，官方生态 |
+| `rea` | `…/Raku/REA/main/META.json` | 15054 | 2538 | 生态存档，**含历史版本与已下架包** |
+| `cpan` | `…/Perl6-ecosystems/master/cpan1.json` | 1916 | — | CPAN 上的 Perl6 模块 |
+| `p6c` | `…/Perl6-ecosystems/master/p6c1.json` | — | — | 旧生态存档 |
+
+**有 922 个发行版只在 REA 里有、zef 索引里没有**，所以单个索引装不全所有包——
+仓库必须是数组。
+
+配置来源优先级（高 → 低）：
+
+1. `$RAKUPM_TARGET/repositories.json`（`repos add/remove` 维护，持久化）
+2. `RAKUPM_ECOSYSTEM` 环境变量，支持逗号/分号分隔多个，每项可以是 URL 或上表别名
+3. 默认：`zef` 索引 + 本地 `$RAKUPM_REPO` 目录
 
 ```bash
-export RAKUPM_ECOSYSTEM=https://360.zef.pm   # 默认值
+raku -Ilib bin/raku-pm.raku repos                 # 列出已配置的仓库
+raku -Ilib bin/raku-pm.raku repos add rea          # 加生态存档（别名）
+raku -Ilib bin/raku-pm.raku repos add https://example.com/eco.json   # 或完整 URL
+raku -Ilib bin/raku-pm.raku repos remove rea
+
+# 也可以不落盘，临时指定多个索引
+RAKUPM_ECOSYSTEM='https://360.zef.pm,rea' raku -Ilib bin/raku-pm.raku install ADT
 ```
 
-索引每条记录长这样（已按 `depends` 的两种写法分别举例）：
+输出示例：
 
-```json
-{ "name": "File::Temp",
-  "version": "0.0.12",
-  "auth": "zef:raku-community-modules",
-  "provides": { "File::Temp": "lib/File/Temp.rakumod" },
-  "depends": { "runtime": { "requires": [ "File::Directory::Tree:ver<0.2+>" ] } },
-  "path": "F/IL/FILE_TEMP/9e97bc86....tar.gz" }
+```
+已配置的仓库（共 3 个，按优先级从上到下）：
+  [0] zef  远程索引  https://360.zef.pm
+  [1] rea  远程索引  https://raw.githubusercontent.com/Raku/REA/main/META.json
+  [2] local  本地目录  .
 ```
 
-要点：
+**多索引如何协同**：解析时把各索引的候选版本**合并**，再挑满足约束的最高版本，
+所以后加的 rea / cpan 不会覆盖 zef 的新版本。`repos add` 会把新仓库插到最后一个
+远程索引之后（`local` 之前），保持主索引 zef 在最前。找不到包时报错会直接提示
+该加哪个索引：
 
-- **索引缓存**：首次使用会拉到 `cache/index-<host>.json`，之后直接读缓存。
-- **下载**：优先 `curl`（zef 也用 curl/wget 插件），失败回退纯 Raku 的
-  `HTTP::Tiny`。之所以不只用 `HTTP::Tiny`：它在该站点的 TLS 握手会失败
-  （status 599, SSLv3 alert handshake failure）。
-- **约束语法**：除了 `>=1.0` 这类，还要支持 zef 的 `0.2+`（至少 0.2）和
-  `Module:ver<0.2+>:auth<...>` 这种带冒号后缀的写法。
-- **回退**：生态里没有的发行版（比如你自己的本地包）会让 `source-dir-for`
-  返回未定义，Client 自动落到下一个仓库（`$RAKUPM_REPO` 本地目录）。
+```
+在所有已配置的仓库里都找不到模块 'ADT'。
+  已配置的仓库：eco:zef:https://360.zef.pm, local:.
+  提示：
+    · 用 `raku-pm repos list` 看当前挂了哪些仓库；
+    · 用 `raku-pm repos add rea` 加上 Raku 生态存档（收录更全，含历史版本）；
+```
+
+### 各索引的字段差异
+
+索引记录大体同构（name / version / provides / depends），但两处关键差异要处理：
+
+- **tar 包地址**：`360.zef.pm` 给的是相对 `path`（要拼主机），REA 与 cpan 给的是
+  绝对 `source-url`。代码里 `!tarball-url` 优先用 `source-url`。
+- **auth 字段**：REA 有些记录顶层没有 `auth`，身份写在 `dist` 串里
+  （`ADT:ver<0.5>:auth<github:timo>`）。代码里 `!auth-of` 会回退去解析 `dist`。
+
+另外**索引缓存与解压目录都按仓库名隔离**：`rea` 和 `cpan` 两个索引都挂在
+`raw.githubusercontent.com` 上（按 host 命名缓存会互相覆盖），
+而同一个发行版+版本也可能同时存在于多个索引（按仓库隔离解压结果）。
+
+## 挑版本的三个坑
+
+解析器（Resolver）在真实生态数据上踩过三个坑，这里的处理方式是本项目最"非玩具"的部分。
+
+### 1. provides 会随版本漂移 —— 必须按版本校验
+
+同一发行版的 `provides` 不是一成不变的。真实案例：
+
+> `DBIish` 0.5.5–0.6.1 曾把 `NativeLibs` 打在自己包里，0.6.2 之后拆分成了
+> 独立的 `NativeLibs` 发行版。
+
+于是模块 `NativeLibs` 同时出现在两个发行版的 provides 历史里。如果只按
+"这个发行版某版本提供过"去挑最高版本，就会挑中 **DBIish 0.6.8 —— 而它压根不含
+NativeLibs**，装完 `DB::SQLite` 却 `use NativeLibs` 失败。
+
+解决办法是给仓库加了 `versions-providing($module, $dist)` 接口：只返回**该版本确实
+提供此模块**的版本号。`Repository::Ecosystem` 直接扫索引行（快路径），
+role 里还有一份通用兜底（逐个版本物化后检查 provides）。
+
+### 2. 不同发行版的版本号没有可比性
+
+上例中即便两个候选都合法，也不该直接比版本。规则是：
+
+1. **发行版名与模块名一致者优先** —— `NativeLibs` 模块的正主是 `NativeLibs` 发行版；
+2. 其次比版本高低（走 semver，**不是字符串 `cmp`** —— `"0.9" > "0.10"` 是错的）；
+3. 最后按名字字典序，保证结果稳定可复现。
+
+### 3. `:from<native>` 不是 Raku 包
+
+`DB::SQLite` 依赖 `sqlite3:from<native>`，这是 zef 用来标记**系统本地库**的 phaser
+（要的是 libsqlite3，不是 CPAN 上的包）。raku-pm 不打包系统库，处理方式是：
+
+- 解析时把这类依赖从 raku 依赖表里摘出来，绝不拿它去查仓库；
+- 安装前集中提示一次（Windows 用 vcpkg/chocolatey，Linux 用 apt/dnf/pacman，macOS 用 brew）。
+
+```
+$ raku-pm install DB::SQLite
+将安装 5 个发行版（自底向上，依赖优先）：
+  · BitEnum:ver<0.5>
+  · Concurrent::Stack:ver<1.3>
+  · NativeLibs:ver<0.0.9>
+  · DB:ver<0.5>
+  · DB::SQLite:ver<0.7>
+
+⚠  下列本地库依赖需自行安装（raku-pm 不打包系统库）：
+    · sqlite3
+```
 
 ## 本地目录布局
 
@@ -248,7 +334,8 @@ method source-dir-for(Str $name, Str $version)  # 源码目录（本地仓库才
 
 - **递归解析**：从目标模块出发，DFS 遍历所有依赖。
 - **冲突检测**：同一模块被不同版本约束要求时，检查是否兼容。
-- **循环检测**：用栈记录解析路径，发现回环立即报错。
+- **循环处理**：生态数据里真有互相依赖的发行版，所以不再一发现回环就报错，
+  而是记下来提示一声，拓扑排序排不动的部分按名字补在末尾（绝不静默丢包）。
 - **拓扑排序**（Kahn 算法）：保证依赖先于被依赖者安装。
 - **约束语义**：`>=`/`>`/`<=`/`<` 是范围；`=` 与 `==` 是**精确匹配**；
   多个约束用逗号连接是 AND 关系；`*` 或空表示任意。
@@ -306,11 +393,20 @@ RAKULIB=~/.raku-pm/lib raku -e 'use File::Temp; say tempfile'
 
 ```bash
 raku -Ilib bin/raku-pm.raku list        # 仓库里可安装的包
-raku -Ilib bin/raku-pm.raku search Temp # 在生态里按名字/描述搜索
+raku -Ilib bin/raku-pm.raku search Temp # 在所有仓库里搜索（[方括号] 标注来自哪个仓库）
+raku -Ilib bin/raku-pm.raku repos       # 列出已配置的仓库
 raku -Ilib bin/raku-pm.raku installed   # 已安装及其版本
 raku -Ilib bin/raku-pm.raku store       # 本地存储（* 为激活版本）
 raku -Ilib bin/raku-pm.raku lock        # 锁文件内容
 raku -Ilib bin/raku-pm.raku verify      # 校验已装包是否被篡改
+```
+
+### 仓库管理
+
+```bash
+raku -Ilib bin/raku-pm.raku repos add rea      # 加 Raku 生态存档（别名）
+raku -Ilib bin/raku-pm.raku repos add https://example.com/eco.json
+raku -Ilib bin/raku-pm.raku repos remove rea
 ```
 
 ### 维护
@@ -342,12 +438,12 @@ raku -Ilib bin/raku-pm.raku uninstall JSON  # 卸载
 将安装 2 个发行版（自底向上，依赖优先）：
   · File::Directory::Tree:ver<0.2>:auth<zef:raku-community-modules>
   · File::Temp:ver<0.0.12>:auth<zef:raku-community-modules>
-==> 下载源码包：https://360.zef.pm/F/IL/FILE_DIRECTORY_TREE/8f155b8a....tar.gz
+==> 下载源码包 [zef]：https://360.zef.pm/F/IL/FILE_DIRECTORY_TREE/8f155b8a....tar.gz
 ==> 存入存储：File::Directory::Tree 0.2 (24be1140)
   · 运行测试：File::Directory::Tree 0.2
     ✓ 01-basic.rakutest
 ==> 已激活 File::Directory::Tree 0.2
-==> 下载源码包：https://360.zef.pm/F/IL/FILE_TEMP/9e97bc86....tar.gz
+==> 下载源码包 [zef]：https://360.zef.pm/F/IL/FILE_TEMP/9e97bc86....tar.gz
 ==> 存入存储：File::Temp 0.0.12 (3ad733c0)
   · 运行测试：File::Temp 0.0.12
     ✓ 01-basic.rakutest
@@ -357,19 +453,53 @@ raku -Ilib bin/raku-pm.raku uninstall JSON  # 卸载
 ✓ 完成。
 ```
 
+装一个只在 REA 里有、zef 索引里没有的包（`ADT`，代数数据类型）：
+
+```
+$ raku -Ilib bin/raku-pm.raku install ADT
+在所有已配置的仓库里都找不到模块 'ADT'。
+  提示：· 用 `raku-pm repos add rea` 加上 Raku 生态存档（收录更全，含历史版本）；
+
+$ raku -Ilib bin/raku-pm.raku repos add rea
+已添加仓库 'rea' → https://raw.githubusercontent.com/Raku/REA/main/META.json（优先级 #1）
+
+$ raku -Ilib bin/raku-pm.raku install ADT
+==> 拉取生态索引 [rea]：https://raw.githubusercontent.com/Raku/REA/main/META.json
+将安装 1 个发行版（自底向上，依赖优先）：
+  · ADT:ver<0.5>:auth<github:timo>
+==> 下载源码包 [rea]：https://raw.githubusercontent.com/raku/REA/main/archive/A/ADT/...
+==> 存入存储：ADT 0.5 (0cd38e3d)
+  · 运行测试：ADT 0.5
+    ✓ 01-tree.t
+    ✓ 02-EXPORT.t
+    ✓ 03-positional.t
+    ✓ 04-whitespace.t
+==> 已激活 ADT 0.5
+✓ 完成。
+```
+
 ## 测试
 
 ```bash
 raku -Ilib t/version.t        # 版本解析与约束匹配（15 项）
 raku -Ilib t/store-lock.t     # 存储、版本切换、锁文件（11 项）
 raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（11 项）
-raku -Ilib t/depends.t        # depends 的多种写法归一化（11 项）
+raku -Ilib t/depends.t        # depends 的多种写法归一化，含 :from<native>（18 项）
+raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化（26 项）
+raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 ```
+
+`t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、
+互相依赖、自环、跨发行版版本比较），并对「扫索引快路径」与「role 通用兜底」
+两种 `versions-providing` 实现跑同一组断言，确保二者行为一致。
 
 ## 已实现 vs 待实现
 
-**已实现**：远程生态仓库（索引缓存 + HTTP 下载 + tar 解压）、META6.json 解析、
-依赖树解析（递归/冲突/循环检测/拓扑排序）、多版本共存存储、内容指纹校验、
+**已实现**：多索引仓库（配置持久化 + 别名 + 环境变量多值）、远程生态仓库
+（索引缓存 + HTTP 下载 + tar 解压）、META6.json 解析、依赖树解析
+（递归/冲突/环处理/拓扑排序，按「该版本是否真提供此模块」挑版本）、
+`:from<native>` 本地库依赖识别与提示、
+多版本共存存储、内容指纹校验、
 锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译构建。
 
 **待实现**（真实 zef 还有的能力）：

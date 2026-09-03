@@ -31,7 +31,10 @@ sub help-text() {
 命令：
   install <模块> [约束] [--version=X] [--locked] [--no-test] [--dry]   安装模块及依赖
   install <git-url> [--locked] [--no-test] [--dry]                     从 git URL 安装叶子包
-  search  <关键词>                                                    在生态里搜索发行版
+  search  <关键词>                                                    在所有仓库里搜索发行版
+  repos                                                               列出已配置的仓库
+  repos add <别名|URL>                                                 添加生态索引（rea/cpan/p6c/zef）
+  repos remove <名字|URL>                                              移除仓库
   upgrade <模块名> [--dry]                                           升级到最新
   uninstall <模块名>                                                 卸载
   list                                                               列出仓库可安装的包
@@ -40,13 +43,23 @@ sub help-text() {
   lock                                                               查看锁文件
   verify                                                             校验已装包完整性
 
+仓库（可配置多个，按优先级从上到下依次查找）：
+  repos                     列出已配置的仓库
+  repos add <别名|URL>      添加生态索引，别名支持：
+                              zef   https://360.zef.pm                     当前版本，约 8k 个发行版
+                              rea   …/Raku/REA/main/META.json              生态存档，约 15k，含历史版本
+                              cpan  …/Perl6-ecosystems/master/cpan1.json   CPAN 上的 Perl6 模块
+                              p6c   …/Perl6-ecosystems/master/p6c1.json    旧生态存档
+  repos remove <名字|URL>   移除仓库
+
 说明：
-  install 默认从远程生态（RAKUPM_ECOSYSTEM，默认 https://360.zef.pm）
+  install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
   按模块名解析、下载 tar 包、递归解析依赖，自底向上跑测试→构建→激活。
+  多个索引的候选会合并，取满足约束的最高版本。
   依赖解析失败或测试不通过会中止（--no-test 跳过测试）。
 
 环境变量：
-  RAKUPM_ECOSYSTEM   远程生态索引地址      默认: https://360.zef.pm
+  RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个    默认: https://360.zef.pm
   RAKUPM_REPO        本地仓库根（扫描其下 META.json）  默认: 当前目录
   RAKUPM_TARGET      安装目标根（store / lib / 锁文件） 默认: ~/.raku-pm
 HELP
@@ -121,6 +134,22 @@ sub MAIN(*@args) {
         when 'uninstall' {
             die "请指定要卸载的模块名" unless @positional;
             $client.uninstall(@positional[0]);
+        }
+        when 'repos' {
+            my $sub = @positional.shift // 'list';
+            given $sub {
+                when 'list' | 'ls' { $client.list-repos; }
+                when 'add' {
+                    die "请指定要添加的仓库别名或 URL（如 rea / cpan / https://...）"
+                        unless @positional;
+                    $client.add-repo(@positional[0]);
+                }
+                when 'remove' | 'rm' | 'del' {
+                    die "请指定要移除的仓库名字或 URL" unless @positional;
+                    $client.remove-repo(@positional[0]);
+                }
+                default { die "未知的 repos 子命令 '$sub'（list / add / remove）"; }
+            }
         }
         when 'list'      { $client.list-available; }
         when 'installed' { $client.list-installed; }

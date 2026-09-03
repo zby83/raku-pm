@@ -3,7 +3,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
 use RakuPM::Version;
 
-plan 11;
+plan 18;
 
 # ===== 数组形式 depends（真实生态里大量存在，曾因只处理 runtime.requires 而丢失）=====
 my %d-array = RakuPM::Distribution.normalize-dependencies(
@@ -42,3 +42,47 @@ is %d-phase.keys.sort.join(','), 'A', '分阶段：只取 runtime.requires';
 ok RakuPM::Version.from-string('0.3').satisfies('0.2+'),  '0.2+ 满足 0.3';
 ok RakuPM::Version.from-string('0.2').satisfies('0.2+'),  '0.2+ 满足 0.2';
 nok RakuPM::Version.from-string('0.1').satisfies('0.2+'), '0.2+ 不满足 0.1';
+
+# ===== :from<native> 标记（DB::SQLite 之类的包需要系统库 libsqlite3）=====
+# 不当 Raku 模块去查仓库，而是收集到 native-libs 列表里提示用户。
+my %d-native = RakuPM::Distribution.normalize-dependencies(
+    [ 'JSON::Fast', 'sqlite3:from<native>', 'libffi:from<native>', 'DB' ]
+);
+is %d-native.keys.sort.join(','), 'DB,JSON::Fast',
+   'native 依赖被排除出 raku 依赖表';
+my ($d-h, $native) = RakuPM::Distribution.normalize-dependencies-and-native-libs(
+    [ 'JSON::Fast', 'sqlite3:from<native>', 'libffi:from<native>', 'DB' ]
+);
+is $native.sort.join(','), 'libffi,sqlite3',
+   'native 依赖按出现顺序去重收集到 native-libs';
+
+# ===== Hash 形式里的 :from<native>（{ from => "native" } 字段）=====
+my ($d-h2, $native2) = RakuPM::Distribution.normalize-dependencies-and-native-libs(
+    [ { name => 'Foo' }, { name => 'bar', from => 'native' } ]
+);
+is $d-h2.keys.sort.join(','), 'Foo', 'Hash 形式：普通依赖进入 raku 依赖';
+is $native2, ('bar',), 'Hash 形式：from<native> 进入 native-libs';
+
+# ===== 发行版对象暴露 native-libs =====
+my $tmpd = $*TMPDIR.add('rakupm-native-test-' ~ $*PID).mkdir;
+my $meta = $tmpd.add('META6.json');
+$meta.spurt(to-json({
+    name     => 'DB::SQLite',
+    version  => '0.7',
+    auth     => 'cpan:CTILMES',
+    provides => { 'DB::SQLite' => 'lib/DB/SQLite.rakumod' },
+    depends  => {
+        runtime => { requires => [
+            'BitEnum', 'DB',
+            'NativeLibs:ver<0.0.7+>:auth<github:salortiz>',
+            'sqlite3:from<native>',
+        ] }
+    },
+}, :sorted-keys));
+my $dist = RakuPM::Distribution.from-meta6-file($meta);
+is $dist.native-libs.sort.join(','), 'sqlite3', '发行版对象可读出 native-libs';
+my $has-raku = $dist.depends<DB>.defined && $dist.depends<BitEnum>.defined;
+ok $has-raku, 'raku 依赖仍正确解析';
+nok $dist.depends<sqlite3>.defined, 'sqlite3 不在 raku 依赖里';
+$tmpd.rmdir if $tmpd.d;
+unlink $meta;

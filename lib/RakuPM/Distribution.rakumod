@@ -13,13 +13,14 @@ has Str  $.auth;                 # 作者标识，如 "github:someone"
 has Str  $.description = '';     # 一句话描述
 has      @.provides;             # 这个发行版「提供」哪些模块（模块名列表）
 has      %!depends;              # 依赖：模块名 => 版本约束字符串
+has      @.native-libs;          # 非 Raku 的本地库依赖（zef 用 :from<native> 标记）
 
-# 用构造器把 %depends 接收进来
+# 用构造器把 %depends / @native-libs 接收进来
 submethod BUILD(:$!name!, :$!version!, :$!auth = 'unknown',
                 :$!description = '', :@provides = [$!name],
-                :%depends = {}) {
-    @!provides = @provides;
-    %!depends   = %depends;
+                :%depends = {}, :@!native-libs = ()) {
+    @!provides    = @provides;
+    %!depends     = %depends;
 }
 
 # 暴露只读的依赖视图
@@ -41,13 +42,19 @@ method provides-module(Str $mod --> Bool) {
 #   2. Raku 标准的 META6.json（provides=Hash{name=>path}，depends={runtime:{requires:[...]}}）
 method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     my %meta = from-json($path.slurp);
+    # 注意：用普通 scalar 中转再赋值给 Hash/Array，不要直接写
+    #   my (%dep, @native) = ...
+    # Raku 在「同一声明里混合 Hash 和 Array 解构」时遇到 Array 字面量会把它
+    # 当作 hash initializer 的特殊元素，触发 "Odd number of elements"。
+    my ($dep-hash, $native-list) = self!normalize-depends(%meta<depends> // {});
     RakuPM::Distribution.new:
         :name(%meta<name>),
         :version(%meta<version>),
         :auth(%meta<auth> // 'unknown'),
         :description(%meta<description> // ''),
         :provides(self!normalize-provides(%meta<provides>)),
-        :depends(self!normalize-depends(%meta<depends>));
+        :depends($dep-hash),
+        :native-libs($native-list);
 }
 
 # Raku 标准的 META6.json 用同一解析逻辑（顶层字段名一致，只是子结构不同）
@@ -69,8 +76,13 @@ method !normalize-provides($p --> List) {
 #   - 纯数组：           [ "MIME::Base64", "Foo::Bar:ver<1.0+>:auth<zef:x>" ]
 #   - 数组内 Hash 元素：  [ { :name<X>, :ver<1.0>, :auth<...> } ]
 # 约束字符串支持 "1.0" / ">=1.0" / "0.2+"（at-least）等写法。
-method !normalize-depends($d --> Hash) {
-    return {} unless $d.defined;
+# 返回 (raku-deps-hash, native-libs-list)：
+#   · :from<native> 这类 phaser 表示「需要本地库，不是 Raku 包」，
+#     我们不替用户装（也无能为力），只收集到 native-libs 列表里在安装时提示；
+#   · 其他 phaser（:build<cake>、:api<>、:test<> 等）属于配置信息，
+#     直接忽略（不影响名字与版本解析）。
+method !normalize-depends($d --> List) {
+    return ({}, []) unless $d.defined;
 
     my @reqs;
     if $d ~~ Hash {
@@ -85,7 +97,7 @@ method !normalize-depends($d --> Hash) {
                 next if $k eq 'runtime' | 'build' | 'test';
                 %h{$k} = self!constraint-from($v);
             }
-            return %h if %h.elems;
+            return (%h, []) if %h.elems;
         }
     }
     elsif $d ~~ Positional {
@@ -96,17 +108,37 @@ method !normalize-depends($d --> Hash) {
     }
 
     my %h;
+    my @native;
     for @reqs -> $req {
         if $req ~~ Hash {
             my $n = $req<name> // $req<module> // next;
-            %h{$n} = self!constraint-from($req<ver> // $req<version> // '*');
+            if self!is-native-phaser($req<from> // '') {
+                @native.push: $n;
+            }
+            else {
+                %h{$n} = self!constraint-from($req<ver> // $req<version> // '*');
+            }
         }
         else {
-            my ($n, $c) = self!parse-req-str($req.Str);
-            %h{$n} = $c;
+            my ($n, $c, $kind) = self!parse-req-str($req.Str);
+            if $kind eq 'native' {
+                @native.push: $n;
+            }
+            else {
+                %h{$n} = $c;
+            }
         }
     }
-    %h
+    (%h, @native)
+}
+
+# :from<native> 是 zef 用来标记「本地库依赖」的 phaser。
+# 一般出现在 require 串里（Module:from<native>）或独立 from 字段里。
+method !is-native-phaser($from --> Bool) {
+    return False unless $from.defined;
+    # 容许多种写法：'native'、'<native>'、':from<native>'（前面可能带冒号）。
+    # `?` 把 Match 强制成 Bool。
+    return ?($from ~~ /^ ':?from<'? 'native' '>'? $/);
 }
 
 # 把约束值归一成字符串（处理 * / Str / {ver,auth} Hash 三种形态）
@@ -121,14 +153,22 @@ method !constraint-from($v --> Str) {
 }
 
 # 从 "Foo::Bar:ver<1.0+>:auth<zef:x>" 这类 require 字符串里
-# 解析出 (模块名, 版本约束)。
-# 做法：扫描第一个「修饰符」——冒号后跟一个单词（ver/auth/api…），
-# 单词后紧跟 < 或 (。名字取修饰符之前的部分，ver 取 :ver<...> 里的内容。
+# 解析出 (name, ver, kind)。kind 是 'raku'（默认）或 'native'。
 # 用逐字符扫描而非正则回溯，避免 Raku 正则对「较早冒号失败后再回溯到更后的冒号」
 # 的已知怪异行为。
+# 识别这些 phaser：
+#   :ver<x>     版本约束
+#   :auth<x>    作者标识
+#   :from<...>  「提供方式」，from<native> 表示「非 Raku，是本地系统库」（最关键）
+#   :api<x>     API 版本（配置）
+#   :build<...> 构建器（配置）
+#   :test<...>  测试器（配置）
+#   :repo<...>  仓库源（配置）
+# 出现 :from<native> 时把这条依赖标记为 native，名字仍然取。
 method !parse-req-str(Str $s --> List) {
     my $ver  = '*';
     my $name = $s;
+    my $kind = 'raku';
     my $i = 0;
     while $i < $s.chars {
         if $s.substr($i, 1) eq ':' {
@@ -147,17 +187,35 @@ method !parse-req-str(Str $s --> List) {
                     my $e = $s.index($close, $p + 1);
                     $ver = $s.substr($p + 1, $e - $p - 1) if $e.defined;
                 }
+                elsif $word eq 'from' {
+                    # 读取 from<...> 里的内容；native 是关键值
+                    my $open  = $s.substr($p, 1);
+                    my $close = $open eq '<' ?? '>' !! ')';
+                    my $e = $s.index($close, $p + 1);
+                    if $e.defined {
+                        my $val = $s.substr($p + 1, $e - $p - 1);
+                        $kind = 'native' if $val.lc eq 'native';
+                    }
+                }
+                # 其他 phaser（auth/api/build/test/repo）只用于信息展示，忽略
                 last;
             }
         }
         $i++;
     }
-    ($name.trim, $ver)
+    ($name.trim, $ver, $kind)
 }
 
 # 公开封装：供 RakuPM::Repository::Ecosystem 等外部在「不落地 META 文件」
 # 的情况下，直接把生态索引里的 depends 字段归一化成标准 Hash。
+# 只返回 raku 依赖（隐藏 native-libs 的存在）；如果调用方需要原生库列表，
+# 用 normalize-dependencies-and-native-libs。
 method normalize-dependencies($d --> Hash) {
+    return self!normalize-depends($d)[0]
+}
+
+# 同时返回 raku 依赖与本地库列表。Ecosystem 等生产代码应使用此方法。
+method normalize-dependencies-and-native-libs($d --> List) {
     self!normalize-depends($d)
 }
 

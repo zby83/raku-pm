@@ -68,6 +68,16 @@ method available-versions(Str $name --> List) {
     @(%idx<versions>{$name} // [])
 }
 
+# 本地仓库的元信息本来就已经全部物化好了，直接查 provides
+method versions-providing(Str $module, Str $dist-name --> List) {
+    my %idx = self!index;
+    @(%idx<metas>{$dist-name} // [])
+        .grep({ $module (elem) @(.provides) })
+        .map(*.version)
+        .unique
+        .List
+}
+
 method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
     my %idx = self!index;
     my @metas = @(%idx<metas>{$name} // []);

@@ -19,17 +19,36 @@ use HTTP::Tiny;
 
 unit class RakuPM::Repository::Ecosystem does RakuPM::Repository;
 
-has Str      $.index-url  is required;          # 如 https://360.zef.pm
+has Str      $.name       = '';                   # 人类可读名（zef / rea / cpan…）
+has Str      $.index-url  is required;            # 如 https://360.zef.pm
 has Str      $.base-url   = self!derive-base($!index-url);
-has IO::Path $.cache-root is required;          # 索引 + tar 包 + 解压目录
-has Bool     $.refresh    = False;              # 强制重新拉取索引
+has IO::Path $.cache-root is required;            # 索引 + tar 包 + 解压目录
+has Bool     $.refresh    = False;                # 强制重新拉取索引
 
-has @!rows;                                     # 缓存的索引数组
+has @!rows;                                       # 缓存的索引数组
 has Bool $!loaded;
 
-submethod BUILD(:$!index-url!, :$!cache-root!, :$!refresh = False,
+submethod BUILD(:$!index-url!, :$!cache-root!, :$!name = '', :$!refresh = False,
                 :$!base-url = self!derive-base($!index-url)) {
     $!base-url = $!base-url || self!derive-base($!index-url);
+    $!name     = $!name || self!derive-name($!index-url);
+}
+
+# 由 URL 推出一个名字（仅在本模块被直接 new、没传 name 时用）
+method !derive-name(Str $u --> Str) {
+    my $s = $u.subst('https://', '').subst('http://', '');
+    my @seg = $s.split('/').grep(*.chars);
+    if @seg.elems >= 2 {
+        my $file = @seg.tail.subst(/\.json$/, '');
+        return $file.lc if $file.chars && $file.lc ne 'meta';
+    }
+    my $host = @seg[0] // $s;
+    my @lab = $host.split('.');
+    # 纯数字开头的主机（360.zef.pm）取后一段更可读 → zef
+    return @lab[1].lc if @lab.elems >= 3 && @lab[0] ~~ /^ \d+ $/;
+    # 一般主机取二级域名（example.com → example）
+    return @lab[*-2].lc if @lab.elems >= 2;
+    $host.lc
 }
 
 # 由索引 URL 推出 tar 包的基础地址：取 scheme://host（去掉路径部分）。
@@ -42,12 +61,14 @@ method !derive-base(Str $u --> Str) {
     $u
 }
 
-# 索引缓存文件：用 host 命名，避免多个生态互相覆盖
+# 索引缓存文件：用 name + URL 的安全化后缀命名。
+# 不能只按 host 命名——rea 和 cpan 两个索引都挂在 raw.githubusercontent.com 上，
+# 按 host 命名会让它们互相覆盖缓存。
 method !index-cache-file(--> IO::Path) {
-    my $host = $!index-url;
-    $host ~~ s{^ 'https://' | ^ 'http://' } = '';
-    $host ~~ s{ '/' .* $ } = '';
-    $!cache-root.add("index-{$host}.json")
+    my $tag = $!name ~ '-' ~ $!index-url;
+    $tag = $tag.comb.map({ $_ ~~ /<[A..Za..z0..9._-]>/ ?? $_ !! '_' }).join('');
+    $tag = $tag.substr(0, 80) if $tag.chars > 80;
+    $!cache-root.add("index-{$tag}.json")
 }
 
 # 拉取并缓存索引（仅在未加载时执行一次）
@@ -59,7 +80,7 @@ method refresh(--> Nil) {
         $!loaded = True;
         return;
     }
-    say "==> 拉取生态索引：{$!index-url}";
+    say "==> 拉取生态索引 [{$!name}]：{$!index-url}";
     my $text = self!http-get-text($!index-url);
     @!rows = from-json($text);
     $!loaded = True;
@@ -72,7 +93,7 @@ method !rows(--> List) {
     @!rows
 }
 
-method id(--> Str) { "eco:{$!index-url}" }
+method id(--> Str) { "eco:{$!name}:{$!index-url}" }
 
 # provides 可能是 Hash（模块=>路径）或数组（模块名列表），统一取模块名列表
 method !norm-provides($p --> List) {
@@ -111,16 +132,42 @@ method available-versions(Str $name --> List) {
     self!rows.grep(*<name> eq $name).map(*<version>).unique.List
 }
 
+# 直接扫索引行即可，不必（像角色兜底那样）把每个版本都物化一遍
+method versions-providing(Str $module, Str $dist-name --> List) {
+    self!rows.grep({
+        .<name> eq $dist-name && $module (elem) self!norm-provides(.<provides>)
+    }).map(*<version>).unique.List
+}
+
 method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
     my %row = self!row-for($name, $version);
     die "生态 {self.id} 中找不到 $name 版本 $version" unless %row;
+    my ($dep-hash, $native-libs) =
+        RakuPM::Distribution.normalize-dependencies-and-native-libs(%row<depends> // {});
     RakuPM::Distribution.new:
         :name(%row<name>),
         :version(%row<version>),
-        :auth(%row<auth> // 'unknown'),
+        :auth(self!auth-of(%row)),
         :description(%row<description> // ''),
         :provides(self!norm-provides(%row<provides>)),
-        :depends(RakuPM::Distribution.normalize-dependencies(%row<depends> // {}));
+        :depends($dep-hash),
+        :native-libs($native-libs);
+}
+
+# 有些索引（比如 REA）顶层没有 auth 字段，而是把身份写在 dist 串里：
+#   "dist": "ADT:ver<0.5>:auth<github:timo>"
+# 这里按「顶层 auth 优先，dist 串兜底」的顺序取，取不到才给 unknown。
+method !auth-of(%row --> Str) {
+    my $a = %row<auth>;
+    return $a if $a.defined && $a.chars;
+
+    my $d = %row<dist> // '';
+    my $i = $d.index(':auth<');
+    return 'unknown' unless $i.defined;
+    my $s = $i + 6;                       # ':auth<' 的长度
+    my $e = $d.index('>', $s);
+    return 'unknown' unless $e.defined;
+    $d.substr($s, $e - $s)
 }
 
 # search 子命令用：返回匹配关键词的发行版精简记录
@@ -130,7 +177,8 @@ method search-rows(Str $q --> List) {
         .<name>.lc.contains($lc) || (.<description> // '').lc.contains($lc)
     }).map({
         %( name => .<name>, version => .<version>,
-           auth => .<auth> // '?', description => .<description> // '' )
+           auth => self!auth-of($_), description => .<description> // '',
+           repo => $!name )
     }).List
 }
 
@@ -143,16 +191,21 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     return IO::Path unless %row;
 
     my $safe = $name.subst('::', '-', :g);
-    my $dest = $!cache-root.add('dist').add($safe).add($version);
+    # 缓存目录按【仓库名】隔离：同一个发行版+版本可能同时存在于多个索引
+    # （zef 和 rea 里都有 File::Temp 0.0.12），不隔离会互相命中对方的解压结果。
+    my $dist-dir = $!cache-root.add('dist').add($!name).add($safe);
+    my $dest = $dist-dir.add($version);
 
     my $cached = self!find-source($dest);
     return $cached if $cached.defined;
 
-    my $path = %row<path> // die "生态中 $name $version 缺少 tar 包 path 字段";
-    my $url  = $!base-url ~ '/' ~ $path;
-    my $tarball = $!cache-root.add('dist').add($safe).add("$version.tar.gz");
+    # tar 包地址有两种写法，取决于索引：
+    #   · source-url：完整绝对 URL（REA 存档、cpan1.json 用这种）
+    #   · path      ：相对路径，需与索引同主机拼接（360.zef.pm 用这种）
+    my $url = self!tarball-url(%row);
+    my $tarball = $dist-dir.add("$version.tar.gz");
 
-    say "==> 下载源码包：$url";
+    say "==> 下载源码包 [{$!name}]：$url";
     $tarball.parent.mkdir;
     self!http-download($url, $tarball);
 
@@ -170,6 +223,18 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     my $src = self!find-source($dest) // $dest;
     die "解压后未在 $dest 找到 META6.json / lib" unless $src.defined;
     $src
+}
+
+# 拼出 tar 包 URL：优先用索引里写死的 source-url，否则把相对 path 拼到索引所在主机上
+method !tarball-url(%row --> Str) {
+    my $u = %row<source-url>;
+    return $u if $u.defined && $u.chars && ($u.starts-with('http://') || $u.starts-with('https://'));
+
+    my $path = %row<path> // die "生态 {$!name} 中 {%row<name>} 缺少 source-url / path 字段";
+    # 索引 URL 去掉最后一段（文件名）当基址，再拼 path。
+    # 360.zef.pm 的索引就在根上，此时 base-url 即主机本身。
+    my $base = $!index-url.subst(/\/? <[^\/]>* $/, '');
+    $base ~ '/' ~ $path
 }
 
 # 在 dest（或其直接子目录）里定位含 META6.json / lib 的源码根

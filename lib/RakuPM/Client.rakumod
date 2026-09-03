@@ -7,6 +7,7 @@
 
 use RakuPM::Repository::Local;
 use RakuPM::Repository::Ecosystem;
+use RakuPM::Repositories;
 use RakuPM::Resolver;
 use RakuPM::Store;
 use RakuPM::Installer;
@@ -17,6 +18,7 @@ use RakuPM::Version;
 unit class RakuPM::Client;
 
 has RakuPM::Repository @.repos;
+has RakuPM::Repositories $.repositories;
 has IO::Path  $.target is required;   # 安装根目录，如 ~/.raku-pm
 has IO::Path  $.store-root;           # 包存储目录
 has IO::Path  $.lock-path;            # 锁文件路径
@@ -52,17 +54,17 @@ submethod TWEAK(:$repo-root) {
     $!target = normalize-path($!target.Str);
     my $rr     = normalize-path(($repo-root // '.').Str);
 
-    # 默认仓库 = 远程生态（默认 https://360.zef.pm）+ 本地 repo/ 扫描。
-    # 生态优先：先去真实生态里按名字解析；本地 repo/ 作为可覆盖的补充源。
+    # 仓库是【数组】：可同时挂多个生态索引（zef / rea / cpan…）+ 本地目录。
+    # 来源优先级：repositories.json > RAKUPM_ECOSYSTEM（可逗号分隔多个）> 默认 zef。
+    # 解析时各索引的候选会合并，取满足约束的最高版本。
     unless @!repos.elems {
-        my $eco-url = %*ENV<RAKUPM_ECOSYSTEM> // 'https://360.zef.pm';
-        @!repos = [
-            RakuPM::Repository::Ecosystem.new(
-                :index-url($eco-url),
-                :cache-root($!target.add('cache')),
-            ),
-            RakuPM::Repository::Local.new(:root($rr)),
-        ];
+        $!repositories //= RakuPM::Repositories.new(
+            :config-file(self!repos-config-file),
+            :cache-root($!target.add('cache')),
+            :repo-root($rr.Str),
+        );
+        $!repositories.load;
+        @!repos = $!repositories.build;
     }
 
     # 默认布局：target 下分 store/ 存包，锁文件放 target/raku-pm.lock
@@ -72,6 +74,41 @@ submethod TWEAK(:$repo-root) {
     $!store     = RakuPM::Store.new(:root($!store-root));
     $!installer = RakuPM::Installer.new(:target($!target), :store($!store));
     $!lock      = RakuPM::Lock.new(:path($!lock-path));
+}
+
+method !repos-config-file(--> IO::Path) {
+    %*ENV<RAKUPM_REPOS_FILE>.defined
+        ?? normalize-path(%*ENV<RAKUPM_REPOS_FILE>)
+        !! $!target.add('repositories.json')
+}
+
+# ============ 仓库管理 ============
+
+method list-repos(--> Nil) {
+    if $!repositories.defined {
+        say $!repositories.describe;
+        return;
+    }
+    for @!repos.kv -> $i, $r {
+        say "  [$i] {$r.id}";
+    }
+}
+
+method add-repo(Str $spec --> Nil) {
+    self!ensure-configurable;
+    say $!repositories.add($spec);
+}
+
+method remove-repo(Str $spec --> Nil) {
+    self!ensure-configurable;
+    say $!repositories.remove($spec);
+}
+
+# repos add/remove 需要能落盘，若 Client 是被外部直接注入 repos 构造的就没有配置对象
+method !ensure-configurable(--> Nil) {
+    unless $!repositories.defined {
+        die "当前 Client 未使用配置文件管理仓库（repos 是通过参数注入的）";
+    }
 }
 
 # ============ 安装 ============
@@ -101,6 +138,18 @@ method install(Str $module, Str $constraint = '',
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $dist {
         say "  · {$dist.identity()}";
+    }
+
+    # 提示：有的发行版依赖系统级本地库（如 DB::SQLite 需要 libsqlite3），
+    # 这些不是 Raku 包，我们装不了。集中打印一次，避免在每个包的输出里重复。
+    my @all-native = @order.map(*.native-libs).flat.unique;
+    if @all-native {
+        say "";
+        say "⚠  下列本地库依赖需自行安装（raku-pm 不打包系统库）：";
+        for @all-native -> $lib {
+            say "    · $lib";
+        }
+        say "    （在 Windows 上通常用 vcpkg / chocolatey，Linux 用 apt / dnf / pacman，macOS 用 brew）";
     }
 
     if $dry {
@@ -287,9 +336,14 @@ method search(Str $q --> Nil) {
     }
     say "匹配到 {%best.elems} 个发行版：";
     for %best.values.sort(*<name>) -> %r {
-        say "  · {%r<name>} {%r<version>}  ({%r<auth> // '?'})";
+        # 注意：字符串里 `$tag{...}` 会被 Raku 当成对 $tag 的关联下标访问
+        # （"Type Str does not support associative indexing"），
+        # 所以这里必须用 `{$tag}` 显式插值块。
+        my $tag = %r<repo> ?? "[{%r<repo>}] " !! '';
+        say "  · {$tag}{%r<name>} {%r<version>}  ({%r<auth> // '?'})";
         say "    {%r<description> // ''}" if %r<description>;
     }
+    say "\n（[方括号] 为发行版来自哪个仓库；同名只显示最高版本）";
 }
 
 # 展示锁文件内容
@@ -471,7 +525,20 @@ method !host-of(Str $url --> Str) {
 
 method !resolve(Str $module, Str $constraint --> List) {
     my $resolver = RakuPM::Resolver.new(:repos(@!repos));
-    $resolver.resolve($module, $constraint);
+    my @order = $resolver.resolve($module, $constraint);
+    self!report-cycles($resolver.cycles);
+    @order.List
+}
+
+# 依赖环提示。生态索引里确实存在互相依赖的发行版数据，Resolver 已经把它们
+# 排到末尾继续装了，这里只是告诉用户「顺序上我们做了妥协」。
+method !report-cycles(@cycles --> Nil) {
+    return unless @cycles.elems;
+    note "";
+    note "⚠  检测到依赖环（已按名字兜底排序，不影响安装，但顺序可能与作者预期不同）：";
+    for @cycles.unique -> $c {
+        note "    · $c";
+    }
 }
 
 # 从仓库定位某发行版的源码目录。

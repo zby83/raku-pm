@@ -1,0 +1,181 @@
+# RakuPM::Repositories — 仓库列表（可配置、可持久化）
+#
+# 设计动机：Raku 世界不止一个生态索引，且它们收录范围不同、字段细节也不同：
+#
+#   别名    索引 URL                                                          条数(2026-09)
+#   zef     https://360.zef.pm                                                ~8k   当前版本
+#   rea     https://raw.githubusercontent.com/Raku/REA/main/META.json         ~15k  含历史版本
+#   cpan    .../ugexe/Perl6-ecosystems/master/cpan1.json                      ~2k   CPAN 上的 Perl6 模块
+#   p6c     .../ugexe/Perl6-ecosystems/master/p6c1.json                       —      旧生态存档
+#
+# 单个索引装不全所有包（用户实测：某些包只在 REA 里有），所以仓库必须是「数组」，
+# 解析时把多个索引的候选合并，再挑满足约束的最高版本——Resolver 本来就是这么写的，
+# 本模块只负责「这个数组从哪来、怎么增删改、怎么落盘」。
+#
+# 配置来源优先级（高 → 低）：
+#   1. $RAKUPM_TARGET/repositories.json   （repos add/remove 命令维护，持久化）
+#   2. $RAKUPM_ECOSYSTEM 环境变量          （支持逗号/分号分隔多个 URL）
+#   3. 默认：zef 索引 + 本地 $RAKUPM_REPO 目录
+
+use JSON::Fast;
+use RakuPM::Repository::Local;
+use RakuPM::Repository::Ecosystem;
+
+unit class RakuPM::Repositories;
+
+# 内置索引目录：让用户能 `raku-pm repos add rea` 而不是抄长 URL。
+# 用 my 而不是 our：Raku 里跨模块访问 `our` 包变量语法别扭且容易拿到空值，
+# 统一走下面的 index-aliases / url-for-alias 类方法暴露。
+my %INDEX-ALIASES =
+    'zef'  => 'https://360.zef.pm',
+    'rea'  => 'https://raw.githubusercontent.com/Raku/REA/main/META.json',
+    'cpan' => 'https://raw.githubusercontent.com/ugexe/Perl6-ecosystems/master/cpan1.json',
+    'p6c'  => 'https://raw.githubusercontent.com/ugexe/Perl6-ecosystems/master/p6c1.json',
+;
+
+# 别名 → URL 的只读映射（CLI 帮助、测试、外部工具用）
+method index-aliases(--> Hash) { %INDEX-ALIASES }
+
+# 把一个 spec（别名或 URL）解析成 URL；不是已知别名就原样返回
+method url-for-alias(Str $spec --> Str) {
+    %INDEX-ALIASES{$spec.lc} // $spec
+}
+
+has IO::Path $.config-file is required;   # repositories.json
+has IO::Path $.cache-root  is required;   # 索引缓存目录
+has Str      $.repo-root   = '.';         # 本地仓库根（$RAKUPM_REPO）
+has          @.entries;                   # 配置项：[{name,type,url|path}, ...]
+
+# ============ 载入 ============
+
+# 按优先级载入配置。文件不存在时用环境变量 / 默认值兜底，但【不立即落盘】
+# （避免只是想跑个 --dry 就在 HOME 里生成文件）。
+method load(--> Nil) {
+    if $!config-file.e {
+        my $data = try from-json($!config-file.slurp);
+        if $data.defined && $data<repos> ~~ Positional {
+            @!entries = |$data<repos>;
+            return;
+        }
+        note "⚠ 仓库配置文件解析失败，改用默认配置：{$!config-file}";
+    }
+    @!entries = self!entries-from-env;
+}
+
+# 从环境变量 + 默认值构造条目（不读文件）
+method !entries-from-env(--> List) {
+    my @out;
+    my $eco = %*ENV<RAKUPM_ECOSYSTEM> // '';
+    if $eco.trim {
+        # 支持多个：逗号或分号分隔，每项可以是 URL 也可以是内置别名
+        for $eco.split(/<[,;]>/) -> $spec {
+            my $s = $spec.trim;
+            next unless $s;
+            my $url = self.url-for-alias($s);
+            @out.push(%( name => self.name-for-url($url), type => 'ecosystem', url => $url ));
+        }
+    }
+    else {
+        @out.push(%( name => 'zef', type => 'ecosystem',
+                    url => %INDEX-ALIASES<zef> ));
+    }
+    @out.push(%( name => 'local', type => 'local', path => $!repo-root ));
+    @out
+}
+
+# 由 URL 推出一个人类可读的名字：先反查别名，再退化到文件名/host
+method name-for-url(Str $url --> Str) {
+    for %INDEX-ALIASES.kv -> $k, $v {
+        return $k if $v eq $url;
+    }
+    my $u = $url.subst('https://', '').subst('http://', '');
+    my @seg = $u.split('/').grep(*.chars);
+    # raw.githubusercontent.com/OWNER/REPO/.../FILE.json → 用 OWNER 下的仓库名不够直观，
+    # 退化规则：有文件名就用文件名（去扩展名），否则用 host
+    if @seg.elems >= 2 {
+        my $file = @seg.tail;
+        $file .= subst(/\.json$/, '');
+        return $file.lc if $file.chars && $file.lc ne 'meta';
+    }
+    # 纯主机（没有路径）：360.zef.pm → zef，example.com → example
+    my $host = @seg[0] // $u;
+    my @lab = $host.split('.');
+    return @lab[1].lc if @lab.elems >= 3 && @lab[0] ~~ /^ \d+ $/;
+    return @lab[*-2].lc if @lab.elems >= 2;
+    $host.lc
+}
+
+# ============ 构造仓库对象 ============
+
+# 把配置条目实例化成真正的 Repository 对象（Local 与 Ecosystem）
+method build(--> List) {
+    my @repos;
+    for @!entries -> %e {
+        given %e<type> {
+            when 'local' {
+                @repos.push(RakuPM::Repository::Local.new(
+                    :root((%e<path> // $!repo-root).IO)));
+            }
+            when 'ecosystem' {
+                @repos.push(RakuPM::Repository::Ecosystem.new(
+                    :name(%e<name> // self.name-for-url(%e<url>)),
+                    :index-url(%e<url>),
+                    :cache-root($!cache-root),
+                ));
+            }
+            default {
+                note "⚠ 忽略未知仓库类型 '{%e<type>}'";
+            }
+        }
+    }
+    @repos.List
+}
+
+# ============ 增删改 ============
+
+# 添加一个生态仓库。$spec 可以是内置别名（rea/cpan/…）或完整 URL。
+method add(Str $spec --> Str) {
+    my $url = self.url-for-alias($spec);
+    my $name = self.name-for-url($url);
+    if @!entries.first({ .<type> eq 'ecosystem' && .<url> eq $url }) {
+        return "仓库 '$name' 已在列表中";
+    }
+    # 追加到【最后一个远程索引之后】（也就是 local 之前），而不是顶到最前面。
+    # 理由：后加的通常是 rea / cpan 这类补充源，收录杂、版本老；
+    # 让主索引 zef 保持在最前，解析时的提示信息与缓存归属才符合直觉。
+    # （Resolver 会把所有索引的版本候选合并后取最高，所以顺序只影响平局时的归属。）
+    my $at = @!entries.first({ .<type> ne 'ecosystem' }, :k) // @!entries.elems;
+    @!entries.splice($at, 0, %( :$name, type => 'ecosystem', :$url ));
+    self.save;
+    "已添加仓库 '$name' → $url（优先级 #{$at}）"
+}
+
+# 移除仓库。$spec 可以是名字（rea / local）或完整 URL。
+method remove(Str $spec --> Str) {
+    my $idx = @!entries.first({
+        .<name>.lc eq $spec.lc || (.<url> // '').lc eq $spec.lc
+    }, :k);
+    return "未找到仓库 '$spec'" unless $idx.defined;
+    my %gone = @!entries.splice($idx, 1)[0];
+    self.save;
+    "已移除仓库 '{%gone<name>}'"
+}
+
+method save(--> Nil) {
+    $!config-file.parent.mkdir;
+    $!config-file.spurt(to-json(%( version => 1, repos => @!entries ), :sorted-keys));
+}
+
+# ============ 展示 ============
+
+# 列出所有仓库：序号 / 名字 / 类型 / 地址
+method describe(--> Str) {
+    return "（没有配置任何仓库）" unless @!entries.elems;
+    my @lines = "已配置的仓库（共 {@!entries.elems} 个，按优先级从上到下）：";
+    for @!entries.kv -> $i, %e {
+        my $where = %e<type> eq 'local' ?? (%e<path> // $!repo-root) !! (%e<url> // '?');
+        my $tag   = %e<type> eq 'local' ?? '本地目录' !! '远程索引';
+        @lines.push("  [{$i}] {%e<name> // '?'}  {$tag}  {$where}");
+    }
+    @lines.join("\n")
+}

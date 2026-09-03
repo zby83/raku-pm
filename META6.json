@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "auth": "gitee:skyter10086",
     "api": "1",
-    "description": "一个教学用的 Raku 包管理器：依赖解析、内容寻址存储、锁文件、单版本激活",
+    "description": "一个教学用的 Raku 包管理器：多索引仓库、依赖解析、内容寻址存储、锁文件、单版本激活",
     "authors": [
         "skyter10086"
     ],
@@ -17,6 +17,7 @@
         "RakuPM::Repository": "lib/RakuPM/Repository.rakumod",
         "RakuPM::Repository::Ecosystem": "lib/RakuPM/Repository/Ecosystem.rakumod",
         "RakuPM::Repository::Local": "lib/RakuPM/Repository/Local.rakumod",
+        "RakuPM::Repositories": "lib/RakuPM/Repositories.rakumod",
         "RakuPM::Resolver": "lib/RakuPM/Resolver.rakumod",
         "RakuPM::Store": "lib/RakuPM/Store.rakumod",
         "RakuPM::Version": "lib/RakuPM/Version.rakumod"
@@ -41,6 +42,7 @@
         "package-manager",
         "dependency-resolution",
         "lockfile",
+        "ecosystem",
         "tutorial"
     ],
     "source-url": "https://gitee.com/skyter10086/raku-pm.git",

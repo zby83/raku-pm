@@ -17,6 +17,19 @@ method all-distributions(--> List) { ... }
 # 获取某个发行版的所有可用版本（字符串列表）
 method available-versions(Str $name --> List) { ... }
 
+# 某发行版中【真正提供】$module 的那些版本。
+#
+# 不能只用 find-providers：索引里同一个发行版的 provides 是随版本变化的。
+# 真实案例：DBIish 0.5.5–0.6.1 曾把 NativeLibs 打在自己包里，0.6.2 之后
+# 拆成了独立的 NativeLibs 发行版。若只拿「某个版本提供过」去挑最高版本，
+# 就会挑中 DBIish 0.6.8 —— 而它压根不含 NativeLibs。
+method versions-providing(Str $module, Str $dist-name --> List) {
+    # 角色里的通用兜底：逐个版本物化后检查 provides（慢，但任何仓库都能用）
+    self.available-versions($dist-name).grep({
+        $module (elem) self.fetch-distribution($dist-name, $_).provides
+    }).List
+}
+
 # 把一个发行版「物化」成 Distribution 对象（可能需要下载/解包）
 method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) { ... }
 
