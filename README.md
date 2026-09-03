@@ -558,6 +558,28 @@ export RAKUPM_REPO=repo          # 仓库目录
 export RAKUPM_TARGET=~/.raku-pm  # 安装目标（store/ + site/ + 锁文件）
 ```
 
+### 安装当前目录的包（`install .`）
+
+对应 zef 的 `zef install .`：
+
+```bash
+raku-pm install .                      # 装当前目录
+raku-pm install ./some-dist            # 装指定子目录
+raku-pm install /abs/path/to/dist      # 绝对路径也行
+```
+
+它读目录里的 `META6.json`（或 `META.json`）认出发行版，然后
+**递归解析依赖 → 自底向上装依赖 → 最后装这个包**。目录里没有
+`META6.json` / `META.json` 会直接报错。
+
+> **别用 `RAKUPM_REPO=<发行版根目录>` 来替代。** Local 仓库的布局是
+> 「一个仓库目录下挂多个发行版子目录」（`repo/DistA/META6.json`），它**只扫子目录**；
+> 而一个发行版的 `META6.json` 就在自己的根目录上，扫不到。
+
+实现上它和 git 安装共用同一段逻辑（`!install-local-dist`）—— 两者的本质相同：
+目标包不在任何仓库里，Resolver 看不见它，只能由我们把它接到依赖链最后，
+区别只是源码目录从哪来（clone 目录 vs 本地目录）。
+
 ### 指定版本（与 zef 语法一致）
 
 安装规格串支持 zef 的那套 phaser 写法，`Distribution.parse-spec` 负责解析 ——

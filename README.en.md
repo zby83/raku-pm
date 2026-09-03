@@ -615,6 +615,31 @@ export RAKUPM_REPO=repo          # repository directory
 export RAKUPM_TARGET=~/.raku-pm  # install root (store/ + site/ + lockfile)
 ```
 
+### Installing the distribution in the current directory (`install .`)
+
+The counterpart of `zef install .`:
+
+```bash
+raku-pm install .                      # the current directory
+raku-pm install ./some-dist            # a subdirectory
+raku-pm install /abs/path/to/dist      # an absolute path
+```
+
+It reads `META6.json` (or `META.json`) out of the directory to identify the
+distribution, then **resolves dependencies recursively → installs them
+bottom-up → installs this package last**. No `META6.json` / `META.json` in the
+directory is a hard error.
+
+> **Don't substitute `RAKUPM_REPO=<dist root>` for this.** The Local repository
+> is laid out as "one repo directory holding several distribution
+> subdirectories" (`repo/DistA/META6.json`) and **only scans subdirectories** —
+> a distribution's `META6.json` sits at its own root and is never seen.
+
+It shares one code path with git installs (`!install-local-dist`): in both cases
+the target lives outside any repository, so the Resolver cannot see it and we
+append it to the end of the dependency chain ourselves. Only the origin of the
+source directory differs (clone directory vs local directory).
+
 ### Pinning a version (zef-compatible syntax)
 
 Install specs accept zef's phaser syntax, parsed by `Distribution.parse-spec` —

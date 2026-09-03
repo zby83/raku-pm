@@ -249,10 +249,24 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
     my $lib       = $source.add('lib');
     # 依赖从 CUR::Installation 里加载（inst# 前缀不可省，否则读不到多版本元数据）
     my $repo-spec = $!installer.raku-lib-spec;
+
+    # 测试辅助模块（如 HTTP::Tiny 的 HTTP::Tiny::Test）放在 t/lib 下，
+    # 不在 lib/ 里。显式挂上，别指望 Rakudo 的隐式行为 —— 它是按【CWD】
+    # 去找 t/lib 的，CWD 不对就会找到别处去（详见下面 :cwd）。
+    my @inc = '-I', $lib.Str;
+    @inc.push('-I', $source.add('t/lib').Str) if $source.add('t/lib').d;
+    @inc.push('-I', $repo-spec);
+
     my $fail = 0;
     for @tests -> $test {
-        my @cmd = 'raku', '-I', $lib.Str, '-I', $repo-spec, $test.Str;
-        my $proc = run(|@cmd, :out, :err);
+        my @cmd = 'raku', |@inc, $test.Str;
+        # 【关键】必须把工作目录切到包自己的源码目录。
+        # 不设 :cwd 的话，测试跑在「用户调用 raku-pm 的那个目录」里，于是：
+        #   · 测试里所有相对路径（读写数据文件、编译 C 源、临时文件）全部错位；
+        #   · 更隐蔽的是 Rakudo 会把【CWD 的 t/lib】加进搜索路径，
+        #     于是 t/lib 下的辅助模块找不到，测试连编译都过不去。
+        # 这就是「zef 能装、raku-pm 装不了」的主因（zef 是在发行版根目录跑测试的）。
+        my $proc = run(|@cmd, :cwd($source.Str), :out, :err);
         if $proc.exitcode == 0 {
             say "    ✓ {$test.basename}";
         }
@@ -430,14 +444,15 @@ method uninstall(Str $name --> Nil) {
     say "已卸载 $name";
 }
 
-# ============ 远程（git URL）安装 ============
+# ============ 源码目录安装（git clone / 本地目录）============
+#
+# 这两种情况本质相同：目标包【不在任何仓库里】，Resolver 看不见它，
+# 只能由我们把它接到依赖链的最后。区别只是它的源码目录从哪来。
 
 # 从 git URL 安装一个发行版【及其全部依赖】。
 #
 # 流程与仓库安装完全一致：clone → 解析 META6.json → 递归解析依赖
-# → 自底向上 入 store / 跑测试 / 构建 / 激活 → 写锁。
-# 唯一差别：目标包本身不在任何仓库里，它的源码目录是 clone 出来的那份，
-# 且它在安装顺序里必然是最后一个（它依赖前面那些）。
+# → 自底向上 入 store / 跑测试 / 装进 site/ → 写锁。
 method install-from-git(Str $url,
                         Bool :$locked = False, Bool :$dry = False,
                         Bool :$no-test = False,
@@ -448,6 +463,47 @@ method install-from-git(Str $url,
     my $cache-dir = self!ensure-git-clone($url);
     my $dist      = self!distribution-from-git($url, $cache-dir);
 
+    self!install-local-dist($dist, $cache-dir, "   ← git: $url",
+                            :$locked, :$dry, :$no-test, :$no-native-check);
+}
+
+# 从本地目录安装一个发行版【及其全部依赖】—— 对应 zef 的 `zef install .`。
+#
+# 注意：不能靠 `RAKUPM_REPO=<发行版根目录>` 来做这件事。Local 仓库的布局是
+# 「一个仓库目录下挂多个发行版子目录」（repo/DistA/META6.json），它只扫子目录；
+# 而一个发行版的 META6.json 就在自己的根目录上，扫不到。
+method install-from-dir(IO::Path $dir,
+                        Bool :$locked = False, Bool :$dry = False,
+                        Bool :$no-test = False,
+                        Bool :$no-native-check = False --> Nil) {
+    my $path = $dir.absolute.IO;
+    die "目录不存在：{$path}" unless $path.d;
+
+    my $meta = self!find-meta-file($path);
+    die "{$path} 里找不到 META6.json / META.json，无法识别为一个发行版"
+        unless $meta.defined;
+
+    my $dist = RakuPM::Distribution.from-meta-file($meta);
+    self!install-local-dist($dist, $path, "   ← 本地目录: {$path}",
+                            :$locked, :$dry, :$no-test, :$no-native-check);
+}
+
+# 在一个目录里找元数据文件，优先 Raku 标准的 META6.json
+method !find-meta-file(IO::Path $dir --> IO::Path) {
+    for 'META6.json', 'META.json' -> $name {
+        my $f = $dir.add($name);
+        return $f if $f.e;
+    }
+    IO::Path
+}
+
+# git / 本地目录两条安装路径的公共部分。
+# $dist 是目标包，$source 是它的源码目录（clone 目录或本地目录），
+# $tag 只是打印时标注一下来源。
+method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $tag,
+                           Bool :$locked = False, Bool :$dry = False,
+                           Bool :$no-test = False,
+                           Bool :$no-native-check = False --> Nil) {
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
     my @deps  = self.resolve-deps-of($dist);
     # 目标包接在最后 —— 它不在仓库里，Resolver 看不见它
@@ -457,8 +513,8 @@ method install-from-git(Str $url,
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $d {
-        my $tag = $d === $dist ?? "   ← git: $url" !! '';
-        say "  · {$d.identity()}{$tag}";
+        my $t = $d === $dist ?? $tag !! '';
+        say "  · {$d.identity()}{$t}";
     }
 
     # 本地库检查覆盖整条链：依赖包同样可能依赖系统库
@@ -469,8 +525,8 @@ method install-from-git(Str $url,
         return;
     }
 
-    # 目标包的源码目录不在仓库里，用 clone 出来的那份
-    my %override = "{ $dist.name }\0{ $dist.version }" => $cache-dir;
+    # 目标包的源码目录不在仓库里，用调用方给的这份
+    my %override = "{ $dist.name }\0{ $dist.version }" => $source;
     self!install-chain(@order, %override, $no-test);
 
     $!lock.write(@order, :store($!store));

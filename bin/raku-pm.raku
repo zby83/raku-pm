@@ -35,6 +35,15 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
 use RakuPM::NativeLib;
 
+# 判断一个 install 参数是「本地路径」还是「模块名」。
+# 模块名永远不会以 . / ~ 开头、也不会是已存在的目录，所以这几条判据是安全的。
+# Windows 的 C:\... 靠最后的 .IO.d 兜住（try 包一下，防模块名里的 :: 惹事）。
+sub looks-like-path(Str $s --> Bool) {
+    return True if $s.starts-with('.') || $s.starts-with('/') || $s.starts-with('~');
+    return True if try { $s.IO.d };
+    False
+}
+
 sub help-text() {
     q:to/HELP/;
 用法：raku-pm <命令> [参数]
@@ -43,6 +52,7 @@ sub help-text() {
   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-native-check] [--dry]
                                                         安装模块及依赖
   install <git-url> [--locked] [--no-test] [--dry]      从 git 仓库安装（含依赖）
+  install <路径>    [--locked] [--no-test] [--dry]      从本地目录安装，如 install .
   native <本地库>…                                      检查系统本地库是否可用
   native --installed                                    扫描已装发行版声明的本地库
   search  <关键词>                                      在所有仓库里搜索发行版
@@ -95,6 +105,19 @@ sub help-text() {
                                        版本 + 作者 + api
 
   优先级：--version > 规格串里的 :ver<> > 位置参数约束。
+
+  install <本地路径> 装当前目录这个发行版（对应 zef 的 `zef install .`）：
+  raku-pm install .                      装当前目录
+  raku-pm install ./some-dist            装指定子目录
+  raku-pm install /abs/path/to/dist      绝对路径也行
+
+  它会读目录里的 META6.json（或 META.json）认出发行版，然后
+  【递归解析依赖】→ 自底向上装依赖 → 最后装这个包。
+  目录里没有 META6.json / META.json 会直接报错。
+
+  ※ 不能用 `RAKUPM_REPO=<发行版根目录>` 来替代：Local 仓库的布局是
+    「一个仓库目录下挂多个发行版子目录」（repo/DistA/META6.json），
+    它只扫子目录，而发行版的 META6.json 就在自己根目录上，扫不到。
 
   install <git-url> 走同一套流程：clone → 读 META6.json → 用其 depends
   【递归解析依赖】→ 自底向上把依赖逐个装完 → 最后装 git 上的这个包。
@@ -155,12 +178,22 @@ sub MAIN(*@args) {
 
     given $cmd {
         when 'install' {
-            die "请指定要安装的模块名或 git URL" unless @positional;
+            die "请指定要安装的模块名、路径或 git URL" unless @positional;
             my $spec = @positional.shift;
-            # git URL：远程叶子包模式（不解析依赖）
+            # git URL：clone 下来当源码目录装（会递归解析依赖）
             if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /'.git' $/ {
                 $client.install-from-git(
                     $spec,
+                    :locked(?%opts<locked>),
+                    :dry(?%opts<dry>),
+                    :no-test(?%opts<no-test>),
+                    :no-native-check(?%opts<no-native-check>),
+                );
+            }
+            # 本地路径：对应 zef 的 `zef install .`
+            elsif looks-like-path($spec) {
+                $client.install-from-dir(
+                    $spec.IO,
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
