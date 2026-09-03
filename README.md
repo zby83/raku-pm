@@ -1,5 +1,7 @@
 # raku-pm — 一个教学用 Raku 包管理器
 
+[English](README.en.md) | 简体中文
+
 仿照 Raku 官方包管理器 [zef](https://github.com/ugexe/zef) 的分层可插拔架构，
 用约 830 行 Raku（不含空行与注释）实现了一个最小可用（MVP）的包管理器，
 用于理解包管理器的核心原理。
@@ -102,9 +104,9 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.1.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.2.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
-- `depends.runtime` → `JSON::Fast`、`Digest::MD5`，zef 会自动先装依赖
+- `depends.runtime` → `JSON::Fast`、`Digest::MD5`、`HTTP::Tiny`，zef 会自动先装依赖
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
 - `test-depends` → `Test`，所以 `zef install` 会先跑 `t/` 下的测试，挂了就不装
 
@@ -512,10 +514,12 @@ method source-dir-for(Str $name, Str $version)  # 源码目录（本地仓库才
 - **约束语义**：`>=`/`>`/`<=`/`<` 是范围；`=` 与 `==` 是**精确匹配**；
   多个约束用逗号连接是 AND 关系；`*` 或空表示任意。
 
-### 4. 脚本语言安装 = 复制文件
+### 4. 脚本语言安装 = 把源码交给 Raku 的仓库机制
 
-对 Raku/Python/Perl 这类脚本语言，"安装"就是把源码复制到模块搜索路径。
-raku-pm 从 `store/` 复制到目标 `lib/`，并在 `installed.json` 记录激活版本。
+对 Raku/Python/Perl 这类脚本语言，"安装"本质上就是把源码放进模块搜索路径。
+但有版本区分的那一步不能省：raku-pm 从 `store/` 取出某个版本，交给
+`CompUnit::Repository::Installation` 装进 `site/`，并在 `installed.json`
+记下装过哪些版本（详见「多版本与 `use Foo:ver<1.2.3>`」一节）。
 
 ### 5. 内容指纹（借鉴 nix 的内容寻址）
 
@@ -685,6 +689,19 @@ raku -Ilib t/multi-version.t  # 多版本与 use :ver<>：真的挑到指定版�
 用「模块自己声明的 `:ver<>` 里写的版本号」来断言到底加载了哪一份。
 这是唯一能证明「没被静默换成最新版」的办法 —— 只查 installed.json 是不够的。
 
+## 版本约定
+
+`META6.json` 里的版本号**每次改动都递增**，遵循 [semver](https://semver.org)：
+
+- **patch**（0.2.**1**）：修 bug，不动行为；
+- **minor**（0.**3**.0）：新增能力，向后兼容；
+- **major**（**1**.0.0）：磁盘布局或行为的不兼容变更，需要用户额外操作。
+
+例如 0.1.0 → 0.2.0 就是把安装目录从平铺的 `lib/` 换成了 `site/`
+（`CompUnit::Repository::Installation`），属于不兼容变更：已装的包要重装，
+`RAKULIB` 也要从 `<target>/lib` 改成 `inst#<target>/site`。
+这类变更会在 release note 里明确写出来。
+
 ## 已实现 vs 待实现
 
 **已实现**：多索引仓库（配置持久化 + 别名 + 环境变量多值）、远程生态仓库
@@ -695,12 +712,17 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 `:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
 按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
-锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译构建。
+锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译。
+
+在 `CompUnit::Repository::Installation`（zef 装包用的就是它）里装包，多版本可并存，
+`use Foo:ver<1.2.3>` 由 Rakudo 自己解析。
 
 **待实现**（真实 zef 还有的能力）：
 
 1. **卸载时的依赖回收**：zef 会提示「不再被依赖的包」，这里只卸载指定包。
-2. **多版本并行激活**：像 nix 那样让多个版本同时可用（当前 lib 里只激活一个）。
-3. **依赖树可视化**：`rdepends` 反查谁依赖了我。
-4. **Build.pm 钩子**：`Distribution::Builder` 那种自定义构建脚本（当前只做预编译）。
-5. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。
+2. **依赖树可视化**：`rdepends` 反查谁依赖了我。
+3. **Build.pm 钩子**：`Distribution::Builder` 那种自定义构建脚本（当前靠
+   CUR::Installation 的预编译，没有自定义构建步骤）。
+4. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。
+5. **卸载单个版本**：`uninstall` 现在是按发行版名一次性摘掉所有版本，
+   没有 `uninstall Foo:ver<1.1.0>` 这种单版本粒度。

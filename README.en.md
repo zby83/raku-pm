@@ -1,0 +1,788 @@
+# raku-pm — a teaching Raku package manager
+
+[简体中文](README.md) | English
+
+A minimum viable package manager in ~1000 lines of Raku, modelled on the layered,
+pluggable architecture of [zef](https://github.com/ugexe/zef), Raku's official
+package manager. Written to understand how package managers actually work.
+
+> Repository: <https://gitee.com/skyter10086/raku-pm>
+
+## Installing this project
+
+`raku-pm` is itself a standard Raku distribution with a `META6.json` at its root,
+so `zef` can install it:
+
+```bash
+git clone https://gitee.com/skyter10086/raku-pm.git
+cd raku-pm
+zef install .          # `zef install . --dry` for a dry run
+```
+
+This gives you a `raku-pm` command (on Windows, `zef` generates `raku-pm.exe`
+under `site/bin`):
+
+```bash
+raku-pm                            # no args: print help, exit 0
+raku-pm help                       # same thing (recommended)
+raku-pm install Web::App           # install by module name (from the local repo)
+RAKUPM_REPO=repo raku-pm install Web::App   # explicit repo root
+raku-pm install https://github.com/raku-community-modules/File-Temp.git
+                                   # install from a git repo (deps included)
+zef uninstall RakuPM               # uninstall
+```
+
+> **Gotcha:** under PowerShell, `raku-pm --help` gets swallowed by the zef wrapper
+> (its `*%` named-parameter signature eats `--help`), so you see Raku's default
+> "Usage: ..." instead. Use `raku-pm help` or plain `raku-pm` for the full help.
+
+Prefer running from source? Same behaviour:
+
+```bash
+raku bin/raku-pm.raku list
+```
+
+Two environment variables control the paths; both have defaults:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `RAKUPM_REPO` | local repo root (scans for `META6.json` / `META.json`) | cwd `.` |
+| `RAKUPM_TARGET` | install root (store / site / lockfile / git-cache) | `~/.raku-pm` |
+
+### Installing from a git URL
+
+`raku-pm` can install a distribution straight from a git repository and **does
+resolve its dependencies recursively**, using exactly the same pipeline as a
+regular repository install.
+
+```bash
+raku-pm install https://github.com/raku-community-modules/File-Temp.git
+```
+
+Output:
+```
+==> 克隆到本地缓存：.../git-cache/github.com/raku-community-modules/File-Temp.git
+将安装 2 个发行版（自底向上，依赖优先）：
+  · File::Directory::Tree:ver<0.2>:auth<zef:raku-community-modules>
+  · File::Temp:ver<0.0.0-ad3445e>:auth<git:github.com>   ← git: https://github.com/...
+==> 下载源码包 [zef]：https://360.zef.pm/F/IL/FILE_DIRECTORY_TREE/8f155b8a....tar.gz
+==> 存入存储：File::Directory::Tree 0.2 (24be1140)
+==> 已激活 File::Directory::Tree 0.2
+==> 存入存储：File::Temp 0.0.0-ad3445e (be25c423)
+==> 已激活 File::Temp 0.0.0-ad3445e
+```
+
+The two install paths differ in exactly **one** respect: where the target
+package's sources come from.
+
+| | repository install | git install |
+| --- | --- | --- |
+| where the target comes from | the ecosystem indexes | the `git clone` directory |
+| where deps come from | the ecosystem indexes | the ecosystem indexes (same Resolver) |
+| dependency resolution | recursive + topological sort | **identical** |
+| per-package steps | store → test → build → install | **identical** |
+| lockfile | the whole chain | the whole chain |
+
+The implementation is aligned accordingly: `Client` factors the per-package
+landing into `!install-chain`, which accepts a `%source-override` (keyed
+`"<name>\0<version>"`) meaning "this package's sources live outside any
+repository — use the directory I'm handing you". Git mode simply puts the clone
+directory in there.
+
+Three details worth knowing:
+
+- **Dependencies are a set of roots, not one root.** Hence `Resolver.resolve-all(@specs)`:
+  the whole batch shares one selection table, so a module is chosen once and
+  cross-dependency version conflicts are caught (A wants `Foo>=2`, B wants `Foo<2`
+  → conflict). Calling `resolve` repeatedly and concatenating cannot do that.
+- **Modules the target itself provides are not external dependencies.** Some
+  META6 files list their own modules under `depends`; conversely, if another
+  distribution in the tree provides the same module name, the git one wins —
+  the user explicitly asked for that copy.
+- **The target is always last.** It depends on everything before it, and it lives
+  in no repository, so the Resolver cannot see it.
+
+Also:
+
+- Repos are `git clone --depth 1`'d into `$RAKUPM_TARGET/git-cache/<host>/<repo>.git/`;
+  reinstalling the same repo does a `git pull --ff-only` instead of a fresh clone.
+- The version is always `0.0.0-<git-sha7>` and the auth is `git:<host>` — we don't
+  parse git tags into versions, we just take HEAD.
+- `META6.json` (the Raku standard) is parsed, not our own `META.json`.
+  `Distribution.from-meta-file` handles both.
+- Dependencies obey `--dry` / `--no-test` / `--locked` / `--no-native-check`, and
+  the lockfile records the whole chain.
+- A repo without `META6.json` is rejected with an error.
+
+### What's in META6.json
+
+`META6.json` is a distribution's identity card in the Raku world — it's how zef
+learns the name, the modules, and the dependencies. This project declares:
+
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.2.0>:auth<gitee:skyter10086>:api<1>`,
+  a package manager's primary key
+- `provides` → module name → file mapping; zef uses it to place `.rakumod` files
+  on the module search path
+- `depends.runtime` → `JSON::Fast`, `Digest::MD5`, `HTTP::Tiny`; zef installs
+  these first
+- `bin` → `bin/raku-pm.raku`, which becomes a command after install
+- `test-depends` → `Test`, so `zef install` runs `t/` first and refuses to
+  install if they fail
+
+## Architecture
+
+```
+bin/raku-pm.raku          CLI entry (argument parsing)
+        │
+        ▼
+RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
+        │
+        ├── RakuPM::Repositories    repository *list*: persisted config + aliases + env
+        │       │                   (repositories.json decides which indexes are mounted)
+        │       ▼
+        ├── RakuPM::Resolver       dependency resolver (recursion + conflicts + topo sort)
+        │       │                  filters by "does this version really provide the module?", then ranks
+        │       │
+        │       ├── RakuPM::Repository (role)   repository abstraction (pluggable)
+        │       │       ├── Repository::Local        local directory repo
+        │       │       └── Repository::Ecosystem    remote JSON ecosystem (zef/rea/cpan…)
+        │       │
+        │       └── RakuPM::Version     semver + constraint matching
+        │
+        ├── RakuPM::Store           package store (multi-version + content digest)
+        │
+        ├── RakuPM::Installer       installer (store → CUR::Installation's site/)
+        │
+        ├── RakuPM::NativeLib       system library (:from<native>) probing
+        │                           logical name → per-OS file names + search paths + install command
+        │
+        └── RakuPM::Lock            lockfile (exact versions + digests + native-libs,
+                                    guarantees reproducibility)
+```
+
+## The install pipeline
+
+```
+resolve → fetch → store → test → install → lock
+```
+
+1. **resolve**: look up which distributions can provide the target module, pick the
+   highest version matching the constraint, expand dependencies into a tree, then
+   topologically sort into a dependency-first, bottom-up order.
+2. **fetch**: local repos point straight at a directory; ecosystem repos build a URL
+   from the index's `path`, HTTP-download the tarball and unpack it into
+   `cache/dist/<dist>/<version>/`.
+3. **store**: the source directory is admitted (MD5 content digest); one download
+   can be deployed repeatedly.
+4. **test**: run `t/*.t` and `t/*.rakutest` against the source directory
+   (`-I lib -I inst#<target>/site`, dependencies already installed). Any failing
+   case aborts the install; `--no-test` skips it.
+5. **install**: hand the distribution to `CompUnit::Repository::Installation`,
+   which writes it into `target/site/`. It defaults to `:precompile`, so Rakudo
+   manages precompilation — the early approach of shelling out to `raku -M<mod>`
+   to precompile into a flat `lib/` is gone (slower *and* it carried no version
+   metadata).
+6. **lock**: write exact versions + digests.
+
+**A git install runs the same pipeline.** Only steps 1 and 2 differ for the target
+package: `resolve` treats the `META6.json` `depends` as **a set of roots** (see
+below), and `fetch` skips downloading in favour of the clone directory.
+
+## Repositories: a configurable array
+
+The Raku world has more than one ecosystem index, and their **coverage differs
+a lot** (measured 2026-09):
+
+| Alias | Index URL | Records | Unique dists | Note |
+| --- | --- | --- | --- | --- |
+| `zef` | `https://360.zef.pm` | ~8k | ~8k | current versions |
+| `rea` | `…/Raku/REA/main/META.json` | ~15k | ~6k | ecosystem archive, incl. old versions |
+| `cpan` | `…/ugexe/Perl6-ecosystems/master/cpan1.json` | ~2k | ~2k | Perl6 modules on CPAN |
+| `p6c` | `…/ugexe/Perl6-ecosystems/master/p6c1.json` | — | — | legacy archive |
+
+**922 distributions exist only in REA and not in the zef index**, so a single
+index cannot install everything — repositories have to be an array.
+
+Config precedence (high → low):
+
+1. `$RAKUPM_TARGET/repositories.json` (maintained by `repos add/remove`, persisted)
+2. `RAKUPM_ECOSYSTEM` env var — comma/semicolon separated, each entry an URL or alias
+3. default: the `zef` index + the local `$RAKUPM_REPO` directory
+
+**One easy trap:** `RAKUPM_REPO` is an *invocation-level* setting (it's "which
+directory to look for local packages this time"), so it overrides the local path
+stored in `repositories.json`. `RAKUPM_ECOSYSTEM` by contrast is a *fallback for
+persistent config* and only applies when no config file exists. Otherwise
+`RAKUPM_REPO=./vendor raku-pm install Foo` would silently reuse the path stored
+last time, which looks like "I put the package there and it still can't find it".
+
+```bash
+raku -Ilib bin/raku-pm.raku repos                 # list configured repos
+raku -Ilib bin/raku-pm.raku repos add rea          # add the ecosystem archive (alias)
+raku -Ilib bin/raku-pm.raku repos add https://example.com/eco.json   # or a full URL
+raku -Ilib bin/raku-pm.raku repos remove rea
+
+# or point at several indexes without touching disk
+RAKUPM_ECOSYSTEM='https://360.zef.pm,rea' raku -Ilib bin/raku-pm.raku install ADT
+```
+
+Output:
+```
+已配置的仓库（共 2 个，按优先级从上到下）：
+  [0] zef   远程索引  https://360.zef.pm
+  [1] local 本地目录  .
+```
+
+Search tags each hit with the index it came from:
+
+```
+==> 拉取生态索引 [zef]：https://360.zef.pm
+匹配到 1 个发行版：
+  · [zef] NativeLibs 0.0.9  (zef:raku-community-modules)
+    Native libraries utilities
+```
+
+### Field differences between indexes
+
+Index records are largely isomorphic (`name` / `version` / `provides` / `depends`),
+but two differences matter:
+
+- **Tarball URL**: `360.zef.pm` gives a relative `path` (needs the host prepended);
+  REA and cpan give an absolute `source-url`. `!tarball-url` prefers `source-url`.
+- **`auth`**: some REA records have no top-level `auth`; the identity sits inside the
+  `dist` string (`ADT:ver<0.5>:auth<github:timo>`). `!auth-of` falls back to parsing
+  that.
+
+Both the **index cache and the unpack directories are namespaced by repository
+name**: `rea` and `cpan` both live on `raw.githubusercontent.com` (host-based cache
+names would clobber each other), and the same distribution+version may exist in
+several indexes (so unpack results are isolated per repository).
+
+## Three traps when picking a version
+
+The Resolver hit three real-world data traps. This is the least toy-like part of
+the project.
+
+### 1. `provides` drifts between versions — you must check per version
+
+A distribution's `provides` is not constant. Real case:
+
+> `DBIish` 0.5.5–0.6.1 bundled `NativeLibs` inside itself; from 0.6.2 on it was
+> split out into a standalone `NativeLibs` distribution.
+
+So the module `NativeLibs` appears in the `provides` history of two different
+distributions. If you only know "some version of this distribution provided it"
+and then pick the highest version, you land on **DBIish 0.6.8 — which does not
+contain NativeLibs at all**, and you end up with `DB::SQLite` installed but
+`use NativeLibs` broken.
+
+The fix is a `versions-providing($module, $dist)` method on the repository role:
+return only the versions that **actually provide the module**.
+`Repository::Ecosystem` scans index rows (fast path); the role carries a generic
+fallback that materialises each version and checks `provides`.
+
+### 2. Version numbers are not comparable across distributions
+
+Even when both candidates are legitimate, you cannot just compare versions. The
+ranking is:
+
+1. **A distribution whose name equals the module name wins** — `NativeLibs` the
+   module belongs to `NativeLibs` the distribution;
+2. then higher version (via real semver, **not string `cmp`** — `"0.9" > "0.10"`
+   is the wrong answer);
+3. then name, lexicographically, so results are stable and reproducible.
+
+### 3. `:from<native>` is a system library, and it looks different on every OS
+
+`DB::SQLite` depends on `sqlite3:from<native>`. That phaser is how zef marks a
+**system native library** (libsqlite3 — not a Raku package). `raku-pm` does not
+ship system libraries, so it:
+
+- strips such entries out of the Raku dependency table, never querying a repository
+  for them;
+- probes the machine at install time and only warns about the ones **actually missing**.
+
+The crux is that **one logical name maps to different files per OS**:
+
+| logical name | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| `sqlite3` | `sqlite3.dll` | `libsqlite3.dylib` | `libsqlite3.so` |
+| `ssl` | `libssl-3-x64.dll` | `libssl.dylib` | `libssl.so` |
+| `libffi` | `libffi-8.dll` | `libffi.dylib` | `libffi.so` |
+| `zlib` | `zlib1.dll` | `libz.dylib` | `libz.so` |
+| unknown `foo` | `foo.dll` | `libfoo.dylib` | `libfoo.so` |
+
+Note Windows is the branch **without** the `lib` prefix — copying the Unix rule
+gets you nothing.
+
+**Search paths** are per-OS too:
+
+- Windows: `PATH` → `System32`/`SysWOW64` → vcpkg's `installed/*/bin`
+- macOS: `DYLD_LIBRARY_PATH` → `/opt/homebrew/lib` (Apple Silicon) →
+  `/usr/local/lib` (Intel) → `/opt/local/lib` (MacPorts) → `/usr/lib`
+- Linux: `LD_LIBRARY_PATH` → `/usr/local/lib`, `/usr/lib`, … → Debian-family
+  multiarch dirs (`/usr/lib/x86_64-linux-gnu`; modern Debian moved everything
+  there, so scanning only `/usr/lib` misses it) → versioned `.so.N` matched by prefix
+
+**Install commands** are per-OS as well, and Linux is further split by distro
+family (package names differ across apt / dnf / pacman / apk / zypper — the wrong
+command is as good as none). When the distro can't be identified, all family
+commands are listed rather than degrading to one (and never to the Windows one).
+
+```
+$ raku-pm install DB::SQLite
+将安装 5 个发行版（自底向上，依赖优先）：
+  · BitEnum:ver<0.5>
+  · Concurrent::Stack:ver<1.3>
+  · NativeLibs:ver<0.0.9>
+  · DB:ver<0.5>
+  · DB::SQLite:ver<0.7>
+
+本地库依赖检查（Windows，raku-pm 不打包系统库）：
+    ✓ sqlite3  已在 D:\raptor\sqlite3.dll
+    → 全部就绪。
+```
+
+When something is missing (Linux example):
+
+```
+本地库依赖检查（Linux/Unix，raku-pm 不打包系统库）：
+    ✗ sqlite3  未找到 —— 本系统需要 libsqlite3.so / libsqlite3.so.0
+                  安装：apt install libsqlite3-dev
+⚠  Linux/Unix 上缺少 1 个本地库：sqlite3
+   Raku 代码照常会装好，但运行时加载这些库会失败，请先按上面的命令装好。
+```
+
+Implemented in `RakuPM::NativeLib`, also queryable on its own:
+
+```bash
+raku-pm native sqlite3                        # is it on this machine?
+raku-pm native ssl curl --paths               # several at once, --paths shows search paths
+raku-pm native --installed                    # scan the lockfile for libs your dists declared
+raku-pm native sqlite3 --os=linux --distro=ubuntu   # what another machine would need
+```
+
+That last one works because `os` / `distro` can be forced — which is also what
+lets `t/native-lib.t` cover all three rule sets on a single machine.
+
+## Local directory layout
+
+```
+$RAKUPM_TARGET/                   default ~/.raku-pm
+├── cache/                        ecosystem indexes + downloaded tarballs & unpack dirs
+│   ├── index-360.zef.pm.json
+│   └── dist/<dist>/<version>/
+├── store/                        home of "downloaded" packages
+│   └── <dist>/<version>/         multiple versions coexist
+│       ├── META.json             raku-pm's own normalised metadata
+│       ├── META6.json            Raku standard metadata (the only one CUR reads)
+│       ├── lib/                  sources
+│       └── .digest               content digest (MD5, tamper detection)
+├── site/                         ★ module search path: CompUnit::Repository::Installation
+│   ├── precomp/                  precompilation, managed by Rakudo
+│   └── dist/                     per-distribution metadata (multiple versions coexist)
+├── installed.json                raku-pm's own installed ledger
+└── raku-pm.lock                  lockfile
+```
+
+**Why two layers, store and site** (à la cargo's `registry/cache` + `src`):
+
+- `store/` is the **cache** — one download, many deployments; reinstalling after an
+  uninstall never touches the network again;
+- `site/` is the **runtime**, handed to Raku's own
+  `CompUnit::Repository::Installation` (the same thing zef installs into), which
+  resolves multiple versions from metadata.
+
+> Earlier versions used a flat `lib/*.rakumod` directory here. **That was wrong** —
+> a flat directory carries no version metadata at all, so `use Foo:ver<1.1.0>`
+> silently loads whatever is there. See the next section.
+
+## Version management
+
+- **Multiple versions coexist**: `store/` can hold both `JSON/1.0.0` and `JSON/2.0.0`;
+  after installing into `site/`, **both are reachable via `use`** and you pick with `:ver<>`.
+- **Pin a version**: `install JSON --version=1.0.0` (downgrades too).
+- **Upgrade**: `upgrade JSON` moves to the highest version in the repositories.
+- **Coexistence ≠ conflict**: with no version given, `use` gets the highest one;
+  with `:ver<>`, Rakudo matches exactly.
+
+## Multiple versions and `use Foo:ver<1.2.3>`
+
+Raku supports `use Module:ver<1.2.3>`, but **having the files on disk is not
+enough** — Raku has to know which version each copy is before it can match.
+
+### Why a flat lib/ is wrong (and how quietly it's wrong)
+
+If installing just means copying `*.rakumod` into a flat `target/lib/`, that
+directory has **no version metadata whatsoever**. Raku's
+`CompUnit::Repository::FileSystem` derives module names from file paths
+(`lib/Foo/Bar.rakumod` → `Foo::Bar`) but cannot derive versions, so a `:ver<>`
+constraint is satisfied unconditionally:
+
+```
+target/lib actually holds 2.0.0
+> use MultiVer:ver<1.1.0>
+我是 2.0.0          ← no error, just the wrong version
+```
+
+This is the worst kind of failure: **it doesn't error, it just gives you the
+wrong thing.**
+
+### The right way: CompUnit::Repository::Installation
+
+It's what zef installs into (`site` / `home` / `vendor` are all such repositories).
+It stores metadata per *distribution*, keeps multiple versions of the same module
+side by side, and `use Foo:ver<1.1.0>` is resolved by Rakudo itself — which errors
+out clearly when nothing matches. `raku-pm` now installs into `$RAKUPM_TARGET/site/`:
+
+```raku
+my $cur  = CompUnit::Repository::Installation.new(prefix => $target.add('site'));
+my $dist = Distribution::Path.new($store-dir, :meta-file($store-dir.add('META6.json')));
+$cur.install($dist, :force);       # :precompile defaults on; Rakudo handles precomp
+```
+
+And so:
+
+```
+$ raku-pm install Concurrent::Stack --version=1.1
+$ raku-pm install Concurrent::Stack            # and 1.3
+
+$ raku-pm installed
+    Concurrent::Stack 1.1
+  * Concurrent::Stack 1.3
+（* = 不指定版本时 use 会拿到的那个）
+
+$ raku -I"inst#$HOME/.raku-pm/site" -e 'use Concurrent::Stack:ver<1.1>; ...'
+$ raku -I"inst#$HOME/.raku-pm/site" -e 'use Concurrent::Stack:ver<9.9>; ...'
+===SORRY!=== Could not find Concurrent::Stack:ver<9.9> in: ...
+```
+
+### Two details that matter
+
+**1. The `inst#` prefix is mandatory.** Without it, Rakudo treats `site/` as an
+ordinary file-system repository and all the version metadata goes unread. Let
+`raku-pm env` generate it for you:
+
+```bash
+$ raku-pm env
+# bash / zsh / Git Bash：
+export RAKULIB="inst#C:\Users\...\.raku-pm\site"
+# PowerShell：
+$env:RAKULIB = "inst#C:\Users\...\.raku-pm\site"
+```
+
+**2. The store needs an extra standard `META6.json`.** CUR::Installation reads
+nothing else, and its `provides` is `module => relative path` — one thing more
+than our own `META.json` carries. The wrinkle: `RakuPM::Distribution.provides`
+only kept the *module names*; the paths were dropped while parsing the ecosystem
+index. So at admission time we **scan `lib/` and reconstruct them**
+(`Foo::Bar` → `lib/Foo/Bar.rakumod`, also `.pm6` / `.rakudoc`), using forward
+slashes throughout (Windows backslashes make `Distribution::Path` build bogus
+paths). Modules declared in `provides` with no file behind them are skipped —
+including them would just make the install fail.
+
+## Lockfile
+
+`raku-pm.lock` records exact versions + content digests:
+
+```json
+{
+  "version": 1,
+  "entries": [
+    { "name": "JSON", "version": "2.0.0", "auth": "demo:raku",
+      "digest": "d47078e2...", "depends": [] }
+  ]
+}
+```
+
+- A normal `install` **updates** the lock automatically;
+- `--locked` turns on **strict mode**: any mismatch aborts. Good for CI.
+
+## Mapping onto zef
+
+| raku-pm component | zef equivalent | role |
+|---|---|---|
+| `RakuPM::Distribution` | `META6.json` + `Zef::Distribution` | distribution metadata |
+| `RakuPM::Repository` (role) | `Zef::Repository` | package-source abstraction |
+| `RakuPM::Repository::Local` | `Zef::Repository::LocalCache` | local repository |
+| `RakuPM::Repository::Ecosystem` | `Zef::Repository::Ecosystems` | remote ecosystem |
+| `RakuPM::Resolver` | `find-candidates` + `find-prereq-candidates` | dependency resolution |
+| `RakuPM::Installer` | `Zef::Service::InstallRakuDistribution` | installation |
+| `RakuPM::Client` | `Zef::Client` | orchestration |
+
+## Core design ideas
+
+### 1. A distribution *is* a metadata file
+
+Every package is a directory with a `META.json` at its root:
+
+```json
+{
+  "name": "HTTP-Client",
+  "version": "1.2.0",
+  "auth": "demo:raku",
+  "provides": ["HTTP::Client"],
+  "depends": { "JSON": ">= 1.0.0" }
+}
+```
+
+The key insight: `provides` (which modules it offers) and `name` (the
+distribution's name) are **two different concepts**. One distribution
+`HTTP-Client` may provide several modules, and module names use `::`, not `-`.
+
+### 2. Repositories are a pluggable role
+
+`RakuPM::Repository` is a role; implement these and you have a new package source:
+
+```raku
+method find-providers(Str $module --> List)     # who can provide this module
+method all-distributions(--> List)              # every package
+method available-versions(Str $name --> List)   # every version of a package
+method fetch-distribution(Str $name, Str $version)  # materialise the metadata
+method source-dir-for(Str $name, Str $version)  # source dir (local repos only)
+```
+
+That's a simplified take on zef's "plug in a new service backend by editing
+config.json".
+
+Note `source-dir-for`: **the client must not guess a repository's internal
+layout**. Directory names and distribution names can differ (directory `JSON2/`
+may hold distribution `JSON` 2.0.0), so locating sources has to stay inside the
+repository.
+
+### 3. Resolution is recursion + topological sort
+
+- **Recursive resolution**: DFS from the target module over all dependencies.
+- **Conflict detection**: when the same module is required with different
+  constraints, check compatibility.
+- **Cycle handling**: mutually dependent distributions really do exist in the
+  ecosystem data, so a cycle is no longer fatal. We note it, warn, and append
+  whatever the topological sort can't order at the end (never silently dropping
+  packages).
+- **Topological sort** (Kahn's algorithm): dependencies are installed before their
+  dependents.
+- **Constraint semantics**: `>=`/`>`/`<=`/`<` are ranges; `=` and `==` are
+  **exact matches**; comma-joined constraints are AND; `*` or empty means any.
+
+### 4. Installing a scripting language = handing sources to Raku's repo machinery
+
+For Raku/Python/Perl, "installing" is fundamentally about putting sources on the
+module search path. But the version-aware step can't be skipped: `raku-pm` takes a
+version out of `store/`, hands it to `CompUnit::Repository::Installation`, which
+writes it into `site/`; `installed.json` records which versions were installed
+(see "Multiple versions and `use Foo:ver<1.2.3>`").
+
+### 5. Content digests (borrowing nix's content addressing)
+
+Every package admitted to the store gets an MD5 digest over `META.json` +
+`META6.json` + every file under `lib/`:
+
+- content changes → digest changes → tampering is detectable;
+- `verify` checks in bulk, and `install` verifies first, refusing to proceed
+  otherwise.
+
+Same lineage as nix's `/nix/store/<hash>-name`, simplified to *verification*
+rather than *addressing*.
+
+## Quick start
+
+```bash
+export RAKUPM_REPO=repo          # repository directory
+export RAKUPM_TARGET=~/.raku-pm  # install root (store/ + site/ + lockfile)
+```
+
+### Installing
+
+```bash
+# install a real-world package and its deps from the default ecosystem (https://360.zef.pm)
+raku -Ilib bin/raku-pm.raku install File::Temp
+
+# install a module and its deps (highest version matching the constraint)
+raku -Ilib bin/raku-pm.raku install Web::App
+
+# pin an exact version (this is also how you downgrade)
+raku -Ilib bin/raku-pm.raku install JSON --version=1.0.0
+
+# resolve only, don't touch disk
+raku -Ilib bin/raku-pm.raku install Web::App --dry
+
+# skip t/ tests (some packages don't pass on Windows)
+raku -Ilib bin/raku-pm.raku install File::Temp --no-test
+
+# strict mode: abort if the lockfile disagrees with the resolution (CI)
+raku -Ilib bin/raku-pm.raku install Web::App --locked
+```
+
+Afterwards, put `inst#<target>/site` on the module search path (`raku-pm env`
+prints exactly that string):
+
+```bash
+export RAKULIB="inst#$HOME/.raku-pm/site"
+raku -e 'use File::Temp; say tempfile'
+
+# pick an exact version (requires having installed that version with --version)
+raku -e 'use File::Temp:ver<0.0.10>; say tempfile'
+```
+
+### Querying
+
+```bash
+raku -Ilib bin/raku-pm.raku list           # packages installable from the repos
+raku -Ilib bin/raku-pm.raku search Temp    # search every repo ([brackets] = which repo)
+raku -Ilib bin/raku-pm.raku repos          # list configured repos
+raku -Ilib bin/raku-pm.raku installed      # installed packages and versions
+raku -Ilib bin/raku-pm.raku store          # local store (* marks the active version)
+raku -Ilib bin/raku-pm.raku lock           # lockfile contents
+raku -Ilib bin/raku-pm.raku verify         # check installed packages for tampering
+raku -Ilib bin/raku-pm.raku native sqlite3 # is a system library present?
+raku -Ilib bin/raku-pm.raku env            # how to set RAKULIB
+```
+
+### Repository management
+
+```bash
+raku -Ilib bin/raku-pm.raku repos add rea      # add the ecosystem archive (alias)
+raku -Ilib bin/raku-pm.raku repos add https://example.com/eco.json
+raku -Ilib bin/raku-pm.raku repos remove rea
+```
+
+### Maintenance
+
+```bash
+raku -Ilib bin/raku-pm.raku upgrade JSON    # upgrade to latest
+raku -Ilib bin/raku-pm.raku uninstall JSON  # uninstall
+```
+
+Sample output for `install Web::App`:
+
+```
+将安装 3 个发行版：
+  · JSON:ver<2.0.0>:auth<demo:raku>
+  · HTTP-Client:ver<1.2.0>:auth<demo:raku>
+  · Web-App:ver<2.0.0>:auth<demo:raku>
+==> 存入存储：JSON 2.0.0 (d47078e2)
+==> 存入存储：HTTP-Client 1.2.0 (5732165b)
+==> 存入存储：Web-App 2.0.0 (167f481e)
+==> 已激活 JSON 2.0.0
+==> 已激活 HTTP-Client 1.2.0
+==> 已激活 Web-App 2.0.0
+✓ 完成。锁文件已更新：./_demo/raku-pm.lock
+```
+
+Installing a real package from the ecosystem (download + test stages):
+
+```
+将安装 2 个发行版（自底向上，依赖优先）：
+  · File::Directory::Tree:ver<0.2>:auth<zef:raku-community-modules>
+  · File::Temp:ver<0.0.12>:auth<zef:raku-community-modules>
+==> 下载源码包 [zef]：https://360.zef.pm/F/IL/FILE_DIRECTORY_TREE/8f155b8a....tar.gz
+==> 存入存储：File::Directory::Tree 0.2 (24be1140)
+  · 运行测试：File::Directory::Tree 0.2
+    ✓ 01-basic.rakutest
+==> 已激活 File::Directory::Tree 0.2
+==> 下载源码包 [zef]：https://360.zef.pm/F/IL/FILE_TEMP/9e97bc86....tar.gz
+==> 存入存储：File::Temp 0.0.12 (3ad733c0)
+  · 运行测试：File::Temp 0.0.12
+    ✓ 01-basic.rakutest
+    ✓ 02-gc.rakutest
+    ✓ 03-tempfile.rakutest
+==> 已激活 File::Temp 0.0.12
+✓ 完成。
+```
+
+Installing a package that only exists in REA (`ADT`, algebraic data types):
+
+```
+$ raku -Ilib bin/raku-pm.raku install ADT
+在所有已配置的仓库里都找不到模块 'ADT'。
+  提示：· 用 `raku-pm repos add rea` 加上 Raku 生态存档（收录更全，含历史版本）；
+
+$ raku -Ilib bin/raku-pm.raku repos add rea
+已添加仓库 'rea' → https://raw.githubusercontent.com/Raku/REA/main/META.json（优先级 #1）
+
+$ raku -Ilib bin/raku-pm.raku install ADT
+==> 拉取生态索引 [rea]：https://raw.githubusercontent.com/Raku/REA/main/META.json
+将安装 1 个发行版（自底向上，依赖优先）：
+  · ADT:ver<0.5>:auth<github:timo>
+==> 下载源码包 [rea]：https://raw.githubusercontent.com/raku/REA/main/archive/A/ADT/...
+==> 存入存储：ADT 0.5 (0cd38e3d)
+  · 运行测试：ADT 0.5
+    ✓ 01-tree.t
+    ✓ 02-EXPORT.t
+    ✓ 03-positional.t
+    ✓ 04-whitespace.t
+==> 已激活 ADT 0.5
+✓ 完成。
+```
+
+## Tests
+
+```bash
+raku -Ilib t/version.t           # version parsing & constraint matching (15)
+raku -Ilib t/store-lock.t        # store, version switching, lockfile (11)
+raku -Ilib t/meta6-local.t       # META6.json parsing & local repo (11)
+raku -Ilib t/depends.t           # normalising the many shapes of depends, incl. :from<native> (18)
+raku -Ilib t/repos.t             # multi-repo config CRUD & persistence (29)
+raku -Ilib t/resolve-provides.t  # the three version-picking traps (18)
+raku -Ilib t/native-lib.t        # native libs: per-OS file names, search paths, install commands (50)
+raku -Ilib t/git-install.t       # git install dependency closure (17)
+raku -Ilib t/multi-version.t     # multiple versions & use :ver<> (27)
+```
+
+196 assertions total.
+
+`t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
+NativeLibs, mutual dependencies, self-cycles, cross-distribution version
+comparison) against an in-memory fake repository, and runs the same assertions
+against both `versions-providing` implementations (the index-scan fast path and
+the role's generic fallback) to keep them in sync.
+
+`t/native-lib.t` covers file-name mapping, search paths and install commands for
+win32 / darwin / linux. All three are testable on one machine because
+`RakuPM::NativeLib`'s `os` / `distro` can be forced (which is also what
+`raku-pm native --os=...` is built on).
+
+`t/git-install.t` uses an in-memory fake repository shaped like a diamond
+(`App → LibA/LibB → Deep/Helper`) to check the git install dependency closure:
+two levels deep, shared deps installed once, order correct, cross-root version
+conflicts detected, modules provided by the target not installed twice.
+It exercises `Client.resolve-deps-of`, so no real `git clone` is needed.
+
+`t/multi-version.t` **spawns real raku subprocesses** that `use MultiVer:ver<...>`,
+asserting on the version the module reports about itself. That is the only way to
+prove a specific version was actually loaded rather than silently replaced by the
+newest — checking `installed.json` cannot show it.
+
+## Implemented vs. not
+
+**Implemented**: multi-index repositories (persisted config + aliases + multi-valued
+env var), remote ecosystem repositories (index caching + HTTP download + tarball
+unpacking), META6.json parsing, dependency-tree resolution (recursion / conflicts /
+cycle handling / topological sort, filtered by "does this version actually provide
+the module"), git installs (clone + **recursive dependency resolution** + bottom-up,
+same pipeline as repository installs), installation into
+`CompUnit::Repository::Installation` (**multiple versions coexisting + exact
+`use :ver<>` selection**), `:from<native>` detection with **cross-OS probing**
+(three sets of file names + three sets of search paths + per-distro install
+commands), multi-version store, content-digest verification, lockfile (incl. strict
+mode), pinned installs, upgrade, clean uninstall, test stage, precompilation.
+
+**Not implemented** (real zef still does these):
+
+1. **Dependency reclamation on uninstall**: zef points out packages that nothing
+   depends on any more; here only the named package is removed.
+2. **Dependency-tree visualisation**: an `rdepends` reverse lookup.
+3. **Build.pm hooks**: `Distribution::Builder`-style custom build scripts (right
+   now we rely on CUR::Installation's precompilation, no custom build step).
+4. **Incremental index updates**: the whole index is cached; no
+   ETag / If-Modified-Since.
+5. **Uninstalling a single version**: `uninstall` drops every version of a
+   distribution; there's no `uninstall Foo:ver<1.1.0>`.
+
+## Versioning
+
+The version in `META6.json` is bumped on every change, following
+[semver](https://semver.org): patch for fixes, minor for new capability,
+major for breaking changes to the on-disk layout (for example the move from a
+flat `lib/` to `site/`, which requires reinstalling packages and repointing
+`RAKULIB`).
