@@ -19,11 +19,13 @@ zef install .          # 先 --dry 干跑也行
 装完会多出一个 `raku-pm` 命令（Windows 下 zef 生成 `raku-pm.exe`，在 `site/bin` 里）：
 
 ```bash
-raku-pm                      # 无参数：打印帮助，退出码 0
-raku-pm help                 # 同上（推荐）
-raku-pm list                 # 列出仓库可安装的包（需先把 repo/ 设为仓库根）
-RAKUPM_REPO=repo raku-pm install Web::App
-zef uninstall RakuPM         # 卸载
+raku-pm                            # 无参数：打印帮助，退出码 0
+raku-pm help                       # 同上（推荐）
+raku-pm install Web::App           # 按模块名装（从本地仓库）
+RAKUPM_REPO=repo raku-pm install Web::App   # 显式指定仓库根
+raku-pm install https://github.com/raku-community-modules/File-Temp.git
+                                   # 直接从 git URL 装（叶子模式）
+zef uninstall RakuPM               # 卸载
 ```
 
 > **小坑**：`raku-pm --help` 在 PowerShell 下会被 zef wrapper 拦截成"Usage: ..."的默认提示（wrapper 用 `*%` 命名参数吃掉了 `--help`），所以推荐用 `raku-pm help` 或直接 `raku-pm` 看完整帮助。
@@ -38,8 +40,34 @@ raku bin/raku-pm.raku list
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
-| `RAKUPM_REPO` | 本地仓库根（扫描其下 `META.json`） | 当前目录 `.` |
-| `RAKUPM_TARGET` | 安装目标根（store/lib/锁文件） | `~/.raku-pm` |
+| `RAKUPM_REPO` | 本地仓库根（扫描其下 `META6.json` 或 `META.json`） | 当前目录 `.` |
+| `RAKUPM_TARGET` | 安装目标根（store/lib/锁文件/git-cache） | `~/.raku-pm` |
+
+### 从 git URL 安装
+
+raku-pm 可以直接从 git 仓库装一个发行版，**只装叶子包，不递归解析依赖**——这是和 zef 的最大区别。
+
+```bash
+raku-pm install https://github.com/raku-community-modules/File-Temp.git
+```
+
+输出：
+```
+==> 克隆到本地缓存：.../git-cache/github.com/raku-community-modules/File-Temp.git
+⚠  教学版 git 模式未解析依赖（File::Directory::Tree），需要时请分别装
+将安装 1 个发行版（git 叶子模式）：
+  · File::Temp:ver<0.0.0-ad3445e>:auth<git:github.com>
+==> 存入存储：File::Temp 0.0.0-ad3445e (be25c423)
+==> 已激活 File::Temp 0.0.0-ad3445e
+```
+
+要点：
+
+- 仓库会被 `git clone --depth 1` 到 `$RAKUPM_TARGET/git-cache/<host>/<repo>.git/`，**下次装同一仓库走 `git pull --ff-only`**，不重新下载。
+- 版本号固定用 `0.0.0-<git-sha7>`，auth 用 `git:<host>`——因为我们不解析 git tag 当版本，纯粹拿 HEAD。
+- 解析 `META6.json`（Raku 标准格式）而非我们自己的 `META.json`。两种格式 `Distribution.from-meta-file` 都认。
+- **不解析依赖**：File::Temp 依赖 `File::Directory::Tree`，需要你分别 `raku-pm install <file-directory-tree-url>` 自己装。这是教学版简化，真实包管理器会递归 fetch 依赖链。
+- 仓库必须带 `META6.json` 才认；缺这个文件会报错。
 
 ### META6.json 里写了什么
 

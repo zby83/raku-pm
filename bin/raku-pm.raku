@@ -30,6 +30,7 @@ sub help-text() {
 
 命令：
   install <模块> [约束] [--version=X] [--locked] [--dry]   安装模块及依赖
+  install <git-url> [--locked] [--dry]                     从 git URL 安装叶子包
   upgrade <模块名> [--dry]                                 升级到最新
   uninstall <模块名>                                       卸载
   list                                                     列出仓库可安装的包
@@ -78,16 +79,27 @@ sub MAIN(*@args) {
 
     given $cmd {
         when 'install' {
-            die "请指定要安装的模块名" unless @positional;
-            my $module = @positional.shift;
-            my $constraint = @positional.elems ?? @positional.join(' ') !! '';
-            $client.install(
-                $module,
-                $constraint,
-                :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
-                :locked(?%opts<locked>),
-                :dry(?%opts<dry>),
-            );
+            die "请指定要安装的模块名或 git URL" unless @positional;
+            my $spec = @positional.shift;
+            # git URL：远程叶子包模式（不解析依赖）
+            if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /'.git' $/ {
+                $client.install-from-git(
+                    $spec,
+                    :locked(?%opts<locked>),
+                    :dry(?%opts<dry>),
+                );
+            }
+            else {
+                my $module = $spec;
+                my $constraint = @positional.elems ?? @positional.join(' ') !! '';
+                $client.install(
+                    $module,
+                    $constraint,
+                    :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
+                    :locked(?%opts<locked>),
+                    :dry(?%opts<dry>),
+                );
+            }
         }
         when 'upgrade' {
             die "请指定要升级的模块名" unless @positional;

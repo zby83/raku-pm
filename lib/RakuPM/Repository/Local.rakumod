@@ -12,8 +12,9 @@ has IO::Path $.root is required;
 
 method id(--> Str) { "local:{$!root}" }
 
-# 扫描 root 下所有含 META.json 的子目录，构建索引。
-# 注意：目录名不重要，身份由 META.json 里的 name+version 决定。
+# 扫描 root 下所有含 META*.json 的子目录，构建索引。
+# 优先 META6.json（Raku 标准），回退 META.json（我们的简化版）。
+# 注意：目录名不重要，身份由 meta 文件里的 name+version 决定。
 # 这样同一个发行版的多个版本可以放在任意目录（如 JSON/ 与 JSON2/）。
 method !index(--> Hash) {
     my %providers;                     # module => @dist-names
@@ -23,14 +24,21 @@ method !index(--> Hash) {
 
     if $!root.d {
         for $!root.dir.grep(*.d) -> $dir {
-            my $meta = $dir.add('META.json');
-            next unless $meta.e;
-            my $dist = RakuPM::Distribution.from-meta-file($meta);
+            # 优先 Raku 标准 META6.json
+            my $meta = $dir.add('META6.json');
+            my $parser = 'from-meta6-file';
+            unless $meta.e {
+                $meta = $dir.add('META.json');
+                $parser = 'from-meta-file';
+                next unless $meta.e;
+            }
+
+            my $dist = RakuPM::Distribution."$parser"($meta);
             my $name = $dist.name;
             %dist-meta{$name}.push($dist);
             %dist-version{$name}.push($dist.version);
             %source-dir{"$name\0{$dist.version}"} = $dir;
-            for @($dist.provides) -> $mod {
+            for @(($dist.provides) // []) -> $mod {
                 %providers{$mod}.push($name);
             }
         }

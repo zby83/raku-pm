@@ -35,7 +35,10 @@ method provides-module(Str $mod --> Bool) {
     $mod (elem) @!provides
 }
 
-# 从 META.json 文件解析出一个 Distribution
+# 从 META 文件解析出一个 Distribution
+# 同时支持两种格式：
+#   1. 我们的 META.json（provides=Array，depends=平铺 Hash）
+#   2. Raku 标准的 META6.json（provides=Hash{name=>path}，depends={runtime:{requires:[...]}}）
 method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     my %meta = from-json($path.slurp);
     RakuPM::Distribution.new:
@@ -43,8 +46,60 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :version(%meta<version>),
         :auth(%meta<auth> // 'unknown'),
         :description(%meta<description> // ''),
-        :provides(%meta<provides> // []),
-        :depends(%meta<depends> // {});
+        :provides(self!normalize-provides(%meta<provides>)),
+        :depends(self!normalize-depends(%meta<depends>));
+}
+
+# Raku 标准的 META6.json 用同一解析逻辑（顶层字段名一致，只是子结构不同）
+method from-meta6-file(IO::Path $path --> RakuPM::Distribution) {
+    self.from-meta-file($path);
+}
+
+# provides 在两种格式里分别是 Array 与 Hash{name=>path}
+method !normalize-provides($p --> List) {
+    return () unless $p.defined;
+    return $p.keys.List if $p ~~ Hash;
+    return @$p.List    if $p ~~ Positional;
+    ()
+}
+
+# depends 在两种格式里分别是平铺 Hash 与 {runtime:{requires:[...]}}
+# 解析 "Module:ver<X.Y+>:auth<...>" 这种带后缀的 require 条目。
+method !normalize-depends($d --> Hash) {
+    return {} unless $d.defined;
+
+    # META6 风格：runtime.requires 数组
+    my @runtime-req;
+    if $d ~~ Hash && $d<runtime> ~~ Hash {
+        @runtime-req = @($d<runtime><requires> // []);
+    }
+    if @runtime-req.elems {
+        my %h;
+        for @runtime-req -> $req {
+            my $name = $req;
+            my $ver  = '';
+            # 解析 "Foo::Bar:ver<1.0+>:auth<...>" 这类带修饰符的 require 条目。
+            # 用 :ver<...> 作为锚点（最后一个）切一刀，避免 split(':',2) 把 :: 名字切坏。
+            if $req.contains(':ver<') {
+                my $i = $req.index(':ver<');
+                $name = $req.substr(0, $i);
+                $ver  = $req.substr($i + ':ver<'.chars);
+                my $gt = $ver.index('>');
+                $ver = $ver.substr(0, $gt) if $gt.defined;       # 去尾巴 :auth<...> 等
+            }
+            elsif $req ~~ /':' \w+ '<' / {
+                # 单冒号后接修饰符（:auth<...> / :api<...>），分离
+                ($name, $_) = $req.split(':', 2);
+            }
+            # 否则整体作为名字（可能含 ::，如 IO::Path）
+            %h{$name} = $ver eq '' ?? '*' !! $ver;
+        }
+        return %h;
+    }
+
+    # 平铺 Hash 风格（我们的 META.json）
+    return $d.Hash if $d ~~ Hash;
+    {}
 }
 
 # 序列化成 META.json 内容

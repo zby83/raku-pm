@@ -20,9 +20,16 @@ unit class RakuPM::Store;
 
 has IO::Path $.root is required;
 
+# 把发行版名转成安全的目录段。
+# Windows 上 `:` 是保留字符，所以 `File::Temp` 必须用 `File-Temp` 这种形式。
+# 反向还原靠每个目录里的 META.json（那里仍存真名）。
+method !safe-name(Str $name --> Str) {
+    $name.subst('::', '-', :g)
+}
+
 # 某个发行版某版本在 store 中的目录
 method path-for(Str $name, Str $version --> IO::Path) {
-    $!root.add($name).add($version)
+    $!root.add(self!safe-name($name)).add($version)
 }
 
 # 该版本是否已在 store 中
@@ -30,17 +37,33 @@ method has(Str $name, Str $version --> Bool) {
     self.path-for($name, $version).add('META.json').e
 }
 
-# store 中某个发行版的所有已缓存版本
+# store 中某个发行版的所有已缓存版本（读 META.json 拿到真名匹配）
 method cached-versions(Str $name --> List) {
-    my $dir = $!root.add($name);
+    my $dir = $!root.add(self!safe-name($name));
     return () unless $dir.d;
-    $dir.dir.grep(*.d).map(*.basename).List
+    my @vs;
+    for $dir.dir.grep(*.d) -> $sub {
+        my $meta = $sub.add('META.json');
+        next unless $meta.e;
+        my $dist = RakuPM::Distribution.from-meta-file($meta);
+        @vs.push($dist.version) if $dist.name eq $name;
+    }
+    @vs.List
 }
 
-# store 中所有发行版
+# store 中所有发行版（读 META.json 取真名，去重）
 method all-names(--> List) {
     return () unless $!root.d;
-    $!root.dir.grep(*.d).map(*.basename).List
+    my %seen;
+    for $!root.dir.grep(*.d) -> $sub {
+        for $sub.dir.grep(*.d) -> $ver-dir {
+            my $meta = $ver-dir.add('META.json');
+            next unless $meta.e;
+            my $dist = RakuPM::Distribution.from-meta-file($meta);
+            %seen{$dist.name}++;
+        }
+    }
+    %seen.keys.List
 }
 
 # 物化：把一个源码目录收进 store（相当于"下载并解包"后的落盘）
@@ -90,7 +113,7 @@ method remove(Str $name, Str $version --> Nil) {
     my $dir = self.path-for($name, $version);
     self!rm-tree($dir) if $dir.d;
     # 该发行版已无任何版本时，清掉空目录
-    my $parent = $!root.add($name);
+    my $parent = $!root.add(self!safe-name($name));
     $parent.rmdir if $parent.d && !$parent.dir.elems;
 }
 

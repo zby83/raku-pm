@@ -24,8 +24,23 @@ has RakuPM::Store     $.store;
 has RakuPM::Installer $.installer;
 has RakuPM::Lock      $.lock;
 
+# 把 Git Bash / MSYS 风格的路径（/c/Users/foo）转成 Windows 原生路径（C:\Users\foo）。
+# 否则 Raku 会把 /c/Users/foo 当字面相对路径，写到 C:\c\Users\foo 这种鬼位置。
+# PowerShell/CMD 直接传 C:\... 时不会触发。
+sub normalize-path(Str $p --> IO::Path) {
+    if $p ~~ m{^ '/' (<[a..z]>) '/'} {
+        my $drive = $0.uc;
+        my $rest  = $p.substr(3).subst('/', '\\', :g);
+        return ($drive ~ ':' ~ '\\' ~ $rest).IO;
+    }
+    $p.IO.absolute
+}
+
 submethod TWEAK(:$repo-root) {
     @!repos = [ RakuPM::Repository::Local.new(:root(($repo-root // '.').IO)) ] unless @!repos;
+
+    # 修正 Git Bash / MSYS 路径
+    $!target = normalize-path($!target.Str);
 
     # 默认布局：target 下分 store/ 存包，锁文件放 target/raku-pm.lock
     $!store-root //= $!target.add('store');
@@ -190,6 +205,153 @@ method uninstall(Str $name --> Nil) {
     $!installer.uninstall($name);
     $!lock.remove($name);
     say "已卸载 $name";
+}
+
+# ============ 远程（git URL）安装 ============
+
+# 从 git URL 安装一个发行版。
+# 流程：clone → 解析 META6.json → 入 store → 激活 → 写锁。
+# 不跑 Resolver：教学版 git 模式只装叶子包，依赖需要用户手动再装。
+method install-from-git(Str $url,
+                        Bool :$locked = False, Bool :$dry = False --> Nil) {
+    die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
+
+    # dry：只 clone 一份看看，不写 store/lock
+    if $dry {
+        my $cache-dir = self!ensure-git-clone($url);
+        my $dist      = self!distribution-from-git($url, $cache-dir);
+        say "将安装 1 个发行版（git 叶子模式）：";
+        say "  · {$dist.identity()}";
+        say "--dry：仅解析，未落盘";
+        return;
+    }
+
+    my $cache-dir = self!ensure-git-clone($url);
+    my $dist      = self!distribution-from-git($url, $cache-dir);
+
+    say "将安装 1 个发行版（git 叶子模式）：";
+    say "  · {$dist.identity()}";
+
+    $!lock.enforce([$dist]) if $locked && $!lock.exists;
+
+    if $!store.has($dist.name, $dist.version) {
+        say "==> 已在存储中：{$dist.name} {$dist.version}";
+    }
+    else {
+        my $digest = $!store.put($dist, $cache-dir);
+        say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
+    }
+
+    $!installer.install($dist);
+    say "==> 已激活 {$dist.name} {$dist.version}";
+
+    if $dist.depends.elems {
+        note "⚠  教学版 git 模式未解析依赖（{$dist.depends.keys.join('、')}），"
+           ~ "需要时请分别装：raku-pm install <url>";
+    }
+
+    $!lock.write([$dist], :store($!store));
+    say "✓ 完成。锁文件已更新：{$!lock-path}";
+}
+
+# 检测 git 是否可用
+method !has-git(--> Bool) {
+    try { run('git', '--version', :out); True } // False
+}
+
+# 把 git URL 规整成一个本地 cache 目录，已存在则 pull，否则 clone。
+method !ensure-git-clone(Str $url --> IO::Path) {
+    my $cache-root = $!target.add('git-cache');
+    my $key        = self!git-cache-key($url);
+    my $cache-dir  = $cache-root.add($key);
+
+    if $cache-dir.d {
+        say "==> 更新本地缓存：$cache-dir";
+        my $proc = run('git', '-C', $cache-dir.Str, 'pull', '--ff-only',
+                       :out, :err);
+        if $proc.exitcode != 0 {
+            note "git pull 失败，尝试复用本地缓存";
+        }
+    }
+    else {
+        $cache-root.mkdir;
+        say "==> 克隆到本地缓存：$cache-dir";
+        my $proc = run('git', 'clone', '--depth', '1', $url, $cache-dir.Str,
+                       :out, :err);
+        die "git clone 失败（exit={$proc.exitcode}）" if $proc.exitcode != 0;
+    }
+
+    $cache-dir
+}
+
+# 把 URL 规整成文件系统安全的相对路径：
+#   https://github.com/raku-community-modules/File-Temp.git
+#   → github.com/raku-community-modules/File-Temp.git
+#   git@github.com:foo/bar.git
+#   → github.com/foo/bar.git
+method !git-cache-key(Str $url --> Str) {
+    my $u = $url;
+
+    if $u.starts-with('git@') {
+        # git@host:path → host/path（去掉 git@ 前缀，冒号换斜杠）
+        $u = $u.substr(4);
+        $u = $u.subst(':', '/');
+    }
+    elsif $u.starts-with('https://') {
+        $u = $u.substr('https://'.chars);
+    }
+    elsif $u.starts-with('http://') {
+        $u = $u.substr('http://'.chars);
+    }
+    elsif $u.starts-with('git://') {
+        $u = $u.substr('git://'.chars);
+    }
+
+    $u ~~ s/^ \/+ //;
+    $u = $u.subst(/ <[\/\\]> /, '/', :g);
+    $u
+}
+
+# 从 clone 出的目录读 META6.json 构造 Distribution。
+# 版本号用 0.0.0-<git-sha7>，auth 用 git:<host>。
+method !distribution-from-git(Str $url, IO::Path $cache-dir --> RakuPM::Distribution) {
+    my $meta6 = $cache-dir.add('META6.json');
+    die "git 仓库 $url 缺少 META6.json（不是 Raku 发行版？）" unless $meta6.e;
+
+    my $sha = self!git-short-sha($cache-dir);
+    my $dist = RakuPM::Distribution.from-meta6-file($meta6);
+    my $host = self!host-of($url);
+
+    # 强制覆盖 version 与 auth（git 仓库拿 HEAD，不读 tag 当版本）
+    RakuPM::Distribution.new(
+            :name($dist.name),
+            :version("0.0.0-{$sha}"),
+            :auth("git:{$host}"),
+            :description($dist.description),
+            :provides($dist.provides),
+            :depends($dist.depends),
+        )
+}
+
+method !git-short-sha(IO::Path $dir --> Str) {
+    my $proc = run('git', '-C', $dir.Str, 'rev-parse', '--short=7', 'HEAD',
+                   :out);
+    $proc.out.slurp(:close).trim
+}
+
+method !host-of(Str $url --> Str) {
+    if $url.starts-with('https://') {
+        return $url.substr(8).split('/', 2)[0] // 'unknown';
+    }
+    if $url.starts-with('http://') {
+        return $url.substr(7).split('/', 2)[0] // 'unknown';
+    }
+    if $url.starts-with('git@') {
+        # git@host:path
+        my $rest = $url.substr(4);
+        return $rest.split(':', 2)[0] // 'unknown';
+    }
+    'unknown'
 }
 
 # ============ 内部 ============
