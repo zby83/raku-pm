@@ -607,19 +607,28 @@ method list-installed(--> Nil) {
 # 多版本解析依赖 CUR::Installation 的元数据，所以必须用 `inst#` 前缀——
 # 少了它，Rakudo 会把目录当普通文件仓库，`:ver<>` 约束就形同虚设。
 method show-env(--> Nil) {
-    my $spec = $!installer.raku-lib-spec;
+    my $spec     = $!installer.raku-lib-spec;
+    my $bin-path = $!target.add('bin').absolute;
     say "# bash / zsh / Git Bash：";
     say "export RAKULIB=\"$spec\"";
+    say "export PATH=\"$bin-path:\$PATH\"";
     say "";
     say "# PowerShell：";
     say "\$env:RAKULIB = \"$spec\"";
+    say "\$env:PATH = \"$bin-path;\$env:PATH\"";
     say "";
     say "# cmd.exe：";
     my $w = $spec.subst('\\', '\\\\', :g);
+    my $b = $bin-path.subst('\\', '\\\\', :g);
     say "set RAKULIB=$w";
+    say "set PATH=$b;%PATH%";
     say "";
     say "# 或者每次运行临时指定：";
     say "raku -I\"$spec\" your-script.raku";
+    say "";
+    say "# bin/ 里是装包时自动放进去的可执行脚本 wrapper（如 raku-pm）——";
+    say "# 加到 PATH 后就能直接敲命令名运行。Windows cmd/PowerShell 上";
+    say "# 如果 PATH 找不到，看看 `$bin-path` 下是不是有 wrapper 文件。";
 }
 
 method list-available(--> Nil) {

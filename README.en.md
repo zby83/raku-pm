@@ -143,14 +143,15 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.13.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.14.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
 - `depends.runtime` → `JSON::Fast`, `HTTP::Tiny` (the MD5 fingerprint comes from the
   bundled pure-Raku `RakuPM::MD5` — no ecosystem dependency); zef installs
   these first
-- `bin` → `bin/raku-pm.raku`, which becomes a command after install
+- `bin` → `bin/raku-pm.raku`, which after install is symlinked (or copied) into
+  `<target>/bin/raku-pm` so you can run the bare command name once `bin/` is on `PATH`.
 - `test-depends` → `Test`, so `zef install` runs `t/` first and refuses to
   install if they fail
 
@@ -438,7 +439,11 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
 - **Pin a version**: `install JSON --version=1.0.0` (downgrades too).
 - **Upgrade**: `upgrade JSON` moves to the highest version in the repositories.
 - **Coexistence ≠ conflict**: with no version given, `use` gets the highest one;
-  with `:ver<>`, Rakudo matches exactly.
+  with `:ver<>`, Rakudo matches exactly. "Highest" here means real `RakuPM::Version.cmp`
+  — `0.13.0` > `0.9.2`. Sorting them as strings (the obvious `.sort`) puts
+  `"0.13.0"` < `"0.9.2"` because `'1' < '9'`, and a freshly-installed `0.9.2` ends
+  up as the active version over a later-installed `0.13.0`. `installed-versions`
+  uses `RakuPM::Version.cmp` so the highest is always the highest.
 
 ## Multiple versions and `use Foo:ver<1.2.3>`
 
@@ -883,10 +888,11 @@ raku -Ilib t/resources.t         # resources/ copy + %?RESOURCES after install (
 raku -Ilib t/conflict-msg.t      # conflict errors with full requester chain (16)
 raku -Ilib t/build.t             # build stage: Build.pm, builder field, build-depends (28)
 raku -Ilib t/skip-installed.t    # skipping installed/stored dists + auto re-admit + install-chain ledger self-heal (39)
+raku -Ilib t/bin-and-sort.t      # bin wrapper + installed-versions by semver (11)
 raku -Ilib t/cli-version.t       # `version` / `version <module>` (9)
 ```
 
-333 assertions total.
+344 assertions total.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version

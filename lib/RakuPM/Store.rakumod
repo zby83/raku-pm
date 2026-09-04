@@ -114,12 +114,23 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
         self!copy-tree($src-res, $dest-res);
     }
 
+    # 复制 bin/（可执行脚本）。CUR::Installation 装包时不会自动处理 bin 字段——
+    # 这是 Distribution::Path 的语义盲点；zef 走独立的 ExtractBin 服务。
+    # 我们在这里就复制好，让 store 是发行版内容的「完整快照」，
+    # 之后 Installer.!install-bin 从 store 里取脚本做 wrapper。
+    my $src-bin = $source.add('bin');
+    if $src-bin.d {
+        my $dest-bin = $dest.add('bin');
+        $dest-bin.mkdir;
+        self!copy-tree($src-bin, $dest-bin);
+    }
+
     # 再写一份 Raku 标准 META6.json。
     # 它是 CompUnit::Repository::Installation（zef 装包用的那套机制）唯一认的元数据，
     # 而且 provides 是「模块名 => 相对路径」——比我们的 META.json 多一样东西。
     # resources 也必须写进去，否则 CUR::Installation 不知道这个包带了资源，
     # %?RESOURCES 依然取不到（文件复制过去了也没用）。
-    $dest.add('META6.json').spurt(to-json(self!meta6-for($dist, $dest), :sorted-keys));
+    $dest.add('META6.json').spurt(to-json(self!meta6-for($dist, $dest, $source), :sorted-keys));
 
     # 计算并写入内容指纹（放在最后：指纹覆盖 META.json + META6.json + lib + resources 全部文件）
     my $digest = self!fingerprint($dest);
@@ -131,7 +142,10 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
 # 与我们的 META.json 的差别就在 provides：META6 要求「模块名 => 相对路径」，
 # 而 RakuPM::Distribution.provides 只留了模块名（路径在解析索引时就被丢掉了），
 # 所以这里得从 lib/ 目录把路径反推回来。
-method !meta6-for(RakuPM::Distribution $dist, IO::Path $root --> Hash) {
+#
+# :$source 传进来是为了在 META6.json 里保留 bin 字段（Distribution 没存它，
+# 我们从源码目录的 META6.json 直接读；bin 脚本本来在源码里也是必要的）。
+method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? --> Hash) {
     %(
         name      => $dist.name,
         version   => $dist.version,
@@ -142,7 +156,20 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root --> Hash) {
         # 只声明「磁盘上真实存在」的资源：声明了却找不到会让 CUR::Installation
         # 装不上，宁可少声明也别瞎声明（文件缺失属于包本身的问题，另说）。
         resources => self!existing-resources($root.add('resources'), $dist.resources),
+        # bin 字段：源码里有 bin 目录就照搬。CUR::Installation 不处理它，但
+        # 我们自己的 Installer.!install-bin 靠它来决定要不要建 wrapper。
+        bin       => $source.defined ?? self!bin-from-source($source) !! [],
     )
+}
+
+# 读源码目录的 META6.json 的 bin 字段；读不到就空列表。
+# 跟 provides/resources 不同：bin 字段是纯字符串数组（路径列表），
+# 没必要做磁盘存在性过滤（反正复制那一步已经做了）。
+method !bin-from-source(IO::Path $source --> List) {
+    my $m6 = $source.add('META6.json');
+    return () unless $m6.e;
+    my %meta = from-json($m6.slurp);
+    (%meta<bin> // ()).flat.List
 }
 
 # 从声明的 resources 清单里挑出真实存在的那些。

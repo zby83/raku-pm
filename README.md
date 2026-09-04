@@ -125,10 +125,10 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.13.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.14.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
-- `bin` → `bin/raku-pm.raku`，装完变成可执行命令
+- `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
 - `test-depends` → `Test`，所以 `zef install` 会先跑 `t/` 下的测试，挂了就不装
 
 ## 架构总览
@@ -799,6 +799,7 @@ raku -Ilib t/resources.t      # resources/ 复制 + 装完 %?RESOURCES 可读（
 raku -Ilib t/conflict-msg.t   # 依赖冲突报错带完整请求链（16 项）
 raku -Ilib t/build.t          # 构建阶段：Build.pm / builder 字段 / build-depends（28 项）
 raku -Ilib t/skip-installed.t # 跳过已装/已入库 + 老格式 store 自动重新入库 + 安装链账本自愈（39 项）
+raku -Ilib t/bin-and-sort.t   # bin wrapper 软链 + installed-versions 按 semver 排序（11 项）
 raku -Ilib t/cli-version.t    # version / version <模块> 查已装与激活版本（9 项）
 ```
 
@@ -865,7 +866,9 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 `build-depends` 会在构建前自动装好；`--no-build` 可跳过）、
 **resources/ 随包复制并在 META6.json 声明（装完 `%?RESOURCES` 可用，native 包的 .so/.dll 才能被找到）**、
 依赖冲突报错带**完整请求链**（谁要求了什么版本，一眼定位该 pin 哪边）、
-锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译。
+锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译、
+**META6 bin 字段自动出 wrapper**（如 `raku-pm` 自装后直接敲 `raku-pm` 就能跑；
+软链优先，跨盘/无权限退化为复制）、**多版本激活按 semver 取最高**（不是字符串字典序）。
 
 在 `CompUnit::Repository::Installation`（zef 装包用的就是它）里装包，多版本可并存，
 `use Foo:ver<1.2.3>` 由 Rakudo 自己解析。

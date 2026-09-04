@@ -22,6 +22,7 @@
 
 use RakuPM::Distribution;
 use RakuPM::Store;
+use RakuPM::Version;
 use JSON::Fast;
 
 unit class RakuPM::Installer;
@@ -59,7 +60,62 @@ method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     # :force —— 重复安装同一版本时覆盖，而不是抛「已安装」
     self!repo.install($d6, :force);
 
+    # bin 字段（CUR::Installation 不处理它，zef 也是另起一个 ExtractBin 服务）
+    self!install-bin($dir);
+
     self!record($dist, :$source);
+}
+
+# 把 META6.json bin 字段里的脚本放到 $!target/bin/ 下，去掉 .raku/.rakumod 后缀。
+#
+# 为什么不靠 CUR::Installation：Distribution::Path 的 install 语义只覆盖
+# provides/lib 的模块挂载，bin 字段是「可执行脚本」另一回事。zef 在
+# lib/Zef/Service/Shell/ExtractBin.rakumod 单独做这件事，raku-pm 走自己的实现。
+#
+# 软链 vs 复制：
+#   · 软链：源文件改了，目标立即生效；装新版时直接换 symlink。
+#   · 复制：跨文件系统 / 无 symlink 权限时退路。
+#   都尝试，软链失败就退化到复制。
+method !install-bin(IO::Path $dist-dir --> Nil) {
+    my $meta-file = $dist-dir.add('META6.json');
+    return unless $meta-file.e;
+    my %meta = from-json($meta-file.slurp);
+    my @bin = (%meta<bin> // ()).flat;
+    return unless @bin.elems;
+
+    my $bin-dir = $!target.add('bin');
+    $bin-dir.mkdir;
+
+    for @bin -> $rel {
+        my $src = $dist-dir.add($rel);
+        next unless $src.e;
+
+        # 目标文件名：去掉 .raku / .rakumod 后缀（POSIX 风格的可执行命令名）。
+        # 源脚本第一行的 `#!/usr/bin/env raku` shebang 在 Linux/macOS 与 Git Bash
+        # 上生效；Windows cmd/PowerShell 需要额外 .bat wrapper（见 !install-bin-windows）。
+        my $src-name = $src.IO.basename;
+        my $base = $src-name;
+        $base ~~ s/ '.' rakumod $//;
+        $base ~~ s/ '.' raku    $//;
+
+        my $dst = $bin-dir.add($base);
+
+        # 软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）
+        my $linked = try {
+            if $dst.e && $dst.l { $dst.unlink }
+            $dst.symlink($src.absolute);
+            $dst.l
+        };
+        if $linked && $dst.l {
+            say "==> bin/{$base} → 软链 → {$rel}";
+        }
+        else {
+            try $dst.unlink if $dst.e && $dst.l;
+            $src.copy($dst);
+            try $dst.chmod(0o755) if $dst.e;   # Windows 上 chmod 是 noop
+            say "==> bin/{$base} ← 复制";
+        }
+    }
 }
 
 # 把仓库链上发现、但账本缺失的发行版补记进账本（自愈）。
@@ -98,12 +154,20 @@ method installed-version(Str $name --> Str) {
 
 # 某个包已安装的【全部】版本（升序）。多版本共存后这才是真相，
 # installed-version 只是它的「取最高」视图。
+#
+# 排序用 RakuPM::Version.cmp 而不是字符串字典序——字典序里
+# "0.13.0" < "0.9.2"（因为 '1' < '9'），会误把 0.9.2 当成最高版本。
+# 用户的实测案例：装 0.9.2 与 0.13.0 之后，installed 显示星号在 0.9.2
+# 上，明明最后装的是 0.13.0。
 method installed-versions(Str $name --> List) {
     my $r = self.list-installed.first({ $_<name> eq $name });
     return () unless $r.defined;
     # 兼容老账本：早期只记单个 version 字段
     my @v = |@($r<versions> // []), ($r<version> // '');
-    @v.grep(*.chars).unique.sort.List
+    # 注意：semver 比较才是对的，"0.13.0" > "0.9.2"，不是字典序
+    @v.grep(*.chars).unique
+        .sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) })
+        .List
 }
 
 # ============ 内部实现 ============
