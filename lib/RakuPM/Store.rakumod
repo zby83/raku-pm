@@ -37,12 +37,24 @@ method has(Str $name, Str $version --> Bool) {
     self.path-for($name, $version).add('META.json').e
 }
 
-# 条目是否是「老格式」：有 META.json 但缺标准 META6.json。
-# META6.json 是 0.2.x 才开始写的（CUR::Installation 只认它），老条目入库时
-# 还没有这个文件 —— 直接激活会炸（Installer 就会报「缺少 META6.json」）。
-# 与其让用户手动画掉重装，不如识别出来重新入库。
-method needs-readmit(Str $name, Str $version --> Bool) {
-    self.has($name, $version) && !self.path-for($name, $version).add('META6.json').e
+# 条目是否是「老格式」，需要重新入库。两类：
+#   1. 有 META.json 但缺标准 META6.json —— 0.2.x 之前入库的，直接激活会炸
+#      （Installer 报「缺少 META6.json」）；
+#   2. META6.json 有，但发行版声明了 resources 而 store 里存的是空列表 ——
+#      0.4.0（resources 支持落地）之前入库的：资源文件没复制、声明也是空，
+#      激活后 %?RESOURCES<key> 查不到，资源对象回退成 resources 目录，
+#      模块一 .open 就崩（如 Data::Generators 的 csv 资源）。
+# :$dist 传发行版对象时才做第 2 类检查（它带元数据里声明的资源清单）。
+method needs-readmit(Str $name, Str $version, RakuPM::Distribution :$dist --> Bool) {
+    return False unless self.has($name, $version);
+    my $dir = self.path-for($name, $version);
+    return True unless $dir.add('META6.json').e;
+    if $dist.defined && $dist.resources.elems {
+        my %m6 = from-json($dir.add('META6.json').slurp);
+        my @stored = @(%m6<resources> // []);
+        return True unless @stored.elems;
+    }
+    False
 }
 
 # store 中某个发行版的所有已缓存版本（读 META.json 拿到真名匹配）

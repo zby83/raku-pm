@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.8.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.8.1>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -864,8 +864,9 @@ time — its native-resource convention, identical under zef.)
 `t/skip-installed.t` covers "don't redo work": dists already installed at the exact
 version (via raku-pm's own ledger or the zef-side site/home/vendor repositories on
 the repo chain) are skipped entirely; dists already in the store skip build and
-test; legacy store entries (pre-0.2.x, missing the standard META6.json) are
-re-admitted automatically; `--force` re-runs everything.
+test; legacy store entries (pre-0.2.x without META6.json, or pre-0.4.0 with an
+empty resources declaration) are re-admitted automatically; `--force` re-runs
+everything.
 
 ## Implemented vs. not
 
@@ -888,7 +889,7 @@ automatically before the build; `--no-build` skips it),
 `%?RESOURCES` works after install — native `.so`/`.dll` payloads are findable),
 **skipping already-processed work** (installed dists at the exact version —
 including zef-installed ones — skipped entirely; store hits skip build and test;
-legacy store entries auto re-admitted; `--force` re-runs it all),
+legacy store entries (missing META6.json or with stale empty resources) auto re-admitted; `--force` re-runs it all),
 dependency-conflict errors showing the **full chain of requesters** (who asked for
 which version, so you can see at a glance which side to pin).
 

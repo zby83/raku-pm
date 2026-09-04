@@ -132,4 +132,72 @@ LEAVE { rmrf($tmp) }
     is $marker.lines.elems, 2, '重新入库不重跑测试（老条目入库时已验过，只有元数据格式过时）';
 }
 
+# ---------- 5. 资源声明过时的老条目（0.4.0 之前入库）----------
+# 0.4.0 才有 resources 支持：之前入库的条目 META6.json 存在但 resources 是空列表，
+# 激活后 %?RESOURCES<key> 查不到，模块一 .open 就崩（Data::Generators 的真实案例）。
+{
+    my $src = $tmp.add('ra2-src').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('RA2.rakumod').spurt('unit module RA2;');
+    $src.add('resources').mkdir;
+    $src.add('resources').add('data.csv').spurt('a,b');
+    $src.add('META6.json').spurt(to-json({
+        name => 'RA2', version => '1.0', auth => 'demo',
+        provides => { RA2 => 'lib/RA2.rakumod' },
+        resources => ['data.csv'], depends => {},
+    }, :sorted-keys));
+    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $store = RakuPM::Store.new(:root($tmp.add('ra2-store')));
+    $store.put($dist, $src);
+    nok $store.needs-readmit('RA2', '1.0', :$dist), '新条目（带资源）不需要重新入库';
+
+    # 模拟 0.4.0 之前的入库结果：META6.json 在，但 resources 是空列表
+    my $m6 = $store.path-for('RA2', '1.0').add('META6.json');
+    my %m = from-json($m6.slurp);
+    %m<resources> = [];
+    $m6.spurt(to-json(%m, :sorted-keys));
+
+    ok $store.needs-readmit('RA2', '1.0', :$dist),
+       '声明了资源但存的是空列表 → 识别为过时（Data::Generators 案例）';
+    nok $store.needs-readmit('RA2', '1.0'),
+       '不传 dist 时退回第一类检查（向后兼容）';
+}
+
+# ---------- 6. Client 级：过时资源声明的条目重装时自动重新入库 ----------
+{
+    my $src = $tmp.add('resmod-src').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('ResMod.rakumod').spurt(
+        'unit module ResMod;' ~ "\n" ~
+        'sub csv() is export { %?RESOURCES<data.csv>.slurp }' ~ "\n");
+    $src.add('resources').mkdir;
+    $src.add('resources').add('data.csv').spurt('x,y');
+    $src.add('META6.json').spurt(to-json({
+        name => 'ResMod', version => '1.0', auth => 'demo',
+        provides => { ResMod => 'lib/ResMod.rakumod' },
+        resources => ['data.csv'], depends => {},
+    }, :sorted-keys));
+
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('client-target-res')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo').mkdir))]),
+    );
+    $client.install-from-dir($src, :no-test);
+
+    # 模拟老条目：卸载 + 篡改 store 的 META6.json 清空 resources
+    $client.uninstall('ResMod');
+    my $m6p = $client.store.path-for('ResMod', '1.0').add('META6.json');
+    my %m = from-json($m6p.slurp);
+    %m<resources> = [];
+    $m6p.spurt(to-json(%m, :sorted-keys));
+
+    $client.install-from-dir($src, :no-test);
+    my %m6 = from-json($m6p.slurp);
+    ok %m6<resources>.first(* eq 'data.csv'), '重装时自动重新入库，资源声明恢复';
+
+    my $proc = run('raku', '-I', $client.installer.raku-lib-spec, '-e',
+                   'use ResMod; print csv()', :out, :err);
+    is $proc.out.slurp(:close), 'x,y', '装完 %?RESOURCES 可读（截图里的崩溃不再发生）';
+}
+
 done-testing;

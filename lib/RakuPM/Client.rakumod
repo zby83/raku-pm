@@ -205,7 +205,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
 
         # ---- 跳过规则 3：store 里有但是老格式 → 重新入库 ----
         # 0.2.x 之前的 store 条目没有标准 META6.json，直接激活会炸。
-        my $readmit = !$force && $!store.needs-readmit($dist.name, $dist.version);
+        my $readmit = !$force && $!store.needs-readmit($dist.name, $dist.version, :$dist);
         if $readmit {
             say "==> 存储条目为老格式，重新入库：{$dist.name} {$dist.version}";
         }
