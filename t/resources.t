@@ -4,6 +4,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
 use RakuPM::Store;
 use RakuPM::Installer;
+use RakuPM::Repository::Ecosystem;
 
 # %?RESOURCES 端到端验证：resources/ 目录要被 store 复制、写进 META6.json、
 # 由 CUR::Installation 装到 site/ 下 —— 最后用户代码里 %?RESOURCES 才取得到。
@@ -126,6 +127,62 @@ is $inst.list-installed.elems, 0, '卸载后账本为空';
     my $proc = run('raku', '-I', $inst.raku-lib-spec, '-e',
                    'use ResDemo; print txt().e.so', :out, :err);
     nok $proc.exitcode == 0, '卸载后 use ResDemo 失败';
+}
+
+# ---------- 5. 回归：索引条目的 resources 不能丢 ----------
+# 用户实测（Windows）：zef 装 Data::Generators 0.1.11 正常，raku-pm 装却在
+# 激活阶段崩 `'...site\resources' is a directory, cannot do '.open'`。
+# 根因：**从索引条目构造 Distribution 时漏传了 resources**。
+# 索引里明明写着 resources=["dfEnglishWords.csv","dfPetNameCounts.csv"]，
+# 但 Distribution 上这一位是空的 → store 的 META6.json 里 resources 是空清单 →
+# 资源文件复制过去了，CUR::Installation 却不知道这个包带了资源 →
+# %?RESOURCES<key> 取不到 → 回退成 resources 目录 → 模块 .open 目录即崩。
+# 两条测试分别钉住「索引→Distribution」和「源码兜底」两个环节，
+# 在修复前都会红。
+{
+    # A. 索引条目 → Distribution：resources 必须被带上
+    my $idx = $tmp.add('eco-src').mkdir.add('index.json');
+    $idx.spurt(to-json([
+        %( name => 'ResEco', version => '1.0', auth => 'demo:eco',
+           provides  => { 'ResEco' => 'lib/ResEco.rakumod' },
+           resources => ['words.csv', 'pets.csv'],
+           depends   => {} ),
+    ], :sorted-keys));
+    my $url = 'file:///' ~ $idx.absolute.subst('\\', '/', :g);
+    my $eco = RakuPM::Repository::Ecosystem.new(
+        :name('eco-res'), :index-url($url),
+        :cache-root($tmp.add('eco-cache').mkdir));
+    $eco.refresh;
+    is $eco.fetch-distribution('ResEco', '1.0').resources.sort.join(','),
+       'pets.csv,words.csv',
+       '索引条目里的 resources 传进了 Distribution（丢了会导致激活阶段 %?RESOURCES 崩）';
+
+    # B. Store 兜底：即使 Distribution 上 resources 是空的（索引漏字段），
+    #    入库也要从源码目录的 META6.json 补回来 —— 索引质量参差，源码才是权威
+    my $b-src = $tmp.add('bare-src').mkdir;
+    $b-src.add('lib').mkdir.add('BareRes.rakumod').spurt('unit module BareRes;');
+    $b-src.add('resources').mkdir.add('words.csv').spurt('a,b,c');
+    $b-src.add('META6.json').spurt(to-json({
+        name      => 'BareRes',
+        version   => '1.0',
+        auth      => 'demo:bare',
+        provides  => { 'BareRes' => 'lib/BareRes.rakumod' },
+        resources => ['words.csv'],
+        depends   => {},
+    }, :sorted-keys));
+
+    # 故意不传 resources（Distribution 默认空）—— 模拟索引漏字段的旧行为
+    my $bare = RakuPM::Distribution.new(
+        :name('BareRes'), :version('1.0'), :auth('demo:bare'),
+        :provides(['BareRes']), :depends({}), :native-libs(()));
+    is $bare.resources.elems, 0,
+       '构造出的 Distribution 上 resources 为空（模拟索引漏字段）';
+
+    my $b-store = RakuPM::Store.new(:root($tmp.add('bare-store')));
+    $b-store.put($bare, $b-src);
+    my %b-m6 = from-json($b-store.path-for('BareRes', '1.0').add('META6.json').slurp);
+    is %b-m6<resources>.sort.join(','), 'words.csv',
+       'Distribution 上 resources 为空时，入库仍从源码 META6.json 补回资源声明';
 }
 
 done-testing;

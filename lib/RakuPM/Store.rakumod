@@ -155,11 +155,42 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? 
         depends   => $dist.depends.keys.sort.List,
         # 只声明「磁盘上真实存在」的资源：声明了却找不到会让 CUR::Installation
         # 装不上，宁可少声明也别瞎声明（文件缺失属于包本身的问题，另说）。
-        resources => self!existing-resources($root.add('resources'), $dist.resources),
+        # 声明清单 = $dist 给的 ∪ 源码 META6.json 写的（见 !declared-resources）。
+        resources => self!existing-resources(
+            $root.add('resources'),
+            self!declared-resources($dist, $source)),
         # bin 字段：源码里有 bin 目录就照搬。CUR::Installation 不处理它，但
         # 我们自己的 Installer.!install-bin 靠它来决定要不要建 wrapper。
         bin       => $source.defined ?? self!bin-from-source($source) !! [],
     )
+}
+
+# 入库时要写进 META6.json 的 resources 声明清单。
+#
+# $dist 是【索引条目】构造出来的（各生态索引质量参差，resources 字段可能缺失，
+# 早期版本 Ecosystem 构造 Distribution 时干脆漏传了它），而源码目录里的
+# META6.json 是这个发行版自己的权威元数据。两者取并集，再交给
+# !existing-resources 按磁盘存在性过滤。
+#
+# 实测案例：Data::Generators 0.1.11 索引里其实写了
+# resources=["dfEnglishWords.csv","dfPetNameCounts.csv"]，但因为 Distribution
+# 上这一位是空的，store 的 META6.json 里 resources 变成空清单 ——
+# 资源文件明明复制过去了，CUR::Installation 却不知道有资源，
+# %?RESOURCES<key> 取不到 → 回退成 resources 目录 → 模块 .open 目录即崩
+# （现象：zef 装正常，raku-pm 装在激活阶段挂）。这层兜底让「索引不全」不再致命。
+method !declared-resources($dist, IO::Path $source? --> List) {
+    my @out = |@($dist.resources // ());
+    if $source.defined {
+        my $m6 = $source.add('META6.json');
+        $m6 = $source.add('META.json') unless $m6.e;
+        if $m6.e {
+            my %meta = (try { from-json($m6.slurp) }) // %();
+            my $r = %meta<resources>;
+            @out.append($r.keys.sort)  if $r ~~ Hash;
+            @out.append($r.map(*.Str)) if $r ~~ Positional;
+        }
+    }
+    @out.unique.List
 }
 
 # 读源码目录的 META6.json 的 bin 字段；读不到就空列表。

@@ -103,6 +103,16 @@ method !norm-provides($p --> List) {
     ()
 }
 
+# 与 provides 同构（META6 里可以是数组也可以是 Hash），但语义不同：
+# 缺失时返回空清单，而**缺失正是 Data::Generators 那次崩溃的根源**——
+# 见 fetch-distribution 里的注释。
+method !norm-resources($r --> List) {
+    return () unless $r.defined;
+    return $r.keys.List if $r ~~ Hash;
+    return @$r.List    if $r ~~ Positional;
+    ()
+}
+
 # 注意：找不到时返回【空 Hash】而不是 Nil / Hash 类型对象。
 # 调用方写的是 `my %row = self!row-for(...)`：
 #   - 返回 Hash 类型对象或 Nil（会被 `-->` 约束强制成 Hash 类型对象）时，
@@ -157,7 +167,14 @@ method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
         :description(%row<description> // ''),
         :provides(self!norm-provides(%row<provides>)),
         :depends($dep-hash),
-        :native-libs($native-libs);
+        :native-libs($native-libs),
+        # resources 不能省：它决定入库时 store 的 META6.json 能不能声明资源。
+        # 少了它，CUR::Installation 就不知道这个包带了资源，%?RESOURCES<key>
+        # 取不到 → 资源对象回退成 resources 目录 → 模块一 .open 就崩。
+        # 实测 Data::Generators 0.1.11：索引里明明有
+        # resources=["dfEnglishWords.csv","dfPetNameCounts.csv"]，
+        # 就因为这一步没传，raku-pm 装必崩而 zef 装正常。
+        :resources(self!norm-resources(%row<resources>));
 }
 
 # 有些索引（比如 REA）顶层没有 auth 字段，而是把身份写在 dist 串里：
