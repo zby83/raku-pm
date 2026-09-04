@@ -62,6 +62,13 @@ method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     self!record($dist, :$source);
 }
 
+# 把仓库链上发现、但账本缺失的发行版补记进账本（自愈）。
+# 历史版本写入格式差异、安装中断等都可能造成「site 里有、账本没有」——
+# 不补记的话 installed 看不到、依赖判定也少一份依据。
+method record-entry(RakuPM::Distribution $dist --> Nil) {
+    self!record($dist)
+}
+
 # 卸载：从 CUR::Installation 摘掉，并更新账本
 method uninstall(Str $name --> Nil) {
     # CUR 侧：该发行版的所有版本都摘掉
@@ -122,7 +129,8 @@ method !record(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     %entry<version>      = $dist.version;
     %entry<auth>         = $dist.auth;
     %entry<provides>     = $dist.provides.List;
-    %entry<digest>       = $!store.digest-of($dist.name, $dist.version);
+    # 补记的包可能不在 store 里（古早条目），digest 取不到就留空
+    %entry<digest> = (try { $!store.digest-of($dist.name, $dist.version) }) // '';
     %entry<installed-at> = DateTime.now.Str;
     %entry<source> = $source if $source.chars;
     my @vs = |@(%entry<versions> // []), $dist.version;

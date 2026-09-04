@@ -249,6 +249,24 @@ LEAVE { rmrf($tmp) }
 
     # install <已装模块> → 早退跳过（空仓库下此前会先死在解析）
     lives-ok { $client.install('LibPkg') }, 'install 已装模块直接跳过（zef 同款）';
+
+    # ---------- 9. 对账自愈：site 里有、账本缺记 → installed 时补记 ----------
+    # 用户实测：raku-pm 自己装的包 installed 里看不到 —— 历史版本格式差异
+    # 或安装中断都可能造成 site 与账本不一致。自愈后不再丢包。
+    my $json-path = $tmp.add('client-target-dep').add('installed.json');
+    my @kept = from-json($json-path.slurp).grep({ $_<name> ne 'LibPkg' });
+    $json-path.spurt(to-json(@kept, :sorted-keys));
+    nok $client.installer.list-installed.first({ $_<name> eq 'LibPkg' }).defined,
+        '构造出「site 有、账本缺记」的不一致';
+
+    # site 就是 client-target-dep/site —— 伪造成真实链（生产路径 RAKULIB 会在链上）
+    my $fake-chain = [CompUnit::Repository::Installation.new(
+        prefix => $client.installer.repo-prefix.absolute)];
+    lives-ok { $client.reconcile-installed(:chain($fake-chain)) }, '对账执行成功';
+    ok $client.installer.list-installed.first({ $_<name> eq 'LibPkg' }).defined,
+       '账本缺记的包被从 site 补记回来';
+    ok '0.5' (elem) $client.installer.installed-versions('LibPkg'),
+       '补记的版本正确';
 }
 
 done-testing;

@@ -459,7 +459,36 @@ method show-store(--> Nil) {
     say "（* 表示当前激活版本）";
 }
 
+# 对账自愈：site/（自己的安装仓库）里有、账本却缺记的包 → 补记。
+# 历史版本格式差异、安装中断都可能造成这种不一致；不补记的话
+# installed 看不到它，用户会以为 raku-pm 把自己装的包弄丢了。
+# :$chain 可注入（测试用），生产路径默认走进程仓库链。
+method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
+    my %have = $!installer.list-installed.map({; $_<name> => True });
+    for @$chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        # 只补记自己 site 里的包；zef 侧的包在 installed 里单独展示
+        my $prefix = try { $repo.prefix.absolute } // '';
+        next unless $prefix && $prefix eq $!installer.repo-prefix.absolute;
+        for $repo.installed -> $d {
+            my $n = $d.meta<name>;
+            next if %have{$n};
+            my %prov = $d.meta<provides> // {};
+            my @p = %prov ~~ Hash ?? %prov.keys !! @(%prov);
+            my $v = ($d.meta<version> // $d.meta<ver> // '0.0.0').Str;
+            my $rd = RakuPM::Distribution.new(
+                :name($n), :version($v),
+                :auth(($d.meta<auth> // '').Str),
+                :provides(@p), :depends({}));
+            say "  · 账本缺记，从 site 补记：{$n} {$v}";
+            $!installer.record-entry($rd);
+            %have{$n} = True;
+        }
+    }
+}
+
 method list-installed(--> Nil) {
+    self.reconcile-installed;
     my @list = $!installer.list-installed;
     if @list.elems == 0 {
         say "尚未安装任何包。";
