@@ -220,7 +220,14 @@ LEAVE { rmrf($tmp) }
     $real-fake.spurt("#!/bin/bash\n# fake\n");
     try $real-fake.chmod(0o755);
     # Raku 的路径转 cygwin POSIX 路径给 which（仅 Git Bash 有 cygpath）
-    my $bin-posix = try { run('cygpath', '-u', $bin.absolute.Str, :out).out.slurp(:close).trim } // $bin.absolute.Str;
+    my $bin-posix = $bin.absolute.Str;
+    try {
+        my $r = run('cygpath', '-u', $bin.absolute.Str, :out, :err);
+        if $r.defined && $r.exitcode == 0 {
+            my $got = $r.out.slurp(:close).trim;
+            $bin-posix = $got if $got.chars;
+        }
+    }
 
     my $self-bin = $*TMPDIR.add("rakupm-self-bin-{ $*PID }");
     my $self-target = $self-bin.add('bin').mkdir;
@@ -248,11 +255,12 @@ LEAVE { rmrf($tmp) }
     nok $first<ours>, 'fake-bin 不是自装的';
 }
 
-# ---------- 4.5 which 失败/缺失时，PATH 自扫兜底仍能扫到候选 ----------
-# 真实场景（WSL）：用户 PATH 里全是 zef 装的旧 wrapper 断链。debianutils which
-# 遇断链 symlink 可能报错返回非 0，GNU which 又依赖 PATH 中有 which。我们不能
-# 把扫描能力绑定在 which 的退出码语义上——即使 which 失败/缺失，也必须靠
-# PATH 自扫兜底（按目录 stat）找出真实存在的候选。
+# ---------- 4.5 which / cygpath 失败/缺失时，PATH 自扫兜底仍能扫到候选 ----------
+# 真实场景（WSL）：① 用户 PATH 里全是 zef 装的旧 wrapper 断链，debianutils which
+# 遇断链 symlink 报错返回非 0；② WSL 上 cygpath 不存在，run('cygpath'...) exec
+# 失败时 .out.slurp.trim 返回空字符串（不是 Nil/Failure），`//` 兜底不触发，
+# ''.IO 报 "Must specify a non-empty string as a path"。
+# 两个问题都要修：不依赖 which 退出码 + cygpath 失败显式判退出码与 .chars。
 {
     my $bin = $*TMPDIR.add("rakupm-fallback-bin-{ $*PID }-{ now.floor }");
     try $bin.rmdir;
@@ -261,17 +269,35 @@ LEAVE { rmrf($tmp) }
     $real-fake.spurt("#!/bin/bash\n# fallback fake\n");
     try $real-fake.chmod(0o755);
 
-    # 造一个「假 which」放 PATH 最前：永远 exit 1，stdout 空——模拟 which 缺失
-    # 或 which 遇断链全报错。detect-bin-on-path 应不被 which 退出码拖累。
-    my $wd = $*TMPDIR.add("rakupm-fake-which-{ $*PID }-{ now.floor }");
+    # 造「假 which」+「假 cygpath」放 PATH 最前：永远 exit 1，stdout 空——
+    # 模拟 which 遇断链报错 + cygpath 不存在（WSL）。
+    my $wd = $*TMPDIR.add("rakupm-fake-utils-{ $*PID }-{ now.floor }");
     try $wd.rmdir;
     $wd.mkdir;
     my $fakewhich = $wd.add('which');
     $fakewhich.spurt("#!/bin/bash\nexit 1\n");
     try $fakewhich.chmod(0o755);
+    my $fakecygpath = $wd.add('cygpath');
+    $fakecygpath.spurt("#!/bin/bash\nexit 1\n");
+    try $fakecygpath.chmod(0o755);
 
-    my $bin-posix = try { run('cygpath', '-u', $bin.absolute.Str, :out).out.slurp(:close).trim } // $bin.absolute.Str;
-    my $wd-posix  = try { run('cygpath', '-u', $wd.absolute.Str, :out).out.slurp(:close).trim } // $wd.absolute.Str;
+    my $bin-posix = $bin.absolute.Str;
+    my $wd-posix  = $wd.absolute.Str;
+    # 测试自身的 cygpath 转换也用显式退出码检查（跟 lib 同步）
+    try {
+        my $r = run('cygpath', '-u', $bin.absolute.Str, :out, :err);
+        if $r.defined && $r.exitcode == 0 {
+            my $got = $r.out.slurp(:close).trim;
+            $bin-posix = $got if $got.chars;
+        }
+    }
+    try {
+        my $r = run('cygpath', '-u', $wd.absolute.Str, :out, :err);
+        if $r.defined && $r.exitcode == 0 {
+            my $got = $r.out.slurp(:close).trim;
+            $wd-posix = $got if $got.chars;
+        }
+    }
 
     my $old-path = %*ENV<PATH>;
     %*ENV<PATH> = "$wd-posix:$bin-posix:$old-path";
@@ -284,11 +310,10 @@ LEAVE { rmrf($tmp) }
         :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-fb').mkdir))]),
     );
     my @cands = $client.detect-bin-on-path('raku-pm');
-    ok @cands.elems >= 1, 'which 失败时自扫 PATH 仍找到至少一个候选';
-    # fake-bin 在 PATH 第二位（第一位是假 which，没有 raku-pm）。从结果里找
-    # fake-bin 那个：path 以 fake-bin 目录结尾或状态是 real-file 即可。
+    ok @cands.elems >= 1, 'which+cygpath 全失败时自扫 PATH 仍找到至少一个候选';
     my $found = @cands.first({ .<status> eq 'real-file' });
-    ok $found.defined, 'fake-bin 被识别为 real-file（自扫分支生效）';
+    ok $found.defined, 'fake-bin 被识别为 real-file（自扫分支 + cygpath 兜底生效）';
+    nok $found<ours>, 'fake-bin 不是自装的';
 }
 
 # ---------- 5. site-bin-dir + promote-to-site-bin（zef 同款：装完即用）----------

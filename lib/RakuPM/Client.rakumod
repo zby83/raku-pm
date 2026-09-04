@@ -731,9 +731,25 @@ method detect-bin-on-path(Str $name --> List) {
     # 把一个候选路径归类；返回 ($status, $ours, $winpath)。cygpath 处理：
     # Git Bash 的 which 返回 POSIX（/c/Users/...）Raku 不认；WSL/Linux which
     # 已返回 native 路径，cygpath 不存在时原样当字面值。
+    #
+    # 关键坑：`try { run('cygpath', ...).out.slurp(:close).trim }` 不会捕获！
+    # `run` 失败（exec 不存在）时 `.out` 是 Nil，`.slurp` 调 Nil 返回 "",
+    # `.trim` 返回 ""——整链不抛错，try 不触发，结果是空字符串 `""`（defined）
+    # 而不是 Nil/Failure。`//` 兜底不生效（空串是 defined），传到 `.IO` 报
+    # "Must specify a non-empty string as a path"。所以必须显式检查退出码 +
+    # 兜底前再判 .chars，非空才用。
     sub classify(Str $p) {
         return () unless $p.chars;
-        my $path-win = try { run('cygpath', '-w', $p, :out).out.slurp(:close).trim } // $p;
+        my $path-win = $p;
+        try {
+            my $r = run('cygpath', '-w', $p, :out, :err);
+            if $r.defined && $r.exitcode == 0 {
+                my $got = $r.out.slurp(:close).trim;
+                $path-win = $got if $got.chars;
+            }
+        }
+        # path-win 兜底：cygpath 缺失/失败/输出空 都退回原路径
+        $path-win = $p unless $path-win.chars;
         my $io = $path-win.IO;
         my $status = 'missing';
         if $io.l {
@@ -765,8 +781,17 @@ method detect-bin-on-path(Str $name --> List) {
         next unless $dir.chars;
         next if $dir eq $name;
         my $cand = $dir.IO.add($name).absolute.Str;
-        # cygwin POSIX 目录（/c/...）也要转 windows 才能 .e/.l
-        my $w = try { run('cygpath', '-w', $cand, :out).out.slurp(:close).trim } // $cand;
+        # cygpath 转换（同 classify 里的坑：run 失败时 .out.slurp.trim 返回空串
+        # 而非 Nil/Failure，`//` 不兜底，传 `.IO` 报错）。显式检查退出码 + .chars。
+        my $w = $cand;
+        try {
+            my $r = run('cygpath', '-w', $cand, :out, :err);
+            if $r.defined && $r.exitcode == 0 {
+                my $got = $r.out.slurp(:close).trim;
+                $w = $got if $got.chars;
+            }
+        }
+        $w = $cand unless $w.chars;
         my $cand-io = $w.IO;
         next unless $cand-io.l || $cand-io.e;   # 什么都不存在就跳过
         next if %seen{$cand}++;
