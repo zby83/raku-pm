@@ -54,7 +54,7 @@ method needs-build(IO::Path $source, RakuPM::Distribution $dist --> Bool) {
 # Build 脚本里 use 的依赖（如 LibraryMake）从这里加载：自底向上安装保证了
 # 该包的 runtime 依赖此刻已经装好。
 method run(RakuPM::Distribution $dist, IO::Path $source,
-           Str :$repo-spec = '' --> Bool) {
+           Str :$repo-spec = '', Bool :$quiet = False --> Bool) {
 
     my $bf = self.build-file($source);
     my $bn = self.builder-name($dist);
@@ -94,13 +94,23 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
         $label = $bn;
     }
 
-    say "  · 构建：{$dist.name} {$dist.version}（$label）";
+    # :quiet 静默模式：预期失败的调用方（比如测试里的「构建返回 False」用例）
+    # 不该把 die 的堆栈回溯喷到输出里 —— zef install . 跑测试套件时那些
+    # "boom" 堆栈会原样出现在用户面前，看着像出了大事，其实测试是过的。
+    say "  · 构建：{$dist.name} {$dist.version}（$label）" unless $quiet;
     my $proc = run('raku', |@inc, '-e', $cmd,
                    :cwd($source.Str), :out, :err);
-    # 构建脚本往往打进度信息，原样回显（带 | 前缀区分是我们的转发）
-    for $proc.out.lines -> $l { say "    | $l" }
-    my $err = $proc.err.slurp(:close);
-    note "    ! $err".trim-trailing if $err.trim ne '';
+    if $quiet {
+        # 仍要读完管道（防子进程写满缓冲区卡死），只是不回显
+        $proc.out.slurp(:close);
+        $proc.err.slurp(:close);
+    }
+    else {
+        # 构建脚本往往打进度信息，原样回显（带 | 前缀区分是我们的转发）
+        for $proc.out.lines -> $l { say "    | $l" }
+        my $err = $proc.err.slurp(:close);
+        note "    ! $err".trim-trailing if $err.trim ne '';
+    }
     $proc.exitcode == 0
 }
 

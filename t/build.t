@@ -124,13 +124,15 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
 {
     my $src = make-legacy-dist('FailFalse', 'class Build { method build($d) { False } }');
     my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
-    nok $builder.run($d, $src), 'build 返回 False → 构建（子进程 exit 1）失败';
+    # :quiet：预期失败的用例别把 die 堆栈喷出来 —— zef install . 跑套件时
+    # 这些输出会原样出现在用户面前，看着像出了大事，其实测试是过的
+    nok $builder.run($d, $src, :quiet), 'build 返回 False → 构建（子进程 exit 1）失败';
 }
 
 {
     my $src = make-legacy-dist('FailDie', 'class Build { method build($d) { die "boom" } }');
     my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
-    nok $builder.run($d, $src), 'build 抛异常 → 构建失败';
+    nok $builder.run($d, $src, :quiet), 'build 抛异常 → 构建失败';
 }
 
 # ---------- 4. META6 builder 字段 ----------
@@ -152,7 +154,7 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
 
     is $d.builder, 'RakuPM::Test::DistBuilder', 'builder 字段解析进发行版对象';
     ok $builder.needs-build($src, $d), '只有 builder 字段（无 Build 文件）也要构建';
-    ok $builder.run($d, $src), 'builder 类执行成功';
+    ok $builder.run($d, $src, :quiet), 'builder 类执行成功';
     is $src.add('built-marker.txt').slurp, 'BUILDER-RAN',
        'builder 类真的被调用并写出了构建产物';
 }
@@ -165,7 +167,7 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
     my $inst  = RakuPM::Installer.new(:target($tmp.add('target')), :store($store));
 
     # Builder.run → Store.put → Installer.install，与 Client 的阶段顺序一致
-    ok $builder.run($d, $src), '再次构建（幂等）';
+    ok $builder.run($d, $src, :quiet), 'e2e 前再构建一次（静默）';
     $store.put($d, $src);
 
     my %m6 = from-json($store.path-for('WithBuild', '1.0').add('META6.json').slurp);
