@@ -209,6 +209,18 @@ LEAVE { rmrf($tmp) }
            '.bat 硬编码了安装时的 raku 路径（cmd 子进程找不到 raku 时的 fallback）';
         nok $bat-body.contains('where raku'),
            '.bat 不再用 where 探测 raku（where.exe 在 Git Bash 风格 PATH 下不可靠）';
+
+        # fallback 行引号必须精确：`"%RAKUPM_RAKU%" "%TARGET%...raku-pm.raku" %*`
+        # （错误形态是 `""%RAKUPM_RAKU%" ... %*"` —— 前导/尾随各多一个引号，
+        # cmd 里是语法错误）。contains 抓不到这种多余引号（子串仍匹配），
+        # 正则里 " 又是插值语法要再包单引号 —— 就是上午反复踩的引号坑。
+        # 所以：正向 contains + 两个 nok 负向抓多余引号，最直白不易错。
+        ok $bat-body.contains('"%RAKUPM_RAKU%" "%TARGET%\store\RakuPM\0.99\bin\raku-pm.raku" %*'),
+           '.bat fallback 主体正确（"%RAKUPM_RAKU%" 引号包裹 + %* 透传）';
+        nok $bat-body.contains('""%RAKUPM_RAKU%'),
+           '.bat fallback 无多余前导引号（不会出现 ""%VAR%"）';
+        nok $bat-body.contains('%*"'),
+           '.bat fallback 无多余尾随引号（不会出现 %*"）';
     }
 
     # wrapper 一定不是原脚本（不再依赖 *PROGRAM.parent.parent）
@@ -464,17 +476,36 @@ RAKUSRC
     ok $out.contains('BAT-MARKER-RAKULIB inst#') && $out.contains('\\site'),
        '.bat 自动设好了 RAKULIB';
 
-    # 额外验证：当 RAKUPM_RAKU 找不到（指向不存在的文件）时，cmd 会先调
-    # raku（如果 PATHEXT 里没 raku.exe 则这一步失败），然后才走 fallback。
-    # 我们把 RAKUPM_RAKU 设成一个不存在的路径，验证 wrapper 不挂。
-    # 用单引号避免 Raku regex 把 = 当成断言
+    # —— 核心回归测试：真跑 fallback ——
+    # 模拟用户在 pwsh 下遇到的场景：raku 装在 Git Bash 风格路径，cmd 的 PATH
+    # 里没有 raku → 第一行 `raku` 失败（errorlevel 非 0）→ 走 `if errorlevel 1`
+    # fallback（"%RAKUPM_RAKU%" 绝对路径）。v0.20.2 之前 fallback 行引号错误
+    # （""%RAKUPM_RAKU%" ... %*"），这一分支直接崩 —— 正是用户 pwsh 失败的根因。
+    # 用 :env 把 cmd 子进程的 PATH 换成不含 raku 的（cmd.exe 本身仍由父进程
+    # PATH 解析，不影响启动）。
+    my %no-raku-env = %*ENV;
+    %no-raku-env<PATH> = 'C:\Windows\System32;C:\Windows';
+    my $proc3 = run('cmd.exe', '/c', $bat.Str, :out, :err, :bin, :env(%no-raku-env));
+    my $out3  = $proc3.out.slurp(:close).decode('utf-8-c8');
+    my $err3  = $proc3.err.slurp(:close).decode('utf-8-c8');
+    ok $proc3.exitcode == 0,
+       "fallback 真跑成功（PATH 无 raku→errorlevel→RAKUPM_RAKU 兜底），exit={$proc3.exitcode}，stderr={$err3}";
+    ok $out3.contains('BAT-MARKER-SRC raku-pm.raku'),
+       'fallback 也定位并 exec 了 store 里的 raku-pm.raku（不是崩溃）';
+
+    # 额外验证：RAKUPM_RAKU 也失效（改坏成不存在的路径）且 PATH 无 raku 时，
+    # wrapper 应干净地失败（非 0），而不是崩出 cmd 语法错误。
+    # 用 lines 逐行改坏 set "RAKUPM_RAKU=..." —— 不用 s///（引号/正则坑）。
     my $bad-bat = $client.target.add('bin').add('raku-pm-bad.bat');
-    $bat.copy($bad-bat);
-    $bad-bat ~~ s/ 'RAKUPM_RAKU=C:\rakudo\bin\raku.exe' /'RAKUPM_RAKU=C:\nonexistent\raku.exe'/;
-    my $proc2 = run('cmd.exe', '/c', $bad-bat.Str, :out, :err, :bin);
-    # raku 命令本身在 PATHEXT 下应该能找到（虽然测试环境可能没有），所以也可能成功。
-    # 这里只验证：不管退出码，wrapper 不应该崩出未处理的语法错误。
-    ok $proc2.exitcode ~~ (0|1), ".bat 在 RAKUPM_RAKU 失效时不挂（exit={$proc2.exitcode}）";
+    my @bad-lines = $bat.slurp.lines.map({
+        $_.starts-with('set "RAKUPM_RAKU=')
+            ?? 'set "RAKUPM_RAKU=C:\nonexistent\raku.exe"'
+            !! $_
+    });
+    $bad-bat.spurt(@bad-lines.join("\r\n"));
+    my $proc2 = run('cmd.exe', '/c', $bad-bat.Str, :out, :err, :bin, :env(%no-raku-env));
+    ok $proc2.exitcode != 0,
+       "RAKUPM_RAKU 也失效时干净退出（非 0），exit={$proc2.exitcode}";
 }
 
 done-testing;

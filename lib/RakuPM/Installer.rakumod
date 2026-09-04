@@ -267,7 +267,7 @@ method !write-self-wrapper(IO::Path $dst, Str :$version = '' --> Nil) {
             "rem 根本不触发下面的 if-errorlevel fallback）。\r\n" ~
             "raku \"%TARGET%\\store\\RakuPM\\{$version}\\bin\\raku-pm.raku\" %*\r\n" ~
             "if errorlevel 1 (\r\n" ~
-            "    \"\"%RAKUPM_RAKU%\" \"%TARGET%\\store\\RakuPM\\{$version}\\bin\\raku-pm.raku\" %*\"\r\n" ~
+            "    \"%RAKUPM_RAKU%\" \"%TARGET%\\store\\RakuPM\\{$version}\\bin\\raku-pm.raku\" %*\r\n" ~
             "    )\r\n";
         $bat.spurt($bat-body);
         say "==> bin/{$bat.IO.basename} ← Windows .bat wrapper（version={$version}）";
