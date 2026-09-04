@@ -726,37 +726,52 @@ method !show-rakupm-on-path(Bool :$bin-clean --> Nil) {
 # 公开（去掉 !）：测试要直接调，私有方法外部调不到。
 method detect-bin-on-path(Str $name --> List) {
     my @out;
-    # 优先用 `which -a`：POSIX 命令，列出全部候选；WSL/Linux/macOS/Git Bash 都有
-    my $proc = try { run('which', '-a', $name, :out, :err) };
-    return () unless $proc.defined && $proc.exitcode == 0;
-    my @paths = $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars);
-    # 保留 IO::Path 链，.absolute 之后还是 IO::Path 才有 .add
-    my $own-bin = $!target.add('bin').absolute.IO;
     my %seen;
-    for @paths -> $p {
-        next unless $p.chars;
-        next if %seen{$p}++;
-        # which 在 Git Bash / WSL 上返回 POSIX 路径（/c/Users/.../foo）；Raku
-        # 不认 cygwin 路径字面值，会当成普通 /-开头 路径找不到。
-        # 用 cygpath -w 转回 Windows 后 .e/.l 才能正确反映真实状态。
-        # cygpath 不存在：原路径当 Windows 字面值（如 Linux 的 which 已经返回 native 路径）。
+    my $own-bin = $!target.add('bin').absolute.IO;
+    # 把一个候选路径归类；返回 ($status, $ours, $winpath)。cygpath 处理：
+    # Git Bash 的 which 返回 POSIX（/c/Users/...）Raku 不认；WSL/Linux which
+    # 已返回 native 路径，cygpath 不存在时原样当字面值。
+    sub classify(Str $p) {
+        return () unless $p.chars;
         my $path-win = try { run('cygpath', '-w', $p, :out).out.slurp(:close).trim } // $p;
         my $io = $path-win.IO;
         my $status = 'missing';
         if $io.l {
-            # 是 symlink：resolve 一下看目标是不是真存在
             my $target = try { $io.resolve } // '';
-            # 目标为空（resolve 抛错被吞）→ 视为 broken；否则看目标存在性
             $status = (!$target.chars || !$target.IO.e) ?? 'broken-symlink' !! 'symlink-ok';
         }
         elsif $io.e {
             $status = 'real-file';
         }
-        # ours 匹配覆盖三种常见文件名（zef 装的可能是 .raku / .bat / 无后缀）
         my $ours = ($p eq $own-bin.add($name).Str)
                 || ($p eq $own-bin.add($name ~ '.raku').Str)
                 || ($p eq $own-bin.add($name ~ '.bat').Str);
-        @out.push: %( path => $p, status => $status, ours => $ours );
+        ($status, $ours, $p)
+    }
+    # 1) `which -a`：能列就列（GNU which 会跳过断链继续；debianutils 若因断链
+    #    返回非 0 我们也不放弃——下面是 PATH 自扫兜底）。
+    my $proc = try { run('which', '-a', $name, :out, :err) };
+    if $proc.defined && $proc.exitcode == 0 {
+        for $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars) -> $p {
+            next if %seen{$p}++;
+            my ($status, $ours, $wp) = classify($p);
+            @out.push: %( path => $wp, status => $status, ours => $ours );
+        }
+    }
+    # 2) PATH 自扫兜底：对每个目录看 $dir/$name 是否真实存在（含断链 symlink）。
+    #    只收录磁盘上确实有个东西的候选，避免塞进一堆 missing。
+    my $env-path = %*ENV<PATH> // '';
+    for $env-path.split(':') -> $dir {
+        next unless $dir.chars;
+        next if $dir eq $name;
+        my $cand = $dir.IO.add($name).absolute.Str;
+        # cygwin POSIX 目录（/c/...）也要转 windows 才能 .e/.l
+        my $w = try { run('cygpath', '-w', $cand, :out).out.slurp(:close).trim } // $cand;
+        my $cand-io = $w.IO;
+        next unless $cand-io.l || $cand-io.e;   # 什么都不存在就跳过
+        next if %seen{$cand}++;
+        my ($status, $ours) = classify($cand);
+        @out.push: %( path => $cand, status => $status, ours => $ours );
     }
     @out
 }
