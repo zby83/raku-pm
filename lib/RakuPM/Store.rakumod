@@ -37,6 +37,14 @@ method has(Str $name, Str $version --> Bool) {
     self.path-for($name, $version).add('META.json').e
 }
 
+# 条目是否是「老格式」：有 META.json 但缺标准 META6.json。
+# META6.json 是 0.2.x 才开始写的（CUR::Installation 只认它），老条目入库时
+# 还没有这个文件 —— 直接激活会炸（Installer 就会报「缺少 META6.json」）。
+# 与其让用户手动画掉重装，不如识别出来重新入库。
+method needs-readmit(Str $name, Str $version --> Bool) {
+    self.has($name, $version) && !self.path-for($name, $version).add('META6.json').e
+}
+
 # store 中某个发行版的所有已缓存版本（读 META.json 拿到真名匹配）
 method cached-versions(Str $name --> List) {
     my $dir = $!root.add(self!safe-name($name));

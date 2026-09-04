@@ -89,6 +89,8 @@ sub help-text() {
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
   按模块名解析、下载 tar 包、递归解析依赖，自底向上 构建→跑测试→入库→装进 site/。
   多个索引的候选会合并，取满足约束的最高版本。
+  已安装过的包（raku-pm 或 zef 装的，版本完全一致）自动跳过；已在 store 的
+  包跳过构建与测试。--force 强制全部重跑。
   依赖解析失败、构建失败或测试不通过会中止（--no-build / --no-test 可分别跳过）。
   构建阶段：包里有 Build.pm（约定 class Build 的 build 方法）或 META6 写了
   "builder" 字段（如 Distribution::Builder::MakeFromJSON）时会先执行构建，
@@ -192,6 +194,7 @@ sub MAIN(*@args) {
                     :no-test(?%opts<no-test>),
                     :no-native-check(?%opts<no-native-check>),
                     :no-build(?%opts<no-build>),
+                    :force(?%opts<force>),
                 );
             }
             # 本地路径：对应 zef 的 `zef install .`
@@ -203,6 +206,7 @@ sub MAIN(*@args) {
                     :no-test(?%opts<no-test>),
                     :no-native-check(?%opts<no-native-check>),
                     :no-build(?%opts<no-build>),
+                    :force(?%opts<force>),
                 );
             }
             else {
@@ -223,6 +227,7 @@ sub MAIN(*@args) {
                     :no-test(?%opts<no-test>),
                     :no-native-check(?%opts<no-native-check>),
                     :no-build(?%opts<no-build>),
+                    :force(?%opts<force>),
                 );
             }
         }

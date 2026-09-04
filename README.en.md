@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.5.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.6.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -825,9 +825,10 @@ raku -Ilib t/multi-version.t     # multiple versions & use :ver<> (27)
 raku -Ilib t/resources.t         # resources/ copy + %?RESOURCES after install (12)
 raku -Ilib t/conflict-msg.t      # conflict errors with full requester chain (16)
 raku -Ilib t/build.t             # build stage: Build.pm, builder field, build-depends (28)
+raku -Ilib t/skip-installed.t    # skipping installed/stored dists + auto re-admit (14)
 ```
 
-269 assertions total.
+283 assertions total.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version
@@ -859,6 +860,12 @@ a build generating `resources/libraries/libdemo.dll`, after which
 name **without** an extension; Rakudo's CUR appends the platform suffix at install
 time — its native-resource convention, identical under zef.)
 
+`t/skip-installed.t` covers "don't redo work": dists already installed at the exact
+version (via raku-pm's own ledger or the zef-side site/home/vendor repositories on
+the repo chain) are skipped entirely; dists already in the store skip build and
+test; legacy store entries (pre-0.2.x, missing the standard META6.json) are
+re-admitted automatically; `--force` re-runs everything.
+
 ## Implemented vs. not
 
 **Implemented**: multi-index repositories (persisted config + aliases + multi-valued
@@ -878,6 +885,9 @@ subprocess from the dist root with zef's semantics; `build-depends` are installe
 automatically before the build; `--no-build` skips it),
 `resources/` copied alongside the package and declared in META6.json (so
 `%?RESOURCES` works after install — native `.so`/`.dll` payloads are findable),
+**skipping already-processed work** (installed dists at the exact version —
+including zef-installed ones — skipped entirely; store hits skip build and test;
+legacy store entries auto re-admitted; `--force` re-runs it all),
 dependency-conflict errors showing the **full chain of requesters** (who asked for
 which version, so you can see at a glance which side to pin).
 

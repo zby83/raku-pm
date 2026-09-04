@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.5.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.6.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`Digest::MD5`、`HTTP::Tiny`，zef 会自动先装依赖
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -757,6 +757,7 @@ raku -Ilib t/multi-version.t  # 多版本与 use :ver<>：真的挑到指定版�
 raku -Ilib t/resources.t      # resources/ 复制 + 装完 %?RESOURCES 可读（12 项）
 raku -Ilib t/conflict-msg.t   # 依赖冲突报错带完整请求链（16 项）
 raku -Ilib t/build.t          # 构建阶段：Build.pm / builder 字段 / build-depends（28 项）
+raku -Ilib t/skip-installed.t # 跳过已装/已入库 + 老格式 store 自动重新入库（14 项）
 ```
 
 `t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、
@@ -783,6 +784,11 @@ META6 `builder` 字段的类调用、`build-depends` 先装再构建，
 （META6 里声明【无扩展名】的名字，Rakudo 安装时按平台自动补后缀，
 这是它对 native 资源的固有约定，zef 行为一致）。
 
+`t/skip-installed.t` 覆盖「跳过已处理内容」：版本完全一致的已装包
+（raku-pm 自己账本 + zef 的 site/home/vendor 仓库链）整个跳过、
+已在 store 的包跳过构建与测试、老格式 store 条目（0.2.x 之前的，缺标准
+META6.json）自动重新入库，以及 `--force` 强制全部重跑。
+
 ## 版本约定
 
 `META6.json` 里的版本号**每次改动都递增**，遵循 [semver](https://semver.org)：
@@ -806,6 +812,8 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 `:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
 按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
+**跳过已处理的内容**（版本完全一致的已装包 —— 包括 zef 装的 —— 整个跳过；
+已在 store 的包跳过构建与测试；老格式 store 条目自动重新入库；`--force` 全部重跑）、
 **构建阶段**（Build.pm：`class Build` 的 `build` 方法，与 META6 `"builder"` 字段
 如 `Distribution::Builder::MakeFromJSON`，均按 zef 的语义在发行版根目录起子进程执行；
 `build-depends` 会在构建前自动装好；`--no-build` 可跳过）、

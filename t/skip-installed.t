@@ -1,0 +1,135 @@
+use Test;
+use JSON::Fast;
+use lib $*PROGRAM.parent.parent.add('lib').Str;
+use RakuPM::Distribution;
+use RakuPM::Store;
+use RakuPM::Repository::Local;
+use RakuPM::Client;
+
+# 跳过规则的回归测试（用户报的痛点：zef 装过的 / store 里已有的包，
+# raku-pm 还要再下载一遍、再跑一遍测试 —— 没必要）。
+#   1. 已安装（自己的账本 或 zef 的 Installation 仓库）→ 整个跳过；
+#   2. 已在 store → 跳过构建与测试，直接激活；
+#   3. store 老格式（缺标准 META6.json）→ 自动重新入库（修截图里的崩溃）；
+#   4. --force 全部重跑。
+
+sub rmrf(IO::Path $p) {
+    return unless $p.e;
+    if $p.d {
+        rmrf($_) for $p.dir;
+        try { $p.rmdir }
+    }
+    else {
+        try { $p.unlink }
+    }
+}
+
+my $tmp = $*TMPDIR.add('rakupm-skip-' ~ $*PID);
+$tmp.mkdir;
+LEAVE { rmrf($tmp) }
+
+# ---------- 1. Store.needs-readmit ----------
+{
+    my $src = $tmp.add('ra-src').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('RA.rakumod').spurt('unit module RA;');
+    $src.add('META6.json').spurt(to-json({
+        name => 'RA', version => '1.0', auth => 'demo',
+        provides => { RA => 'lib/RA.rakumod' }, depends => {},
+    }, :sorted-keys));
+    my $store = RakuPM::Store.new(:root($tmp.add('ra-store')));
+    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    $store.put($d, $src);
+    nok $store.needs-readmit('RA', '1.0'), '新入库的条目不需要重新入库';
+    # 模拟 0.2.x 之前的老条目：只有 META.json，没有标准 META6.json
+    $store.path-for('RA', '1.0').add('META6.json').unlink;
+    ok $store.needs-readmit('RA', '1.0'), '缺 META6.json 的老条目被识别（截图里的崩溃源头）';
+}
+
+# ---------- 2. is-installed：自己的账本 + zef 侧仓库链 ----------
+{
+    my $client = RakuPM::Client.new(:target($tmp.add('client-target')));
+    my $src = $tmp.add('probe-src').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('SkipProbe.rakumod').spurt('unit module SkipProbe;');
+    $src.add('META6.json').spurt(to-json({
+        name => 'SkipProbe', version => '2.0', auth => 'demo',
+        provides => { SkipProbe => 'lib/SkipProbe.rakumod' }, depends => {},
+    }, :sorted-keys));
+    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+
+    nok $client.is-installed($d), '没装过 → False';
+
+    $client.store.put($d, $src);
+    $client.installer.install($d);
+    ok $client.is-installed($d), 'raku-pm 自己装的（账本命中）';
+    my $d-other = RakuPM::Distribution.new(:name<SkipProbe>, :version<9.9>, :depends({}));
+    nok $client.is-installed($d-other), '版本不同不算已装（多版本语义）';
+
+    # 模拟 zef 装的包：独立的 Installation 仓库（zef 的 site/home/vendor 就是这种，
+    # 生产路径从 $*REPO.repo-chain 里读到它们；测试注入伪造的链）
+    my $zsrc = $tmp.add('zeflike-src').mkdir;
+    $zsrc.add('lib').mkdir;
+    $zsrc.add('lib').add('ZefSide.rakumod').spurt('unit module ZefSide;');
+    $zsrc.add('META6.json').spurt(to-json({
+        name => 'ZefSide', version => '0.3', auth => 'zef:someone',
+        provides => { ZefSide => 'lib/ZefSide.rakumod' }, depends => {},
+    }, :sorted-keys));
+    my $fakesite = $tmp.add('fakesite');
+    my $zrepo = CompUnit::Repository::Installation.new(prefix => $fakesite.absolute);
+    $zrepo.install(Distribution::Path.new($zsrc, :meta-file($zsrc.add('META6.json'))));
+
+    my $zd = RakuPM::Distribution.from-meta6-file($zsrc.add('META6.json'));
+    ok $client.is-installed($zd, :chain([$zrepo])),
+       'zef 侧 Installation 仓库里的包被识别为已装';
+    nok $client.is-installed($zd), '不注入链时（默认链上没有它）不误报';
+}
+
+# ---------- 3. Client 级：第二次安装跳过测试；--force 重跑 ----------
+{
+    my $marker = $tmp.add('test-run.counter');
+    $marker.spurt('');
+    my $src = $tmp.add('skipme-src').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('SkipMe.rakumod').spurt('unit module SkipMe;');
+    # 测试每次执行都往计数文件追加一行 —— 用行数断言「测试跑了几遍」
+    $src.add('t').mkdir;
+    $src.add('META6.json').spurt(to-json({
+        name => 'SkipMe', version => '1.0', auth => 'demo',
+        provides => { SkipMe => 'lib/SkipMe.rakumod' }, depends => {},
+    }, :sorted-keys));
+
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('client-target')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo').mkdir))]),
+    );
+
+    # 测试文件里要写死 marker 路径 —— Windows 的反斜杠在 Raku 双引号字符串里
+    # 会被当转义序列（\U 直接编译错），统一换成正斜杠（Windows 的 IO 层都认）
+    my $marker-fwd = $marker.absolute.comb
+        .map({ $_ eq "\x5C" ?? '/' !! $_ }).join('');
+    $src.add('t').add('01-count.rakutest').spurt(
+        '"' ~ $marker-fwd ~ '".IO.open(:a).put;'  ~ "\n" ~
+        'use Test; pass "counter";' ~ "\n");
+
+    $client.install-from-dir($src, :no-build);
+    is $marker.lines.elems, 1, '第一次安装：测试跑了 1 遍';
+
+    $client.install-from-dir($src, :no-build);
+    is $marker.lines.elems, 1, '第二次安装：已安装 → 整个跳过，测试没有再跑';
+
+    $client.install-from-dir($src, :no-build, :force);
+    is $marker.lines.elems, 2, '--force：测试强制重跑';
+
+    # 老格式重新入库：卸载 + 删掉 store 的 META6.json，再装应自动重新入库
+    $client.uninstall('SkipMe');
+    $client.store.path-for('SkipMe', '1.0').add('META6.json').unlink;
+    ok $client.store.needs-readmit('SkipMe', '1.0'), '构造出老格式 store 条目';
+    $client.install-from-dir($src, :no-build);
+    ok $client.store.path-for('SkipMe', '1.0').add('META6.json').e,
+       '重新入库后 META6.json 回来了（截图里的崩溃不再发生）';
+    ok $client.installer.installed-versions('SkipMe').elems, '且重新激活成功';
+    is $marker.lines.elems, 2, '重新入库不重跑测试（老条目入库时已验过，只有元数据格式过时）';
+}
+
+done-testing;
