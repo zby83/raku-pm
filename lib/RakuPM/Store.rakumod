@@ -14,7 +14,7 @@
 
 use RakuPM::Distribution;
 use JSON::Fast;
-use Digest::MD5;
+use RakuPM::MD5;
 
 unit class RakuPM::Store;
 
@@ -237,10 +237,8 @@ method !collect-files(IO::Path $dir --> List) {
     @out.List
 }
 
-# Buf/Blob -> hex 字符串
-sub md5-hex($data --> Str) {
-    md5($data).list.map({ .fmt('%02x') }).join
-}
+# md5-hex 来自 RakuPM::MD5（内置纯 Raku 实现，Blob → 小写十六进制），
+# 指纹值与生态版 Digest::MD5 完全一致，老 store 条目兼容。
 
 # 递归复制目录树
 method !copy-tree(IO::Path $src, IO::Path $dest --> Nil) {

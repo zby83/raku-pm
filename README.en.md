@@ -143,11 +143,12 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.8.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.9.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
-- `depends.runtime` → `JSON::Fast`, `Digest::MD5`, `HTTP::Tiny`; zef installs
+- `depends.runtime` → `JSON::Fast`, `HTTP::Tiny` (the MD5 fingerprint comes from the
+  bundled pure-Raku `RakuPM::MD5` — no ecosystem dependency); zef installs
   these first
 - `bin` → `bin/raku-pm.raku`, which becomes a command after install
 - `test-depends` → `Test`, so `zef install` runs `t/` first and refuses to
