@@ -129,4 +129,109 @@ LEAVE { rmrf($tmp) }
     # 0.13.0 < 0.9.2 < 1.0.0 把 0.13.0 错当成「最低」。
 }
 
+# ---------- 3. 自装 RakuPM 生成「自包含 bash wrapper」 ----------
+# 用户实测：自装后 ~/.raku-pm/bin/raku-pm 已经有了，但敲 `raku-pm` 仍然跑到
+# zef 装的旧 wrapper（断链）。wrapper 必须自包含：
+#   · 不靠 Raku 软链解析（不同版本 Raku 对 $*PROGRAM 的软链处理不一致）
+#   · 不靠外部 RAKULIB（用户很少主动设）
+#   · 不靠 $0 推断 lib/（复制品场景下 $0 在 ~/.raku-pm/bin 而 lib/ 在别处）
+# 而要：
+#   · hardcode target 绝对路径（target 一般 ~/.raku-pm 固定）
+#   · 启动时挑 store/RakuPM 里最新版本
+#   · 自动 export RAKULIB=inst#<target>/site
+#   · exec raku <store/.../bin/raku-pm.raku>
+{
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('self-target')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-self').mkdir))]),
+    );
+
+    # 模拟自装 RakuPM（用一个简单测试 fixture：name=RakuPM、bin 字段是普通脚本）
+    my $src = $tmp.add('self-src').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('RakuPM.rakumod').spurt('unit module RakuPM;');
+    $src.add('bin').mkdir;
+    # 原始脚本里的 shebang + use lib，模拟真实 raku-pm.raku 第一段
+    $src.add('bin').add('raku-pm.raku').spurt(
+        "#!/usr/bin/env raku\n" ~
+        "use lib \$*PROGRAM.parent.parent.add('lib').Str;\n" ~
+        "say \"REAL script ran\";\n");
+    $src.add('META6.json').spurt(to-json({
+        name => 'RakuPM', version => '0.99', auth => 'gitee:test',
+        api => '1',
+        provides => { RakuPM => 'lib/RakuPM.rakumod' },
+        bin => ['bin/raku-pm.raku'],
+        depends => {},
+    }, :sorted-keys));
+
+    $client.install-from-dir($src, :no-test);
+
+    my $wrapper = $client.target.add('bin').add('raku-pm');
+    ok $wrapper.e, 'wrapper 存在（~/.raku-pm/bin/raku-pm）';
+
+    my $body = $wrapper.slurp;
+    ok $body.starts-with("#!/usr/bin/env bash\n"), 'wrapper 是 bash 脚本（自包含）';
+    ok $body.contains('export RAKULIB='),
+       'wrapper 自自动设 RAKULIB（不依赖外部环境变量）';
+    ok $body.contains("TARGET='"),
+       'wrapper hardcode 了 target 绝对路径（TARGET=...）';
+    ok $body.contains("store/RakuPM/\$LATEST/bin/raku-pm.raku"),
+       'wrapper 从 store 里挑最新版的 RakuPM 跑';
+    ok $body.contains("exec raku"),
+       'wrapper 最终 exec raku';
+
+    # wrapper 一定不是原脚本（不再依赖 *PROGRAM.parent.parent）
+    nok $body.contains('*PROGRAM.parent.parent.add'),
+       'wrapper 不再依赖源脚本里的 *PROGRAM 路径推断';
+    nok $body.contains('REAL script ran'),
+       'wrapper 不是原脚本（已被替换）';
+}
+
+# ---------- 4. detect-bin-on-path 扫 PATH 候选 ----------
+# 用户的实测场景：zef 装过 raku-pm 留下 rakudo/share/perl6/site/bin/raku-pm 软链，
+# 后来旧版被清；敲 `raku-pm` 命中它就报 "No such file or directory"。
+# 我们的 show-env 应该列出所有候选并建议清理。
+#
+# 注：Windows 上创建软链需要 SeCreateSymbolicLinkPrivilege（开发者模式或管理员）；
+#）普通用户用 IO::Path.symlink 会失败。这里只测「正常存在的候选」——断链分支
+# 逻辑独立，靠代码走查验证（结构简单：$io.l && !$resolved.IO.e 就是 broken）。
+{
+    # Git Bash 的 which 只认 POSIX 路径；Raku 的 /tmp 解析成 C:/tmp，bash 的
+    # /tmp 是 cygwin 路径映射到 $TMPDIR，两者不同。改用 $*TMPDIR + cygpath
+    # 让两边都看到同一个目录（POSIX 形态给 which 用）。
+    my $bin = $*TMPDIR.add("rakupm-fake-bin-{ $*PID }");
+    try $bin.rmdir;
+    $bin.mkdir;
+    my $real-fake = $bin.add('raku-pm');
+    $real-fake.spurt("#!/bin/bash\n# fake\n");
+    try $real-fake.chmod(0o755);
+    # Raku 的路径转 cygwin POSIX 路径给 which（仅 Git Bash 有 cygpath）
+    my $bin-posix = try { run('cygpath', '-u', $bin.absolute.Str, :out).out.slurp(:close).trim } // $bin.absolute.Str;
+
+    my $self-bin = $*TMPDIR.add("rakupm-self-bin-{ $*PID }");
+    my $self-target = $self-bin.add('bin').mkdir;
+    my $self-wrapper = $self-target.add('raku-pm');
+    $self-wrapper.spurt("#!/bin/bash\n# self\n");
+    try $self-wrapper.chmod(0o755);
+
+    my $old-path = %*ENV<PATH>;
+    %*ENV<PATH> = "$bin-posix:$old-path";
+    LEAVE { %*ENV<PATH> = $old-path;
+            try $self-bin.rmdir if $self-bin.d }
+
+    my $client = RakuPM::Client.new(
+        :target($self-target.parent),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-p').mkdir))]),
+    );
+    my @cands = $client.detect-bin-on-path('raku-pm');
+    ok @cands.elems >= 1, '扫到至少一个候选';
+
+    my $first = @cands[0];
+    ok $first, '第一个候选路径存在';
+    ok $first<path> ~~ /raku\-pm$/, '第一个候选路径正确';
+    ok ($first<status> eq 'real-file' || $first<status> eq 'symlink-ok'),
+       "状态识别正确（real-file 或 symlink-ok），实际={$first<status>}";
+    nok $first<ours>, 'fake-bin 不是自装的';
+}
+
 done-testing;

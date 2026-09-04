@@ -1,6 +1,6 @@
 {
     "name": "RakuPM",
-    "version": "0.14.0",
+    "version": "0.15.0",
     "auth": "gitee:skyter10086",
     "api": "1",
     "description": "一个教学用的 Raku 包管理器：多索引仓库、依赖解析、跨系统本地库(:from<native>)探测、内容寻址存储、锁文件、单版本激活",

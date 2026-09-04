@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.14.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.15.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -888,11 +888,11 @@ raku -Ilib t/resources.t         # resources/ copy + %?RESOURCES after install (
 raku -Ilib t/conflict-msg.t      # conflict errors with full requester chain (16)
 raku -Ilib t/build.t             # build stage: Build.pm, builder field, build-depends (28)
 raku -Ilib t/skip-installed.t    # skipping installed/stored dists + auto re-admit + install-chain ledger self-heal (39)
-raku -Ilib t/bin-and-sort.t      # bin wrapper + installed-versions by semver (11)
+raku -Ilib t/bin-and-sort.t      # bin wrapper + installed-versions by semver + self-wrapper + PATH scan (24)
 raku -Ilib t/cli-version.t       # `version` / `version <module>` (9)
 ```
 
-344 assertions total.
+357 assertions total.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version

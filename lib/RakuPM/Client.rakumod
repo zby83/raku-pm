@@ -606,11 +606,15 @@ method list-installed(--> Nil) {
 # 打印让 raku 能找到已装包所需的环境变量设置。
 # 多版本解析依赖 CUR::Installation 的元数据，所以必须用 `inst#` 前缀——
 # 少了它，Rakudo 会把目录当普通文件仓库，`:ver<>` 约束就形同虚设。
-method show-env(--> Nil) {
+# :$bin-clean 默认 False；传 True 时尝试自动清理 PATH 中断链的 raku-pm wrapper
+# （典型场景是旧版 zef 装的指向已失效 raku-pm 副本的 wrapper）。
+method show-env(Bool :$bin-clean = False --> Nil) {
     my $spec     = $!installer.raku-lib-spec;
     my $bin-path = $!target.add('bin').absolute;
     say "# bash / zsh / Git Bash：";
     say "export RAKULIB=\"$spec\"";
+    say "# 重要：要把 \$bin-path 放到 PATH 最前（在 rakudo site/bin 之前）——";
+    say "# 否则 zef 装的旧 raku-pm wrapper（断链/过期）会排在前面让你敲错版本。";
     say "export PATH=\"$bin-path:\$PATH\"";
     say "";
     say "# PowerShell：";
@@ -629,6 +633,84 @@ method show-env(--> Nil) {
     say "# bin/ 里是装包时自动放进去的可执行脚本 wrapper（如 raku-pm）——";
     say "# 加到 PATH 后就能直接敲命令名运行。Windows cmd/PowerShell 上";
     say "# 如果 PATH 找不到，看看 `$bin-path` 下是不是有 wrapper 文件。";
+    say "";
+
+    # 扫 PATH 中所有 raku-pm 候选：用户装了多个版本后最容易踩这个坑
+    self!show-rakupm-on-path(:$bin-clean);
+}
+
+# 列出 PATH 中所有 raku-pm 候选位置 + 状态（断链 / 文件 / 不存在）。
+# 这是「装了多个版本后哪个 raku-pm 会被敲到」的真相来源 —— 如果最前面
+# 那个不是 $!target/bin/raku-pm，用户敲 raku-pm 跑的就是别的副本。
+#
+# 用户的实测案例：zef 装过旧版 raku-pm 时在 rakudo/share/perl6/site/bin/
+# 下生成了 wrapper；后来旧版被清理，那 wrapper 就成了断链。bash 解析
+# PATH 时第一个命中它，执行失败报 "No such file or directory"。
+method !show-rakupm-on-path(Bool :$bin-clean --> Nil) {
+    my @cands = self.detect-bin-on-path('raku-pm');
+    return unless @cands;
+    say "PATH 中的 raku-pm 候选（按命中顺序，第一个就是 `raku-pm` 实际跑的那份）：";
+    for @cands.kv -> $i, $c {
+        my $tag = $c<ours> ?? '  ← 自装的（本次）' !! '';
+        say "  [$i] {$c<status>.Str.pad(18)} {$c<path>}$tag";
+    }
+    if $bin-clean {
+        say "";
+        say "正在清理断链 / 已过期的候选……";
+        for @cands -> $c {
+            next if $c<ours>;
+            next unless $c<status> eq any('broken-symlink', 'missing');
+            try $c<path>.IO.unlink;
+            say "  ✓ 已清理：{$c<path>}";
+        }
+        say "";
+        say "清理后再跑 `raku-pm env` 验证；若是还看到断链的，可能是 PATH 没刷（hash -r）。";
+    }
+    elsif @cands.first({ !.<ours> && .<status> ~~ any('broken-symlink', 'missing') }) {
+        say "";
+        say "⚠  有断链 / 不存在的旧 wrapper。建议：raku-pm env --clean-bin 自动清掉。";
+    }
+}
+
+# 通用 PATH 候选扫描（按命令名）。
+# 返回 List of Hash: path / status / ours。
+#   status = real-file | symlink-ok | symlink-broken | missing
+#   ours   = True 当且仅当 path 解析后等于 $!target/bin/<name>
+# 公开（去掉 !）：测试要直接调，私有方法外部调不到。
+method detect-bin-on-path(Str $name --> List) {
+    my @out;
+    # 优先用 `which -a`：POSIX 命令，列出全部候选；WSL/Linux/macOS/Git Bash 都有
+    my $proc = try { run('which', '-a', $name, :out, :err) };
+    return () unless $proc.defined && $proc.exitcode == 0;
+    my @paths = $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars);
+    # 保留 IO::Path 链，.absolute 之后还是 IO::Path 才有 .add
+    my $own-bin = $!target.add('bin').absolute.IO;
+    my %seen;
+    for @paths -> $p {
+        next unless $p.chars;
+        next if %seen{$p}++;
+        # which 在 Git Bash / WSL 上返回 POSIX 路径（/c/Users/.../foo）；Raku
+        # 不认 cygwin 路径字面值，会当成普通 /-开头 路径找不到。
+        # 用 cygpath -w 转回 Windows 后 .e/.l 才能正确反映真实状态。
+        # cygpath 不存在：原路径当 Windows 字面值（如 Linux 的 which 已经返回 native 路径）。
+        my $path-win = try { run('cygpath', '-w', $p, :out).out.slurp(:close).trim } // $p;
+        my $io = $path-win.IO;
+        my $status = 'missing';
+        if $io.l {
+            # 是 symlink：resolve 一下看目标是不是真存在
+            my $target = try { $io.resolve } // '';
+            $status = ($target.IO.e ?? 'symlink-ok' !! 'broken-symlink');
+        }
+        elsif $io.e {
+            $status = 'real-file';
+        }
+        # ours 匹配覆盖三种常见文件名（zef 装的可能是 .raku / .bat / 无后缀）
+        my $ours = ($p eq $own-bin.add($name).Str)
+                || ($p eq $own-bin.add($name ~ '.raku').Str)
+                || ($p eq $own-bin.add($name ~ '.bat').Str);
+        @out.push: %( path => $p, status => $status, ours => $ours );
+    }
+    @out
 }
 
 method list-available(--> Nil) {

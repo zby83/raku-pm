@@ -86,13 +86,18 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
     my $bin-dir = $!target.add('bin');
     $bin-dir.mkdir;
 
+    # 自装 RakuPM 自身时，生成「自包含 wrapper」——不靠软链解析、不靠
+    # $*PROGRAM.parent(2) 推 lib/ 位置（复制品场景会失）。bash wrapper
+    # hardcode 目标绝对路径，从 store 里挑最新的 RakuPM 副本 + 设 RAKULIB。
+    # 这样不管是软链还是复制品，wrapper 在 PATH 里都能跑；旧版 zef 装的
+    # 断链 wrapper 也就不会干扰用户。
+    my $is-self = (%meta<name> // '') eq 'RakuPM';
+
     for @bin -> $rel {
         my $src = $dist-dir.add($rel);
         next unless $src.e;
 
         # 目标文件名：去掉 .raku / .rakumod 后缀（POSIX 风格的可执行命令名）。
-        # 源脚本第一行的 `#!/usr/bin/env raku` shebang 在 Linux/macOS 与 Git Bash
-        # 上生效；Windows cmd/PowerShell 需要额外 .bat wrapper（见 !install-bin-windows）。
         my $src-name = $src.IO.basename;
         my $base = $src-name;
         $base ~~ s/ '.' rakumod $//;
@@ -100,7 +105,12 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
 
         my $dst = $bin-dir.add($base);
 
-        # 软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）
+        if $is-self {
+            self!write-self-wrapper($dst);
+            next;
+        }
+
+        # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）
         my $linked = try {
             if $dst.e && $dst.l { $dst.unlink }
             $dst.symlink($src.absolute);
@@ -116,6 +126,48 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
             say "==> bin/{$base} ← 复制";
         }
     }
+}
+
+# 自装 RakuPM 时写到 target/bin/ 的 bash wrapper。
+# 设计目标：「wrapper 在 PATH 哪里都能跑」，不依赖：
+#   · 软链是否 resolve（Raku 各版本行为不一致；软链断了直接挂）
+#   · $*PROGRAM.parent(2) 能否找到 lib/（复制品场景失）
+#   · 外部 RAKULIB（用户很少主动设）
+# 而是：
+#   · wrapper 内 hardcode target 绝对路径（target 一般是 ~/.raku-pm，固定）
+#   · 启动时挑 store/RakuPM 里最新版本
+#   · 自动 export RAKULIB=inst#<target>/site
+#   · exec raku <store/.../bin/raku-pm.raku>
+# 这样放在 target/bin/，PATH 里排第一就能用；旧 zef wrapper 不再混淆。
+method !write-self-wrapper(IO::Path $dst --> Nil) {
+    # 用反斜杠转义是为了插到 bash heredoc 里时不被 Raku 插值处理；
+    # 下面那些 \$TARGET 是 bash 侧的变量，\$@ 是 bash 的位置参数。
+    my $target-abs = $!target.absolute;
+    my $body = "#!/usr/bin/env bash\n" ~
+        "# raku-pm 自包含 wrapper —— 不管软链还是复制都能跑\n" ~
+        "# 自动从 store 里挑最新版的 raku-pm，设好 RAKULIB 后 exec。\n" ~
+        "# target 写死在下面：用户的 RAKUPM_TARGET 一般是 ~/.raku-pm，固定。\n" ~
+        "TARGET='{$target-abs}'\n" ~
+        "export RAKULIB=\"inst#\$TARGET/site\"\n" ~
+        "# 找 store 里 RakuPM 的最新版本（按 semver 排序后取最后一个）\n" ~
+        "LATEST=\$(ls -1 \"\$TARGET/store/RakuPM\" 2>/dev/null | sort -V | tail -1)\n" ~
+        "if [ -z \"\$LATEST\" ]; then\n" ~
+        "    echo \"raku-pm wrapper: \$TARGET/store/RakuPM 里没找到 RakuPM\" >&2\n" ~
+        "    echo \"试试：rm -rf \$TARGET && 重新跑 zef install .\" >&2\n" ~
+        "    exit 1\n" ~
+        "    fi\n" ~
+        "SRC=\"\$TARGET/store/RakuPM/\$LATEST/bin/raku-pm.raku\"\n" ~
+        "if [ ! -f \"\$SRC\" ]; then\n" ~
+        "    echo \"raku-pm wrapper: \$SRC 不存在\" >&2\n" ~
+        "    exit 1\n" ~
+        "    fi\n" ~
+        "exec raku \"\$SRC\" \"\$@\"\n";
+
+    # 覆盖旧 wrapper
+    try $dst.unlink if $dst.e;
+    $dst.spurt($body);
+    try $dst.chmod(0o755) if $dst.e;
+    say "==> bin/{$dst.IO.basename} ← 自包含 bash wrapper（target={$target-abs}）";
 }
 
 # 把仓库链上发现、但账本缺失的发行版补记进账本（自愈）。

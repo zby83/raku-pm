@@ -88,14 +88,19 @@ sub help-text() {
   uninstall <模块名>                                     卸载
   list                                                  列出仓库可安装的包
   installed                                             列出已安装（多版本会全列出来）
-  env                                                   打印 RAKULIB 该怎么设
+  env                                                   打印 RAKULIB/PATH 该怎么设
+  env --clean-bin                                      自动清理 PATH 里断链的 raku-pm wrapper
   store                                                 查看本地存储
   lock                                                  查看锁文件
   verify                                                校验已装包完整性
 
-装完之后：包在 $RAKUPM_TARGET/site/ 里，要让 raku 找得到必须设 RAKULIB：
-  raku-pm env                      打印下面这行（直接复制执行即可）
+装完之后：包在 $RAKUPM_TARGET/site/ 里，要让 raku 找得到必须设 RAKULIB；
+$RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
+  raku-pm env                      打印下面这两行（直接复制执行即可）
   export RAKULIB="inst#$RAKUPM_TARGET/site"
+  export PATH="$RAKUPM_TARGET/bin:$PATH"
+  # 提示：要把 target/bin 放到 PATH 最前，在 rakudo site/bin 之前 —— 否则旧版
+  # zef 装的 raku-pm wrapper 可能排在前面让你敲到错的版本。
 
   `inst#` 前缀不能省 —— 少了它 Rakudo 会把 site/ 当普通目录，
   多版本元数据就读不出来，use Foo:ver<1.2.3> 也就失效了。
@@ -333,7 +338,7 @@ sub MAIN(*@args) {
         }
         when 'list'      { $client.list-available; }
         when 'installed' { $client.list-installed; }
-        when 'env'       { $client.show-env; }
+        when 'env'       { $client.show-env(:bin-clean-bin(?%opts<clean-bin>)); }
         when 'store'     { $client.show-store; }
         when 'lock'      { $client.show-lock; }
         when 'verify'    { $client.verify-all; }
