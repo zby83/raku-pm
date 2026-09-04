@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.11.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.12.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -943,7 +943,9 @@ in any repo, so locally-installed packages can serve as dependencies of other
 local packages),
 **skipping already-processed work** (installed dists at the exact version —
 including zef-installed ones — skipped entirely; store hits skip build and test;
-legacy store entries (missing META6.json or with stale empty resources) auto re-admitted; `--force` re-runs it all),
+legacy store entries (missing META6.json or with stale empty resources) auto re-admitted; the ledger **self-heals** (on `installed`,
+dists present in site/ but missing from the ledger are re-recorded, so a
+self-installed package can no longer "disappear"); `--force` re-runs it all),
 dependency-conflict errors showing the **full chain of requesters** (who asked for
 which version, so you can see at a glance which side to pin).
 
