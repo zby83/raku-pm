@@ -26,6 +26,27 @@ my $tmp = $*TMPDIR.add('rakupm-bin-sort-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 LEAVE { rmrf($tmp) }
 
+# Windows 上 `bash` 默认解析到 C:\Windows\System32\bash.exe —— 那是 **WSL 启动器**，
+# 不是 Git Bash。真正的 Git Bash 在 C:\Program Files\Git\bin\bash.exe，而 PowerShell
+# 的 PATH 里只有 Git\cmd（里面没有 bash.exe），所以 PowerShell 下敲 bash 进的是 WSL。
+#
+# 这带来的后果：WSL bash 执行 Windows 路径（C:\...）的 wrapper 时路径语义不兼容 ——
+# WSL 只认 /mnt/c/...。于是同一套测试在 Git Bash 下全绿（MSYS2 认 C:\...），
+# 在 PowerShell 下必然假失败（跨 Windows/WSL 边界，不是 wrapper 的缺陷：wrapper
+# 是给同环境用的 —— Windows 走 .bat，在 WSL 里生成的就是 POSIX 路径）。
+#
+# 检测必须是纯文件系统检查：绝不能执行 bash 来探测（一执行就启动 WSL）。
+sub bash-is-wsl(--> Bool) {
+    return False unless $*DISTRO.is-win;
+    for (%*ENV<PATH> // '').split(';') -> $dir {
+        next unless $dir.chars;
+        my $cand = $dir.IO.add('bash.exe');
+        next unless $cand.e;
+        return so $cand.absolute ~~ /:i 'System32'/;
+    }
+    False
+}
+
 # ---------- 1. bin 字段被处理 ----------
 {
     my $client = RakuPM::Client.new(
@@ -325,13 +346,20 @@ LEAVE { rmrf($tmp) }
 # 里的 RakuPM 副本、设好 RAKULIB 并 exec raku。
 # Git Bash / Linux / macOS 都有 bash；缺 bash 或 raku 就跳过。
 {
-    my $has-bash = try { run('bash', '--version', :out, :err).exitcode == 0 } // False;
+    # PowerShell 下 bash 是 WSL 启动器 → 不能用（详见文件顶部 bash-is-wsl 的注释）
+    my $has-bash = !bash-is-wsl()
+        && (try { run('bash', '--version', :out, :err).exitcode == 0 } // False);
     # 必须用 bash 找 raku：run('raku') 走 Windows API 找 raku.exe，
     # 但 wrapper 在 bash 子进程里 `exec raku`，bash 用自己的 PATH 解析。
     my $has-raku = $has-bash
         ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
         !! False;
-    skip '环境无 bash 或 bash 里找不到 raku，跳过端到端执行', 3 unless $has-bash && $has-raku;
+
+    # 关键：Raku 的 skip **只标记跳过测试，不会中断后面的代码**——
+    # 只写 `skip ... unless ...` 的话，下面 run('bash', ...) 照样执行
+    # （PowerShell 下那就是启动 WSL，跨边界路径不兼容，必然假失败）。
+    # 所以必须真用 if/else 把 body 包起来。
+    if $has-bash && $has-raku {
 
     my $client = RakuPM::Client.new(
         :target($tmp.add('exec-target')),
@@ -371,6 +399,10 @@ RAKUSRC
     ok $out.contains('MARKER-SRC raku-pm.raku'),
        'wrapper 定位并 exec 了 store 里的 raku-pm.raku（不是复制品/断链）';
     ok $out.contains('MARKER-RAKULIB inst#'), 'wrapper 自动设好了 RAKULIB';
+    }
+    else {
+        skip '环境无 bash（或 bash 是 WSL 启动器）或 bash 里找不到 raku，跳过端到端执行', 3;
+    }
 }
 
 # ---------- 7. macOS：BSD sort 没有 -V 时 wrapper 仍能跑 ----------
@@ -378,11 +410,14 @@ RAKUSRC
 # -V 会报错且无输出。伪造一个「无 -V 的 sort」放 PATH 最前，模拟 macOS，
 # 验证 wrapper 退回字典序后仍能定位 RakuPM 并执行。
 {
-    my $has-bash = try { run('bash', '--version', :out, :err).exitcode == 0 } // False;
+    my $has-bash = !bash-is-wsl()
+        && (try { run('bash', '--version', :out, :err).exitcode == 0 } // False);
     my $has-raku-in-bash = $has-bash
         ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
         !! False;
-    skip '环境无 bash 或 bash 里找不到 raku，跳过 macOS sort 模拟', 2 unless $has-raku-in-bash;
+
+    # 同 section 6：skip 不会中断代码，必须真用 if/else 包住 body
+    if $has-raku-in-bash {
 
     # 复用 section 6 的 target（已在 store 里放了 RakuPM 0.99）
     my $client = RakuPM::Client.new(
@@ -411,8 +446,19 @@ RAKUSRC
     # Git Bash 的 which/bash 子进程要 POSIX 形态的 PATH —— 上面拼的是 Windows
     # 路径，Raku run 的子进程（bash）看得到 env，但 Windows 反斜杠在 bash 里
     # 不认。把 fakebin 转成 POSIX 再拼。
-    my $fake-posix = try { run('cygpath', '-u', $fakebin.absolute.Str,
-                               :out).out.slurp(:close).trim } // $fakebin.absolute.Str;
+    # 注意 `try { run(...).out.slurp.trim } // 兜底` 这个写法是**错的**：
+    # cygpath 不存在时 run 不抛异常，.out 返回 Nil，Nil.slurp → ""，.trim → "",
+    # 整条链不抛错、try 不激活，结果是空字符串（defined），`//` 兜底不生效。
+    # 必须显式查退出码 + .chars 判空（0.18.3 踩过同一个坑）。
+    my $fake-posix = '';
+    try {
+        my $p = run('cygpath', '-u', $fakebin.absolute.Str, :out, :err);
+        if $p.defined && $p.exitcode == 0 {
+            my $got = $p.out.slurp(:close).trim;
+            $fake-posix = $got if $got.chars;
+        }
+    }
+    $fake-posix = $fakebin.absolute.Str unless $fake-posix.chars;
     %*ENV<PATH> = "$fake-posix:$old-path";
 
     my $proc = run('bash', $wrapper.Str, :out, :err);
@@ -420,6 +466,10 @@ RAKUSRC
     is $proc.exitcode, 0, 'BSD sort 无 -V：wrapper 兜底后仍正常执行';
     ok $out.contains('MARKER-SRC raku-pm.raku'),
        '字典序兜底也定位到了正确的 raku-pm.raku';
+    }
+    else {
+        skip '环境无 bash（或 bash 是 WSL 启动器）或 bash 里找不到 raku，跳过 macOS sort 模拟', 2;
+    }
 }
 
 # ---------- 8. Windows: 真跑 .bat wrapper ----------
@@ -474,35 +524,50 @@ RAKUSRC
        '.bat 自动设好了 RAKULIB';
 
     # —— 核心回归测试：真跑 fallback ——
-    # 模拟用户在 pwsh 下遇到的场景：raku 装在 Git Bash 风格路径，cmd 的 PATH
-    # 里没有 raku → 第一行 `raku` 失败（errorlevel 非 0）→ 走 `if errorlevel 1`
-    # fallback（"%RAKUPM_RAKU%" 绝对路径）。v0.20.2 之前 fallback 行引号错误
-    # （""%RAKUPM_RAKU%" ... %*"），这一分支直接崩 —— 正是用户 pwsh 失败的根因。
-    # 用 :env 把 cmd 子进程的 PATH 换成不含 raku 的（cmd.exe 本身仍由父进程
-    # PATH 解析，不影响启动）。
-    my %no-raku-env = %*ENV;
-    %no-raku-env<PATH> = 'C:\Windows\System32;C:\Windows';
-    my $proc3 = run('cmd.exe', '/c', $bat.Str, :out, :err, :bin, :env(%no-raku-env));
+    # 模拟用户在 pwsh 下遇到的场景：cmd 的 PATH 里没有 raku → 第一行 `raku`
+    # 失败（errorlevel 非 0）→ 走 `if errorlevel 1` fallback（RAKUPM_RAKU 绝对路径）。
+    #
+    # 【为什么不用 :env 屏蔽 PATH —— 一个让测试假绿的坑】
+    # 之前用 run(:env(%no-raku-env)) 把子进程 PATH 换成不含 raku 的。实测
+    # **Raku 的 run(:env) 在 Windows 下不可靠**：传 %*ENV 的**拷贝**时子进程
+    # 仍然继承父进程 PATH（只有传全新 Hash 才生效）。于是「屏蔽 PATH」根本没
+    # 成立、fallback 从未被触发 —— 测试在 PowerShell 下假绿，在 Git Bash 下
+    # 才真跑，正是「测试跑通 ≠ 覆盖真实分支」的典型。
+    # 探针证据：:env 传 %*ENV 拷贝 → 子进程 `echo %PATH%` 输出的仍是父 PATH。
+    #
+    # 所以改成**直接改 .bat 内容**：把第一行的命令名换成一个必然不存在的，
+    # 强制第一行失败，从而必然走 fallback 分支。不依赖任何环境传递。
+    my $entry-abs = $client.target.add('store','RakuPM','0.99','bin','raku-pm.raku').absolute;
+    my $no-raku-cmd = 'raku-NOPE-not-a-real-command';
+
+    my $fallback-bat = $client.target.add('bin').add('raku-pm-fallback.bat');
+    $fallback-bat.spurt($bat.slurp.lines.map({
+        $_.starts-with('raku "')
+            ?? $no-raku-cmd ~ ' "' ~ $entry-abs ~ '" %*'
+            !! $_
+    }).join("\r\n"));
+
+    my $proc3 = run('cmd.exe', '/c', $fallback-bat.Str, :out, :err, :bin);
     my $out3  = $proc3.out.slurp(:close).decode('utf-8-c8');
     my $err3  = $proc3.err.slurp(:close).decode('utf-8-c8');
     ok $proc3.exitcode == 0,
-       "fallback 真跑成功（PATH 无 raku→errorlevel→RAKUPM_RAKU 兜底），exit={$proc3.exitcode}，stderr={$err3}";
+       "fallback 真跑成功（第一行命令不存在→errorlevel→RAKUPM_RAKU 兜底），exit={$proc3.exitcode}，stderr={$err3}";
     ok $out3.contains('BAT-MARKER-SRC raku-pm.raku'),
        'fallback 也定位并 exec 了 store 里的 raku-pm.raku（不是崩溃）';
 
-    # 额外验证：RAKUPM_RAKU 也失效（改坏成不存在的路径）且 PATH 无 raku 时，
-    # wrapper 应干净地失败（非 0），而不是崩出 cmd 语法错误。
-    # 用 lines 逐行改坏 set "RAKUPM_RAKU=..." —— 不用 s///（引号/正则坑）。
+    # 额外验证：两条路都失效（第一行命令不存在 + RAKUPM_RAKU 指向不存在的路径）
+    # 时，wrapper 应干净地失败（非 0），而不是崩出 cmd 语法错误。
     my $bad-bat = $client.target.add('bin').add('raku-pm-bad.bat');
-    my @bad-lines = $bat.slurp.lines.map({
-        $_.starts-with('set "RAKUPM_RAKU=')
-            ?? 'set "RAKUPM_RAKU=C:\nonexistent\raku.exe"'
-            !! $_
-    });
-    $bad-bat.spurt(@bad-lines.join("\r\n"));
-    my $proc2 = run('cmd.exe', '/c', $bad-bat.Str, :out, :err, :bin, :env(%no-raku-env));
+    $bad-bat.spurt($bat.slurp.lines.map({
+        $_.starts-with('raku "')
+            ?? $no-raku-cmd ~ ' "' ~ $entry-abs ~ '" %*'
+            !! ($_.starts-with('set "RAKUPM_RAKU=')
+                    ?? 'set "RAKUPM_RAKU=C:\nonexistent\raku.exe"'
+                    !! $_)
+    }).join("\r\n"));
+    my $proc2 = run('cmd.exe', '/c', $bad-bat.Str, :out, :err, :bin);
     ok $proc2.exitcode != 0,
-       "RAKUPM_RAKU 也失效时干净退出（非 0），exit={$proc2.exitcode}";
+       "两条路都失效时干净退出（非 0），exit={$proc2.exitcode}";
 }
 
 done-testing;
