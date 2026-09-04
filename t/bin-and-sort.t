@@ -175,8 +175,10 @@ LEAVE { rmrf($tmp) }
        'wrapper 自动设 RAKULIB（不依赖外部环境变量）';
     ok $body.contains("TARGET='"),
        'wrapper hardcode 了 target 绝对路径（TARGET=...）';
-    ok $body.contains("store/RakuPM/\$LATEST/bin/raku-pm.raku"),
-       'wrapper 从 store 里挑最新版的 RakuPM 跑';
+    ok $body.contains("STORE='"),
+       'wrapper hardcode 了 store 绝对路径（STORE=...，由 IO::Path 生成）';
+    ok $body.contains("\$STORE/\$LATEST/bin/raku-pm.raku"),
+       'wrapper 从 store 里挑最新版的 RakuPM 跑（STORE 前缀 + 运行时版本目录）';
     ok $body.contains('sort -V 2>/dev/null'),
        'wrapper 优先 GNU sort -V（semver）';
     ok $body.contains('| sort | tail -1'),
@@ -193,16 +195,12 @@ LEAVE { rmrf($tmp) }
         my $bat = $client.target.add('bin').add('raku-pm.bat');
         ok $bat.e, 'Windows 下额外生成 raku-pm.bat';
         my $bat-body = $bat.slurp;
+        # 入口路径由 IO::Path.add 生成（Windows 上自动反斜杠），生成时就算好，
+        # .bat 里不再用 %TARGET%\store\... 手写拼接。
+        my $entry-abs = $client.target.add('store','RakuPM','0.99','bin','raku-pm.raku').absolute;
         ok $bat-body.contains('raku-pm.raku'), '.bat 指向真正入口脚本';
-        ok $bat-body.contains('store\\RakuPM\\0.99\\bin'),
-           '.bat 写死了本次装的版本路径（cmd 没有 semver sort，升级重装会刷新）';
-        # 关键：直接调 raku（让 cmd 用 PATHEXT + PATH 顺序找），
-        # 不靠 where 探测（where.exe 不认 Git Bash 风格的 /c/... 路径）。
-        # 注意 Raku regex 里 \ 不用额外转义；但正则里的 "..." 是插值语法
-        # （不是字面量！），所以外面包单引号强制按字面匹配。
-        # 单引号内部全部字面量（包括 \ 和 . 和 "），所以不要写 \. —— 那就是 \. 不是 .
-        ok $bat-body ~~ / 'raku "%TARGET%\store\RakuPM\0.99\bin\raku-pm.raku"' /,
-           '.bat 直接调 raku（不靠 where 探测，靠 PATHEXT+PATH 找）';
+        ok $bat-body.contains('raku "' ~ $entry-abs ~ '" %*'),
+           '.bat 直接调 raku（入口是 IO::Path 算出的绝对路径，不靠 where 探测）';
         ok $bat-body.contains('if errorlevel 1'),
            '.bat 用 errorlevel 兜底（避免 cmd 的 && || 链陷阱）';
         ok $bat-body.contains('RAKUPM_RAKU='),
@@ -210,13 +208,12 @@ LEAVE { rmrf($tmp) }
         nok $bat-body.contains('where raku'),
            '.bat 不再用 where 探测 raku（where.exe 在 Git Bash 风格 PATH 下不可靠）';
 
-        # fallback 行引号必须精确：`"%RAKUPM_RAKU%" "%TARGET%...raku-pm.raku" %*`
+        # fallback 行引号必须精确：`"%RAKUPM_RAKU%" "<入口绝对路径>" %*`
         # （错误形态是 `""%RAKUPM_RAKU%" ... %*"` —— 前导/尾随各多一个引号，
         # cmd 里是语法错误）。contains 抓不到这种多余引号（子串仍匹配），
-        # 正则里 " 又是插值语法要再包单引号 —— 就是上午反复踩的引号坑。
         # 所以：正向 contains + 两个 nok 负向抓多余引号，最直白不易错。
-        ok $bat-body.contains('"%RAKUPM_RAKU%" "%TARGET%\store\RakuPM\0.99\bin\raku-pm.raku" %*'),
-           '.bat fallback 主体正确（"%RAKUPM_RAKU%" 引号包裹 + %* 透传）';
+        ok $bat-body.contains('"%RAKUPM_RAKU%" "' ~ $entry-abs ~ '" %*'),
+           '.bat fallback 主体正确（"%RAKUPM_RAKU%" 引号包裹 + 绝对路径 + %* 透传）';
         nok $bat-body.contains('""%RAKUPM_RAKU%'),
            '.bat fallback 无多余前导引号（不会出现 ""%VAR%"）';
         nok $bat-body.contains('%*"'),

@@ -202,7 +202,7 @@ sub MAIN(*@args) {
     }
 
     my $repo-root = %*ENV<RAKUPM_REPO>   // '.';
-    my $target    = (%*ENV<RAKUPM_TARGET> // ($*HOME ~ '/.raku-pm')).IO;
+    my $target    = (%*ENV<RAKUPM_TARGET> // $*HOME.IO.add('.raku-pm')).IO;
 
     # 解析 --key 或 --key=value 形式的选项
     my (%opts, @positional);
