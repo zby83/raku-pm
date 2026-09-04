@@ -28,6 +28,9 @@ has @!stack;
 # （典型：NativeLibs 提供模块 NativeHelpers::Blob，而 NativeHelpers::Blob
 #  又声明依赖 NativeLibs），直接 die 会把一大批包误杀掉，所以这里只记录 + 提示。
 has @!cycles;
+# 冲突重试时已经试过的版本：module => SetHash[version]。
+# 防止「改选 → 新版本的依赖又冲突 → 再改选」来回震荡。
+has %!retried;
 
 # 供调用方（Client）在解析后读取，用于打印提示
 method cycles(--> List) { @!cycles.List }
@@ -65,6 +68,7 @@ method resolve-all(@specs --> List) {
     %!wanted = Hash.new;
     @!stack  = ();
     @!cycles = ();
+    %!retried = Hash.new;
     for @specs -> %s {
         self!resolve-one(%s<module>, %s<constraint> // '', %s<auth> // '');
     }
@@ -90,6 +94,12 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester
         if $constraint.trim ne '' && $constraint.trim ne '*' {
             my $v = RakuPM::Version.from-string($existing.version);
             unless $v.satisfies($constraint) {
+                # 【先别急着判冲突】已选版本不满足新约束，并不代表无解 ——
+                # 很可能只是先前挑得太新了。先拿这个模块被要求过的**全部**
+                # 约束求交集，能找到「同时满足所有约束」的版本就改选它。
+                # 典型场景：A 要 '*'、B 要 '0.0.24'，解析器先给 A 挑了最新的
+                # 0.0.25 —— 但 0.0.24 也满足 '*'，交集非空，不该报冲突。
+                return if self!retry-with-intersection($module, $existing);
                 self!die-conflict($module, $existing, $constraint, $requester);
             }
         }
@@ -170,7 +180,9 @@ method !die-conflict(Str $module, RakuPM::Distribution $existing, Str $constrain
 #   3) 版本比较必须走 semver，不能用字符串 cmp（"0.9" > "0.10" 是错的）。
 #
 # $auth 非空时只在 auth 匹配的候选里挑 —— 对应 zef 的 `Foo:ver<1.0>:auth<x>`。
-method !find-best(Str $module, Str $constraint, Str $auth = '' --> RakuPM::Distribution) {
+# 收集某模块的全部候选 (发行版名, 版本) 并排好序 —— 不做约束过滤。
+# 排序：同名正主优先 → 版本降序 → 名字字典序（保证结果稳定可复现）。
+method !candidates-sorted(Str $module --> List) {
     # 找到所有「某版本曾提供过」该模块的发行版名字
     my @dist-names;
     for @!repos -> $repo {
@@ -187,29 +199,26 @@ method !find-best(Str $module, Str $constraint, Str $auth = '' --> RakuPM::Distr
             }
         }
     }
-    return Nil unless @cands.elems;
+    return () unless @cands.elems;
     # 同一个 (发行版,版本) 可能在多个索引里重复出现，去重保证结果稳定
     @cands = @cands.unique(as => { .<name> ~ "\0" ~ .<version> });
 
-    # 版本约束过滤（空串与 '*' 在 satisfies 里视为「任意」）
-    @cands = @cands.grep({
-        RakuPM::Version.from-string(.<version>).satisfies($constraint)
-    });
-    return Nil unless @cands.elems;
-
-    # 排序：同名正主优先 → 版本降序 → 名字字典序（保证结果稳定可复现）
-    my @sorted = @cands.sort: -> $a, $b {
+    # .sort 返回的是 Seq，而签名承诺 List —— 必须显式 .List，
+    # 否则「Type check failed for return value; expected List but got Seq」。
+    @cands.sort(-> $a, $b {
         my $ca = ($a<name> eq $module) ?? 1 !! 0;
         my $cb = ($b<name> eq $module) ?? 1 !! 0;
         ($cb <=> $ca)
             || (RakuPM::Version.from-string($b<version>)
                   .cmp(RakuPM::Version.from-string($a<version>)))
             || ($a<name> cmp $b<name>)
-    };
+    }).List
+}
 
-    # 按偏好顺序逐个物化，取第一个能拿到的。
-    # 要按 auth 过滤时在【已排序】的候选上自上而下挑，于是结果仍是
-    # 「满足约束且 auth 匹配的最高版本」——而不必为过滤 auth 去物化所有候选。
+# 从【已排序】的候选里自上而下取第一个能物化的（候选为空时返回 Nil）。
+# 要按 auth 过滤时在已排序的候选上自上而下挑，于是结果仍是
+# 「满足约束且 auth 匹配的最高版本」—— 不必为过滤 auth 去物化所有候选。
+method !materialize-first(@sorted, Str $auth = '' --> RakuPM::Distribution) {
     for @sorted -> $c {
         for @!repos -> $repo {
             next unless $c<version> (elem) $repo.available-versions($c<name>);
@@ -219,6 +228,62 @@ method !find-best(Str $module, Str $constraint, Str $auth = '' --> RakuPM::Distr
         }
     }
     Nil
+}
+
+# 单个约束：找满足它的最高版本（空串与 '*' 在 satisfies 里视为「任意」）
+method !find-best(Str $module, Str $constraint, Str $auth = '' --> RakuPM::Distribution) {
+    my @ok = self!candidates-sorted($module).grep({
+        RakuPM::Version.from-string(.<version>).satisfies($constraint)
+    });
+    self!materialize-first(@ok, $auth)
+}
+
+# 多个约束：找【同时满足所有约束】的最高版本 —— 即多约束求交集。
+#
+# 这是「'*' 与 '0.0.24' 被误判为冲突」的解药（用户装 Terminal::UI 时踩到）：
+# 解析器先给要 '*' 的那边挑了最新的 0.0.25，于是要 '0.0.24' 的那边看起来
+# 冲突；但 0.0.24 同样满足 '*' —— 交集非空，应当改选 0.0.24 而不是报错。
+method !find-best-satisfying-all(Str $module, @constraints, Str $auth = '' --> RakuPM::Distribution) {
+    my @sorted = self!candidates-sorted($module);
+    return Nil unless @sorted.elems;
+    # 空串与 '*' 不参与过滤（satisfies 里也视为「任意」）。
+    # 注意这里必须写中缀 `$_ ne '*'` —— 写成 `.ne '*'` 会被解析成
+    # 「方法 .ne」后跟一个裸字符串，直接 "Two terms in a row" 编译错。
+    my @cs = @constraints.map(*.trim).grep({ $_.chars && $_ ne '*' }).unique;
+    return self!materialize-first(@sorted, $auth) unless @cs.elems;
+
+    my @ok = @sorted.grep({
+        my $v = RakuPM::Version.from-string(.<version>);
+        so all(@cs.map({ $v.satisfies($_) }))
+    });
+    self!materialize-first(@ok, $auth)
+}
+
+# 已选版本不满足新约束时，尝试改选一个「同时满足该模块所有已知约束」的版本。
+# 返回 True 表示改选成功（调用方应直接 return，不要报冲突）。
+method !retry-with-intersection(Str $module, $existing --> Bool) {
+    # 这个模块被要求过的所有约束（新来的那个在调用前已 push 进 %!wanted）
+    my @constraints = %!wanted{$module}.list.map({ ($_<version> // '').trim });
+
+    # 记录已试过的版本：当前这个刚证明不行，别再选回它
+    %!retried{$module} //= SetHash.new;
+    %!retried{$module}.set($existing.version);
+
+    my $better = self!find-best-satisfying-all($module, @constraints);
+    return False unless $better.defined;
+    # 这个版本已经试过 → 说明改选后又被绕回来了，再试只会震荡，交给 die-conflict
+    return False if %!retried{$module}{$better.version};
+
+    %!retried{$module}.set($better.version);
+
+    # 改选，并重新解析它的依赖 —— 新版本的依赖可能与旧版本不同
+    %!chosen{$module} = $better;
+    @!stack.push($module);
+    for $better.depends.kv -> $dep-module, $dep-constraint {
+        self!resolve-one($dep-module, $dep-constraint, '', $better.name);
+    }
+    @!stack.pop;
+    True
 }
 
 # 拓扑排序：用 Kahn 算法，确保依赖先于被依赖者

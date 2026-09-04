@@ -78,6 +78,32 @@ my $m2 = resolve-all-err(@ab,
 ok $m2.contains('依赖冲突'),                 '顶层互斥约束也报冲突';
 ok $m2.contains('<top-level> → Foo'),       '顶层请求人显示为 <top-level>';
 
+# ===== 场景：一边要 '*'、另一边要精确版 —— 交集非空，**不该**报冲突 =====
+# 用户实测（装 Terminal::UI）：
+#     Log::Async   → Terminal::ANSI '*'
+#     Terminal::UI → Terminal::ANSI '0.0.24'
+# 解析器先给 '*' 挑了最新的 0.0.25，于是 '0.0.24' 看上去冲突并直接 die ——
+# 但 0.0.24 同样满足 '*'，交集非空，正确行为是**改选 0.0.24** 而不是报错。
+# 修复前这两条都会红（第一条 die 会直接把测试文件打断）。
+my @star =
+    %( name => 'Log::Async',   version => '1.0', provides => ['Log::Async'],
+       depends => { 'Share' => '*' } ),
+    %( name => 'Terminal::UI', version => '1.0', provides => ['Terminal::UI'],
+       depends => { 'Share' => '0.0.24' } ),
+    %( name => 'Share', version => '0.0.25', provides => ['Share'], depends => {} ),
+    %( name => 'Share', version => '0.0.24', provides => ['Share'], depends => {} ),
+;
+my @star-res;
+lives-ok {
+    @star-res = resolver-for(@star).resolve-all(
+        (%( module => 'Log::Async',   constraint => '' ),
+         %( module => 'Terminal::UI', constraint => '' ))
+    );
+}, "'*' 与 '0.0.24' 交集非空 —— 不报冲突（多约束求交集）";
+is @star-res.map({ .name ~ ':' ~ .version }).sort.join(','),
+   'Log::Async:1.0,Share:0.0.24,Terminal::UI:1.0',
+   "改选到交集中的 0.0.24（不是误报冲突，也不是死守最新的 0.0.25）";
+
 # ===== 兼容路径：无冲突的正常解析不受影响 =====
 # A 要 0.0.25，顶层也要 0.0.25 —— 约束一致，不该误报
 my @ok = resolver-for(@ab).resolve-all(
