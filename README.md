@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.16.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.16.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -799,7 +799,7 @@ raku -Ilib t/resources.t      # resources/ 复制 + 装完 %?RESOURCES 可读（
 raku -Ilib t/conflict-msg.t   # 依赖冲突报错带完整请求链（16 项）
 raku -Ilib t/build.t          # 构建阶段：Build.pm / builder 字段 / build-depends（28 项）
 raku -Ilib t/skip-installed.t # 跳过已装/已入库 + 老格式 store 自动重新入库 + 安装链账本自愈（39 项）
-raku -Ilib t/bin-and-sort.t   # bin wrapper + semver 排序 + 自装 RakuPM 自包含 wrapper + PATH 扫描 + site-bin promote（29 项）
+raku -Ilib t/bin-and-sort.t   # bin wrapper + semver 排序 + 自包含 wrapper + PATH 扫描 + site-bin promote + Windows .bat（34 项）
 raku -Ilib t/cli-version.t    # version / version <模块> 查已装与激活版本（9 项）
 ```
 
@@ -869,8 +869,9 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译、
 **META6 bin 字段自动出 wrapper**（zef 同款：装完就放到 rakudo 的 `site/bin/`——
 那个目录默认在 PATH 上——所以 `raku-pm` 自装后直接敲 `raku-pm` 就能跑；
-wrapper 是自包含 bash 脚本，不依赖软链解析/外部 RAKULIB；site/bin 只读时就回落
-到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**多版本激活按 semver 取最高**（不是字符串字典序）。
+wrapper 是自包含 bash 脚本，不依赖软链解析/外部 RAKULIB；Windows 额外生成 `.bat`
+wrapper 供 cmd/PowerShell 用；macOS 的 BSD `sort` 无 `-V` 时自动退回字典序兜底；
+site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**多版本激活按 semver 取最高**（不是字符串字典序）。
 
 在 `CompUnit::Repository::Installation`（zef 装包用的就是它）里装包，多版本可并存，
 `use Foo:ver<1.2.3>` 由 Rakudo 自己解析。

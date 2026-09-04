@@ -177,8 +177,22 @@ LEAVE { rmrf($tmp) }
        'wrapper hardcode 了 target 绝对路径（TARGET=...）';
     ok $body.contains("store/RakuPM/\$LATEST/bin/raku-pm.raku"),
        'wrapper 从 store 里挑最新版的 RakuPM 跑';
+    ok $body.contains('sort -V 2>/dev/null'),
+       'wrapper 优先 GNU sort -V（semver）';
+    ok $body.contains('| sort | tail -1'),
+       'wrapper 有 BSD sort 兜底（macOS 没有 -V）';
     ok $body.contains("exec raku"),
        'wrapper 最终 exec raku';
+
+    # Windows：cmd/PowerShell 需要 .bat wrapper（zef 同款）
+    if $*DISTRO.is-win {
+        my $bat = $client.target.add('bin').add('raku-pm.bat');
+        ok $bat.e, 'Windows 下额外生成 raku-pm.bat';
+        my $bat-body = $bat.slurp;
+        ok $bat-body.contains('raku-pm.raku'), '.bat 指向真正入口脚本';
+        ok $bat-body.contains('store\\RakuPM\\0.99\\bin'),
+           '.bat 写死了本次装的版本路径（cmd 没有 semver sort，升级重装会刷新）';
+    }
 
     # wrapper 一定不是原脚本（不再依赖 *PROGRAM.parent.parent）
     nok $body.contains('*PROGRAM.parent.parent.add'),
