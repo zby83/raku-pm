@@ -570,4 +570,52 @@ RAKUSRC
        "两条路都失效时干净退出（非 0），exit={$proc2.exitcode}";
 }
 
+# ---------- 9. `raku-pm env` 的 PATH 候选列表不能崩 ----------
+# 用户实测：跑 `raku-pm env` 直接崩
+#     No such method 'pad' for string 'real-file'
+# 根因：Raku 的 Str **没有 .pad 方法**（那是别的语言的 API），
+# 左对齐要用 .fmt('%-Ns')。这段代码只在「PATH 里真的存在 raku-pm 候选」时
+# 才走到，而以前从没有测试覆盖过它 —— 又一个「没被覆盖的分支」。
+#
+# 所以这条测试必须**先确认候选列表那段真的执行了**（断言输出里有那行标题），
+# 否则一旦 PATH 没设成功，show-env 会提前 return，测试就成了假绿。
+{
+    my $bin = $*TMPDIR.add("rakupm-env-bin-{ $*PID }");
+    try $bin.rmdir;
+    $bin.mkdir;
+    $bin.add('raku-pm').spurt("#!/bin/bash\n# fake\n");
+    try $bin.add('raku-pm').chmod(0o755);
+    # Windows 的 where 只认标准可执行扩展名，额外建 .bat 才能被搜到
+    $bin.add('raku-pm.bat').spurt("@echo off\nrem fake\n") if $*DISTRO.is-win;
+
+    my $old-path = %*ENV<PATH>;
+    my $sep = $*DISTRO.is-win ?? ';' !! ':';
+    %*ENV<PATH> = "{$bin.absolute}{$sep}{ $old-path }";
+    LEAVE { %*ENV<PATH> = $old-path }
+
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('env-target')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-env').mkdir))]),
+    );
+
+    # show-env 用的是 say（写 $*OUT）。临时把 $*OUT 换成文件句柄来捕获输出，
+    # 顺带验证整个过程不抛异常。
+    my $out-file = $tmp.add('env-out.txt');
+    {
+        my $fh = $out-file.open(:w);
+        my $*OUT = $fh;
+        $client.show-env;
+        $fh.close;
+    }
+    my $out = $out-file.slurp;
+
+    ok $out.contains('RAKULIB'), 'show-env 输出了 RAKULIB 设置';
+    # 关键前提：候选列表那段真的走到了（不然这条测试等于没测）
+    ok $out.contains('PATH 中的 raku-pm 候选'),
+       'show-env 真的走到了候选列表分支（PATH 里有 raku-pm 候选）';
+    nok $out.contains('No such method'),
+       'show-env 没有 "No such method" 崩溃（Str.pad 那类 API 误用）';
+    ok $out.contains('raku-pm'), '候选列表里列出了 raku-pm 的路径';
+}
+
 done-testing;

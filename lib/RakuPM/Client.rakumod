@@ -695,7 +695,12 @@ method !show-rakupm-on-path(--> Nil) {
     say "PATH 中的 raku-pm 候选（按命中顺序，第一个就是 `raku-pm` 实际跑的那份）：";
     for @cands.kv -> $i, $c {
         my $tag = $c<ours> ?? '  ← 自装的（本次）' !! '';
-        say "  [$i] {$c<status>.Str.pad(18)} {$c<path>}$tag";
+        # Raku 的 Str **没有 .pad 方法**（那是别的语言的 API）——
+        # 写成 .pad 会直接 "No such method 'pad' for string" 崩掉，
+        # 用户跑 `raku-pm env` 时当场炸。左对齐要用 .fmt('%-Ns')。
+        # 单独存变量：插值里塞引号+格式化串很容易踩转义坑（踩过多次）。
+        my $state = $c<status>.Str.fmt('%-18s');
+        say "  [$i] $state {$c<path>}$tag";
     }
     if @cands.first({ !.<ours> && .<status> ~~ any('broken-symlink', 'missing') }) {
         say "";
