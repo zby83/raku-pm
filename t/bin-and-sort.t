@@ -292,4 +292,100 @@ LEAVE { rmrf($tmp) }
        'chain 无 site → 退回第一个 Installation 仓库';
 }
 
+# ---------- 6. 真跑自装 wrapper（模拟 Linux/WSL：装完即用）----------
+# 前面测的都是「wrapper 文件长什么样」；这一段真的拿 bash 跑一遍生成的
+# wrapper —— 证明自装后敲 `raku-pm`（即 target/bin/raku-pm）能定位 store
+# 里的 RakuPM 副本、设好 RAKULIB 并 exec raku。
+# Git Bash / Linux / macOS 都有 bash；缺 bash 或 raku 就跳过。
+{
+    my $has-bash = try { run('bash', '--version', :out, :err).exitcode == 0 } // False;
+    my $has-raku = try { run('raku', '--version', :out, :err).exitcode == 0 } // False;
+    skip '环境无 bash 或 raku，跳过端到端执行', 4 unless $has-bash && $has-raku;
+
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('exec-target')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-ex').mkdir))]),
+    );
+
+    # fixture：真实自装形态（bin/raku-pm.raku 打印自身信息，不依赖 RakuPM::Client）
+    my $src = $tmp.add('exec-src').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('RakuPM.rakumod').spurt('unit module RakuPM;');
+    $src.add('bin').mkdir;
+    # 注意：
+    #   1. 内容必须用单引号 heredoc（q:to）——双引号里 %*ENV<RAKULIB> 会被
+    #      Raku hash 插值成空，生成的脚本直接编译错；
+    #   2. 别用 `//` defined-or —— Raku 会把它解析成空 regex，用 ?? !!。
+    my $rakusrc = q:to/RAKUSRC/;
+#!/usr/bin/env raku
+say "MARKER-SRC ", $*PROGRAM.IO.basename;
+my $rl = %*ENV<RAKULIB>;
+say "MARKER-RAKULIB ", ($rl.defined ?? $rl !! '(none)');
+RAKUSRC
+    $src.add('bin').add('raku-pm.raku').spurt($rakusrc);
+    $src.add('META6.json').spurt(to-json({
+        name => 'RakuPM', version => '0.99', auth => 'gitee:test', api => '1',
+        provides => { RakuPM => 'lib/RakuPM.rakumod' },
+        bin => ['bin/raku-pm.raku'], depends => {},
+    }, :sorted-keys));
+
+    $client.install-from-dir($src, :no-test);
+
+    my $wrapper = $client.target.add('bin').add('raku-pm');
+    ok $wrapper.e, '自装后 wrapper 存在';
+
+    my $proc = run('bash', $wrapper.Str, :out, :err);
+    my $out  = $proc.out.slurp(:close);
+    is $proc.exitcode, 0, '直接跑 wrapper 退出码 0（bash，模拟 Linux 形态）';
+    ok $out.contains('MARKER-SRC raku-pm.raku'),
+       'wrapper 定位并 exec 了 store 里的 raku-pm.raku（不是复制品/断链）';
+    ok $out.contains('MARKER-RAKULIB inst#'), 'wrapper 自动设好了 RAKULIB';
+}
+
+# ---------- 7. macOS：BSD sort 没有 -V 时 wrapper 仍能跑 ----------
+# wrapper 里挑最新版本用 `sort -V`（GNU 扩展）；macOS 自带的 BSD sort 遇到
+# -V 会报错且无输出。伪造一个「无 -V 的 sort」放 PATH 最前，模拟 macOS，
+# 验证 wrapper 退回字典序后仍能定位 RakuPM 并执行。
+{
+    my $has-bash = try { run('bash', '--version', :out, :err).exitcode == 0 } // False;
+    skip '环境无 bash，跳过 macOS sort 模拟', 2 unless $has-bash;
+
+    # 复用 section 6 的 target（已在 store 里放了 RakuPM 0.99）
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('exec-target')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-ex2').mkdir))]),
+    );
+    my $wrapper = $client.target.add('bin').add('raku-pm');
+    ok $wrapper.e, 'wrapper 还在（与前一段同一 target）';
+
+    # fakebin/sort：凡是带 -V 就直接失败（模拟 BSD sort），否则委托真 sort
+    my $fakebin = $tmp.add('fake-bsd-bin').mkdir;
+    my $fake-sort = $fakebin.add('sort');
+    $fake-sort.spurt("#!/usr/bin/env bash\n" ~
+        "for a in \"\$@\"; do\n" ~
+        "    if [ \"\$a\" = \"-V\" ]; then\n" ~
+        "        exit 1\n" ~
+        "        fi\n" ~
+        "    done\n" ~
+        "exec /usr/bin/sort \"\$@\"\n");
+    try $fake-sort.chmod(0o755);
+
+    my $old-path = %*ENV<PATH>;
+    %*ENV<PATH> = "$fakebin.absolute:{ $old-path }";
+    LEAVE { %*ENV<PATH> = $old-path }
+
+    # Git Bash 的 which/bash 子进程要 POSIX 形态的 PATH —— 上面拼的是 Windows
+    # 路径，Raku run 的子进程（bash）看得到 env，但 Windows 反斜杠在 bash 里
+    # 不认。把 fakebin 转成 POSIX 再拼。
+    my $fake-posix = try { run('cygpath', '-u', $fakebin.absolute.Str,
+                               :out).out.slurp(:close).trim } // $fakebin.absolute.Str;
+    %*ENV<PATH> = "$fake-posix:$old-path";
+
+    my $proc = run('bash', $wrapper.Str, :out, :err);
+    my $out  = $proc.out.slurp(:close);
+    is $proc.exitcode, 0, 'BSD sort 无 -V：wrapper 兜底后仍正常执行';
+    ok $out.contains('MARKER-SRC raku-pm.raku'),
+       '字典序兜底也定位到了正确的 raku-pm.raku';
+}
+
 done-testing;
