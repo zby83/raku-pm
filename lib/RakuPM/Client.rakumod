@@ -655,9 +655,7 @@ method list-installed(Str :$name = '' --> Nil) {
 # 打印让 raku 能找到已装包所需的环境变量设置。
 # 多版本解析依赖 CUR::Installation 的元数据，所以必须用 `inst#` 前缀——
 # 少了它，Rakudo 会把目录当普通文件仓库，`:ver<>` 约束就形同虚设。
-# :$bin-clean 默认 False；传 True 时尝试自动清理 PATH 中断链的 raku-pm wrapper
-# （典型场景是旧版 zef 装的指向已失效 raku-pm 副本的 wrapper）。
-method show-env(Bool :$bin-clean = False --> Nil) {
+method show-env(--> Nil) {
     my $spec     = $!installer.raku-lib-spec;
     my $bin-path = $!target.add('bin').absolute;
     say "# bash / zsh / Git Bash：";
@@ -685,17 +683,13 @@ method show-env(Bool :$bin-clean = False --> Nil) {
     say "";
 
     # 扫 PATH 中所有 raku-pm 候选：用户装了多个版本后最容易踩这个坑
-    self!show-rakupm-on-path(:$bin-clean);
+    self!show-rakupm-on-path();
 }
 
-# 列出 PATH 中所有 raku-pm 候选位置 + 状态（断链 / 文件 / 不存在）。
+# 列出 PATH 中所有 raku-pm 候选位置 + 状态。
 # 这是「装了多个版本后哪个 raku-pm 会被敲到」的真相来源 —— 如果最前面
 # 那个不是 $!target/bin/raku-pm，用户敲 raku-pm 跑的就是别的副本。
-#
-# 用户的实测案例：zef 装过旧版 raku-pm 时在 rakudo/share/perl6/site/bin/
-# 下生成了 wrapper；后来旧版被清理，那 wrapper 就成了断链。bash 解析
-# PATH 时第一个命中它，执行失败报 "No such file or directory"。
-method !show-rakupm-on-path(Bool :$bin-clean --> Nil) {
+method !show-rakupm-on-path(--> Nil) {
     my @cands = self.detect-bin-on-path('raku-pm');
     return unless @cands;
     say "PATH 中的 raku-pm 候选（按命中顺序，第一个就是 `raku-pm` 实际跑的那份）：";
@@ -703,102 +697,54 @@ method !show-rakupm-on-path(Bool :$bin-clean --> Nil) {
         my $tag = $c<ours> ?? '  ← 自装的（本次）' !! '';
         say "  [$i] {$c<status>.Str.pad(18)} {$c<path>}$tag";
     }
-    if $bin-clean {
+    if @cands.first({ !.<ours> && .<status> ~~ any('broken-symlink', 'missing') }) {
         say "";
-        say "正在清理断链 / 已过期的候选……";
-        for @cands -> $c {
-            next if $c<ours>;
-            next unless $c<status> eq any('broken-symlink', 'missing');
-            try $c<path>.IO.unlink;
-            say "  ✓ 已清理：{$c<path>}";
-        }
-        say "";
-        say "清理后再跑 `raku-pm env` 验证；若是还看到断链的，可能是 PATH 没刷（hash -r）。";
-    }
-    elsif @cands.first({ !.<ours> && .<status> ~~ any('broken-symlink', 'missing') }) {
-        say "";
-        say "⚠  有断链 / 不存在的旧 wrapper。建议：raku-pm env --clean-bin 自动清掉。";
+        say "⚠  有断链 / 不存在的旧 wrapper，请手动删除。";
     }
 }
 
-# 通用 PATH 候选扫描（按命令名）。
+# 通用 PATH 候选扫描（按命令名）。简化版：只走 which/where，不碰 cygpath。
 # 返回 List of Hash: path / status / ours。
-#   status = real-file | symlink-ok | symlink-broken | missing
+#   status = real-file | symlink-ok | broken-symlink | missing
 #   ours   = True 当且仅当 path 解析后等于 $!target/bin/<name>
 # 公开（去掉 !）：测试要直接调，私有方法外部调不到。
 method detect-bin-on-path(Str $name --> List) {
     my @out;
     my %seen;
-    my $own-bin = $!target.add('bin').absolute.IO;
-    # 把一个候选路径归类；返回 ($status, $ours, $winpath)。cygpath 处理：
-    # Git Bash 的 which 返回 POSIX（/c/Users/...）Raku 不认；WSL/Linux which
-    # 已返回 native 路径，cygpath 不存在时原样当字面值。
-    #
-    # 关键坑：`try { run('cygpath', ...).out.slurp(:close).trim }` 不会捕获！
-    # `run` 失败（exec 不存在）时 `.out` 是 Nil，`.slurp` 调 Nil 返回 "",
-    # `.trim` 返回 ""——整链不抛错，try 不触发，结果是空字符串 `""`（defined）
-    # 而不是 Nil/Failure。`//` 兜底不生效（空串是 defined），传到 `.IO` 报
-    # "Must specify a non-empty string as a path"。所以必须显式检查退出码 +
-    # 兜底前再判 .chars，非空才用。
-    sub classify(Str $p) {
-        return () unless $p.chars;
-        my $path-win = $p;
-        try {
-            my $r = run('cygpath', '-w', $p, :out, :err);
-            if $r.defined && $r.exitcode == 0 {
-                my $got = $r.out.slurp(:close).trim;
-                $path-win = $got if $got.chars;
-            }
+    my $own-bin = $!target.add('bin').absolute;
+
+    # which -a (Unix) / where (Windows) 列出所有候选。
+    # 不依赖 cygpath —— Windows 用 where（返回 Windows 原生路径），
+    # Unix/Linux/WSL 用 which（返回原生路径），Raku 都能直接处理。
+    # Windows 的 where 只搜标准可执行扩展名（.exe/.bat/.cmd），
+    # 所以额外搜 <name>.bat 以覆盖 bash wrapper 对应的 .bat 文件。
+    my @cands;
+    if $*DISTRO.is-win {
+        for $name, $name ~ '.bat' -> $query {
+            my $proc = run('where', $query, :out, :err);
+            @cands.append($proc.out.slurp(:close).lines.map(*.trim).grep(*.chars))
+                if $proc.exitcode == 0;
         }
-        # path-win 兜底：cygpath 缺失/失败/输出空 都退回原路径
-        $path-win = $p unless $path-win.chars;
-        my $io = $path-win.IO;
+    }
+    else {
+        my $proc = run('which', '-a', $name, :out, :err);
+        @cands = $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars)
+            if $proc.exitcode == 0;
+    }
+
+    for @cands -> $p {
+        next if %seen{$p}++;
+        my $io = $p.IO;
         my $status = 'missing';
         if $io.l {
-            my $target = try { $io.resolve } // '';
+            my $target = try { $io.resolve.Str } // '';
             $status = (!$target.chars || !$target.IO.e) ?? 'broken-symlink' !! 'symlink-ok';
         }
         elsif $io.e {
             $status = 'real-file';
         }
-        my $ours = ($p eq $own-bin.add($name).Str)
-                || ($p eq $own-bin.add($name ~ '.raku').Str)
-                || ($p eq $own-bin.add($name ~ '.bat').Str);
-        ($status, $ours, $p)
-    }
-    # 1) `which -a`：能列就列（GNU which 会跳过断链继续；debianutils 若因断链
-    #    返回非 0 我们也不放弃——下面是 PATH 自扫兜底）。
-    my $proc = try { run('which', '-a', $name, :out, :err) };
-    if $proc.defined && $proc.exitcode == 0 {
-        for $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars) -> $p {
-            next if %seen{$p}++;
-            my ($status, $ours, $wp) = classify($p);
-            @out.push: %( path => $wp, status => $status, ours => $ours );
-        }
-    }
-    # 2) PATH 自扫兜底：对每个目录看 $dir/$name 是否真实存在（含断链 symlink）。
-    #    只收录磁盘上确实有个东西的候选，避免塞进一堆 missing。
-    my $env-path = %*ENV<PATH> // '';
-    for $env-path.split(':') -> $dir {
-        next unless $dir.chars;
-        next if $dir eq $name;
-        my $cand = $dir.IO.add($name).absolute.Str;
-        # cygpath 转换（同 classify 里的坑：run 失败时 .out.slurp.trim 返回空串
-        # 而非 Nil/Failure，`//` 不兜底，传 `.IO` 报错）。显式检查退出码 + .chars。
-        my $w = $cand;
-        try {
-            my $r = run('cygpath', '-w', $cand, :out, :err);
-            if $r.defined && $r.exitcode == 0 {
-                my $got = $r.out.slurp(:close).trim;
-                $w = $got if $got.chars;
-            }
-        }
-        $w = $cand unless $w.chars;
-        my $cand-io = $w.IO;
-        next unless $cand-io.l || $cand-io.e;   # 什么都不存在就跳过
-        next if %seen{$cand}++;
-        my ($status, $ours) = classify($cand);
-        @out.push: %( path => $cand, status => $status, ours => $ours );
+        my $ours = $p.starts-with($own-bin);
+        @out.push: %( path => $p, status => $status, ours => $ours );
     }
     @out
 }

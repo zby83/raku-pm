@@ -172,7 +172,7 @@ LEAVE { rmrf($tmp) }
     my $body = $wrapper.slurp;
     ok $body.starts-with("#!/usr/bin/env bash\n"), 'wrapper 是 bash 脚本（自包含）';
     ok $body.contains('export RAKULIB='),
-       'wrapper 自自动设 RAKULIB（不依赖外部环境变量）';
+       'wrapper 自动设 RAKULIB（不依赖外部环境变量）';
     ok $body.contains("TARGET='"),
        'wrapper hardcode 了 target 绝对路径（TARGET=...）';
     ok $body.contains("store/RakuPM/\$LATEST/bin/raku-pm.raku"),
@@ -181,10 +181,8 @@ LEAVE { rmrf($tmp) }
        'wrapper 优先 GNU sort -V（semver）';
     ok $body.contains('| sort | tail -1'),
        'wrapper 有 BSD sort 兜底（macOS 没有 -V）';
-    ok ($body.contains("exec raku") || $body.contains("RAKUPM_RAKU")),
-       'wrapper 最终 exec raku（PATH 优先，硬编码 fallback）';
-    ok $body.contains("RAKUPM_RAKU="),
-       'wrapper 硬编码了安装时的 raku 路径（bash 子进程可能找不到 raku）';
+    ok $body.contains("exec raku"),
+       'wrapper 最终 exec raku';
 
     # Windows：cmd/PowerShell 需要 .bat wrapper（zef 同款）
     if $*DISTRO.is-win {
@@ -194,8 +192,6 @@ LEAVE { rmrf($tmp) }
         ok $bat-body.contains('raku-pm.raku'), '.bat 指向真正入口脚本';
         ok $bat-body.contains('store\\RakuPM\\0.99\\bin'),
            '.bat 写死了本次装的版本路径（cmd 没有 semver sort，升级重装会刷新）';
-        ok $bat-body.contains('RAKUPM_RAKU'),
-           '.bat 硬编码了安装时的 raku 路径（cmd 里 PATH 可能找不到 raku）';
     }
 
     # wrapper 一定不是原脚本（不再依赖 *PROGRAM.parent.parent）
@@ -203,34 +199,27 @@ LEAVE { rmrf($tmp) }
        'wrapper 不再依赖源脚本里的 *PROGRAM 路径推断';
     nok $body.contains('REAL script ran'),
        'wrapper 不是原脚本（已被替换）';
+
+    # 简化：不再硬编码 RAKUPM_RAKU（用户自行确保 raku 在 PATH 里）
+    nok $body.contains('RAKUPM_RAKU'),
+       'wrapper 不再硬编码 raku 路径（简化：靠 PATH 找 raku）';
 }
 
 # ---------- 4. detect-bin-on-path 扫 PATH 候选 ----------
 # 用户的实测场景：zef 装过 raku-pm 留下 rakudo/share/perl6/site/bin/raku-pm 软链，
 # 后来旧版被清；敲 `raku-pm` 命中它就报 "No such file or directory"。
 # 我们的 show-env 应该列出所有候选并建议清理。
-#
-# 注：Windows 上创建软链需要 SeCreateSymbolicLinkPrivilege（开发者模式或管理员）；
-#）普通用户用 IO::Path.symlink 会失败。这里只测「正常存在的候选」——断链分支
-# 逻辑独立，靠代码走查验证（结构简单：$io.l && !$resolved.IO.e 就是 broken）。
+# 简化版：只用 which/where，不碰 cygpath。
 {
-    # Git Bash 的 which 只认 POSIX 路径；Raku 的 /tmp 解析成 C:/tmp，bash 的
-    # /tmp 是 cygwin 路径映射到 $TMPDIR，两者不同。改用 $*TMPDIR + cygpath
-    # 让两边都看到同一个目录（POSIX 形态给 which 用）。
     my $bin = $*TMPDIR.add("rakupm-fake-bin-{ $*PID }");
     try $bin.rmdir;
     $bin.mkdir;
     my $real-fake = $bin.add('raku-pm');
     $real-fake.spurt("#!/bin/bash\n# fake\n");
     try $real-fake.chmod(0o755);
-    # Raku 的路径转 cygwin POSIX 路径给 which（仅 Git Bash 有 cygpath）
-    my $bin-posix = $bin.absolute.Str;
-    try {
-        my $r = run('cygpath', '-u', $bin.absolute.Str, :out, :err);
-        if $r.defined && $r.exitcode == 0 {
-            my $got = $r.out.slurp(:close).trim;
-            $bin-posix = $got if $got.chars;
-        }
+    # Windows 的 where 只找标准可执行扩展名，额外创建 .bat 让 where 能搜到
+    if $*DISTRO.is-win {
+        $bin.add('raku-pm.bat').spurt("@echo off\nrem fake\n");
     }
 
     my $self-bin = $*TMPDIR.add("rakupm-self-bin-{ $*PID }");
@@ -238,9 +227,14 @@ LEAVE { rmrf($tmp) }
     my $self-wrapper = $self-target.add('raku-pm');
     $self-wrapper.spurt("#!/bin/bash\n# self\n");
     try $self-wrapper.chmod(0o755);
+    if $*DISTRO.is-win {
+        $self-target.add('raku-pm.bat').spurt("@echo off\nrem self\n");
+    }
 
+    # 把 fake-bin 加到 PATH 前面让 which/where 能找到
     my $old-path = %*ENV<PATH>;
-    %*ENV<PATH> = "$bin-posix:$old-path";
+    my $sep = $*DISTRO.is-win ?? ';' !! ':';
+    %*ENV<PATH> = "{$bin.absolute}{$sep}{ $old-path }";
     LEAVE { %*ENV<PATH> = $old-path;
             try $self-bin.rmdir if $self-bin.d }
 
@@ -253,71 +247,10 @@ LEAVE { rmrf($tmp) }
 
     my $first = @cands[0];
     ok $first, '第一个候选路径存在';
-    ok $first<path> ~~ /raku\-pm$/, '第一个候选路径正确';
+    ok $first<path> ~~ /raku\-pm/, '第一个候选路径正确';
     ok ($first<status> eq 'real-file' || $first<status> eq 'symlink-ok'),
        "状态识别正确（real-file 或 symlink-ok），实际={$first<status>}";
     nok $first<ours>, 'fake-bin 不是自装的';
-}
-
-# ---------- 4.5 which / cygpath 失败/缺失时，PATH 自扫兜底仍能扫到候选 ----------
-# 真实场景（WSL）：① 用户 PATH 里全是 zef 装的旧 wrapper 断链，debianutils which
-# 遇断链 symlink 报错返回非 0；② WSL 上 cygpath 不存在，run('cygpath'...) exec
-# 失败时 .out.slurp.trim 返回空字符串（不是 Nil/Failure），`//` 兜底不触发，
-# ''.IO 报 "Must specify a non-empty string as a path"。
-# 两个问题都要修：不依赖 which 退出码 + cygpath 失败显式判退出码与 .chars。
-{
-    my $bin = $*TMPDIR.add("rakupm-fallback-bin-{ $*PID }-{ now.floor }");
-    try $bin.rmdir;
-    $bin.mkdir;
-    my $real-fake = $bin.add('raku-pm');
-    $real-fake.spurt("#!/bin/bash\n# fallback fake\n");
-    try $real-fake.chmod(0o755);
-
-    # 造「假 which」+「假 cygpath」放 PATH 最前：永远 exit 1，stdout 空——
-    # 模拟 which 遇断链报错 + cygpath 不存在（WSL）。
-    my $wd = $*TMPDIR.add("rakupm-fake-utils-{ $*PID }-{ now.floor }");
-    try $wd.rmdir;
-    $wd.mkdir;
-    my $fakewhich = $wd.add('which');
-    $fakewhich.spurt("#!/bin/bash\nexit 1\n");
-    try $fakewhich.chmod(0o755);
-    my $fakecygpath = $wd.add('cygpath');
-    $fakecygpath.spurt("#!/bin/bash\nexit 1\n");
-    try $fakecygpath.chmod(0o755);
-
-    my $bin-posix = $bin.absolute.Str;
-    my $wd-posix  = $wd.absolute.Str;
-    # 测试自身的 cygpath 转换也用显式退出码检查（跟 lib 同步）
-    try {
-        my $r = run('cygpath', '-u', $bin.absolute.Str, :out, :err);
-        if $r.defined && $r.exitcode == 0 {
-            my $got = $r.out.slurp(:close).trim;
-            $bin-posix = $got if $got.chars;
-        }
-    }
-    try {
-        my $r = run('cygpath', '-u', $wd.absolute.Str, :out, :err);
-        if $r.defined && $r.exitcode == 0 {
-            my $got = $r.out.slurp(:close).trim;
-            $wd-posix = $got if $got.chars;
-        }
-    }
-
-    my $old-path = %*ENV<PATH>;
-    %*ENV<PATH> = "$wd-posix:$bin-posix:$old-path";
-    LEAVE { %*ENV<PATH> = $old-path;
-            try $bin.rmdir if $bin.d;
-            try $wd.rmdir if $wd.d }
-
-    my $client = RakuPM::Client.new(
-        :target($*TMPDIR.add("rakupm-fallback-target-{ $*PID }-{ now.floor }")),
-        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-fb').mkdir))]),
-    );
-    my @cands = $client.detect-bin-on-path('raku-pm');
-    ok @cands.elems >= 1, 'which+cygpath 全失败时自扫 PATH 仍找到至少一个候选';
-    my $found = @cands.first({ .<status> eq 'real-file' });
-    ok $found.defined, 'fake-bin 被识别为 real-file（自扫分支 + cygpath 兜底生效）';
-    nok $found<ours>, 'fake-bin 不是自装的';
 }
 
 # ---------- 5. site-bin-dir + promote-to-site-bin（zef 同款：装完即用）----------
@@ -376,7 +309,7 @@ LEAVE { rmrf($tmp) }
     my $has-raku = $has-bash
         ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
         !! False;
-    skip '环境无 bash 或 bash 里找不到 raku，跳过端到端执行', 4 unless $has-bash && $has-raku;
+    skip '环境无 bash 或 bash 里找不到 raku，跳过端到端执行', 3 unless $has-bash && $has-raku;
 
     my $client = RakuPM::Client.new(
         :target($tmp.add('exec-target')),
