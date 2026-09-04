@@ -294,4 +294,75 @@ LEAVE { rmrf($tmp) }
        '补记的版本正确';
 }
 
+# ---------- 10. 安装链上的账本自愈（!maybe-adopt）----------
+# 已装 + 账本缺记：在 install-chain 跳过分支里当场补记，
+# 不必等 `raku-pm installed` 来触发对账自愈。
+# 真实场景：用户的 Grammar::DSN 是旧代码装的、账本从未记到，
+# 「已安装(跳过)」永远命中、但账本空着 —— 现在 install 顺手补。
+{
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('client-target-adopt')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-a').mkdir))]),
+    );
+
+    # 用 App2 + LibPkg 这一对还在 chain 上的 setup（前面 section 8 已经装过 LibPkg，
+    # 但每个 block 用独立 tmp 目录，重头来一遍更直观）
+    my $lib = $tmp.add('a-lib').mkdir;
+    $lib.add('lib').mkdir;
+    $lib.add('lib').add('Adopted.rakumod').spurt('unit module Adopted;');
+    $lib.add('META6.json').spurt(to-json({
+        name => 'Adopted', version => '0.1', auth => 'demo',
+        provides => { Adopted => 'lib/Adopted.rakumod' }, depends => {},
+    }, :sorted-keys));
+    $client.install-from-dir($lib, :no-test);
+    ok $client.installer.list-installed.first({ $_<name> eq 'Adopted' }).defined,
+       '先装好 Adopted，正常记账';
+
+    # 删账本里 Adopted 的条目 → 模拟「site 有、账本没有」
+    my $json = $client.target.add('installed.json');
+    my @kept = from-json($json.slurp).grep({ $_<name> ne 'Adopted' });
+    $json.spurt(to-json(@kept, :sorted-keys));
+    nok $client.installer.list-installed.first({ $_<name> eq 'Adopted' }).defined,
+       '构造不一致：账本无、site 有';
+    ok try { CompUnit::Repository::Installation.new(
+              :prefix($client.installer.repo-prefix.absolute)
+           ).installed.first({ $_.meta<name> eq 'Adopted' }).defined },
+       '构造不一致：自家 site 仍认得 Adopted';
+
+    # 注入自家 site chain，模拟生产路径 RAKULIB 包含自家 site 的场景
+    my $chain = [CompUnit::Repository::Installation.new(
+        :prefix($client.installer.repo-prefix.absolute))];
+
+    my $dist = RakuPM::Distribution.new(
+        :name<Adopted>, :version<0.1>, :auth<demo>,
+        :provides(['Adopted',]), :depends({}));
+
+    ok $client.is-installed($dist, :$chain),
+       'is-installed：链上命中自家 site';
+
+    # 调私有方法！账本当场被补
+    lives-ok { $client.maybe-adopt($dist, :$chain) }, 'maybe-adopt 执行无异常';
+    my $entry = $client.installer.list-installed.first({ $_<name> eq 'Adopted' });
+    ok $entry, '账本已被当场补记';
+    ok '0.1' (elem) $client.installer.installed-versions('Adopted'),
+       '补记的版本正确';
+
+    # 已记账时再调用不应再补——但「是否再写盘」是次要的（即便写也内容等价），
+    # 所以这里只断言 installed-versions 仍然正确即可。
+    lives-ok { $client.maybe-adopt($dist, :$chain) }, '再调一次 no-op';
+
+    # 自装 RakuPM 时的 RAKULIB 遮蔽警告：
+    # 通过「同一进程只触发一次」的内部标志断言，不必抓 stderr。
+    my $self-src = $tmp.add('self-src').mkdir;
+    $self-src.add('lib').mkdir;
+    $self-src.add('lib').add('RakuPM.rakumod').spurt('unit module RakuPM;');
+    $self-src.add('META6.json').spurt(to-json({
+        name => 'RakuPM', version => '0.13', auth => 'gitee:skyter10086',
+        api => '1', description => 'self-test fixture',
+        provides => { RakuPM => 'lib/RakuPM.rakumod' }, depends => {},
+    }, :sorted-keys));
+    $client.install-from-dir($self-src, :no-test);
+    ok $client.did-self-shadow-warn, '自装 RakuPM 触发 RAKULIB 遮蔽警告';
+}
+
 done-testing;

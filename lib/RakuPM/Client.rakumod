@@ -28,6 +28,10 @@ has RakuPM::Store     $.store;
 has RakuPM::Installer $.installer;
 has RakuPM::Builder   $.builder;
 has RakuPM::Lock      $.lock;
+# 自装 raku-pm 时的 RAKULIB 遮蔽警告：每个进程只提示一次，避免重复刷屏
+# 同时让测试可以断言「确实出了警告」而不是 grep stderr。
+# 标记、提示方法都是 public，便于测试访问；项目本身只在自己内部调用。
+has Bool $.did-self-shadow-warn = False;
 
 # 把 Git Bash / MSYS 风格的路径（/c/Users/foo）转成 Windows 原生路径（C:\Users\foo）。
 # 否则 Raku 会把 /c/Users/foo 当字面相对路径，写到 C:\c\Users\foo 这种鬼位置。
@@ -194,11 +198,25 @@ method !install-chain(@order, %source-override, %build-guard = %(),
         next if %build-guard{$key};
         %build-guard{$key} = True;
 
+        # 自装 raku-pm 本身时的遮蔽警告：raku-pm 装出来的副本会进 site/ 并
+        # 在 RAKULIB 上排第一，把之后 `zef install . --force-install` 装进去
+        # 的新版盖住。所以默认推荐升级走 zef；自装的副本用户自己清理。
+        # 用户的旧场景：~/.raku-pm/site/ 里残留旧版 RakuPM，git pull + 重装都没用，
+        # 因为 RAKULIB 第一位永远是那个旧版。
+        if $dist.name eq 'RakuPM' {
+            self.warn-self-shadow($dist.version);
+        }
+
         # ---- 跳过规则 1：已安装（自己的账本 + zef 的 site/home/vendor）----
         # zef 装过的包我们再装一遍纯属浪费：同样的下载、同样的测试。
         # 但注意只按「精确版本」判断 —— 解析挑的是满足约束的最高版本，
         # 若已装版本不同则照常装（多版本本来就是支持的）。
-        if !$force && self.is-installed($dist) {
+        my $chain = $*REPO.repo-chain;
+        if !$force && self.is-installed($dist, :$chain) {
+            # 已装但账本缺记（历史版本格式差异 / 安装中断 / `raku-pm installed`
+            # 自愈没跑过）→ 在被跳过时顺手补记，否则 `raku-pm installed` 会
+            # 看不到它。用户的 Grammar::DSN 案例：旧代码版本装的、账本从未记到。
+            self.maybe-adopt($dist, :$chain);
             say "==> 已安装：{$dist.name} {$dist.version}（跳过，--force 强制重装）";
             next;
         }
@@ -315,6 +333,58 @@ method !ensure-build-deps(RakuPM::Distribution $dist, %build-guard,
 
     say "  · 先装构建依赖：{@order.map(*.name).join(', ')}";
     self!install-chain(@order, %(), %build-guard, :$no-test, :$no-build, :$force);
+}
+
+# 在「已安装跳过」路径上顺手把账本补齐。
+# is-installed 只回答「有没有」，不保证 raku-pm 自己的账本里有该条目。
+# 这种「site 有、账本没有」的状态来源有几种：
+#   · 用早期 raku-pm（0.11 之前）装的，install 没有 !record 这一步；
+#   · 安装中断（用 --force-install 这种 zef 命令人为中断）；
+#   · 直接 cp -r 把 store 目录搬过来，没经过 raku-pm 装入逻辑。
+# 不补的话 `raku-pm installed` 看不到它，依赖判定也少一份数据。
+# 「自家 site」用 prefix 比对，只补自管的发行版；zef 侧的不归我们账本管。
+# 公开方法：! 前缀会让外部调用编译报错，所以这里去掉 ! 让测试方便。
+method maybe-adopt(RakuPM::Distribution $dist,
+                   :$chain = $*REPO.repo-chain --> Nil) {
+    # 账本已记 → nothing（避免无谓写）
+    return if $dist.version (elem) $!installer.installed-versions($dist.name);
+
+    my $own-prefix = $!installer.repo-prefix.absolute;
+    for @$chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        # 只在自己 site 里找 —— 装进 zef 站的发行版不该出现在我们账本里
+        my $prefix = (try { $repo.prefix.absolute }) // '';
+        next unless $prefix && $prefix eq $own-prefix;
+        for $repo.installed -> $d {
+            next unless $d.meta<name> eq $dist.name;
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $v eq $dist.version;
+            my %prov = $d.meta<provides> // {};
+            my @p = %prov ~~ Hash ?? %prov.keys !! @(%prov);
+            say "==> 账本缺记，已从自家 site 补记：{$dist.name} {$dist.version}";
+            my $rd = RakuPM::Distribution.new(
+                :name($dist.name), :version($v),
+                :auth(($d.meta<auth> // '').Str),
+                :provides(@p), :depends({}));
+            $!installer.record-entry($rd);
+            return;
+        }
+    }
+}
+
+# 自装 raku-pm 自身时的 RAKULIB 遮蔽警告（每进程一次）。
+# 抽出独立方法是为了测试可断言（看 $.did-self-shadow-warn），不必抓 stderr。
+method warn-self-shadow(Str $version --> Nil) {
+    return if $!did-self-shadow-warn;
+    $!did-self-shadow-warn = True;
+    note "";
+    note "⚠  你正在自装 raku-pm 自身（'RakuPM' {$version}）。";
+    note "   自装的 RakuPM 会进 site/ 并占据 RAKULIB 首位，";
+    note "   遮蔽后续 `zef install . --force-install` 装进去的更新版。";
+    note "   推荐升级方式：";
+    note "       zef install <raku-pm 仓库路径> --force-install";
+    note "   升级后请清理 ~/.raku-pm/site/ 里旧版 RakuPM 残留，避免再次被遮蔽。";
+    note "";
 }
 
 # ============ 本地库（:from<native>）检查 ============

@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.12.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.13.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -564,6 +564,13 @@ ledger's job. There is additionally an explicit `local:` repository (a
 `RAKUPM_REPO` directory laid out as `repo/<name>/META6.json`) for the
 "a bunch of local packages as a repo" scenario, scanned on demand.
 
+**Ledger self-heal.** `site/` and `installed.json` are kept in sync by two
+triggers: `raku-pm installed` runs a reconcile pass over the chain on entry,
+and the install-chain skip branch adopts any pre-existing own-site dist that
+is missing from the ledger before saying "already installed". Both make
+self-installed packages show up in `installed` even when the original record
+write was missed (e.g. interrupted installs, ledger written by old code).
+
 ## Lockfile
 
 `raku-pm.lock` records exact versions + content digests:
@@ -875,11 +882,11 @@ raku -Ilib t/multi-version.t     # multiple versions & use :ver<> (27)
 raku -Ilib t/resources.t         # resources/ copy + %?RESOURCES after install (12)
 raku -Ilib t/conflict-msg.t      # conflict errors with full requester chain (16)
 raku -Ilib t/build.t             # build stage: Build.pm, builder field, build-depends (28)
-raku -Ilib t/skip-installed.t    # skipping installed/stored dists + auto re-admit (14)
+raku -Ilib t/skip-installed.t    # skipping installed/stored dists + auto re-admit + install-chain ledger self-heal (39)
 raku -Ilib t/cli-version.t       # `version` / `version <module>` (9)
 ```
 
-292 assertions total.
+333 assertions total.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version
