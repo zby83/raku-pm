@@ -136,6 +136,30 @@ ok $crew-err.contains('Rakudo 版本不满足'),
 ok $crew-err.contains('当前运行的 Raku 编译器'),
    '报错里带上当前编译器版本，便于用户决定要不要升级';
 
+# ===== 场景：依赖【核心模块】NativeCall —— 它其实由 Rakudo 发行版提供 =====
+# 这是真实生态的形态，比上一节更狡猾（用户装 DB::MySQL 踩的就是这个）：
+# 依赖数组里写的是 "NativeCall"，**不是** "Rakudo"；而 REA 索引里 provides
+# NativeCall 的恰好是 "Rakudo" 这个发行版（它 provides 24 个核心模块，
+# 且条目没有 source-url）。
+#
+# 于是解析器是在 find-best **选中之后**才发现选到了编译器 ——
+# 只按请求的模块名判断（上一节 @crew 的做法）根本拦不住，
+# 必须看 find-best 实际选出来的发行版名。
+my @core =
+    %( name => 'DB::MySQL', version => '0.8', provides => ['DB::MySQL'],
+       depends => { 'NativeCall' => '', 'JSON::Fast' => '0.20.1' } ),
+    %( name => 'JSON::Fast', version => '0.20.1', provides => ['JSON::Fast'],
+       depends => {} ),
+    # 模拟 REA 的 Rakudo 条目：provides 核心模块，没有 source-url
+    %( name => 'Rakudo', version => '2026.07', provides => ['NativeCall'], depends => {} ),
+;
+my @core-res = resolver-for(@core).resolve-all(
+    (%( module => 'DB::MySQL', constraint => '' ),)
+);
+is @core-res.map({ .name ~ ':' ~ .version }).sort.join(','),
+   'DB::MySQL:0.8,JSON::Fast:0.20.1',
+   '依赖核心模块 NativeCall（由 Rakudo 提供）：跳过编译器，其余照常装';
+
 # ===== 兼容路径：无冲突的正常解析不受影响 =====
 # A 要 0.0.25，顶层也要 0.0.25 —— 约束一致，不该误报
 my @ok = resolver-for(@ab).resolve-all(

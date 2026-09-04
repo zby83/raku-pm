@@ -136,6 +136,20 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester
           ~ "    · 也可以直接装 git 仓库：`raku-pm install https://github.com/<owner>/<repo>.git`";
     }
 
+    # 【关键】选出来的发行版可能是 Raku 编译器本身。
+    #
+    # 生态里有包依赖 NativeCall 这类**核心模块**，而 REA 索引里正是
+    # "Rakudo" 这个发行版 provides 了它们 —— 实测 Rakudo 2026.07 provides
+    # 24 个模块（NativeCall / MoarVM::* / Pod::To::Text …）且条目没有
+    # source-url。编译器已经在运行，那个条目也没有源码可下，zef 同样不装。
+    #
+    # 只看请求的【模块名】拦不住这种情况（请求的是 NativeCall，不是 Rakudo），
+    # 必须看 find-best 实际选出来的【发行版名】。
+    if self!is-compiler($dist.name) {
+        self!check-compiler($dist.name, $constraint, $requester);
+        return;
+    }
+
     @!stack.push($module);
     %!chosen{$module} = $dist;
 
