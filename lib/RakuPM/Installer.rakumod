@@ -261,11 +261,14 @@ method !write-self-wrapper(IO::Path $dst, Str :$version = '' --> Nil) {
             "set \"TARGET={$t}\"\r\n" ~
             "set \"RAKULIB=inst#%TARGET%\\site\"\r\n" ~
             "set \"RAKUPM_RAKU={$raku-win}\"\r\n" ~
-            "where raku >nul 2>&1 && (\r\n" ~
-            "    raku \"%TARGET%\\store\\RakuPM\\{$version}\\bin\\raku-pm.raku\" %*\r\n" ~
-            ") || (\r\n" ~
-            "    \"%RAKUPM_RAKU%\" \"%TARGET%\\store\\RakuPM\\{$version}\\bin\\raku-pm.raku\" %*\r\n" ~
-            ")\r\n";
+            "rem 先直接调 raku —— cmd 会按 PATHEXT + PATH 顺序自己找；\r\n" ~
+            "rem 不要在前面探测（where / where.exe 不认 Git Bash 风格的\r\n" ~
+            "rem POSIX 路径 /c/...，会误判\"找不到\"，然后 cmd 直接 exit，\r\n" ~
+            "rem 根本不触发下面的 if-errorlevel fallback）。\r\n" ~
+            "raku \"%TARGET%\\store\\RakuPM\\{$version}\\bin\\raku-pm.raku\" %*\r\n" ~
+            "if errorlevel 1 (\r\n" ~
+            "    \"\"%RAKUPM_RAKU%\" \"%TARGET%\\store\\RakuPM\\{$version}\\bin\\raku-pm.raku\" %*\"\r\n" ~
+            "    )\r\n";
         $bat.spurt($bat-body);
         say "==> bin/{$bat.IO.basename} ← Windows .bat wrapper（version={$version}）";
     }
