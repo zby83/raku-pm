@@ -181,8 +181,10 @@ LEAVE { rmrf($tmp) }
        'wrapper 优先 GNU sort -V（semver）';
     ok $body.contains('| sort | tail -1'),
        'wrapper 有 BSD sort 兜底（macOS 没有 -V）';
-    ok $body.contains("exec raku"),
-       'wrapper 最终 exec raku';
+    ok ($body.contains("exec raku") || $body.contains("RAKUPM_RAKU")),
+       'wrapper 最终 exec raku（PATH 优先，硬编码 fallback）';
+    ok $body.contains("RAKUPM_RAKU="),
+       'wrapper 硬编码了安装时的 raku 路径（bash 子进程可能找不到 raku）';
 
     # Windows：cmd/PowerShell 需要 .bat wrapper（zef 同款）
     if $*DISTRO.is-win {
@@ -192,6 +194,8 @@ LEAVE { rmrf($tmp) }
         ok $bat-body.contains('raku-pm.raku'), '.bat 指向真正入口脚本';
         ok $bat-body.contains('store\\RakuPM\\0.99\\bin'),
            '.bat 写死了本次装的版本路径（cmd 没有 semver sort，升级重装会刷新）';
+        ok $bat-body.contains('RAKUPM_RAKU'),
+           '.bat 硬编码了安装时的 raku 路径（cmd 里 PATH 可能找不到 raku）';
     }
 
     # wrapper 一定不是原脚本（不再依赖 *PROGRAM.parent.parent）
@@ -367,8 +371,12 @@ LEAVE { rmrf($tmp) }
 # Git Bash / Linux / macOS 都有 bash；缺 bash 或 raku 就跳过。
 {
     my $has-bash = try { run('bash', '--version', :out, :err).exitcode == 0 } // False;
-    my $has-raku = try { run('raku', '--version', :out, :err).exitcode == 0 } // False;
-    skip '环境无 bash 或 raku，跳过端到端执行', 4 unless $has-bash && $has-raku;
+    # 必须用 bash 找 raku：run('raku') 走 Windows API 找 raku.exe，
+    # 但 wrapper 在 bash 子进程里 `exec raku`，bash 用自己的 PATH 解析。
+    my $has-raku = $has-bash
+        ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
+        !! False;
+    skip '环境无 bash 或 bash 里找不到 raku，跳过端到端执行', 4 unless $has-bash && $has-raku;
 
     my $client = RakuPM::Client.new(
         :target($tmp.add('exec-target')),
@@ -416,7 +424,10 @@ RAKUSRC
 # 验证 wrapper 退回字典序后仍能定位 RakuPM 并执行。
 {
     my $has-bash = try { run('bash', '--version', :out, :err).exitcode == 0 } // False;
-    skip '环境无 bash，跳过 macOS sort 模拟', 2 unless $has-bash;
+    my $has-raku-in-bash = $has-bash
+        ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
+        !! False;
+    skip '环境无 bash 或 bash 里找不到 raku，跳过 macOS sort 模拟', 2 unless $has-raku-in-bash;
 
     # 复用 section 6 的 target（已在 store 里放了 RakuPM 0.99）
     my $client = RakuPM::Client.new(
