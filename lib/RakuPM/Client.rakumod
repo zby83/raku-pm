@@ -746,7 +746,8 @@ method detect-bin-on-path(Str $name --> List) {
         if $io.l {
             # 是 symlink：resolve 一下看目标是不是真存在
             my $target = try { $io.resolve } // '';
-            $status = ($target.IO.e ?? 'symlink-ok' !! 'broken-symlink');
+            # 目标为空（resolve 抛错被吞）→ 视为 broken；否则看目标存在性
+            $status = (!$target.chars || !$target.IO.e) ?? 'broken-symlink' !! 'symlink-ok';
         }
         elsif $io.e {
             $status = 'real-file';
