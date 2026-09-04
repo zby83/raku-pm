@@ -95,7 +95,7 @@ raku-pm install https://github.com/raku-community-modules/File-Temp.git
 | 目标包从哪找 | 各生态索引 | `git clone` 出来的目录 |
 | 依赖从哪找 | 各生态索引 | 各生态索引（同一套 Resolver） |
 | 依赖解析 | 递归 + 拓扑排序 | **完全相同** |
-| 逐包动作 | 入 store → 跑测试 → 构建 → 激活 | **完全相同** |
+| 逐包动作 | 构建 → 入 store → 跑测试 → 激活 | **完全相同** |
 | 写锁 | 整条链 | 整条链 |
 
 实现上就是这么对齐的：`Client` 把「逐包落地」抽成了 `!install-chain`，
@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.4.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.5.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`Digest::MD5`、`HTTP::Tiny`，zef 会自动先装依赖
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -165,20 +165,27 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
 ## 安装流程（五阶段）
 
 ```
-解析 resolve → 抓取 fetch → 入存储 store → 测试 test → 构建 build → 激活 install → 写锁 lock
+解析 resolve → 抓取 fetch → 构建 build → 入存储 store → 测试 test → 激活 install → 写锁 lock
 ```
 
 1. **resolve**：在各仓库里查找能提供目标模块的发行版，按约束挑最高版本，
    递归展开依赖成一棵树，再做拓扑排序得到「依赖优先」的自底向上顺序。
 2. **fetch**：本地仓库直接指向目录；生态仓库按索引里的 `path` 拼 URL，
    用 HTTP 下载 tar 包并解压到 `cache/dist/<发行版>/<版本>/`。
-3. **store**：源码目录入库（内容指纹 MD5），一次下载可反复部署。
-4. **test**：在源码目录上跑 `t/*.t` 与 `t/*.rakutest`（`-I lib -I inst#<target>/site`，
+3. **build**：包里有 `Build.pm`（约定 `class Build` 的 `build` 方法）或 META6
+   写了 `"builder"` 字段（如 `Distribution::Builder::MakeFromJSON`）时，
+   在发行版根目录起 raku 子进程执行构建，返回真才算成功；`build-depends`
+   （builder 类通常是生态里的独立包）会在构建前自动解析安装；
+   `--no-build` 可整段跳过。native 包常用这一步编译 C 源生成
+   `resources/libraries/*.so`。
+4. **store**：源码目录入库（内容指纹 MD5），一次下载可反复部署。
+   Build 生成的资源此刻随包复制进 store，装完后 `%?RESOURCES` 才取得到。
+5. **test**：在源码目录上跑 `t/*.t` 与 `t/*.rakutest`（`-I lib -I inst#<target>/site`，
    依赖此时已装进 CUR::Installation）。任一用例失败即中止安装，`--no-test` 可跳过。
-5. **install**：交给 `CompUnit::Repository::Installation` 装进 `target/site/`。
+6. **install**：交给 `CompUnit::Repository::Installation` 装进 `target/site/`。
    它默认 `:precompile`，预编译由 Rakudo 自己管 —— 早期那套「跑 `raku -M<mod>`
    把模块预编译进平铺 lib/」的做法已删除（既慢又缺版本元数据）。
-6. **lock**：写入精确版本 + 指纹。
+7. **lock**：写入精确版本 + 指纹。
 
 **git 安装走同一条流水线**，只是第 1、2 步的「目标包」换成 git clone 出来的目录：
 `resolve` 时用 `META6.json` 里的 `depends` 当**一组根**递归解析（见下节），
@@ -747,6 +754,9 @@ raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）
 raku -Ilib t/git-install.t    # git 安装的依赖闭包：递归 / 去重 / 冲突 / 自提供模块（17 项）
 raku -Ilib t/multi-version.t  # 多版本与 use :ver<>：真的挑到指定版本而不是静默给最新版（27 项）
+raku -Ilib t/resources.t      # resources/ 复制 + 装完 %?RESOURCES 可读（12 项）
+raku -Ilib t/conflict-msg.t   # 依赖冲突报错带完整请求链（16 项）
+raku -Ilib t/build.t          # 构建阶段：Build.pm / builder 字段 / build-depends（28 项）
 ```
 
 `t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、
@@ -765,6 +775,13 @@ raku -Ilib t/multi-version.t  # 多版本与 use :ver<>：真的挑到指定版�
 `t/multi-version.t` 会**真的起 raku 子进程**去 `use MultiVer:ver<...>`，
 用「模块自己声明的 `:ver<>` 里写的版本号」来断言到底加载了哪一份。
 这是唯一能证明「没被静默换成最新版」的办法 —— 只查 installed.json 是不够的。
+
+`t/build.t` 覆盖构建阶段：Legacy Build.pm（成功/返回假/抛异常三种出路）、
+META6 `builder` 字段的类调用、`build-depends` 先装再构建，
+以及最重要的端到端场景 —— Build 生成 `resources/libraries/libdemo.dll`，
+装完后 `%?RESOURCES<libraries/libdemo>` 读到的就是构建产物
+（META6 里声明【无扩展名】的名字，Rakudo 安装时按平台自动补后缀，
+这是它对 native 资源的固有约定，zef 行为一致）。
 
 ## 版本约定
 
@@ -789,6 +806,9 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 `:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
 按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
+**构建阶段**（Build.pm：`class Build` 的 `build` 方法，与 META6 `"builder"` 字段
+如 `Distribution::Builder::MakeFromJSON`，均按 zef 的语义在发行版根目录起子进程执行；
+`build-depends` 会在构建前自动装好；`--no-build` 可跳过）、
 **resources/ 随包复制并在 META6.json 声明（装完 `%?RESOURCES` 可用，native 包的 .so/.dll 才能被找到）**、
 依赖冲突报错带**完整请求链**（谁要求了什么版本，一眼定位该 pin 哪边）、
 锁文件（含严格模式）、指定版本安装、升级、卸载清理、测试阶段、预编译。
@@ -800,8 +820,6 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 
 1. **卸载时的依赖回收**：zef 会提示「不再被依赖的包」，这里只卸载指定包。
 2. **依赖树可视化**：`rdepends` 反查谁依赖了我。
-3. **Build.pm 钩子**：`Distribution::Builder` 那种自定义构建脚本（当前靠
-   CUR::Installation 的预编译，没有自定义构建步骤）。
-4. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。
-5. **卸载单个版本**：`uninstall` 现在是按发行版名一次性摘掉所有版本，
+3. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。
+4. **卸载单个版本**：`uninstall` 现在是按发行版名一次性摘掉所有版本，
    没有 `uninstall Foo:ver<1.1.0>` 这种单版本粒度。

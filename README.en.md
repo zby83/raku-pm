@@ -104,7 +104,7 @@ package's sources come from.
 | where the target comes from | the ecosystem indexes | the `git clone` directory |
 | where deps come from | the ecosystem indexes | the ecosystem indexes (same Resolver) |
 | dependency resolution | recursive + topological sort | **identical** |
-| per-package steps | store → test → build → install | **identical** |
+| per-package steps | build → store → test → install | **identical** |
 | lockfile | the whole chain | the whole chain |
 
 The implementation is aligned accordingly: `Client` factors the per-package
@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.4.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.5.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -187,7 +187,7 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
 ## The install pipeline
 
 ```
-resolve → fetch → store → test → install → lock
+resolve → fetch → build → store → test → install → lock
 ```
 
 1. **resolve**: look up which distributions can provide the target module, pick the
@@ -196,17 +196,26 @@ resolve → fetch → store → test → install → lock
 2. **fetch**: local repos point straight at a directory; ecosystem repos build a URL
    from the index's `path`, HTTP-download the tarball and unpack it into
    `cache/dist/<dist>/<version>/`.
-3. **store**: the source directory is admitted (MD5 content digest); one download
-   can be deployed repeatedly.
-4. **test**: run `t/*.t` and `t/*.rakutest` against the source directory
+3. **build**: if the dist ships a `Build.pm` (convention: a `class Build` whose
+   `build` method returns truthy) or its META6 declares a `"builder"` field
+   (e.g. `Distribution::Builder::MakeFromJSON`), a raku subprocess runs the build
+   from the dist root; a false result fails the install. `build-depends` (the
+   builder class is usually a separate ecosystem package) are resolved and
+   installed before the build; `--no-build` skips the stage entirely. Native
+   packages typically compile their C sources into `resources/libraries/*.so`
+   here.
+4. **store**: the source directory is admitted (MD5 content digest); one download
+   can be deployed repeatedly. Build-generated resources are copied into the store
+   here, which is what makes `%?RESOURCES` work after install.
+5. **test**: run `t/*.t` and `t/*.rakutest` against the source directory
    (`-I lib -I inst#<target>/site`, dependencies already installed). Any failing
    case aborts the install; `--no-test` skips it.
-5. **install**: hand the distribution to `CompUnit::Repository::Installation`,
+6. **install**: hand the distribution to `CompUnit::Repository::Installation`,
    which writes it into `target/site/`. It defaults to `:precompile`, so Rakudo
    manages precompilation — the early approach of shelling out to `raku -M<mod>`
    to precompile into a flat `lib/` is gone (slower *and* it carried no version
    metadata).
-6. **lock**: write exact versions + digests.
+7. **lock**: write exact versions + digests.
 
 **A git install runs the same pipeline.** Only steps 1 and 2 differ for the target
 package: `resolve` treats the `META6.json` `depends` as **a set of roots** (see
@@ -813,9 +822,12 @@ raku -Ilib t/resolve-provides.t  # the three version-picking traps (18)
 raku -Ilib t/native-lib.t        # native libs: per-OS file names, search paths, install commands (50)
 raku -Ilib t/git-install.t       # git install dependency closure (17)
 raku -Ilib t/multi-version.t     # multiple versions & use :ver<> (27)
+raku -Ilib t/resources.t         # resources/ copy + %?RESOURCES after install (12)
+raku -Ilib t/conflict-msg.t      # conflict errors with full requester chain (16)
+raku -Ilib t/build.t             # build stage: Build.pm, builder field, build-depends (28)
 ```
 
-196 assertions total.
+269 assertions total.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version
@@ -839,6 +851,14 @@ asserting on the version the module reports about itself. That is the only way t
 prove a specific version was actually loaded rather than silently replaced by the
 newest — checking `installed.json` cannot show it.
 
+`t/build.t` covers the build stage: the three outcomes of a legacy `Build.pm`
+(success / returns False / dies), invoking the META6 `builder` class, installing
+`build-depends` before building, and the most important end-to-end scenario —
+a build generating `resources/libraries/libdemo.dll`, after which
+`%?RESOURCES<libraries/libdemo>` reads back the built payload. (META6 declares the
+name **without** an extension; Rakudo's CUR appends the platform suffix at install
+time — its native-resource convention, identical under zef.)
+
 ## Implemented vs. not
 
 **Implemented**: multi-index repositories (persisted config + aliases + multi-valued
@@ -851,18 +871,24 @@ same pipeline as repository installs), installation into
 `use :ver<>` selection**), `:from<native>` detection with **cross-OS probing**
 (three sets of file names + three sets of search paths + per-distro install
 commands), multi-version store, content-digest verification, lockfile (incl. strict
-mode), pinned installs, upgrade, clean uninstall, test stage, precompilation.
+mode), pinned installs, upgrade, clean uninstall, test stage, precompilation,
+**build stage** (`Build.pm` with a `class Build` `build` method, and the META6
+`"builder"` field such as `Distribution::Builder::MakeFromJSON`, both executed in a
+subprocess from the dist root with zef's semantics; `build-depends` are installed
+automatically before the build; `--no-build` skips it),
+`resources/` copied alongside the package and declared in META6.json (so
+`%?RESOURCES` works after install — native `.so`/`.dll` payloads are findable),
+dependency-conflict errors showing the **full chain of requesters** (who asked for
+which version, so you can see at a glance which side to pin).
 
 **Not implemented** (real zef still does these):
 
 1. **Dependency reclamation on uninstall**: zef points out packages that nothing
    depends on any more; here only the named package is removed.
 2. **Dependency-tree visualisation**: an `rdepends` reverse lookup.
-3. **Build.pm hooks**: `Distribution::Builder`-style custom build scripts (right
-   now we rely on CUR::Installation's precompilation, no custom build step).
-4. **Incremental index updates**: the whole index is cached; no
+3. **Incremental index updates**: the whole index is cached; no
    ETag / If-Modified-Since.
-5. **Uninstalling a single version**: `uninstall` drops every version of a
+4. **Uninstalling a single version**: `uninstall` drops every version of a
    distribution; there's no `uninstall Foo:ver<1.1.0>`.
 
 ## Versioning

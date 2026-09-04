@@ -1,9 +1,9 @@
 # RakuPM::Client — 编排器
 #
-# 仿 zef 的 Zef::Client：自己不干活，只把 Resolver / Store / Installer / Lock
+# 仿 zef 的 Zef::Client：自己不干活，只把 Builder / Resolver / Store / Installer / Lock
 # 按顺序编排起来。完整安装流程现在是：
 #
-#   解析(resolve) → 入存储(store) → 激活(install) → 写锁(lock)
+#   解析(resolve) → 构建(build) → 入存储(store) → 测试(test) → 激活(install) → 写锁(lock)
 
 use RakuPM::Repository::Local;
 use RakuPM::Repository::Ecosystem;
@@ -11,6 +11,7 @@ use RakuPM::Repositories;
 use RakuPM::Resolver;
 use RakuPM::Store;
 use RakuPM::Installer;
+use RakuPM::Builder;
 use RakuPM::Lock;
 use RakuPM::NativeLib;
 use RakuPM::Distribution;
@@ -25,6 +26,7 @@ has IO::Path  $.store-root;           # 包存储目录
 has IO::Path  $.lock-path;            # 锁文件路径
 has RakuPM::Store     $.store;
 has RakuPM::Installer $.installer;
+has RakuPM::Builder   $.builder;
 has RakuPM::Lock      $.lock;
 
 # 把 Git Bash / MSYS 风格的路径（/c/Users/foo）转成 Windows 原生路径（C:\Users\foo）。
@@ -74,6 +76,7 @@ submethod TWEAK(:$repo-root) {
 
     $!store     = RakuPM::Store.new(:root($!store-root));
     $!installer = RakuPM::Installer.new(:target($!target), :store($!store));
+    $!builder   = RakuPM::Builder.new;
     $!lock      = RakuPM::Lock.new(:path($!lock-path));
 }
 
@@ -119,10 +122,12 @@ method !ensure-configurable(--> Nil) {
 # :locked    lock 与解析结果不符时直接报错（CI 用）
 # :dry       只解析不落地
 # :no-test           跳过测试阶段（默认会跑 t/ 下的测试，失败则中止）
+# :no-build          跳过构建阶段（Build.pm / META6 builder）
 # :no-native-check   跳过本地库（:from<native>）探测（CI 里可能不想看到系统级告警）
 method install(Str $module, Str $constraint = '',
                Str :$version, Str :$auth, Bool :$locked = False, Bool :$dry = False,
-               Bool :$no-test = False, Bool :$no-native-check = False --> Nil) {
+               Bool :$no-test = False, Bool :$no-build = False,
+               Bool :$no-native-check = False --> Nil) {
 
     # 精确版本优先级高于范围约束
     my $effective = $version.defined ?? "= $version" !! $constraint;
@@ -150,29 +155,49 @@ method install(Str $module, Str $constraint = '',
         return;
     }
 
-    # 逐包：入 store → 跑测试 → 构建（预编译）→ 激活到 lib
-    self!install-chain(@order, {}, $no-test);
+    # 逐包：构建 → 入 store → 跑测试 → 激活到 site
+    self!install-chain(@order, {}, :$no-test, :$no-build);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
     say "✓ 完成。锁文件已更新：{$!lock-path}";
 }
 
-# 自底向上把一批发行版落地：入 store → 跑测试 → 构建（预编译）→ 激活到 lib。
+# 自底向上把一批发行版落地：构建 → 入 store → 跑测试 → 激活到 site。
 # 仓库安装与 git 安装共用这一段，保证两条路径行为一致。
 #
 # %source-override 用于「源码目录不在任何仓库里」的包 —— 也就是 git 模式的目标包，
 # 它的源码就是 clone 出来的那份。键是 "<name>\0<version>"，值是源码目录；
 # 其余包仍由各自的仓库回答（Client 不该猜仓库内部布局）。
-method !install-chain(@order, %source-override, Bool $no-test --> Nil) {
+#
+# %build-guard 是重入护栏：某发行版的 build-depends 会先被递归安装，可能与
+# 主链重叠，也可能自己又带 build-depends —— 用它防重复安装与递归环。
+method !install-chain(@order, %source-override, %build-guard = %(),
+                      Bool :$no-test = False, Bool :$no-build = False) {
     for @order -> $dist {
-        my $key    = "{$dist.name}\0{$dist.version}";
+        my $key = "{$dist.name}\0{$dist.version}";
+        next if %build-guard{$key};
+        %build-guard{$key} = True;
+
         my $source = %source-override{$key} // self!source-dir-for($dist);
 
         # 早失败并说清楚是哪个包，别等到 store.put 里再抛个不相干的错误
         unless $source.defined && $source.d {
             die "找不到 {$dist.name} {$dist.version} 的源码目录" ~
                 "（已配置的仓库：{@!repos.map(*.id).join(', ')}）";
+        }
+
+        # 构建阶段（zef 的顺序：build 在 test 之前 —— 测试可能要用构建产物）。
+        # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
+        # 若 store 里已有这个包，构建产物上次已复制过，但源码目录上的测试
+        # 可能仍要用到，所以每次都构建。
+        if !$no-build && $!builder.needs-build($source, $dist) {
+            self!ensure-build-deps($dist, :$no-test, :$no-build, %build-guard);
+            unless $!builder.run($dist, $source,
+                                 :repo-spec($!installer.raku-lib-spec)) {
+                die "构建失败：{$dist.name} {$dist.version}"
+                  ~ "（--no-build 可跳过构建阶段）";
+            }
         }
 
         if $!store.has($dist.name, $dist.version) {
@@ -192,6 +217,34 @@ method !install-chain(@order, %source-override, Bool $no-test --> Nil) {
         $!installer.install($dist);
         say "==> 已激活 {$dist.name} {$dist.version}";
     }
+}
+
+# 构建依赖（build-depends）先行安装。
+# 典型场景：META6 写 "builder": "Distribution::Builder::MakeFromJSON" 的包，
+# builder 类本身是生态里的一个包，通常声明在 build-depends 里。
+# 自底向上原则同样适用：构建依赖必须在构建开始前可用。
+method !ensure-build-deps(RakuPM::Distribution $dist, %build-guard,
+                          Bool :$no-test, Bool :$no-build --> Nil) {
+    my %bd = $dist.build-depends;
+    return unless %bd.elems;
+
+    my @specs;
+    for %bd.kv -> $module, $constraint {
+        # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
+        next if $dist.provides-module($module);
+        @specs.push(%( module => $module, constraint => $constraint ));
+    }
+    return unless @specs;
+
+    my $resolver = RakuPM::Resolver.new(:repos(@!repos));
+    my @order = $resolver.resolve-all(@specs);
+    self!report-cycles($resolver.cycles);
+    # 已被主链处理过（或正在处理）的跳过，防重复
+    @order = @order.grep({ !%build-guard{"{.name}\0{.version}"} });
+    return unless @order.elems;
+
+    say "  · 先装构建依赖：{@order.map(*.name).join(', ')}";
+    self!install-chain(@order, %(), %build-guard, :$no-test, :$no-build);
 }
 
 # ============ 本地库（:from<native>）检查 ============
@@ -455,7 +508,7 @@ method uninstall(Str $name --> Nil) {
 # → 自底向上 入 store / 跑测试 / 装进 site/ → 写锁。
 method install-from-git(Str $url,
                         Bool :$locked = False, Bool :$dry = False,
-                        Bool :$no-test = False,
+                        Bool :$no-test = False, Bool :$no-build = False,
                         Bool :$no-native-check = False --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
@@ -464,7 +517,8 @@ method install-from-git(Str $url,
     my $dist      = self!distribution-from-git($url, $cache-dir);
 
     self!install-local-dist($dist, $cache-dir, "   ← git: $url",
-                            :$locked, :$dry, :$no-test, :$no-native-check);
+                            :$locked, :$dry, :$no-test, :$no-build,
+                            :$no-native-check);
 }
 
 # 从本地目录安装一个发行版【及其全部依赖】—— 对应 zef 的 `zef install .`。
@@ -474,7 +528,7 @@ method install-from-git(Str $url,
 # 而一个发行版的 META6.json 就在自己的根目录上，扫不到。
 method install-from-dir(IO::Path $dir,
                         Bool :$locked = False, Bool :$dry = False,
-                        Bool :$no-test = False,
+                        Bool :$no-test = False, Bool :$no-build = False,
                         Bool :$no-native-check = False --> Nil) {
     my $path = $dir.absolute.IO;
     die "目录不存在：{$path}" unless $path.d;
@@ -485,7 +539,8 @@ method install-from-dir(IO::Path $dir,
 
     my $dist = RakuPM::Distribution.from-meta-file($meta);
     self!install-local-dist($dist, $path, "   ← 本地目录: {$path}",
-                            :$locked, :$dry, :$no-test, :$no-native-check);
+                            :$locked, :$dry, :$no-test, :$no-build,
+                            :$no-native-check);
 }
 
 # 在一个目录里找元数据文件，优先 Raku 标准的 META6.json
@@ -502,7 +557,7 @@ method !find-meta-file(IO::Path $dir --> IO::Path) {
 # $tag 只是打印时标注一下来源。
 method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $tag,
                            Bool :$locked = False, Bool :$dry = False,
-                           Bool :$no-test = False,
+                           Bool :$no-test = False, Bool :$no-build = False,
                            Bool :$no-native-check = False --> Nil) {
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
     my @deps  = self.resolve-deps-of($dist);
@@ -527,7 +582,7 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 
     # 目标包的源码目录不在仓库里，用调用方给的这份
     my %override = "{ $dist.name }\0{ $dist.version }" => $source;
-    self!install-chain(@order, %override, $no-test);
+    self!install-chain(@order, %override, :$no-test, :$no-build);
 
     $!lock.write(@order, :store($!store));
     say "✓ 完成。锁文件已更新：{$!lock-path}";

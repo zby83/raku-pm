@@ -1,0 +1,248 @@
+use Test;
+use JSON::Fast;
+use lib $*PROGRAM.parent.parent.add('lib').Str;
+use RakuPM::Distribution;
+use RakuPM::Builder;
+use RakuPM::Store;
+use RakuPM::Installer;
+use RakuPM::Repository::Local;
+use RakuPM::Client;
+
+# 构建阶段（Build.pm / META6 builder）的回归测试。
+# 语义对照 zef 的两个构建实现（Zef::Service::Shell::LegacyBuild / DistributionBuilder）：
+#   · Build 文件里要有 class Build 的 build 方法，返回真 = 成功，cwd 是发行版根目录；
+#   · META6 "builder" 字段指定的类 new(:meta).build(dist-path)，真 = 成功。
+# 场景对应真实生态的 native 包：Build 阶段生成 resources/libraries/*.so，
+# 之后 %?RESOURCES<libraries/xxx> 必须能读到（Rakudo 约定：声明无扩展名，
+# CUR 安装时按平台补 .dll/.so/.dylib）。
+
+sub rmrf(IO::Path $p) {
+    return unless $p.e;
+    if $p.d {
+        rmrf($_) for $p.dir;
+        try { $p.rmdir }
+    }
+    else {
+        try { $p.unlink }
+    }
+}
+
+my $tmp = $*TMPDIR.add('rakupm-build-' ~ $*PID);
+$tmp.mkdir;
+LEAVE { rmrf($tmp) }
+
+my $platform-ext = $*DISTRO.is-win ?? 'dll' !! ($*DISTRO.name ~~ /mac/ ?? 'dylib' !! 'so');
+my $builder = RakuPM::Builder.new;
+
+# ---------- 1. 检测逻辑 ----------
+{
+    my $src = $tmp.add('plain').mkdir;
+    my $d = RakuPM::Distribution.new(:name<Plain>, :version<1.0>, :depends({}));
+    nok $builder.needs-build($src, $d), '没有 Build 文件也没有 builder 字段 → 不构建';
+
+    $src.add('Build.pm6').spurt('class Build { method build($d) { True } }');
+    is $builder.build-file($src).basename, 'Build.pm6',
+       '三种文件名按 rakumod > pm6 > pm 的优先级取第一个存在的';
+    ok $builder.needs-build($src, $d), '有 Build 文件 → 需要构建';
+}
+
+{
+    is $builder.builder-name(
+        RakuPM::Distribution.new(:name<X>, :version<1.0>, :builder('MakeFromJSON'))),
+       'Distribution::Builder::MakeFromJSON',
+       '短名 MakeFromJSON 自动补全名（zef 同款兼容）';
+    is $builder.builder-name(
+        RakuPM::Distribution.new(:name<X>, :version<1.0>, :builder('My::Builder'))),
+       'My::Builder', '全名原样保留';
+    is $builder.builder-name(
+        RakuPM::Distribution.new(:name<X>, :version<1.0>)),
+       '', '没写 builder 字段 → 空串';
+}
+
+# ---------- 2. build-depends 归一化 ----------
+{
+    my $meta = $tmp.add('bd-meta').mkdir;
+    sub meta-with-build-depends($bd) {
+        $meta.add('META6.json').spurt(to-json({
+            name => 'BD', version => '1.0', provides => { BD => 'lib/BD.rakumod' },
+            'build-depends' => $bd, depends => {},
+        }, :sorted-keys));
+        RakuPM::Distribution.from-meta6-file($meta.add('META6.json')).build-depends
+    }
+    is meta-with-build-depends(['LibraryMake:ver<0.1+>']).keys.join(','), 'LibraryMake',
+       'build-depends 数组形式';
+    is meta-with-build-depends({ 'LibraryMake' => '0.1+' }).keys.join(','), 'LibraryMake',
+       'build-depends 平铺 Hash 形式';
+    is meta-with-build-depends({ build => { requires => ['LibraryMake'] } }).keys.join(','),
+       'LibraryMake', 'build-depends 分阶段 Hash（取 build 相）';
+}
+
+# ---------- 3. Legacy Build.pm：成功 / 返回假 / 抛异常 ----------
+sub make-legacy-dist($name, Str $body --> IO::Path) {
+    my $src = $tmp.add($name).mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add("$name.rakumod").spurt("unit module $name;");
+    $src.add('Build.pm').spurt($body);
+    $src.add('META6.json').spurt(to-json({
+        name => $name, version => '1.0',
+        provides => { $name => "lib/$name.rakumod" }, depends => {},
+    }, :sorted-keys));
+    $src
+}
+
+{
+    # Build 生成一个资源文件 —— 模拟 LibraryMake 包编译 C 源出 .so 的样子。
+    # 注意 META6 里声明【无扩展名】的 libraries/libdemo（Rakudo 平台后缀约定）。
+    my $src = $tmp.add('ok-legacy').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('WithBuild.rakumod').spurt(
+        'unit module WithBuild;' ~ "\n" ~
+        'sub lib-marker() is export { %?RESOURCES<libraries/libdemo>.slurp }' ~ "\n");
+    $src.add('Build.pm').spurt(
+        'class Build {' ~ "\n" ~
+        '    method build($d) {' ~ "\n" ~
+        '        my $libs = $d.IO.add("resources").add("libraries");' ~ "\n" ~
+        '        $libs.mkdir unless $libs.e;' ~ "\n" ~
+        '        $libs.add("libdemo.' ~ $platform-ext ~ '").spurt("BUILT-LIB-CONTENT");' ~ "\n" ~
+        '        True' ~ "\n" ~
+        '    }' ~ "\n" ~
+        '}' ~ "\n");
+    $src.add('META6.json').spurt(to-json({
+        name      => 'WithBuild', version => '1.0', auth => 'demo:test',
+        provides  => { 'WithBuild' => 'lib/WithBuild.rakumod' },
+        resources => ['libraries/libdemo'],
+        depends   => {},
+    }, :sorted-keys));
+    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+
+    ok $builder.needs-build($src, $d), 'WithBuild：检测到 Build.pm';
+    ok $builder.run($d, $src), 'Legacy Build.pm 执行成功';
+    ok $src.add('resources').add('libraries').add("libdemo.$platform-ext").e,
+       'Build 生成的文件落在源码目录的 resources/ 下';
+}
+
+{
+    my $src = make-legacy-dist('FailFalse', 'class Build { method build($d) { False } }');
+    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    nok $builder.run($d, $src), 'build 返回 False → 构建（子进程 exit 1）失败';
+}
+
+{
+    my $src = make-legacy-dist('FailDie', 'class Build { method build($d) { die "boom" } }');
+    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    nok $builder.run($d, $src), 'build 抛异常 → 构建失败';
+}
+
+# ---------- 4. META6 builder 字段 ----------
+{
+    my $src = $tmp.add('with-builder').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('RakuPM').mkdir;
+    $src.add('lib').add('RakuPM').add('Test').mkdir;
+    $src.add('lib').add('RakuPM').add('Test').add('DistBuilder.rakumod').spurt(
+        'unit class RakuPM::Test::DistBuilder;' ~ "\n" ~
+        'method build($path) { "$path/built-marker.txt".IO.spurt("BUILDER-RAN"); True }' ~ "\n");
+    $src.add('META6.json').spurt(to-json({
+        name     => 'WithBuilder', version => '1.0', auth => 'demo:test',
+        builder  => 'RakuPM::Test::DistBuilder',
+        provides => { 'WithBuilder' => 'lib/WithBuilder.rakumod' },
+        depends  => {},
+    }, :sorted-keys));
+    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+
+    is $d.builder, 'RakuPM::Test::DistBuilder', 'builder 字段解析进发行版对象';
+    ok $builder.needs-build($src, $d), '只有 builder 字段（无 Build 文件）也要构建';
+    ok $builder.run($d, $src), 'builder 类执行成功';
+    is $src.add('built-marker.txt').slurp, 'BUILDER-RAN',
+       'builder 类真的被调用并写出了构建产物';
+}
+
+# ---------- 5. 端到端：构建产物经 store 装进 site，%?RESOURCES 可读 ----------
+{
+    my $src = $tmp.add('ok-legacy');
+    my $d   = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $store = RakuPM::Store.new(:root($tmp.add('store')));
+    my $inst  = RakuPM::Installer.new(:target($tmp.add('target')), :store($store));
+
+    # Builder.run → Store.put → Installer.install，与 Client 的阶段顺序一致
+    ok $builder.run($d, $src), '再次构建（幂等）';
+    $store.put($d, $src);
+
+    my %m6 = from-json($store.path-for('WithBuild', '1.0').add('META6.json').slurp);
+    ok %m6<resources>.first(* eq 'libraries/libdemo'),
+       'store 的 META6 保留了无扩展名的 libraries/libdemo 声明（平台后缀约定）';
+    ok $store.path-for('WithBuild', '1.0').add('resources').add('libraries')
+             .add("libdemo.$platform-ext").e,
+       'Build 产物被复制进 store';
+
+    $inst.install($d);
+    my $proc = run('raku', '-I', $inst.raku-lib-spec, '-e',
+                   'use WithBuild; print lib-marker()', :out, :err);
+    is $proc.exitcode, 0, '装完后加载 WithBuild 成功'
+        or note $proc.err.slurp(:close);
+    is $proc.out.slurp(:close).trim, 'BUILT-LIB-CONTENT',
+       '装完后 %?RESOURCES<libraries/libdemo> 读到的是【构建产物】的内容';
+}
+
+# ---------- 6. Client 级：build-depends 先装，构建时可用 ----------
+{
+    # 本地仓库里放一个构建依赖包
+    my $repo-dir = $tmp.add('repo').mkdir;
+    my $helper-src = $repo-dir.add('BuildHelper').mkdir;
+    $helper-src.add('lib').mkdir;
+    $helper-src.add('lib').add('BuildHelper.rakumod').spurt(
+        'unit module BuildHelper;' ~ "\n" ~
+        'sub helper-note() is export { "HELPER-WAS-HERE" }' ~ "\n");
+    $helper-src.add('META6.json').spurt(to-json({
+        name => 'BuildHelper', version => '0.1', auth => 'demo:test',
+        provides => { 'BuildHelper' => 'lib/BuildHelper.rakumod' }, depends => {},
+    }, :sorted-keys));
+
+    # 目标包：构建时 use BuildHelper（构建开始前必须已装好）
+    my $app-src = $tmp.add('app').mkdir;
+    $app-src.add('lib').mkdir;
+    $app-src.add('lib').add('BuildApp.rakumod').spurt(
+        'unit module BuildApp;' ~ "\n" ~
+        'sub marker() is export { %?RESOURCES<built.txt>.slurp }' ~ "\n");
+    $app-src.add('Build.pm').spurt(
+        'use BuildHelper;' ~ "\n" ~
+        'class Build {' ~ "\n" ~
+        '    method build($d) {' ~ "\n" ~
+        '        my $res = $d.IO.add("resources");' ~ "\n" ~
+        '        $res.mkdir unless $res.e;' ~ "\n" ~
+        '        $res.add("built.txt").spurt(helper-note() ~ "-BY-BUILD");' ~ "\n" ~
+        '        True' ~ "\n" ~
+        '    }' ~ "\n" ~
+        '}' ~ "\n");
+    $app-src.add('META6.json').spurt(to-json({
+        name => 'BuildApp', version => '1.0', auth => 'demo:test',
+        provides => { 'BuildApp' => 'lib/BuildApp.rakumod' },
+        'build-depends' => ['BuildHelper'],
+        resources => ['built.txt'],
+        depends => {},
+    }, :sorted-keys));
+
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('client-target')),
+        :repos([RakuPM::Repository::Local.new(:root($repo-dir))]),
+    );
+    $client.install-from-dir($app-src, :no-test);
+
+    is $client.installer.installed-versions('BuildHelper').join(','), '0.1',
+       'build-depends 被先安装进 site';
+    ok $client.installer.installed-versions('BuildApp').elems,
+       '目标包 BuildApp 安装成功';
+
+    my $stored = $client.store.path-for('BuildApp', '1.0');
+    is $stored.add('resources').add('built.txt').slurp, 'HELPER-WAS-HERE-BY-BUILD',
+       '构建产物（借助 build-depends 生成）被复制进 store';
+
+    my $proc = run('raku', '-I', $client.installer.raku-lib-spec, '-e',
+                   'use BuildApp; print marker()', :out, :err);
+    is $proc.exitcode, 0, '装完后加载 BuildApp 成功'
+        or note $proc.err.slurp(:close);
+    is $proc.out.slurp(:close).trim, 'HELPER-WAS-HERE-BY-BUILD',
+       '装完后 %?RESOURCES<built.txt> 读到构建时写入的内容';
+}
+
+done-testing;

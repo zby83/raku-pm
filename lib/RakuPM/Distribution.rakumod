@@ -16,19 +16,27 @@ has      %!depends;              # 依赖：模块名 => 版本约束字符串
 has      @.native-libs;          # 非 Raku 的本地库依赖（zef 用 :from<native> 标记）
 has      @.resources;            # 随包分发的资源文件（%?RESOURCES 取的那批）
                                  # 常见用途：native 库放在 resources/libraries/ 下
+has Str  $.builder = '';         # META6 "builder" 字段（Distribution::Builder::* 类名）
+                                 # 空串 = 没声明（可能走 Legacy Build.pm 路径）
+has      %!build-depends;        # build-depends：构建阶段才需要的包（如 MakeFromJSON）
 
 # 用构造器把 %depends / @native-libs / @resources 接收进来
 submethod BUILD(:$!name!, :$!version!, :$!auth = 'unknown',
                 :$!description = '', :@provides = [$!name],
-                :%depends = {}, :@!native-libs = (), :@!resources = ()) {
+                :%depends = {}, :@!native-libs = (), :@!resources = (),
+                :$!builder = '', :%build-depends = {}) {
     @!provides    = @provides;
     %!depends     = %depends;
+    %!build-depends = %build-depends;
     # 注意：@!native-libs 与 @!resources 用 :@!xxx 直接绑到属性上，
     # 所以这里不能再写一遍 `@!resources = @resources` —— 没有 @resources 这个变量。
 }
 
 # 暴露只读的依赖视图
 method depends(--> Hash) { %!depends.clone }
+
+# 构建依赖的只读视图（shape 与 depends 相同：模块名 => 约束串）
+method build-depends(--> Hash) { %!build-depends.clone }
 
 # 完整身份标识，仿 zef 的 Identity：name:ver:auth
 method identity(--> Str) {
@@ -59,7 +67,9 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :provides(self!normalize-provides(%meta<provides>)),
         :depends($dep-hash),
         :native-libs($native-list),
-        :resources(self!normalize-resources(%meta<resources>));
+        :resources(self!normalize-resources(%meta<resources>)),
+        :builder(%meta<builder> // ''),
+        :build-depends(self!normalize-build-depends(%meta<build-depends> // {}));
 }
 
 # resources 在 META6.json 里多数是数组（["data.txt", "libraries/libfoo.so"]），
@@ -75,6 +85,23 @@ method !normalize-resources($r --> List) {
 # Raku 标准的 META6.json 用同一解析逻辑（顶层字段名一致，只是子结构不同）
 method from-meta6-file(IO::Path $path --> RakuPM::Distribution) {
     self.from-meta-file($path);
+}
+
+# build-depends（构建阶段依赖）归一化。真实生态的写法：
+#   - 数组（主流）：["Distribution::Builder::MakeFromJSON:ver<...>"]
+#   - 平铺 Hash：  { "LibraryMake" => "0.1+" }
+#   - 分阶段 Hash：{ build => { requires => [...] } }（与 depends 的 phases 同构，
+#     但这里取的是 build 相而不是 runtime 相）
+# 复用 !normalize-depends 做元素级解析（含 :from<native> 剔除），只是先展开外层。
+method !normalize-build-depends($d --> Hash) {
+    return {} unless $d.defined;
+    my $v = $d;
+    if $d ~~ Hash && ($d<build> ~~ Hash || $d<runtime> ~~ Hash) {
+        # 分阶段结构：build 相优先，没有就退回 runtime 相
+        my $phase = $d<build> ~~ Hash ?? $d<build> !! $d<runtime>;
+        $v = $phase<requires> // [];
+    }
+    self!normalize-depends($v)[0]
 }
 
 # provides 在两种格式里分别是 Array 与 Hash{name=>path}

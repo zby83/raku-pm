@@ -2,9 +2,9 @@
 # raku-pm — 一个教学用 Raku 包管理器
 #
 # 命令：
-#   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-native-check] [--dry]
+#   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry]
 #                                                               安装模块及依赖
-#   install <git-url> [--locked] [--no-test] [--dry]             从 git 仓库安装（含依赖）
+#   install <git-url> [--locked] [--no-test] [--no-build] [--dry]  从 git 仓库安装（含依赖）
 #   native <本地库>…                                             检查系统本地库是否可用
 #   upgrade <模块名> [--dry]                                     升级到最新
 #   uninstall <模块名>                                           卸载
@@ -49,10 +49,10 @@ sub help-text() {
 用法：raku-pm <命令> [参数]
 
 命令：
-  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-native-check] [--dry]
+  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry]
                                                         安装模块及依赖
-  install <git-url> [--locked] [--no-test] [--dry]      从 git 仓库安装（含依赖）
-  install <路径>    [--locked] [--no-test] [--dry]      从本地目录安装，如 install .
+  install <git-url> [--locked] [--no-test] [--no-build] [--dry]   从 git 仓库安装（含依赖）
+  install <路径>    [--locked] [--no-test] [--no-build] [--dry]   从本地目录安装，如 install .
   native <本地库>…                                      检查系统本地库是否可用
   native --installed                                    扫描已装发行版声明的本地库
   search  <关键词>                                      在所有仓库里搜索发行版
@@ -87,9 +87,12 @@ sub help-text() {
 
 说明：
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
-  按模块名解析、下载 tar 包、递归解析依赖，自底向上 跑测试→入库→装进 site/。
+  按模块名解析、下载 tar 包、递归解析依赖，自底向上 构建→跑测试→入库→装进 site/。
   多个索引的候选会合并，取满足约束的最高版本。
-  依赖解析失败或测试不通过会中止（--no-test 跳过测试）。
+  依赖解析失败、构建失败或测试不通过会中止（--no-build / --no-test 可分别跳过）。
+  构建阶段：包里有 Build.pm（约定 class Build 的 build 方法）或 META6 写了
+  "builder" 字段（如 Distribution::Builder::MakeFromJSON）时会先执行构建，
+  native 包常用它编译 C 源生成 resources/libraries/*.so。
   预编译由 CompUnit::Repository::Installation 负责（它就是 zef 装包用的那套）。
 
 指定版本（三种写法等价，跟 zef 一致）：
@@ -188,6 +191,7 @@ sub MAIN(*@args) {
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
                     :no-native-check(?%opts<no-native-check>),
+                    :no-build(?%opts<no-build>),
                 );
             }
             # 本地路径：对应 zef 的 `zef install .`
@@ -198,6 +202,7 @@ sub MAIN(*@args) {
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
                     :no-native-check(?%opts<no-native-check>),
+                    :no-build(?%opts<no-build>),
                 );
             }
             else {
@@ -217,6 +222,7 @@ sub MAIN(*@args) {
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
                     :no-native-check(?%opts<no-native-check>),
+                    :no-build(?%opts<no-build>),
                 );
             }
         }

@@ -127,9 +127,24 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root --> Hash) {
 
 # 从声明的 resources 清单里挑出真实存在的那些。
 # $dist.resources 是元数据里写的（可能不全、可能有笔误），磁盘才是真相。
+#
+# 【libraries/ 的特殊约定】Rakudo 的 CUR::Installation 把 resources/libraries/
+# 下的资源当 native 库：META6 里声明【无扩展名】的 libraries/libfoo，
+# 安装时自动找 libfoo.dll / libfoo.so / libfoo.dylib。Build 阶段生成的正是
+# 这种带平台后缀的文件 —— 声明名本身在磁盘上不存在，直接 .e 检查会把它漏掉。
 method !existing-resources(IO::Path $res-dir, @declared --> List) {
     return () unless $res-dir.d;
-    @declared.unique.grep({ $res-dir.add($_).e }).sort.List
+    @declared.unique.grep({ self!resource-exists($res-dir, $_) }).sort.List
+}
+
+method !resource-exists(IO::Path $res-dir, Str $name --> Bool) {
+    return True if $res-dir.add($name).e;
+    # 只有 libraries/ 子树走平台后缀匹配；其他目录保持严格存在性检查
+    return False unless $name.starts-with('libraries/');
+    for '.dll', '.so', '.dylib' -> $ext {
+        return True if $res-dir.add($name ~ $ext).e;
+    }
+    False
 }
 
 # 模块名 -> lib/ 下的相对路径，如 Foo::Bar → lib/Foo/Bar.rakumod。
