@@ -180,6 +180,48 @@ method remove(Str $spec --> Str) {
     "已移除仓库 '{%gone<name>}'"
 }
 
+# 强制重新拉取生态索引缓存（对应 zef 的 update）。会覆盖本地缓存文件，
+# 下次安装/查询立刻用上新索引。
+# $spec 为空 → 更新全部 ecosystem 仓库；否则按名字或 URL 指定一个。
+# 逐个更新，个别失败不影响其它；全部失败或一个都没有时报错。
+method update(Str $spec = '' --> Nil) {
+    my @targets = $spec.chars
+        ?? @!entries.grep({ .<type> eq 'ecosystem'
+                && ((.<name> // '').lc eq $spec.lc || (.<url> // '').lc eq $spec.lc) })
+        !! @!entries.grep({ .<type> eq 'ecosystem' });
+
+    unless @targets.elems {
+        die $spec.chars
+            ?? "未找到生态仓库 '$spec'（repos list 可查看名字；本地目录不需要更新）"
+            !! "没有可更新的生态索引（repos list 可查看配置）";
+    }
+
+    my @errors;
+    for @targets -> %e {
+        my $url  = %e<url>;
+        my $name = %e<name> // self.name-for-url($url);
+        say "==> 更新索引 [{$name}]：{$url}";
+        my $ok = try {
+            # :refresh(True) 绕过本地缓存强制重拉（Ecosystem 缓存存在时默认复用）
+            my $repo = RakuPM::Repository::Ecosystem.new(
+                :$name, :index-url($url), :cache-root($!cache-root), :refresh(True));
+            $repo.refresh;
+            my $n = $repo.all-distributions.elems;
+            say "✓ [{$name}] 已更新：索引里 {$n} 个发行版";
+            True
+        } // False;
+        @errors.push("[{$name}] 更新失败：{$!}") unless $ok;
+    }
+
+    if @errors.elems {
+        note "";
+        note "⚠  {@errors.elems} 个索引更新失败：";
+        note "    {$_}" for @errors;
+        note "    （不影响其它仓库；可稍后重试 repos update）";
+        die "生态索引更新失败 {@errors.elems} 个" if @errors.elems == @targets.elems;
+    }
+}
+
 method save(--> Nil) {
     $!config-file.parent.mkdir;
     $!config-file.spurt(to-json(%( version => 1, repos => @!entries ), :sorted-keys));

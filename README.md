@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.17.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.18.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -714,6 +714,8 @@ raku -Ilib bin/raku-pm.raku verify      # 校验已装包是否被篡改
 raku -Ilib bin/raku-pm.raku repos add rea      # 加 Raku 生态存档（别名）
 raku -Ilib bin/raku-pm.raku repos add https://example.com/eco.json
 raku -Ilib bin/raku-pm.raku repos remove rea
+raku -Ilib bin/raku-pm.raku repos update       # 强制刷新全部索引缓存（zef update 同款）
+raku -Ilib bin/raku-pm.raku repos update rea   # 只刷新 rea 这一个
 ```
 
 ### 维护
@@ -792,7 +794,7 @@ raku -Ilib t/version.t        # 版本解析与约束匹配（15 项）
 raku -Ilib t/store-lock.t     # 存储、版本切换、锁文件（11 项）
 raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（11 项）
 raku -Ilib t/depends.t        # depends 的多种写法归一化，含 :from<native>（18 项）
-raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化（29 项）
+raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化 + repos update 刷新索引缓存（36 项）
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）
 raku -Ilib t/git-install.t    # git 安装的依赖闭包：递归 / 去重 / 冲突 / 自提供模块（17 项）

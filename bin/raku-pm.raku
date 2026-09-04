@@ -84,6 +84,7 @@ sub help-text() {
   repos                                                 列出已配置的仓库
   repos add <别名|URL>                                   添加生态索引（rea/cpan/p6c/zef）
   repos remove <名字|URL>                                移除仓库
+  repos update [名字|URL]                                刷新索引缓存（不加名 = 全部）
   upgrade <模块名> [--dry]                               升级到最新
   uninstall <模块名>                                     卸载
   list                                                  列出仓库可安装的包
@@ -114,6 +115,7 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
                               cpan  …/Perl6-ecosystems/master/cpan1.json   CPAN 上的 Perl6 模块
                               p6c   …/Perl6-ecosystems/master/p6c1.json    旧生态存档
   repos remove <名字|URL>   移除仓库
+  repos update [名字|URL]   强制刷新索引缓存（zef update 同款；不加名 = 全部）
 
 说明：
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
@@ -300,7 +302,11 @@ sub MAIN(*@args) {
                     die "请指定要移除的仓库名字或 URL" unless @positional;
                     $client.remove-repo(@positional[0]);
                 }
-                default { die "未知的 repos 子命令 '$sub'（list / add / remove）"; }
+                when 'update' {
+                    # 不加名字更新全部索引；加名字只更新那一个
+                    $client.update-repos(@positional[0] // '');
+                }
+                default { die "未知的 repos 子命令 '$sub'（list / add / remove / update）"; }
             }
         }
         when 'native' {

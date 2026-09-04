@@ -116,6 +116,12 @@ method remove-repo(Str $spec --> Nil) {
     say $!repositories.remove($spec);
 }
 
+# 强制刷新生态索引缓存（zef update 同款）。$spec 空 → 全部，否则指定名字/URL。
+method update-repos(Str $spec = '' --> Nil) {
+    self!ensure-configurable;
+    $!repositories.update($spec);
+}
+
 # repos add/remove 需要能落盘，若 Client 是被外部直接注入 repos 构造的就没有配置对象
 method !ensure-configurable(--> Nil) {
     unless $!repositories.defined {

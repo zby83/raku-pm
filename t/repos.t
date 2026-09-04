@@ -130,4 +130,61 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
        '覆盖时不重复插入 local 条目';
 }
 
+# ---------- repos update（zef update 同款：强制重拉索引缓存）----------
+# 用本地 file:// 索引做端到端验证，不依赖真实网络：
+#   · update 全部 / 指定仓库名 都能把索引刷新进缓存
+#   · 索引内容变了之后 update 会强制重拉（而不是复用旧缓存）
+#   · 指定的仓库不存在 / 是本地目录 → 报错
+{
+    my $dir = $tmp.add('upd');
+    $dir.mkdir;
+    my $idx  = $dir.add('fake-eco.json');
+    # 注意：Raku 里 `my @x = ( %(a=>1) )` 会把 hash 展平成键值对（5 个元素），
+    # 必须 push 才保留为单元素。
+    my @rows;
+    @rows.push(%( name => 'Upd::Mod', version => '1.0', auth => 'demo',
+                  provides => { 'Upd::Mod' => 'lib/Upd/Mod.rakumod' },
+                  depends => {} ));
+    $idx.spurt(to-json(@rows, :sorted-keys));
+
+    # file:// URL（curl 支持；Windows 上盘符是 C:/...，双斜杠+盘符）
+    my $abs = $idx.absolute.subst('\\', '/', :g);
+    my $url = "file:///$abs";
+
+    my $cfg-u  = $dir.add('repositories.json');
+    $cfg-u.spurt(to-json(%( version => 1, repos => [
+        %( name => 'fake-eco', type => 'ecosystem', url => $url ),
+        %( name => 'local',    type => 'local',     path => '.' ),
+    ]), :sorted-keys));
+    my $cache-u = $dir.add('cache');
+    my $ru = RakuPM::Repositories.new(:config-file($cfg-u), :cache-root($cache-u),
+                                      :repo-root('.'));
+    $ru.load;
+    is $ru.entries.grep({ .<type> eq 'ecosystem' }).elems, 1, 'update 场景：配置 1 个生态索引';
+
+    # 用一个不带 refresh 的新对象来读缓存，验证 update 落盘的东西能直接被复用
+    sub cache-rows(--> Int) {
+        my $eco = RakuPM::Repository::Ecosystem.new(
+            :name('fake-eco'), :index-url($url), :cache-root($cache-u));
+        $eco.refresh;
+        $eco.all-distributions.elems
+    }
+
+    lives-ok { $ru.update }, 'update（全部）：无异常';
+    is cache-rows, 1, 'update 后索引已缓存，能读到 1 个发行版';
+
+    # 索引内容变了：加一个发行版 → 只 update 指定仓库
+    @rows.push(%( name => 'Upd::Two', version => '0.5', auth => 'demo',
+                  provides => { 'Upd::Two' => 'lib/Upd/Two.rakumod' },
+                  depends => {} ));
+    $idx.spurt(to-json(@rows, :sorted-keys));
+
+    lives-ok { $ru.update('fake-eco') }, 'update <仓库名>：无异常';
+    is cache-rows, 2, 'update 强制重新拉取：索引里 2 个发行版（没吃旧缓存）';
+
+    # 更新不存在的仓库 / 本地目录 → 明确报错
+    dies-ok { $ru.update('no-such-eco') }, 'update 不存在的仓库报错';
+    dies-ok { $ru.update('local') },       'update 指向本地目录报错';
+}
+
 done-testing;

@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.17.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.18.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -809,6 +809,8 @@ raku -Ilib bin/raku-pm.raku env            # how to set RAKULIB
 raku -Ilib bin/raku-pm.raku repos add rea      # add the ecosystem archive (alias)
 raku -Ilib bin/raku-pm.raku repos add https://example.com/eco.json
 raku -Ilib bin/raku-pm.raku repos remove rea
+raku -Ilib bin/raku-pm.raku repos update       # force-refresh all index caches (like `zef update`)
+raku -Ilib bin/raku-pm.raku repos update rea   # refresh only rea
 ```
 
 ### Maintenance
@@ -887,7 +889,7 @@ raku -Ilib t/version.t           # version parsing & constraint matching (15)
 raku -Ilib t/store-lock.t        # store, version switching, lockfile (11)
 raku -Ilib t/meta6-local.t       # META6.json parsing & local repo (11)
 raku -Ilib t/depends.t           # normalising the many shapes of depends, incl. :from<native> (18)
-raku -Ilib t/repos.t             # multi-repo config CRUD & persistence (29)
+raku -Ilib t/repos.t             # multi-repo config CRUD & persistence + repos update (36)
 raku -Ilib t/resolve-provides.t  # the three version-picking traps (18)
 raku -Ilib t/native-lib.t        # native libs: per-OS file names, search paths, install commands (50)
 raku -Ilib t/git-install.t       # git install dependency closure (17)
@@ -901,7 +903,7 @@ raku -Ilib t/query-installed-store.t  # installed [mod] / store [mod]: versions 
 raku -Ilib t/cli-version.t       # `version` / `version <module>` (9)
 ```
 
-398 assertions total.
+405 assertions total.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version
