@@ -28,6 +28,9 @@ has RakuPM::Store     $.store;
 has RakuPM::Installer $.installer;
 has RakuPM::Builder   $.builder;
 has RakuPM::Lock      $.lock;
+# 装完把 bin wrapper 也复制进 rakudo site/bin（zef 同款：装完即用）。
+# 默认 False（库调用方/测试不该动系统目录）；CLI（bin/raku-pm.raku）显式开。
+has Bool $.promote-bin = False;
 # 自装 raku-pm 时的 RAKULIB 遮蔽警告：每个进程只提示一次，避免重复刷屏
 # 同时让测试可以断言「确实出了警告」而不是 grep stderr。
 # 标记、提示方法都是 public，便于测试访问；项目本身只在自己内部调用。
@@ -79,7 +82,8 @@ submethod TWEAK(:$repo-root) {
     $!lock-path  //= $!target.add('raku-pm.lock');
 
     $!store     = RakuPM::Store.new(:root($!store-root));
-    $!installer = RakuPM::Installer.new(:target($!target), :store($!store));
+    $!installer = RakuPM::Installer.new(:target($!target), :store($!store),
+                                        :promote-bin($!promote-bin));
     $!builder   = RakuPM::Builder.new;
     $!lock      = RakuPM::Lock.new(:path($!lock-path));
 }

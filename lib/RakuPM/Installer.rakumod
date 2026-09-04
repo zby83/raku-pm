@@ -29,6 +29,10 @@ unit class RakuPM::Installer;
 
 has IO::Path $.target is required;       # 安装根目录，如 ~/.raku-pm
 has RakuPM::Store $.store is required;   # 包存储
+has Bool $.promote-bin = False;          # 装完把 wrapper 复制进 rakudo site/bin
+                                         # （zef 同款：site/bin 在 PATH 上，装完即用）。
+                                         # 默认关：库调用方（测试/嵌入）不该动系统目录，
+                                         # 只有 CLI（bin/raku-pm.raku）显式开启。
 has $!cur;                               # CompUnit::Repository::Installation（惰性创建）
 
 # ============ 对外接口 ============
@@ -40,6 +44,28 @@ method repo-prefix(--> IO::Path) { $!target.add('site') }
 # `inst#` 前缀是必须的：它告诉 Rakudo「按 Installation 仓库解析这个目录」，
 # 否则会被当成普通文件仓库，多版本元数据就读不出来了。
 method raku-lib-spec(--> Str) { 'inst#' ~ self.repo-prefix.absolute }
+
+# zef 同款 bin 目录：仓库链上 basename 为 site 的 Installation 仓库的 bin/。
+# zef 装包时把 bin wrapper 放进 <rakudo>/share/perl6/site/bin/ —— 这个目录在
+# rakudo 安装时就进了用户的 PATH，所以 zef 装完命令立即能用。我们也把
+# wrapper 复制一份过去，达成同款效果。找不到 site 仓库时返回空。
+# :$chain 可注入（测试用）；生产路径不传，走进程仓库链。
+method site-bin-dir(:$chain = $*REPO.repo-chain --> IO::Path) {
+    for @$chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        my $prefix = (try { $repo.prefix.absolute }) // '';
+        next unless $prefix.chars;
+        my $io = $prefix.IO;
+        return $io.add('bin') if $io.basename eq 'site';
+    }
+    # 兜底：第一个 Installation 仓库的 bin（如没有名为 site 的）
+    for @$chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        my $prefix = (try { $repo.prefix.absolute }) // '';
+        return $prefix.IO.add('bin') if $prefix.chars;
+    }
+    IO::Path.new('')
+}
 
 # 从 store 激活某个包到 CUR::Installation。
 # :source 记录包的来源目录（本地目录/git clone 的那份）—— 账本里带上它，
@@ -107,25 +133,56 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
 
         if $is-self {
             self!write-self-wrapper($dst);
-            next;
-        }
-
-        # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）
-        my $linked = try {
-            if $dst.e && $dst.l { $dst.unlink }
-            $dst.symlink($src.absolute);
-            $dst.l
-        };
-        if $linked && $dst.l {
-            say "==> bin/{$base} → 软链 → {$rel}";
         }
         else {
-            try $dst.unlink if $dst.e && $dst.l;
-            $src.copy($dst);
-            try $dst.chmod(0o755) if $dst.e;   # Windows 上 chmod 是 noop
-            say "==> bin/{$base} ← 复制";
+            # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）
+            my $linked = try {
+                if $dst.e && $dst.l { $dst.unlink }
+                $dst.symlink($src.absolute);
+                $dst.l
+            };
+            if $linked && $dst.l {
+                say "==> bin/{$base} → 软链 → {$rel}";
+            }
+            else {
+                try $dst.unlink if $dst.e && $dst.l;
+                $src.copy($dst);
+                try $dst.chmod(0o755) if $dst.e;   # Windows 上 chmod 是 noop
+                say "==> bin/{$base} ← 复制";
+            }
         }
+
+        # zef 同款：把 wrapper 也放进 rakudo 的 site/bin（它在用户 PATH 上）。
+        # 默认关（$.promote-bin=False），只有 CLI 安装显式开启。
+        # 失败（目录只读）就静默 —— target/bin 那份 + `raku-pm env` 提示是兜底。
+        self.promote-to-site-bin($dst) if $!promote-bin;
     }
+}
+
+# zef 同款：把 target/bin 下的 wrapper 再复制一份到 rakudo 的 site/bin。
+# 返回是否成功（成功 = 用户可以直接敲命令名）。
+# :$site-bin 可注入（测试传假目录）；生产路径不传，自动从仓库链找 site/bin。
+method promote-to-site-bin(IO::Path $wrapper, IO::Path :$site-bin? --> Bool) {
+    my $site-bin-dir = $site-bin // self.site-bin-dir;
+    return False unless $site-bin-dir.defined && $site-bin-dir.Str.chars;
+
+    my $ok = try {
+        $site-bin-dir.mkdir;
+        my $dst = $site-bin-dir.add($wrapper.IO.basename);
+        $wrapper.copy($dst);
+        try $dst.chmod(0o755) if $dst.e;
+        True
+    } // False;
+
+    if $ok {
+        say "==> bin/{$wrapper.IO.basename} 已放入 {$site-bin-dir.absolute}";
+        say "    （zef 同款：site/bin 在你的 PATH 上，现在就可以直接敲 `{$wrapper.IO.basename}`）";
+    }
+    else {
+        say "    （未能写入 {$site-bin-dir.absolute}，可能是权限不足。";
+        say "      把 {$wrapper.IO.parent.absolute} 加进 PATH 即可用 `raku-pm env` 查看）";
+    }
+    $ok
 }
 
 # 自装 RakuPM 时写到 target/bin/ 的 bash wrapper。

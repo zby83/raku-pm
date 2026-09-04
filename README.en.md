@@ -143,15 +143,18 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.15.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.16.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
 - `depends.runtime` → `JSON::Fast`, `HTTP::Tiny` (the MD5 fingerprint comes from the
   bundled pure-Raku `RakuPM::MD5` — no ecosystem dependency); zef installs
   these first
-- `bin` → `bin/raku-pm.raku`, which after install is symlinked (or copied) into
-  `<target>/bin/raku-pm` so you can run the bare command name once `bin/` is on `PATH`.
+- `bin` → `bin/raku-pm.raku`, which after install becomes a self-contained bash
+  wrapper. It is placed into `<target>/bin/raku-pm` **and also copied into the
+  rakudo `site/bin/` on your PATH** (zef-style: the command works immediately
+  after install, no manual `PATH` edits). If `site/bin/` is read-only it falls
+  back to `<target>/bin` with a hint from `raku-pm env`.
 - `test-depends` → `Test`, so `zef install` runs `t/` first and refuses to
   install if they fail
 
@@ -888,11 +891,11 @@ raku -Ilib t/resources.t         # resources/ copy + %?RESOURCES after install (
 raku -Ilib t/conflict-msg.t      # conflict errors with full requester chain (16)
 raku -Ilib t/build.t             # build stage: Build.pm, builder field, build-depends (28)
 raku -Ilib t/skip-installed.t    # skipping installed/stored dists + auto re-admit + install-chain ledger self-heal (39)
-raku -Ilib t/bin-and-sort.t      # bin wrapper + installed-versions by semver + self-wrapper + PATH scan (24)
+raku -Ilib t/bin-and-sort.t      # bin wrapper + semver sort + self-wrapper + PATH scan + site-bin promote (29)
 raku -Ilib t/cli-version.t       # `version` / `version <module>` (9)
 ```
 
-357 assertions total.
+362 assertions total.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version

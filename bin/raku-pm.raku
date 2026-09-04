@@ -215,7 +215,10 @@ sub MAIN(*@args) {
         }
     }
 
-    my $client = RakuPM::Client.new(:repo-root($repo-root), :target($target));
+    # :promote-bin —— zef 同款：装完把 wrapper 也放进 rakudo site/bin（在 PATH 上），
+    # 这样 `raku-pm install .` 装完命令立即可用，不用手动改 PATH。
+    my $client = RakuPM::Client.new(:repo-root($repo-root), :target($target),
+                                    :promote-bin(True));
 
     given $cmd {
         when 'install' {

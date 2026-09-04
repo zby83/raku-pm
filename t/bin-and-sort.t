@@ -234,4 +234,48 @@ LEAVE { rmrf($tmp) }
     nok $first<ours>, 'fake-bin 不是自装的';
 }
 
+# ---------- 5. site-bin-dir + promote-to-site-bin（zef 同款：装完即用）----------
+# zef 把 bin wrapper 放进 <rakudo>/share/perl6/site/bin/（默认在 PATH 上），
+# 所以 `zef install Foo` 装完命令立即可用。我们模仿：wrapper 复制一份到
+# site-bin-dir。测试不碰真实 rakudo —— 注入假 chain / 假 site-bin。
+{
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('promote-target')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-pr').mkdir))]),
+    );
+    my $installer = $client.installer;
+
+    # site-bin-dir 从注入的 chain 里挑 basename == 'site' 的仓库
+    my $fake-site = $tmp.add('fake-rakudo').add('share').add('perl6').add('site');
+    $fake-site.mkdir;
+    my $fake-chain = [
+        CompUnit::Repository::Installation.new(:prefix($fake-site.absolute)),
+        # 另一个不像 site 的仓库（应被跳过）
+        CompUnit::Repository::Installation.new(
+            :prefix($tmp.add('fake-vendor').mkdir.absolute)),
+    ];
+    my $found = $installer.site-bin-dir(:chain($fake-chain));
+    is $found.absolute, $fake-site.add('bin').absolute,
+       'site-bin-dir：chain 里挑 basename==site 的仓库的 bin/';
+
+    # promote：把一个 wrapper 复制进 site-bin
+    my $wrapper = $tmp.add('promote-target').add('bin').add('raku-pm');
+    $wrapper.parent.mkdir;
+    $wrapper.spurt("#!/usr/bin/env bash\necho demo\n");
+    try $wrapper.chmod(0o755);
+
+    my $ok = $installer.promote-to-site-bin($wrapper, :site-bin($fake-site.add('bin')));
+    ok $ok, 'promote 到假 site-bin 成功';
+    ok $fake-site.add('bin').add('raku-pm').e, 'wrapper 出现在假 site/bin/ 下';
+    ok $fake-site.add('bin').add('raku-pm').slurp.contains('demo'),
+       'promote 的是同一个 wrapper（内容一致）';
+
+    # 兜底：chain 里没有 site 时退回第一个 Installation 仓库
+    my $only-vendor = [CompUnit::Repository::Installation.new(
+        :prefix($tmp.add('only-vendor').mkdir.absolute))];
+    is $installer.site-bin-dir(:chain($only-vendor)).absolute,
+       $tmp.add('only-vendor').add('bin').absolute,
+       'chain 无 site → 退回第一个 Installation 仓库';
+}
+
 done-testing;
