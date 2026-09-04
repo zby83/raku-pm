@@ -104,6 +104,38 @@ is @star-res.map({ .name ~ ':' ~ .version }).sort.join(','),
    'Log::Async:1.0,Share:0.0.24,Terminal::UI:1.0',
    "改选到交集中的 0.0.24（不是误报冲突，也不是死守最新的 0.0.25）";
 
+# ===== 场景：依赖里出现「Raku 编译器」Rakudo —— 应跳过，而不是去下载 =====
+# 生态里部分发行版用 "Rakudo:ver<2026.07>" 声明「需要 Raku 编译器 >= 某版本」。
+# 它不是可安装的包：编译器已经在跑，索引条目也根本没有 tarball 可下。
+# 用户实测：装 DB::MySQL 时依赖链里冒出 Rakudo:ver<2026.07>，解析器把它当
+# 普通包去下载 → 索引缺 source-url → 整个安装崩掉（zef 则是直接跳过）。
+my @crew =
+    %( name => 'DB::MySQL', version => '0.8', provides => ['DB::MySQL'],
+       depends => { 'Rakudo' => '', 'DB' => '0.5' } ),
+    %( name => 'DB', version => '0.5', provides => ['DB'], depends => {} ),
+    # REA 索引里确实存在 Rakudo 这个条目，所以解析器能「选中」它
+    %( name => 'Rakudo', version => '2026.07', provides => ['Rakudo'], depends => {} ),
+;
+my @crew-res = resolver-for(@crew).resolve-all(
+    (%( module => 'DB::MySQL', constraint => '' ),)
+);
+is @crew-res.map({ .name ~ ':' ~ .version }).sort.join(','),
+   'DB:0.5,DB::MySQL:0.8',
+   '依赖里的 Rakudo（编译器本身）被跳过，不进安装列表也不去下载';
+
+# 编译器版本不满足时要明确报错，而不是静默装个假的或去下载
+my $future = ($*RAKU.compiler.version.Str.subst(/^v/, '').Int + 1).Str;
+my @crew2 =
+    %( name => 'DB::MySQL', version => '0.8', provides => ['DB::MySQL'],
+       depends => { 'Rakudo' => $future, 'DB' => '0.5' } ),
+    %( name => 'DB', version => '0.5', provides => ['DB'], depends => {} ),
+;
+my $crew-err = resolve-all-err(@crew2, (%( module => 'DB::MySQL', constraint => '' ),));
+ok $crew-err.contains('Rakudo 版本不满足'),
+   "编译器版本不满足时明确报错（要求 $future，当前更旧）";
+ok $crew-err.contains('当前运行的 Raku 编译器'),
+   '报错里带上当前编译器版本，便于用户决定要不要升级';
+
 # ===== 兼容路径：无冲突的正常解析不受影响 =====
 # A 要 0.0.25，顶层也要 0.0.25 —— 约束一致，不该误报
 my @ok = resolver-for(@ab).resolve-all(

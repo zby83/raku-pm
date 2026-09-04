@@ -226,6 +226,9 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     #   · source-url：完整绝对 URL（REA 存档、cpan1.json 用这种）
     #   · path      ：相对路径，需与索引同主机拼接（360.zef.pm 用这种）
     my $url = self!tarball-url(%row);
+    # 这个仓库拿不到 tarball 地址（索引条目缺 source-url / path）→ 优雅返回
+    # 未定义，让 Client 落到下一个仓库；契约与 !row-for 未命中时一致。
+    return IO::Path unless $url.chars;
     my $tarball = $dist-dir.add("$version.tar.gz");
 
     say "==> 下载源码包 [{$!name}]：$url";
@@ -253,7 +256,11 @@ method !tarball-url(%row --> Str) {
     my $u = %row<source-url>;
     return $u if $u.defined && $u.chars && ($u.starts-with('http://') || $u.starts-with('https://'));
 
-    my $path = %row<path> // die "生态 {$!name} 中 {%row<name>} 缺少 source-url / path 字段";
+    # 缺 source-url / path：这个条目提供不了 tarball。典型例子是 REA 里的
+    # Rakudo 条目（编译器本身，没有可下载的包）。返回空串让调用方优雅降级 ——
+    # 一条索引数据不全不该让整个安装崩掉（以前这里直接 die）。
+    my $path = %row<path>;
+    return '' unless $path.defined && $path.chars;
     # 索引 URL 去掉最后一段（文件名）当基址，再拼 path。
     # 360.zef.pm 的索引就在根上，此时 base-url 即主机本身。
     my $base = $!index-url.subst(/\/? <[^\/]>* $/, '');

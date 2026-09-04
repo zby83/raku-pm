@@ -79,6 +79,16 @@ method resolve-all(@specs --> List) {
 # $requester 是谁因为什么要把这个模块装上 —— 用于冲突时报错定位
 # （顶层的 resolve 传 ''，递归时传当前正在解析的发行版名）
 method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester = '') {
+    # Raku 编译器本身：生态里有些发行版写 "Rakudo:ver<2026.07>" 来表达
+    # 「需要 Raku 编译器 >= 某版本」。它不是一个可安装的包 —— 编译器已经在跑了，
+    # 也没有 tarball 可下载。zef 同样是直接跳过。
+    # 用户实测：装 DB::MySQL 时依赖链里冒出 Rakudo:ver<2026.07>，
+    # 解析器把它当普通包去下载，索引条目没有 source-url，于是整个安装崩掉。
+    if self!is-compiler($module) {
+        self!check-compiler($module, $constraint, $requester);
+        return;
+    }
+
     # 无论是否已选、是否冲突，都把这次请求记下来 —— 冲突时要从这里取完整链路
     %!wanted{$module} //= [];
     %!wanted{$module}.push: { requester => $requester, version => $constraint };
@@ -135,6 +145,25 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester
     }
 
     @!stack.pop;
+}
+
+# 这个「模块」其实是 Raku 编译器本身吗？生态里统一用发行版名 Rakudo 表达
+# 对编译器版本的要求（REA 索引里确实有 Rakudo 这个条目）。
+method !is-compiler(Str $module --> Bool) {
+    $module eq 'Rakudo' || $module eq 'rakudo' || $module eq 'Raku' || $module eq 'raku'
+}
+
+# 核对当前运行的 Raku 编译器版本是否满足约束。
+# 满足（或约束为空 / '*'）→ 静默返回，调用方跳过安装；
+# 不满足 → 明确报错，因为包确实声明了需要更新的编译器。
+method !check-compiler(Str $module, Str $constraint, Str $requester --> Nil) {
+    my $have = $*RAKU.compiler.version.Str.subst(/^v/, '');   # 如 2026.08
+    return if $constraint.trim eq '' || $constraint.trim eq '*';
+    return if RakuPM::Version.from-string($have).satisfies($constraint);
+
+    my $who = $requester.chars ?? "（由 {$requester} 要求）" !! '';
+    die "{$module} 版本不满足{$who}：需要 {$constraint}，当前运行的 Raku 编译器是 {$have}。\n"
+      ~ "  请升级 Rakudo 后重试，或改装对编译器版本要求更低的旧版本。";
 }
 
 # 版本冲突时给出【完整】冲突信息，否则光说「X 选了 A、B 要 B」根本没法动手。
