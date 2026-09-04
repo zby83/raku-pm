@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.9.2>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.9.3>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -514,6 +514,35 @@ index. So at admission time we **scan `lib/` and reconstruct them**
 slashes throughout (Windows backslashes make `Distribution::Path` build bogus
 paths). Modules declared in `provides` with no file behind them are skipped —
 including them would just make the install fail.
+
+### Coexisting with zef: two versions of the same module
+
+zef and raku-pm install into separate places (zef into `~/.raku` and rakudo's
+`site/`; raku-pm into `$RAKUPM_TARGET/site/`). Raku's multi-version design
+means they **coexist naturally without overwriting each other** — two versions
+of the same module can live side by side, picked precisely with `:ver<>`.
+
+The repository chain order (measured):
+
+```
+entries in RAKULIB (inst#<target>/site ← raku-pm's packages live here)
+  → ~/.raku                (zef home)
+  → rakudo's site / vendor / core
+```
+
+So with `RAKULIB` exported (`raku-pm env` generates it), a script sees:
+
+| how you write it | what loads |
+| --- | --- |
+| `use Foo;` | **the copy raku-pm installed** (RAKULIB comes first, first hit on the chain) |
+| `use Foo:ver<0.1.0>;` | zef's 0.1.0 (not in raku-pm's site, so the chain falls through) |
+
+Without `RAKULIB` raku-pm's packages are invisible and everything goes through
+zef as before.
+
+To diagnose, `raku-pm version Foo` lists the versions installed by *both*
+managers and marks the "active" one — what `use Foo` actually loads when no
+version is specified.
 
 ## Lockfile
 

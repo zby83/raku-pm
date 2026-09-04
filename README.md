@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.9.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.9.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -464,6 +464,33 @@ $env:RAKULIB = "inst#C:\Users\...\.raku-pm\site"
 （`Foo::Bar` → `lib/Foo/Bar.rakumod`，`.pm6` / `.rakudoc` 也认），
 并且统一用正斜杠（Windows 的反斜杠会让 `Distribution::Path` 拼错路径）。
 provides 里写了但文件不存在的模块会被跳过 —— 写进去只会让安装失败。
+
+
+### 与 zef 共存：同名包两个版本怎么办
+
+zef 和 raku-pm 各有各的安装地盘（zef 装进 `~/.raku` 和 rakudo 的 site/，
+raku-pm 装进 `$RAKUPM_TARGET/site/`），Raku 的多版本机制让它们**天然并存、
+互不覆盖** —— 同一模块的两个版本可以同时存在，用 `:ver<>` 精确挑。
+
+仓库链的顺序（实测）：
+
+```
+RAKULIB 里的条目（inst#<target>/site ← raku-pm 的包在这）
+  → ~/.raku                （zef home）
+  → rakudo 的 site / vendor / core
+```
+
+所以只要你 export 了 `RAKULIB`（`raku-pm env` 生成），脚本里：
+
+| 写法 | 加载谁 |
+| --- | --- |
+| `use Foo;` | **raku-pm 装的那份**（RAKULIB 排最前，链上第一个命中） |
+| `use Foo:ver<0.1.0>;` | zef 装的 0.1.0（raku-pm site 没有这个版本，落到下一站） |
+
+不设 `RAKULIB` 则完全看不到 raku-pm 的包，一切照旧走 zef。
+
+排查用 `raku-pm version Foo`：它把两个管理器装的版本一起列出来，
+并标出「激活」的是哪份（不指定版本时 `use Foo` 实际加载的那个）。
 
 
 ## 锁文件
