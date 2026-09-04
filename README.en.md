@@ -460,12 +460,17 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
   write `uninstall RakuPM` explicitly, so a missing argument can't delete your
   package manager.
 - **Managing raku-pm itself**:
-  - `self-upgrade [--dry]` — upgrade raku-pm to the latest version in the
-    repositories. Unlike `upgrade RakuPM`, it does **not** depend on raku-pm being
-    recorded in our own ledger (it's often zef-installed, outside our ledger, and a
-    plain `upgrade RakuPM` would die "not installed"). The current version comes
-    from the same logic as `raku-pm version` (META6.json in dev mode, the repo chain
-    when zef-installed); it only acts when the repo's highest version is newer.
+  - `self-upgrade [--from=<git-url>] [--dry]` — upgrade raku-pm itself.
+    Unlike `upgrade RakuPM`, it does **not** depend on raku-pm being recorded in our
+    own ledger (it's often zef-installed, outside our ledger), and it does **not**
+    require RakuPM to be published to any ecosystem index (it isn't — looking it up
+    in the repos would always fail). Source priority:
+      1. `--from <url>`: pull source from the given git remote (overrides everything);
+      2. if the running copy lives in a git checkout (dev/self-run) → `git pull` that
+         repo + reinstall from local source;
+      3. otherwise pull from the default upstream
+         <https://gitee.com/skyter10086/raku-pm.git>.
+    Requires Git on PATH. `--dry` resolves only, without actually replacing anything.
   - `self-remove [--dry]` — uninstall raku-pm itself, doing more than
     `uninstall RakuPM`: ① remove the distribution from CUR::Installation;
     ② delete `store/RakuPM/` (per-version source snapshots, usually the bulk of the

@@ -11,7 +11,7 @@
 #   upgrade [--dry]                                       升级所有已装包（不加名 = 全部）
 #   upgrade <模块名> [--version=X] [--only] [--dry]         升级/降级；不给 --version 就取最新
 #   uninstall <模块名> [--version=X]                       卸载；不给 --version 就卸所有版本
-#   self-upgrade [--dry]                                  升级 raku-pm 自身
+#   self-upgrade [--from=<git-url>] [--dry]               升级 raku-pm 自身（默认 gitee 上游）
 #   self-remove [--dry]                                   卸载 raku-pm 自身（含快照与 wrapper）
 #
 #   卸载 raku-pm 时注意：如果 zef 也曾装过，那份不在我们管理范围内，
@@ -69,6 +69,20 @@ sub raku-pm-version(--> Str) {
     'unknown'
 }
 
+# raku-pm 当前这份是否来自某个 git 仓库？返回仓库根目录（绝对路径），否则 ''。
+# 开发者自装/自跑 raku-pm 时 self-upgrade 会走这条路径（git pull + 本地重装），
+# 而不依赖是否已把 RakuPM 发布到生态仓库。
+sub raku-pm-git-root(--> Str) {
+    my $p = $*PROGRAM.parent;
+    for ^12 {
+        return $p.absolute if $p.add('.git').d || $p.add('.git').e;
+        my $up = $p.parent;
+        last if $up eq $p;
+        $p = $up;
+    }
+    ''
+}
+
 # 判断一个 install 参数是「本地路径」还是「模块名」。
 # 模块名永远不会以 . / ~ 开头、也不会是已存在的目录，所以这几条判据是安全的。
 # Windows 的 C:\... 靠最后的 .IO.d 兜住（try 包一下，防模块名里的 :: 惹事）。
@@ -99,7 +113,7 @@ sub help-text() {
   upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
   uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
-  self-upgrade [--dry]                                    升级 raku-pm 自身（不依赖账本是否已记录）
+  self-upgrade [--from=<git-url>] [--dry]                 升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库）
   self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
@@ -320,9 +334,14 @@ sub MAIN(*@args) {
                               :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
         }
         when 'self-upgrade' {
-            # 升级 raku-pm 自己。当前版本交给 raku-pm-version() ——
-            # 它同时覆盖「开发模式读 META6.json」与「zef 安装模式读仓库链」。
-            $client.self-upgrade(:current(raku-pm-version()), :dry(?%opts<dry>));
+            # 升级 raku-pm 自己。
+            #   --from <url>：从指定 git 远端拉取源码升级（默认 gitee 上游）；
+            #   不传 --from 时：若在 git 仓库里跑就 pull 当前仓库，否则用默认上游。
+            # $src 是当前这份 raku-pm 所属的 git 仓库根目录（开发者从源码跑时）。
+            my $src  = raku-pm-git-root();
+            my $from = %opts<from> ~~ Str ?? %opts<from> !! '';
+            $client.self-upgrade(:current(raku-pm-version()),
+                                 :dry(?%opts<dry>), :$src, :$from);
         }
         when 'self-remove' {
             # 卸载 raku-pm 自己（含 store 快照与 bin wrapper）。

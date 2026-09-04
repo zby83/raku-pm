@@ -405,11 +405,15 @@ $RAKUPM_TARGET/                   默认 ~/.raku-pm
 - **无参数不猜**：`uninstall` / `upgrade` 的语义不含「默认对 raku-pm 自己动手」——
   卸载自己请显式写 `uninstall RakuPM`，避免少打一个参数就误删包管理器。
 - **管理 raku-pm 自身**：
-  - `self-upgrade [--dry]` —— 升级 raku-pm 到仓库里的最新版本。
+  - `self-upgrade [--from=<git-url>] [--dry]` —— 升级 raku-pm 自身。
     它**不依赖账本是否已记录**（raku-pm 很可能是 zef 装的、不在我们自己的账本里，
-    而 `upgrade` 一上来就按账本查 `installed-version` 会直接 die "尚未安装"）。
-    当前版本由 `raku-pm version` 同一套逻辑取得（开发模式读 META6.json、
-    zef 安装模式从仓库链读元数据），与仓库里最高版比较，更高才动手。
+    而 `upgrade` 一上来就按账本查 `installed-version` 会直接 die "尚未安装"），
+    也**不依赖是否把 RakuPM 发布到了生态索引**（目前没发布，去仓库找必死）。
+    来源优先级：
+      1. `--from <url>`：从指定 git 远端拉源码升级（覆盖一切）；
+      2. 当前这份来自某个 git 仓库（开发者自装/自跑）→ `git pull` 该仓库 + 本地重装；
+      3. 否则从默认上游 <https://gitee.com/skyter10086/raku-pm.git> 拉取升级。
+    需要本机已装 Git。`--dry` 只解析、不真正替换。
   - `self-remove [--dry]` —— 卸载 raku-pm 自身。比 `uninstall RakuPM` 多清几样东西：
     ① 从 CUR::Installation 摘掉发行版；② 删 `store/RakuPM/`（各版本源码快照，
     往往占大头）；③ 删 `target/bin/` 下的 `raku-pm` / `raku-pm.bat` wrapper；

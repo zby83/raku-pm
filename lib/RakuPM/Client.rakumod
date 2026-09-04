@@ -615,48 +615,99 @@ method !latest-version-of(Str $name --> Str) {
 
 # ============ 对 raku-pm 自己的操作 ============
 
-# 升级 raku-pm 自己到仓库里的最新版本。
+# raku-pm 的默认上游 git 仓库。self-upgrade 不依赖是否把 RakuPM 发布到
+# 生态索引（目前没发布），统一从 git 远端拉源码重装；这个地址就是缺省来源。
+my constant DEFAULT-UPSTREAM = 'https://gitee.com/skyter10086/raku-pm.git';
+
+# 升级 raku-pm 自己。
 #
 # 为什么单独给个命令、而不是让用户敲 `upgrade RakuPM`：
 #   · raku-pm 很可能是 zef 装的，那样它并【不在我们自己的账本里】，
 #     而 `upgrade` 一上来就按自家账本查 installed-version，会直接 die
 #     "尚未安装" —— 需要一个不依赖账本是否已记录的入口；
 #   · 语义更明确：一眼看出这是在动工具本身，而不是某个普通的包。
+#   · raku-pm 没发布到任何生态索引，所以不再走仓库查找（那是之前
+#     "在所有已配置的仓库里都找不到 RakuPM" 报错的根因）。
 #
-# :$current 由 CLI 传入（raku-pm-version()）—— 它同时覆盖「开发模式读
-# META6.json」和「zef 安装模式从仓库链读元数据」两种取版本的方式，
-# 这个逻辑没必要在 Client 里重写一遍。
-method self-upgrade(Str :$current = '', Bool :$dry = False --> Nil) {
-    my @versions;
-    for @!repos -> $repo {
-        @versions.append(|$repo.available-versions('RakuPM'));
+# 来源优先级：
+#   1. 显式 --from <url>：从指定 git 远端拉取并升级（覆盖一切）；
+#   2. 当前这份来自某个 git 仓库（$source，开发者自装/自跑）→ pull 该仓库 + 重装；
+#   3. 否则从默认上游（gitee）拉取升级。
+#
+# :$current 由 CLI 传入（raku-pm-version()），仅用于信息展示，不影响升级动作
+# （git HEAD 即权威版本，不与已装版本号做比较）。
+method self-upgrade(Str :$current = '', Bool :$dry = False,
+                    Str :$source = '', Str :$from = '' --> Nil) {
+    # 1) 显式 --from：从指定 git 远端升级（最高优先级，覆盖一切）
+    if $from.trim.chars {
+        self!upgrade-from-remote($from.trim, :$dry);
+        return;
     }
-    @versions = @versions.unique;
-
-    unless @versions.elems {
-        die "在所有已配置的仓库里都找不到 RakuPM。\n"
-          ~ "  已配置的仓库：{@!repos.map(*.id).join(', ')}\n"
-          ~ "  也可以从源码装：raku-pm install <raku-pm 仓库路径>";
+    # 2) 当前这份来自 git 仓库（开发者模式）：直接 pull 该仓库 + 本地重装
+    if $source.trim.chars && self!in-git-repo($source.trim) {
+        self!upgrade-from-git($source.trim, :$dry);
+        return;
     }
-    my $latest = RakuPM::Version.new.pick-best('', @versions);
-    die "无法解析 RakuPM 的可用版本" unless $latest;
+    # 3) 默认：从上游 git 远端（gitee）拉取升级
+    self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry);
+}
 
-    my $cur = $current.trim;
-    if $cur.chars && $cur ne 'unknown' {
-        my $cmp = RakuPM::Version.from-string($latest).cmp(RakuPM::Version.from-string($cur));
-        if $cmp != More {
-            say "raku-pm 已是最新版本 $cur（仓库里最高 $latest）";
-            return;
-        }
-        say "升级 raku-pm：$cur -> $latest";
+# 判断某目录是否位于某个 git 仓库内（向上查找 .git）。
+# 用于 self-upgrade 识别「当前这份 raku-pm 是从源码仓库跑的」。
+method !in-git-repo(Str $dir --> Bool) {
+    my $p = $dir.IO;
+    for ^20 {
+        return True if $p.add('.git').d || $p.add('.git').e;
+        my $up = $p.parent;
+        last if $up eq $p;
+        $p = $up;
+    }
+    False
+}
+
+# 从指定 git 远端（URL 或本地仓库路径）升级 raku-pm 自己：
+# clone/pull 到本地缓存 + 从源码重装。
+method !upgrade-from-remote(Str $url, Bool :$dry = False --> Nil) {
+    die "升级 raku-pm 需要 git，请先安装 Git 并加入 PATH"
+        unless self!has-git;
+    say "==> 从 git 远端升级 raku-pm：{$url}";
+    # install-from-git 会 clone/pull 到 git-cache 并完成解析与重装
+    self.install-from-git($url, :$dry, :force);
+    say "";
+    say "✓ raku-pm 已从 git 远端升级（{$url}）。";
+    say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
+    say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+}
+
+# 从当前这份所在的 git 仓库升级 raku-pm 自己：git pull 最新 + 从本地源码重装。
+# 这是开发者自装/自跑 raku-pm 时 self-upgrade 的优化路径（省一次 clone）。
+method !upgrade-from-git(Str $repo-dir, Bool :$dry = False --> Nil) {
+    # 1) 拉取最新（仅当装了 git、且非 --dry）。
+    #    --ff-only：不会把本地提交和远端合并，避免误吞本地改动；
+    #    若有未提交改动或分叉导致 pull 失败，降级为「用当前本地源码重装」并提示。
+    my $did-pull = False;
+    if $dry {
+        say "（--dry）不执行 git pull，仅用当前本地源码重装";
+    }
+    elsif !self!has-git {
+        note "未检测到 git 命令，将直接用当前本地源码重装（不拉取最新）";
     }
     else {
-        say "升级 raku-pm：当前版本未知 -> $latest";
+        my $proc = run('git', '-C', $repo-dir, 'pull', '--ff-only', :out, :err);
+        if $proc.exitcode == 0 {
+            say "==> git pull 完成：{$repo-dir}";
+            $did-pull = True;
+        }
+        else {
+            note "git pull 失败（可能本地有未提交改动或分叉），将用当前本地源码重装：\n"
+               ~ ($proc.err.slurp(:close) // '');
+        }
     }
 
-    self.install('RakuPM', :version($latest), :$dry);
+    # 2) 从本地源码重装（:force 保证覆盖，即便版本号未变也同步最新代码）。
+    self.install-from-dir($repo-dir.IO, :$dry, :force);
     say "";
-    say "✓ raku-pm 已升级到 $latest。";
+    say "✓ raku-pm 已从本地仓库升级（{ $did-pull ?? '已 git pull 最新' !! '使用当前本地源码' }）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
     say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
 }
@@ -1218,6 +1269,8 @@ method module-version(Str $name --> Nil) {
 
 # 检测 git 是否可用
 method !has-git(--> Bool) {
+    # 测试钩子：置 RAKUPM_NO_GIT 可强制「无 git」分支（避免真的去连网络）。
+    return False if %*ENV<RAKUPM_NO_GIT>;
     try { run('git', '--version', :out); True } // False
 }
 
