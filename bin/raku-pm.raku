@@ -5,6 +5,7 @@
 #   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry]
 #                                                               安装模块及依赖
 #   install <git-url> [--locked] [--no-test] [--no-build] [--dry]  从 git 仓库安装（含依赖）
+#   version                                                      显示版本号
 #   native <本地库>…                                             检查系统本地库是否可用
 #   upgrade <模块名> [--dry]                                     升级到最新
 #   uninstall <模块名>                                           卸载
@@ -34,6 +35,27 @@
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
 use RakuPM::NativeLib;
+use JSON::Fast;
+
+# raku-pm 自己的版本号。单一事实来源是 META6.json：
+#   · 开发模式：META6.json 就在脚本旁边两级（repo 根）；
+#   · zef 安装模式：脚本在 site/bin，旁边没有 META6.json，
+#     改从仓库链上已装的 RakuPM 发行版元数据里读（site/home/vendor 都在链上）。
+sub raku-pm-version(--> Str) {
+    my $meta = $*PROGRAM.parent(2).add('META6.json');
+    if $meta.e {
+        my %m = from-json($meta.slurp);
+        return %m<version>.Str if %m<version>;
+    }
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        for $repo.installed -> $d {
+            return ($d.meta<version> // $d.meta<ver> // 'unknown')
+                if $d.meta<name> eq 'RakuPM';
+        }
+    }
+    'unknown'
+}
 
 # 判断一个 install 参数是「本地路径」还是「模块名」。
 # 模块名永远不会以 . / ~ 开头、也不会是已存在的目录，所以这几条判据是安全的。
@@ -49,6 +71,7 @@ sub help-text() {
 用法：raku-pm <命令> [参数]
 
 命令：
+  version                                              显示 raku-pm 版本号
   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry]
                                                         安装模块及依赖
   install <git-url> [--locked] [--no-test] [--no-build] [--dry]   从 git 仓库安装（含依赖）
@@ -161,6 +184,12 @@ sub MAIN(*@args) {
     # 传不到这里。所以也认 `help` 子命令与显式 `raku-pm --help-`（带尾巴不会被 wrapper 吃掉）。
     if $cmd eq 'help' | '?' {
         print help-text();
+        exit 0;
+    }
+
+    if $cmd eq 'version' {
+        say "raku-pm v{raku-pm-version()}";
+        say "raku {$*RAKU.version()} on {$*VM.name}";
         exit 0;
     }
 
