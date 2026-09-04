@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.9.3>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.10.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -917,6 +917,10 @@ subprocess from the dist root with zef's semantics; `build-depends` are installe
 automatically before the build; `--no-build` skips it),
 `resources/` copied alongside the package and declared in META6.json (so
 `%?RESOURCES` works after install — native `.so`/`.dll` payloads are findable),
+**installing only missing dependencies** (a dependency already satisfied by an
+installed dist — including zef-installed ones — is no longer required to exist
+in any repo, so locally-installed packages can serve as dependencies of other
+local packages),
 **skipping already-processed work** (installed dists at the exact version —
 including zef-installed ones — skipped entirely; store hits skip build and test;
 legacy store entries (missing META6.json or with stale empty resources) auto re-admitted; `--force` re-runs it all),

@@ -133,6 +133,14 @@ method install(Str $module, Str $constraint = '',
     # 精确版本优先级高于范围约束
     my $effective = $version.defined ?? "= $version" !! $constraint;
 
+    # 目标已装且满足约束 → 不折腾（对齐 zef 的「All candidates are
+    # currently installed」）。放在 resolve 之前：自装的本地包不在任何
+    # 仓库里，先 resolve 会直接死。
+    if !$force && !$dry && self!dep-satisfied($module, $effective) {
+        say "==> 已安装：{$module}（满足约束，跳过；--force 强制重装）";
+        return;
+    }
+
     my @order = self!resolve($module, $effective, $auth);
 
     if @order.elems == 0 {
@@ -655,11 +663,45 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 # 用于 git 安装：目标包不在任何仓库里，Resolver 只能看见它的依赖，
 # 由调用方把目标包拼到最后。公开出来是为了可测，也方便外部拿到
 # 「某个发行版的完整依赖闭包」。
+# 依赖是否已被已安装的包满足。对齐 zef 的「只装缺失的依赖」：
+# 依赖模块若已安装（raku-pm 账本或 zef 的仓库链上都有）且版本满足约束，
+# 就不必再从仓库解析 —— 这也是本地自装包能被其他本地包当依赖的前提
+# （它们不在任何生态索引里，纯靠仓库解析必死）。
+# 模块名按 provides 匹配（提供者的发行版名可能不同于模块名）。
+method !dep-satisfied(Str $module, Str $constraint --> Bool) {
+    # 数据源 1：raku-pm 自己的账本
+    my $ledger = $!installer.list-installed
+        .first({ $module (elem) @($_<provides> // []) });
+    if $ledger.defined {
+        my @vs = |@($ledger<versions> // []), ($ledger<version> // '');
+        for @vs.grep(*.chars).unique -> $v {
+            return True if RakuPM::Version.from-string($v).satisfies($constraint);
+        }
+    }
+    # 数据源 2：进程仓库链上的 Installation 仓库（zef 装的）
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        for $repo.installed -> $d {
+            my %prov = $d.meta<provides> // {};
+            my @names = %prov ~~ Hash ?? %prov.keys !! @(%prov);
+            next unless $module (elem) @names;
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            return True if $v.chars
+                && RakuPM::Version.from-string($v).satisfies($constraint);
+        }
+    }
+    False
+}
+
 method resolve-deps-of(RakuPM::Distribution $dist --> List) {
     my @specs;
     for $dist.depends.kv -> $module, $constraint {
         # 自己提供的模块不算外部依赖（有些包的 META6 会把自己提供的模块也写进 depends）
         next if $dist.provides-module($module);
+        # 已被已安装的包满足（raku-pm 或 zef 装的）→ 不再要求仓库里有。
+        # 对齐 zef 的「只装缺失的依赖」—— 你自装的本地包（Grammar::DSN 这类
+        # 生态索引里没有的）因此可以被其他本地包当依赖使用。
+        next if self!dep-satisfied($module, $constraint);
         @specs.push(%( module => $module, constraint => $constraint ));
     }
     return () unless @specs;

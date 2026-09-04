@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.9.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.10.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -840,6 +840,8 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 `:from<native>` 本地库识别与**跨系统探测**（三套文件名 + 三套搜索路径 +
 按发行版给安装命令）、
 多版本共存存储、内容指纹校验、
+**只装缺失的依赖**（依赖已被已装包满足——含 zef 装的——就不再要求仓库里有，
+自装的本地包可以被其他本地包当依赖）、
 **跳过已处理的内容**（版本完全一致的已装包 —— 包括 zef 装的 —— 整个跳过；
 已在 store 的包跳过构建与测试；老格式 store 条目（缺 META6.json 或资源声明过时）自动重新入库；`--force` 全部重跑）、
 **构建阶段**（Build.pm：`class Build` 的 `build` 方法，与 META6 `"builder"` 字段

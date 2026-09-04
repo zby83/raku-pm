@@ -200,4 +200,52 @@ LEAVE { rmrf($tmp) }
     is $proc.out.slurp(:close), 'x,y', '装完 %?RESOURCES 可读（截图里的崩溃不再发生）';
 }
 
+# ---------- 8. 依赖已被已装包满足 → 不要求仓库里有（DB-Source/Grammar-DSN 案例）----------
+# 自装的本地包不在任何生态索引里；此前另一个本地包依赖它时，
+# 解析直接死「找不到模块」。对齐 zef 的「只装缺失的依赖」。
+{
+    my $client = RakuPM::Client.new(
+        :target($tmp.add('client-target-dep')),
+        :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo3').mkdir))]),
+    );
+
+    # 先自装 LibPkg 0.5（生态里没有的本地包）
+    my $lib = $tmp.add('libpkg-src').mkdir;
+    $lib.add('lib').mkdir;
+    $lib.add('lib').add('LibPkg.rakumod').spurt('unit module LibPkg;');
+    $lib.add('META6.json').spurt(to-json({
+        name => 'LibPkg', version => '0.5', auth => 'demo',
+        provides => { LibPkg => 'lib/LibPkg.rakumod' }, depends => {},
+    }, :sorted-keys));
+    $client.install-from-dir($lib, :no-test);
+
+    # App2 依赖 LibPkg（约束 *）—— 空仓库里没有它，但已装的就该算数
+    my $app = $tmp.add('app2-src').mkdir;
+    $app.add('lib').mkdir;
+    $app.add('lib').add('App2.rakumod').spurt('unit module App2;');
+    $app.add('META6.json').spurt(to-json({
+        name => 'App2', version => '1.0', auth => 'demo',
+        provides => { App2 => 'lib/App2.rakumod' },
+        depends => ['LibPkg'],
+    }, :sorted-keys));
+    lives-ok { $client.install-from-dir($app, :no-test) },
+        '依赖已被已装包满足 → 不再要求仓库里有';
+    ok $client.installer.installed-versions('App2').elems, 'App2 安装成功';
+
+    # 约束不满足（要 9.9，装的是 0.5）→ 照常要求仓库，解析失败
+    my $app3 = $tmp.add('app3-src').mkdir;
+    $app3.add('lib').mkdir;
+    $app3.add('lib').add('App3.rakumod').spurt('unit module App3;');
+    $app3.add('META6.json').spurt(to-json({
+        name => 'App3', version => '1.0', auth => 'demo',
+        provides => { App3 => 'lib/App3.rakumod' },
+        depends => ['LibPkg:ver<9.9>'],
+    }, :sorted-keys));
+    dies-ok { $client.install-from-dir($app3, :no-test) },
+        '约束不满足时仍要求仓库里有';
+
+    # install <已装模块> → 早退跳过（空仓库下此前会先死在解析）
+    lives-ok { $client.install('LibPkg') }, 'install 已装模块直接跳过（zef 同款）';
+}
+
 done-testing;
