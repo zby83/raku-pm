@@ -11,6 +11,11 @@
 #   upgrade [--dry]                                       升级所有已装包（不加名 = 全部）
 #   upgrade <模块名> [--version=X] [--only] [--dry]         升级/降级；不给 --version 就取最新
 #   uninstall <模块名> [--version=X]                       卸载；不给 --version 就卸所有版本
+#   self-upgrade [--dry]                                  升级 raku-pm 自身
+#   self-remove [--dry]                                   卸载 raku-pm 自身（含快照与 wrapper）
+#
+#   卸载 raku-pm 时注意：如果 zef 也曾装过，那份不在我们管理范围内，
+#   卸完 `raku-pm` 命令可能仍然存在（会跑 zef 装的那份）。
 #
 #   降级的坑：Raku 的 `use Foo`（不带版本约束）永远加载**最高**版本，
 #   所以装一个更旧的版本默认不会让 use 切过去，只会多一份并存。
@@ -94,6 +99,8 @@ sub help-text() {
   upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
   uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
+  self-upgrade [--dry]                                    升级 raku-pm 自身（不依赖账本是否已记录）
+  self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
   env                                                   打印 RAKULIB/PATH 该怎么设
@@ -311,6 +318,16 @@ sub MAIN(*@args) {
               unless @positional;
             $client.uninstall(@positional[0],
                               :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
+        }
+        when 'self-upgrade' {
+            # 升级 raku-pm 自己。当前版本交给 raku-pm-version() ——
+            # 它同时覆盖「开发模式读 META6.json」与「zef 安装模式读仓库链」。
+            $client.self-upgrade(:current(raku-pm-version()), :dry(?%opts<dry>));
+        }
+        when 'self-remove' {
+            # 卸载 raku-pm 自己（含 store 快照与 bin wrapper）。
+            # 想先看会删什么就加 --dry。
+            $client.self-remove(:dry(?%opts<dry>));
         }
         when 'repos' {
             my $sub = @positional.shift // 'list';

@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.22.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.23.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -459,6 +459,22 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
 - **No implicit self-targeting**: `uninstall` never defaults to raku-pm itself —
   write `uninstall RakuPM` explicitly, so a missing argument can't delete your
   package manager.
+- **Managing raku-pm itself**:
+  - `self-upgrade [--dry]` — upgrade raku-pm to the latest version in the
+    repositories. Unlike `upgrade RakuPM`, it does **not** depend on raku-pm being
+    recorded in our own ledger (it's often zef-installed, outside our ledger, and a
+    plain `upgrade RakuPM` would die "not installed"). The current version comes
+    from the same logic as `raku-pm version` (META6.json in dev mode, the repo chain
+    when zef-installed); it only acts when the repo's highest version is newer.
+  - `self-remove [--dry]` — uninstall raku-pm itself, doing more than
+    `uninstall RakuPM`: ① remove the distribution from CUR::Installation;
+    ② delete `store/RakuPM/` (per-version source snapshots, usually the bulk of the
+    size); ③ delete the `raku-pm` / `raku-pm.bat` wrappers under `target/bin/`;
+    ④ drop the RakuPM entries from the ledger and lockfile. `--dry` only reports
+    what would be deleted.
+  - **Caveat**: if zef also installed raku-pm, that copy is outside our management —
+    after `self-remove`, the `raku-pm` command may still exist (running zef's copy).
+    Clean it up with `zef uninstall RakuPM`.
 - **Coexistence ≠ conflict**: with no version given, `use` gets the highest one;
   with `:ver<>`, Rakudo matches exactly. "Highest" here means real `RakuPM::Version.cmp`
   — `0.13.0` > `0.9.2`. Sorting them as strings (the obvious `.sort`) puts

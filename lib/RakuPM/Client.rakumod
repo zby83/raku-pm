@@ -463,27 +463,43 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
 
     my $fail = 0;
     for @tests -> $test {
-        my @cmd = 'raku', |@inc, $test.Str;
-        # 【关键】必须把工作目录切到包自己的源码目录。
-        # 不设 :cwd 的话，测试跑在「用户调用 raku-pm 的那个目录」里，于是：
-        #   · 测试里所有相对路径（读写数据文件、编译 C 源、临时文件）全部错位；
-        #   · 更隐蔽的是 Rakudo 会把【CWD 的 t/lib】加进搜索路径，
-        #     于是 t/lib 下的辅助模块找不到，测试连编译都过不去。
-        # 这就是「zef 能装、raku-pm 装不了」的主因（zef 是在发行版根目录跑测试的）。
-        my $proc = run(|@cmd, :cwd($source.Str), :out, :err);
-        if $proc.exitcode == 0 {
+        if self!run-one-test($test, @inc, $source) {
             say "    ✓ {$test.basename}";
+            next;
+        }
+
+        # 失败了 —— 但先别急着判死：并发/时序敏感的测试会【偶发】失败
+        # （典型如 stress.rakutest）。实测 Concurrent::Stack 1.3 的
+        # stress.rakutest 连跑 10 次要挂 3 次，那是上游的竞态（push 丢数据
+        # 导致 pop 空栈），不是 raku-pm 的问题 —— 可也不该让用户为一个概率
+        # 装不上包。所以重试一次：只重跑这一个文件，重试再挂才算真失败。
+        note "    ✗ {$test.basename}";
+        say "    ↻ {$test.basename} 失败，重试一次（并发/时序敏感的用例会偶发失败）";
+        if self!run-one-test($test, @inc, $source) {
+            say "    ✓ {$test.basename}（重试通过 —— 这个用例本身不稳定）";
         }
         else {
+            note "    ✗ {$test.basename}（重试仍失败）";
             $fail++;
-            note "    ✗ {$test.basename}";
-            note $proc.out.slurp(:close) if $proc.out;
-            note $proc.err.slurp(:close) if $proc.err;
         }
     }
     if $fail {
-        die "测试失败：{$dist.name} 有 $fail 个用例未通过（用 --no-test 跳过）";
+        die "测试失败：{$dist.name} 有 $fail 个用例未通过（已自动重试过一次；"
+          ~ "仍要用 --no-test 跳过）";
     }
+}
+
+# 跑单个测试文件，返回是否通过。失败时把 stdout/stderr 打出来便于排查。
+method !run-one-test(IO::Path $test, @inc, IO::Path $source --> Bool) {
+    my @cmd = 'raku', |@inc, $test.Str;
+    # 【关键】必须把工作目录切到包自己的源码目录。理由见调用处的注释，
+    # 不设 :cwd 会让相对路径与 t/lib 全部错位 —— 那是「zef 能装、raku-pm
+    # 装不了」的主因之一（zef 是在发行版根目录跑测试的）。
+    my $proc = run(|@cmd, :cwd($source.Str), :out, :err);
+    return True if $proc.exitcode == 0;
+    note $proc.out.slurp(:close) if $proc.out;
+    note $proc.err.slurp(:close) if $proc.err;
+    False
 }
 
 # 升级：把已安装的包升到仓库中满足约束的最高版本
@@ -595,6 +611,106 @@ method !latest-version-of(Str $name --> Str) {
     my $latest = RakuPM::Version.new.pick-best('', @versions);
     die "无法解析 $name 的可用版本" unless $latest;
     $latest
+}
+
+# ============ 对 raku-pm 自己的操作 ============
+
+# 升级 raku-pm 自己到仓库里的最新版本。
+#
+# 为什么单独给个命令、而不是让用户敲 `upgrade RakuPM`：
+#   · raku-pm 很可能是 zef 装的，那样它并【不在我们自己的账本里】，
+#     而 `upgrade` 一上来就按自家账本查 installed-version，会直接 die
+#     "尚未安装" —— 需要一个不依赖账本是否已记录的入口；
+#   · 语义更明确：一眼看出这是在动工具本身，而不是某个普通的包。
+#
+# :$current 由 CLI 传入（raku-pm-version()）—— 它同时覆盖「开发模式读
+# META6.json」和「zef 安装模式从仓库链读元数据」两种取版本的方式，
+# 这个逻辑没必要在 Client 里重写一遍。
+method self-upgrade(Str :$current = '', Bool :$dry = False --> Nil) {
+    my @versions;
+    for @!repos -> $repo {
+        @versions.append(|$repo.available-versions('RakuPM'));
+    }
+    @versions = @versions.unique;
+
+    unless @versions.elems {
+        die "在所有已配置的仓库里都找不到 RakuPM。\n"
+          ~ "  已配置的仓库：{@!repos.map(*.id).join(', ')}\n"
+          ~ "  也可以从源码装：raku-pm install <raku-pm 仓库路径>";
+    }
+    my $latest = RakuPM::Version.new.pick-best('', @versions);
+    die "无法解析 RakuPM 的可用版本" unless $latest;
+
+    my $cur = $current.trim;
+    if $cur.chars && $cur ne 'unknown' {
+        my $cmp = RakuPM::Version.from-string($latest).cmp(RakuPM::Version.from-string($cur));
+        if $cmp != More {
+            say "raku-pm 已是最新版本 $cur（仓库里最高 $latest）";
+            return;
+        }
+        say "升级 raku-pm：$cur -> $latest";
+    }
+    else {
+        say "升级 raku-pm：当前版本未知 -> $latest";
+    }
+
+    self.install('RakuPM', :version($latest), :$dry);
+    say "";
+    say "✓ raku-pm 已升级到 $latest。";
+    say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
+    say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+}
+
+# 卸载 raku-pm 自己。
+#
+# 与 `uninstall RakuPM` 的区别：那个只是从 CUR::Installation 摘掉发行版，
+# 这个还会清掉 raku-pm 自己在磁盘上留下的东西：
+#   · store/RakuPM/（各版本的源码快照，往往占大头）
+#   · target/bin/ 下的 wrapper（raku-pm / raku-pm.bat）
+#   · 账本与锁文件里的条目
+# 另外必须提醒：zef 装的那份不在我们管理范围内 ——
+# 卸完 `raku-pm` 命令可能仍然存在（会跑 zef 装的那份）。
+method self-remove(Bool :$dry = False --> Nil) {
+    my @versions = $!installer.installed-versions('RakuPM');
+
+    # 1) CUR::Installation + 自家账本 + 锁文件
+    unless $dry {
+        $!installer.uninstall('RakuPM');
+        try { $!lock.remove('RakuPM') };
+    }
+
+    # 2) store 里的源码快照
+    my $snap = $!store.root.add('RakuPM');
+    if $snap.d {
+        say "  清理存储快照：{$snap.absolute}";
+        self!rm-tree($snap) unless $dry;
+    }
+
+    # 3) target/bin 下的 wrapper
+    for 'raku-pm', 'raku-pm.bat' -> $name {
+        my $w = $!target.add('bin').add($name);
+        next unless $w.e;
+        say "  删除 wrapper：{$w.absolute}";
+        try { $w.unlink } unless $dry;
+    }
+
+    say "";
+    say "已卸载 raku-pm"
+      ~ (@versions.elems ?? "（原版本 {@versions.join(', ')}）" !! "")
+      ~ ($dry ?? "（dry-run，未实际删除）" !! "") ~ "。";
+    say "";
+    say "注意：如果 zef 也曾装过 raku-pm，那份不在我们管理范围内 ——";
+    say "      `raku-pm` 命令可能仍然存在（会跑 zef 装的那份）。";
+    say "      要一并清掉：zef uninstall RakuPM";
+}
+
+# 递归删目录（Raku 的 IO::Path 没有 rmtree）
+method !rm-tree(IO::Path $dir --> Nil) {
+    return unless $dir.d;
+    for $dir.dir -> $e {
+        $e.d ?? self!rm-tree($e) !! (try { $e.unlink });
+    }
+    try { $dir.rmdir }
 }
 
 # ============ 查询 ============

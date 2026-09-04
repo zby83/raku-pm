@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.22.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.23.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -404,6 +404,19 @@ $RAKUPM_TARGET/                   默认 ~/.raku-pm
   不给 `--version` 才是整包卸载（所有版本）。
 - **无参数不猜**：`uninstall` / `upgrade` 的语义不含「默认对 raku-pm 自己动手」——
   卸载自己请显式写 `uninstall RakuPM`，避免少打一个参数就误删包管理器。
+- **管理 raku-pm 自身**：
+  - `self-upgrade [--dry]` —— 升级 raku-pm 到仓库里的最新版本。
+    它**不依赖账本是否已记录**（raku-pm 很可能是 zef 装的、不在我们自己的账本里，
+    而 `upgrade` 一上来就按账本查 `installed-version` 会直接 die "尚未安装"）。
+    当前版本由 `raku-pm version` 同一套逻辑取得（开发模式读 META6.json、
+    zef 安装模式从仓库链读元数据），与仓库里最高版比较，更高才动手。
+  - `self-remove [--dry]` —— 卸载 raku-pm 自身。比 `uninstall RakuPM` 多清几样东西：
+    ① 从 CUR::Installation 摘掉发行版；② 删 `store/RakuPM/`（各版本源码快照，
+    往往占大头）；③ 删 `target/bin/` 下的 `raku-pm` / `raku-pm.bat` wrapper；
+    ④ 清掉账本与锁文件里的 RakuPM 条目。`--dry` 只报告会删什么、不真删。
+  - **注意**：如果 zef 也曾装过 raku-pm，那份不在我们管理范围内 ——
+    卸完 `raku-pm` 命令可能仍然存在（会跑 zef 装的那份），要一并清掉请用
+    `zef uninstall RakuPM`。
 - **版本共存 ≠ 版本冲突**：不指定版本时 `use` 拿到最高的那个；指定 `:ver<>`
   时由 Rakudo 精确匹配。
 
