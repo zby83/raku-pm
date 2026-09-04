@@ -24,7 +24,9 @@ method available-versions(Str $name --> List) { ... }
 # 拆成了独立的 NativeLibs 发行版。若只拿「某个版本提供过」去挑最高版本，
 # 就会挑中 DBIish 0.6.8 —— 而它压根不含 NativeLibs。
 method versions-providing(Str $module, Str $dist-name --> List) {
-    # 角色里的通用兜底：逐个版本物化后检查 provides（慢，但任何仓库都能用）
+    # 角色里的通用兜底：逐个版本物化后检查 provides（慢，但任何仓库都能用）。
+    # 发行版名依赖（dist 名与依赖名相同）则全部版本都算提供。
+    return self.available-versions($dist-name).List if $dist-name eq $module;
     self.available-versions($dist-name).grep({
         $module (elem) self.fetch-distribution($dist-name, $_).provides
     }).List

@@ -250,6 +250,31 @@ LEAVE { rmrf($tmp) }
     # install <已装模块> → 早退跳过（空仓库下此前会先死在解析）
     lives-ok { $client.install('LibPkg') }, 'install 已装模块直接跳过（zef 同款）';
 
+    # ---------- 8b. 发行版名依赖（fez 案例）----------
+    # 已装的发行版名叫 tooling、provides 里只有大写 Tooling，
+    # 依赖声明是小写的 tooling:ver<38+> —— 按【发行版名】也应判定满足。
+    # （真实案例：App::Mi6 依赖 fez:ver<38+>，fez 的 provides 里只有 Fez。）
+    my $tool = $tmp.add('tooling-src').mkdir;
+    $tool.add('lib').mkdir;
+    $tool.add('lib').add('Tooling.rakumod').spurt('unit module Tooling;');
+    $tool.add('META6.json').spurt(to-json({
+        name => 'tooling', version => '43', auth => 'demo',
+        provides => { Tooling => 'lib/Tooling.rakumod' }, depends => {},
+    }, :sorted-keys));
+    $client.install-from-dir($tool, :no-test);
+
+    my $app4 = $tmp.add('app4-src').mkdir;
+    $app4.add('lib').mkdir;
+    $app4.add('lib').add('App4.rakumod').spurt('unit module App4;');
+    $app4.add('META6.json').spurt(to-json({
+        name => 'App4', version => '1.0', auth => 'demo',
+        provides => { App4 => 'lib/App4.rakumod' },
+        depends => ['tooling:ver<38+>'],
+    }, :sorted-keys));
+    lives-ok { $client.install-from-dir($app4, :no-test) },
+        '发行版名依赖（provides 无同名模块）按已装判定满足';
+    ok $client.installer.installed-versions('App4').elems, 'App4 安装成功';
+
     # ---------- 9. 对账自愈：site 里有、账本缺记 → installed 时补记 ----------
     # 用户实测：raku-pm 自己装的包 installed 里看不到 —— 历史版本格式差异
     # 或安装中断都可能造成 site 与账本不一致。自愈后不再丢包。

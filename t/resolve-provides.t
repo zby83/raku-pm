@@ -5,7 +5,7 @@ use RakuPM::Version;
 use RakuPM::Repository;
 use RakuPM::Resolver;
 
-plan 18;
+plan 24;
 
 # 一个内存里的假仓库，用来复现真实生态索引里的畸形数据。
 # 行格式：%( name, version, provides(Array), depends(Hash) )
@@ -13,7 +13,10 @@ class MemRepo does RakuPM::Repository {
     has @.rows;
     method id(--> Str) { 'mem:test' }
     method find-providers(Str $m --> List) {
-        self.rows.grep({ $m (elem) @(.<provides>) }).map(*<name>).unique.List
+        # provides 匹配之外，发行版名与依赖名相同也算提供（fez 案例）
+        my @n = self.rows.grep({ $m (elem) @(.<provides>) }).map(*<name>);
+        @n.push($m) if self.rows.grep(*<name> eq $m).elems;
+        @n.unique.List
     }
     method all-distributions(--> List) { self.rows.map(*<name>).unique.List }
     method available-versions(Str $n --> List) {
@@ -35,6 +38,8 @@ class MemRepo does RakuPM::Repository {
 # MemRepo 走角色里的默认实现，两者结果必须一致，否则说明快路径写错了。
 class IndexedRepo is MemRepo {
     method versions-providing(Str $m, Str $n --> List) {
+        # 发行版名依赖：dist 名与依赖名相同时全部版本都算提供
+        return self.available-versions($n).List if $n eq $m;
         self.rows.grep({ .<name> eq $n && $m (elem) @(.<provides>) })
                  .map(*<version>).unique.List
     }
@@ -132,6 +137,17 @@ for (MemRepo, IndexedRepo) -> $cls {
     # --- 真冲突仍然报错 ---
     my $msg = resolve-err($cls, @conflict, 'Root');
     ok $msg.contains('依赖冲突'), "$tag：版本冲突仍然报「依赖冲突」";
+
+    # --- 发行版名依赖：依赖名是发行版名而非 provides 里的模块名 ---
+    # 真实案例：App::Mi6 依赖 fez:ver<38+>，而 fez 发行版的 provides 里
+    # 只有大写的 Fez，没有小写的 fez —— 按【发行版名】匹配才能找到。
+    my @distname =
+        %( name => 'fez', version => '43', provides => ['Fez'], depends => {} ),
+    ;
+    my @r7 = resolver-for($cls, @distname).resolve('fez', '38+');
+    is @r7.elems, 1, "$tag：发行版名依赖能解析（fez 38+ → fez 43）";
+    is @r7[0].name, 'fez', "$tag：命中发行版 fez";
+    is @r7[0].version, '43', "$tag：版本满足 38+";
 
     # --- 拓扑顺序 ---
     my @names = resolver-for($cls, @chain).resolve('Root', '').map(*.name);

@@ -722,9 +722,11 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 # （它们不在任何生态索引里，纯靠仓库解析必死）。
 # 模块名按 provides 匹配（提供者的发行版名可能不同于模块名）。
 method !dep-satisfied(Str $module, Str $constraint --> Bool) {
-    # 数据源 1：raku-pm 自己的账本
+    # 数据源 1：raku-pm 自己的账本。
+    # 依赖名也可能按【发行版名】声明（fez:ver<38+> 这种，provides 里没有小写 fez），
+    # 所以发行版名相同同样算满足。
     my $ledger = $!installer.list-installed
-        .first({ $module (elem) @($_<provides> // []) });
+        .first({ $module (elem) @($_<provides> // []) || $_<name> eq $module });
     if $ledger.defined {
         my @vs = |@($ledger<versions> // []), ($ledger<version> // '');
         for @vs.grep(*.chars).unique -> $v {
@@ -737,7 +739,7 @@ method !dep-satisfied(Str $module, Str $constraint --> Bool) {
         for $repo.installed -> $d {
             my %prov = $d.meta<provides> // {};
             my @names = %prov ~~ Hash ?? %prov.keys !! @(%prov);
-            next unless $module (elem) @names;
+            next unless $module (elem) @names || $d.meta<name> eq $module;
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             return True if $v.chars
                 && RakuPM::Version.from-string($v).satisfies($constraint);

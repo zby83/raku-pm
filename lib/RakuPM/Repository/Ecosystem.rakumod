@@ -119,7 +119,12 @@ method !row-for(Str $name, Str $version --> Hash) {
 method find-providers(Str $module --> List) {
     my @names;
     for self!rows -> %row {
-        @names.push(%row<name>) if $module (elem) self!norm-provides(%row<provides>);
+        # 依赖名既按 provides 匹配，也按【发行版名】匹配 —— 生态里存在
+        # 「按发行版名声明依赖」的写法（如 App::Mi6 依赖 fez:ver<38+>，
+        # 而 fez 发行版的 provides 里只有大写的 Fez，没有 fez 这个模块）。
+        @names.push(%row<name>)
+            if $module (elem) self!norm-provides(%row<provides>)
+            || %row<name> eq $module;
     }
     @names.unique.List
 }
@@ -135,7 +140,8 @@ method available-versions(Str $name --> List) {
 # 直接扫索引行即可，不必（像角色兜底那样）把每个版本都物化一遍
 method versions-providing(Str $module, Str $dist-name --> List) {
     self!rows.grep({
-        .<name> eq $dist-name && $module (elem) self!norm-provides(.<provides>)
+        .<name> eq $dist-name
+            && ($module (elem) self!norm-provides(.<provides>) || .<name> eq $module)
     }).map(*<version>).unique.List
 }
 

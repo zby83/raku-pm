@@ -55,7 +55,10 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
 
 method find-providers(Str $module --> List) {
     my %idx = self!index;
-    @(%idx<providers>{$module} // [])
+    my @p = @(%idx<providers>{$module} // []);
+    # 发行版名依赖：目录里的发行版名与依赖名相同也算提供（对齐 Ecosystem）
+    @p.push($module) if $module (elem) %idx<versions>;
+    @p.unique.List
 }
 
 method all-distributions(--> List) {
@@ -71,6 +74,9 @@ method available-versions(Str $name --> List) {
 # 本地仓库的元信息本来就已经全部物化好了，直接查 provides
 method versions-providing(Str $module, Str $dist-name --> List) {
     my %idx = self!index;
+    # 发行版名依赖：dist 名与依赖名相同时，其全部版本都算提供
+    return @(%idx<versions>{$module} // []).List
+        if $dist-name eq $module && (%idx<versions>{$module}:exists);
     @(%idx<metas>{$dist-name} // [])
         .grep({ $module (elem) @(.provides) })
         .map(*.version)
