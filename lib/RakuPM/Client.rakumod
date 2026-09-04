@@ -671,8 +671,11 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False --> Nil) {
     die "升级 raku-pm 需要 git，请先安装 Git 并加入 PATH"
         unless self!has-git;
     say "==> 从 git 远端升级 raku-pm：{$url}";
-    # install-from-git 会 clone/pull 到 git-cache 并完成解析与重装
-    self.install-from-git($url, :$dry, :force);
+    # install-from-git 会 clone/pull 到 git-cache 并完成解析与重装。
+    # :preserve-version —— 用 META6.json 里的真版本（如 0.24.0），
+    # 否则会被 !distribution-from-git 强制改写成 0.0.0-<sha>，让
+    # `raku-pm version` 误导成 0.0.0。
+    self.install-from-git($url, :$dry, :force, :preserve-version);
     say "";
     say "✓ raku-pm 已从 git 远端升级（{$url}）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
@@ -1083,12 +1086,13 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
 method install-from-git(Str $url,
                         Bool :$locked = False, Bool :$dry = False,
                         Bool :$no-test = False, Bool :$no-build = False,
-                        Bool :$no-native-check = False, Bool :$force = False --> Nil) {
+                        Bool :$no-native-check = False, Bool :$force = False,
+                        Bool :$preserve-version = False --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
     # clone（或复用已有 clone）并读出 META6.json
     my $cache-dir = self!ensure-git-clone($url);
-    my $dist      = self!distribution-from-git($url, $cache-dir);
+    my $dist      = self!distribution-from-git($url, $cache-dir, :$preserve-version);
 
     self!install-local-dist($dist, $cache-dir, "   ← git: $url",
                             :$locked, :$dry, :$no-test, :$no-build,
@@ -1328,14 +1332,34 @@ method !git-cache-key(Str $url --> Str) {
 }
 
 # 从 clone 出的目录读 META6.json 构造 Distribution。
-# 版本号用 0.0.0-<git-sha7>，auth 用 git:<host>。
-method !distribution-from-git(Str $url, IO::Path $cache-dir --> RakuPM::Distribution) {
+# 普通 git 安装：版本号用 0.0.0-<git-sha7>，auth 用 git:<host>。
+#   （HEAD 没有 tag 版本概念，不解析 tag 当版本。）
+# :$preserve-version —— 升级 raku-pm 自己时传 True：META6.json 里的 version
+#   才是权威（每次发版都 bump），必须用真版本，否则 `raku-pm version`
+#   会显示 0.0.0-* 这种伪版本（Windows 下 wrapper 在 target/bin，
+#   读不到仓库根 META6.json，只能回退到仓库链里装的那份 → 误导成 0.0.0）。
+method !distribution-from-git(Str $url, IO::Path $cache-dir,
+                              Bool :$preserve-version = False
+                              --> RakuPM::Distribution) {
     my $meta6 = $cache-dir.add('META6.json');
     die "git 仓库 $url 缺少 META6.json（不是 Raku 发行版？）" unless $meta6.e;
 
     my $sha = self!git-short-sha($cache-dir);
     my $dist = RakuPM::Distribution.from-meta6-file($meta6);
     my $host = self!host-of($url);
+
+    # 升级 raku-pm 自己：保留 META6.json 里的真版本与 auth
+    # （name/provides/depends 同样来自 META6，避免丢掉）。
+    if $preserve-version {
+        return RakuPM::Distribution.new(
+            :name($dist.name),
+            :version($dist.version),
+            :auth($dist.auth),
+            :description($dist.description),
+            :provides($dist.provides),
+            :depends($dist.depends),
+        );
+    }
 
     # 强制覆盖 version 与 auth（git 仓库拿 HEAD，不读 tag 当版本）
     RakuPM::Distribution.new(
