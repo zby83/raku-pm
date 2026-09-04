@@ -62,7 +62,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     RakuPM::Distribution.new:
         :name(%meta<name>),
         :version(%meta<version>),
-        :auth(%meta<auth> // 'unknown'),
+        :auth(self!normalize-auth(%meta<auth>)),
         :description(%meta<description> // ''),
         :provides(self!normalize-provides(%meta<provides>)),
         :depends($dep-hash),
@@ -70,6 +70,26 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :resources(self!normalize-resources(%meta<resources>)),
         :builder(%meta<builder> // ''),
         :build-depends(self!normalize-build-depends(%meta<build-depends> // {}));
+}
+
+# auth 在 META6 规范里是字符串，但生态里确实有包把它写成了数组 ——
+# 大多是照抄 authors 的格式（"auth": ["zef:someone"]）。
+# 直接把字段塞给 Str 类型的 $.auth 会在构造时炸：
+#   Type check failed in assignment to $!auth; expected Str but got Array
+# 一个字段的写法偏差不该让整个包解析不出来，所以这里归一成字符串：
+#   Str        → 原样（trim）
+#   Positional → 取第一个非空元素（数组形态）
+#   Hash       → 取第一个非空键
+#   缺失/空    → 'unknown'
+method !normalize-auth($a --> Str) {
+    my $s = do given $a {
+        when !.defined  { '' }
+        when Str        { $_ }
+        when Positional { (.map(*.Str).first({ .chars }) // '') }
+        when Hash       { (.keys.first({ .chars }) // '') }
+        default         { .Str }
+    };
+    ($s.defined && $s.trim.chars) ?? $s.trim !! 'unknown'
 }
 
 # resources 在 META6.json 里多数是数组（["data.txt", "libraries/libfoo.so"]），

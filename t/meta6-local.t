@@ -4,7 +4,7 @@ use JSON::Fast;
 use RakuPM::Distribution;
 use RakuPM::Repository::Local;
 
-plan 11;
+plan 14;
 
 my $tmp = "./_t-meta6-{$*PID}";
 END { for $tmp.IO.dir -> $e { $e.d ?? rm-tree($e) !! $e.unlink }; $tmp.IO.rmdir if $tmp.IO.d }
@@ -67,3 +67,27 @@ $repo = RakuPM::Repository::Local.new(:root($tmp.IO));
 my @names2 = $repo.all-distributions.sort;
 is @names2.join(','), 'File::Temp,JSON',
    '同一目录下 META6.json 与 META.json 同时被识别';
+
+# ===== auth 写成数组的老包：不能崩，要归一成字符串 =====
+# 用户实测（装 KittyTorrents::Archive 0.1.1）：它的 META6.json 里
+#   "auth": ["zef:skyter10086"]     ← 照抄 authors 的格式写成了数组
+# 而 $.auth 声明是 Str，直接塞进去会在构造时炸：
+#   Type check failed in assignment to $!auth; expected Str but got Array
+# 一个字段的写法偏差不该让整个包解析不出来 —— 就像 provides/resources 那样归一。
+mkdir "$tmp/AuthArray".IO;
+"$tmp/AuthArray/META6.json".IO.spurt(to-json({
+    name     => 'AuthArray',
+    version  => '0.1.1',
+    auth     => ['zef:skyter10086'],
+    authors  => ['zef:skyter10086'],
+    provides => { 'AuthArray' => 'lib/AuthArray.rakumod' },
+    depends  => ['URI:ver<0.3.8>', 'HTTP::Tinyish'],
+}, :sorted-keys));
+
+my $aa = RakuPM::Distribution.from-meta-file("$tmp/AuthArray/META6.json".IO);
+is $aa.auth, 'zef:skyter10086', 'auth 写成数组时归一成字符串（不再类型检查失败）';
+is $aa.identity, 'AuthArray:ver<0.1.1>:auth<zef:skyter10086>',
+   '数组形态的 auth 正常参与 identity 拼接';
+# 同一份 META6 里 depends 也是数组形态，顺带钉住它的解析（含 :ver<> 约束）
+is-deeply $aa.depends, %( 'URI' => '0.3.8', 'HTTP::Tinyish' => '*' ),
+   'depends 写成数组（含 URI:ver<0.3.8> 约束）也能解析出每个依赖';
