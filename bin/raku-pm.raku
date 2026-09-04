@@ -202,7 +202,10 @@ sub MAIN(*@args) {
     }
 
     my $repo-root = %*ENV<RAKUPM_REPO>   // '.';
-    my $target    = (%*ENV<RAKUPM_TARGET> // $*HOME.IO.add('.raku-pm')).IO;
+    # $*HOME 是 Raku 内置变量，类型就是 IO::Path：Windows 上给 C:\Users\...、
+    # Unix 上给 /home/...，配合 .add 自动用对分隔符 —— 不需要自己判断系统。
+    # （外层 .IO 是给 RAKUPM_TARGET 那个字符串兜的，不是给 $*HOME 的。）
+    my $target    = (%*ENV<RAKUPM_TARGET> // $*HOME.add('.raku-pm')).IO;
 
     # 解析 --key 或 --key=value 形式的选项
     my (%opts, @positional);
