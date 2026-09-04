@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.21.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.22.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -392,7 +392,18 @@ $RAKUPM_TARGET/                   默认 ~/.raku-pm
 - **多版本共存**：store 里可同时有 `JSON/1.0.0` 与 `JSON/2.0.0`；装进 `site/`
   后两个版本**都能被 `use` 到**，靠 `:ver<>` 精确选。
 - **指定版本**：`install JSON --version=1.0.0`（降级也是这个命令）。
-- **升级**：`upgrade JSON` 升到仓库中最高版本。
+- **升级**：`upgrade JSON` 升到仓库中最高版本；`upgrade` 不带包名 = 升级**所有**
+  已装包（同 `zef upgrade` / `apt upgrade` 的惯例）。
+- **切到指定版本**：`upgrade JSON --version=1.0.0`。
+- **降级的坑（重要）**：Raku 的 `use JSON`（不带版本约束）**永远加载最高版本**，
+  这是 Rakudo CUR::Installation 的行为，raku-pm 改不了。所以装一个更旧的版本
+  **默认不会让 `use` 切过去**，只会多一份并存 —— 此时命令会明确提示你。
+  要让旧版真的生效：`upgrade JSON --version=1.0.0 --only`（先卸掉更高的版本），
+  或在代码里写 `use JSON:ver<1.0.0>`。
+- **按版本卸载**：`uninstall JSON --version=1.0.0` 只清掉那一个版本，其余保留；
+  不给 `--version` 才是整包卸载（所有版本）。
+- **无参数不猜**：`uninstall` / `upgrade` 的语义不含「默认对 raku-pm 自己动手」——
+  卸载自己请显式写 `uninstall RakuPM`，避免少打一个参数就误删包管理器。
 - **版本共存 ≠ 版本冲突**：不指定版本时 `use` 拿到最高的那个；指定 `:ver<>`
   时由 Rakudo 精确匹配。
 
@@ -886,5 +897,6 @@ site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**�
 1. **卸载时的依赖回收**：zef 会提示「不再被依赖的包」，这里只卸载指定包。
 2. **依赖树可视化**：`rdepends` 反查谁依赖了我。
 3. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。
-4. **卸载单个版本**：`uninstall` 现在是按发行版名一次性摘掉所有版本，
-   没有 `uninstall Foo:ver<1.1.0>` 这种单版本粒度。
+4. **降级后自动切换激活版本**：见上面「降级的坑」——Raku 的 `use`（无约束）永远
+   取最高版本，所以只能靠 `--only` 卸掉更高的版本来实现，或者引入 raku-pm 自己的
+   pin 机制（需影响 Rakudo 的加载，成本高，暂不做）。

@@ -487,11 +487,104 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
 }
 
 # 升级：把已安装的包升到仓库中满足约束的最高版本
-method upgrade(Str $name, Bool :$dry = False --> Nil) {
+method upgrade(Str $name, Str :$version = '', Bool :$only = False, Bool :$dry = False --> Bool) {
     my $current = $!installer.installed-version($name);
     die "$name 尚未安装" unless $current.defined;
 
-    # 找到能提供该模块的所有版本，取最高
+    my $target = $version.trim.chars ?? $version.trim !! self!latest-version-of($name);
+    my $cmp = RakuPM::Version.from-string($target).cmp(RakuPM::Version.from-string($current));
+
+    if $cmp == Same {
+        say "$name 已是版本 $current";
+        return False;
+    }
+
+    my @higher = self!installed-higher-than($name, $target);
+
+    # ---- 降级：只有 --only 才会让 use 真的切到目标版本 ----
+    if $cmp == Less && $only {
+        if @higher {
+            say "降级 $name：先卸载更高的版本 {@higher.join(', ')}";
+            for @higher -> $v {
+                $!installer.uninstall($name, :version($v)) unless $dry;
+            }
+        }
+    }
+
+    say ($cmp == Less ?? "降级" !! "升级") ~ " $name：{$current} -> {$target}"
+      ~ ($cmp == Less && $only ?? "（--only：已清理更高版本）" !! "");
+    self.install($name, :$version($target), :$dry);
+
+    # 没清掉更高的版本 → use Foo 仍会加载最高的那个，必须说清楚，
+    # 不能装完就撒手让用户以为降级生效了。
+    if $cmp == Less && !$only && @higher {
+        my $top = @higher[*-1];
+        say "";
+        say "⚠  注意：$name 仍装有更高的版本 {@higher.join(', ')}。";
+        say "   Raku 的 `use $name`（不带版本约束）永远加载最高版本 ——";
+        say "   这是 Rakudo 的行为，raku-pm 改不了（t/multi-version.t 已钉死）。";
+        say "   所以现在实际生效的仍是 $top，不是刚装的 $target。";
+        say "   要让 $target 生效：";
+        say "     · 加 --only 重装（会先卸载更高的版本）；或";
+        # 这里必须用拼接：写成 "use $name:ver<$target>" 会让 Raku 把
+        # :ver<...> 当成变量 $name 的 adverb，整段被解析成一个未声明的变量名。
+        say '     · 代码里显式写 use ' ~ $name ~ ':ver<' ~ $target ~ '>';
+    }
+    True
+}
+
+# 更新【所有】已装包 —— `raku-pm upgrade` 不带包名时的行为，
+# 与 zef upgrade / apt upgrade / npm update 的惯例一致。
+# 单个包失败不中断其余（记下来最后汇总），因为一批包里有一个装不上
+# 不该连累别的。
+method upgrade-all(Bool :$dry = False --> Nil) {
+    self.reconcile-installed;
+    my @entries = $!installer.list-installed;
+    my @names   = @entries.map({ $_<name> }).unique.sort;
+
+    unless @names.elems {
+        say "还没有通过 raku-pm 安装任何包。";
+        return;
+    }
+
+    say "检查 {@names.elems} 个已装包的新版本……";
+    my (@upgraded, @skipped, @failed);
+    for @names -> $n {
+        # 本地目录 / git 装的包不在任何仓库里，无从判断"最新版" —— 跳过并说明
+        my $e = @entries.first({ $_<name> eq $n });
+        if $e && ($e<source> // '').chars {
+            say "  · $n：源码安装（{$e<source>}），跳过";
+            @skipped.push($n);
+            next;
+        }
+        if try { self.upgrade($n, :$dry); True } // False {
+            @upgraded.push($n);
+        }
+        else {
+            my $why = ($!.defined && $!.Str.chars) ?? $!.Str.lines[0] !! '原因未知';
+            note "  ! $n 升级失败：$why";
+            @failed.push($n);
+        }
+    }
+
+    say "";
+    say "已更新 {@upgraded.elems} 个" ~ (@upgraded.elems ?? "：{@upgraded.join(', ')}" !! "");
+    say "跳过 {@skipped.elems} 个（源码安装）" if @skipped.elems;
+    if @failed.elems {
+        say "失败 {@failed.elems} 个：{@failed.join(', ')}（上面的错误里有原因）";
+    }
+}
+
+# 该包已装的、比 $version 更高的版本（降级时要处理的对象）
+method !installed-higher-than(Str $name, Str $version --> List) {
+    my $t = RakuPM::Version.from-string($version);
+    $!installer.installed-versions($name).grep({
+        RakuPM::Version.from-string($_).cmp($t) == More
+    }).List
+}
+
+# 仓库里能提供的最高版本
+method !latest-version-of(Str $name --> Str) {
     my @versions;
     for self!dist-names-for-module($name) -> $dn {
         for @!repos -> $repo {
@@ -499,23 +592,9 @@ method upgrade(Str $name, Bool :$dry = False --> Nil) {
         }
     }
     @versions = @versions.unique;
-
     my $latest = RakuPM::Version.new.pick-best('', @versions);
     die "无法解析 $name 的可用版本" unless $latest;
-
-    if $latest eq $current {
-        say "$name 已是最新版本 $current";
-        return;
-    }
-
-    my $cmp = RakuPM::Version.from-string($latest).cmp(RakuPM::Version.from-string($current));
-    if $cmp == Less {
-        say "$name 当前 $current 高于仓库最高版本 $latest，无需升级";
-        return;
-    }
-
-    say "升级 $name: {$current} -> {$latest}";
-    self.install($name, :version($latest), :$dry);
+    $latest
 }
 
 # ============ 查询 ============
@@ -816,10 +895,13 @@ method verify-all(--> Nil) {
     say $bad == 0 ?? "✓ 全部 {@list.elems} 个包校验通过" !! "✗ {$bad} 个包校验失败";
 }
 
-method uninstall(Str $name --> Nil) {
-    $!installer.uninstall($name);
-    $!lock.remove($name);
-    say "已卸载 $name";
+# :$version 为空 → 整包卸载（所有版本）；指定 → 只卸那一个版本，其余保留。
+method uninstall(Str $name, Str :$version = '' --> Nil) {
+    my $ver = $version.trim;
+    $!installer.uninstall($name, :$ver);
+    # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
+    $!lock.remove($name) unless $ver.chars;
+    say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";
 }
 
 # ============ 源码目录安装（git clone / 本地目录）============

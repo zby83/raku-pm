@@ -141,10 +141,32 @@ is loaded-version(':ver<1.0+>'),  '我是 2.0.0',
        '且报的是「找不到」，而不是加载了别的版本';
 }
 
+# ===== 3.5 按版本卸载：只清掉指定版本，其余保留 =====
+# 多版本共存下的常见需求：只想清掉某个出问题的版本，而不是把整个包连根拔起。
+# 账本也要同步 —— versions 里去掉那一个，version（激活）回落到剩余里最高的。
+{
+    is $inst.installed-versions('MultiVer').sort.join(','), '1.1.0,2.0.0',
+       '按版本卸载前：1.1.0 与 2.0.0 都在';
+
+    $inst.uninstall('MultiVer', :version('2.0.0'));
+
+    is $inst.installed-versions('MultiVer').join(','), '1.1.0',
+       '按版本卸载：2.0.0 被清掉，1.1.0 保留';
+    is $inst.installed-version('MultiVer'), '1.1.0',
+       '激活版本回落到剩余里最高的 1.1.0';
+    is $inst.list-installed.elems, 1,
+       '账本条目仍在（整包没被连根拔起）';
+    # 关键行为验证：卸掉最高版本后，无约束的 use 会改加载剩下那个 ——
+    # 这正是「降级必须卸掉更高版本」的原因（见 upgrade 的 --only）。
+    is loaded-version(''), '我是 1.1.0',
+       '卸掉最高的 2.0.0 后，无约束 use 改加载 1.1.0';
+}
+
 # ===== 4. 卸载：整个发行版（所有版本）一起摘掉 =====
+# 接着上一节 —— 此时只剩 1.1.0。不给 version 就是整包清空。
 $inst.uninstall('MultiVer');
-is $inst.list-installed.elems, 0, '卸载后账本为空';
-is $inst.installed-versions('MultiVer').elems, 0, '卸载后查不到任何版本';
+is $inst.list-installed.elems, 0, '不给 version：整包卸载后账本为空';
+is $inst.installed-versions('MultiVer').elems, 0, '整包卸载后查不到任何版本';
 
 # 卸载后 Raku 也不该再找得到
 {

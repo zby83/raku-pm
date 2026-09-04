@@ -8,8 +8,14 @@
 #   version                                                      显示版本号
 #   version <模块>                                        查该模块已装/激活版本
 #   native <本地库>…                                             检查系统本地库是否可用
-#   upgrade <模块名> [--dry]                                     升级到最新
-#   uninstall <模块名>                                           卸载
+#   upgrade [--dry]                                       升级所有已装包（不加名 = 全部）
+#   upgrade <模块名> [--version=X] [--only] [--dry]         升级/降级；不给 --version 就取最新
+#   uninstall <模块名> [--version=X]                       卸载；不给 --version 就卸所有版本
+#
+#   降级的坑：Raku 的 `use Foo`（不带版本约束）永远加载**最高**版本，
+#   所以装一个更旧的版本默认不会让 use 切过去，只会多一份并存。
+#   要让旧版真的生效，加 --only（先卸掉更高的版本），
+#   或在代码里写 use Foo:ver<旧版>。
 #   list                                                         仓库可安装的包
 #   installed [模块名]                                           已安装（多版本全列出，可只看一个）
 #   env                                                          打印 RAKULIB 该怎么设
@@ -85,8 +91,9 @@ sub help-text() {
   repos add <别名|URL>                                   添加生态索引（rea/cpan/p6c/zef）
   repos remove <名字|URL>                                移除仓库
   repos update [名字|URL]                                刷新索引缓存（不加名 = 全部）
-  upgrade <模块名> [--dry]                               升级到最新
-  uninstall <模块名>                                     卸载
+  upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
+  upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
+  uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
   env                                                   打印 RAKULIB/PATH 该怎么设
@@ -280,16 +287,30 @@ sub MAIN(*@args) {
             $client.module-version(@positional[0]);
         }
         when 'upgrade' {
-            die "请指定要升级的模块名" unless @positional;
-            $client.upgrade(@positional[0], :dry(?%opts<dry>));
+            # 不带包名 = 更新所有已装包（zef upgrade / apt upgrade / npm update 的惯例）。
+            # 只更新自己请显式写：raku-pm upgrade RakuPM
+            unless @positional {
+                $client.upgrade-all(:dry(?%opts<dry>));
+                exit 0;
+            }
+            $client.upgrade(@positional[0],
+                            :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
+                            :only(?%opts<only>),
+                            :dry(?%opts<dry>));
         }
         when 'search' {
             die "请指定搜索关键词" unless @positional;
             $client.search(@positional.join(' '));
         }
         when 'uninstall' {
-            die "请指定要卸载的模块名" unless @positional;
-            $client.uninstall(@positional[0]);
+            # 不带包名绝不能"默认卸载自己" —— 少打一个参数就把包管理器删了，
+            # 属于破坏性的隐式行为。要卸自己就显式写出名字。
+            die "请指定要卸载的模块名，例如：raku-pm uninstall Foo\n"
+              ~ "  只卸某个版本：raku-pm uninstall Foo --version=0.1\n"
+              ~ "  卸载 raku-pm 自身：raku-pm uninstall RakuPM（需显式写出名字）"
+              unless @positional;
+            $client.uninstall(@positional[0],
+                              :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
         }
         when 'repos' {
             my $sub = @positional.shift // 'list';

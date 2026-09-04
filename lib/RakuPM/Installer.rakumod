@@ -286,16 +286,44 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 }
 
 # 卸载：从 CUR::Installation 摘掉，并更新账本
-method uninstall(Str $name --> Nil) {
-    # CUR 侧：该发行版的所有版本都摘掉
+# :$version 为空（默认）→ 该发行版的所有版本都摘掉；
+# 指定版本 → 只摘那一个版本，其余保留（多版本共存下这是常见需求：
+#           只想清掉某个出问题的版本，而不是把整个包连根拔起）。
+method uninstall(Str $name, Str :$version = '' --> Nil) {
+    my $ver = $version.trim;
+
+    # CUR 侧
     for self!repo.installed.grep({ (.meta<name> // '') eq $name }) -> $d {
+        next if $ver.chars && ($d.meta<version> // '') ne $ver;
         self!repo.uninstall($d);
     }
 
     # 账本侧
     my $installed = $!target.add('installed.json');
     return unless $installed.e;
-    my @remaining = from-json($installed.slurp).grep({ $_<name> ne $name });
+    my @list = from-json($installed.slurp);
+
+    my @remaining;
+    for @list -> %e {
+        if %e<name> ne $name {
+            @remaining.push(%e);            # 别的包：原样保留
+            next;
+        }
+        next unless $ver.chars;             # 目标包 + 整包卸载 → 这条直接丢弃
+        # 目标包 + 按版本卸载 → 只去掉那一个版本；全没了就整条移除
+        my @vs = (|@(%e<versions> // []), (%e<version> // ''))
+                   .grep({ .chars && $_ ne $ver })
+                   .unique
+                   # 按 semver 排，别用字符串字典序（0.9.2 与 0.13.0 的坑）
+                   .sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) });
+        if @vs.elems {
+            my %kept = %e;
+            %kept<versions> = @vs.List;
+            %kept<version>  = @vs[*-1];     # 激活版本回落到剩余里最高的
+            @remaining.push(%kept);
+        }
+    }
+
     $installed.spurt(to-json(@remaining, :sorted-keys));
 }
 

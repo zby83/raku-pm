@@ -40,4 +40,15 @@ is $proc.exitcode, 0, '查询已装模块退出码 0';
 ok $mod-out.contains('1.2.3'), '报出账本里的版本号';
 ok $mod-out.contains('激活'), '标出激活版本';
 
+# ---------- uninstall 不带包名：必须报错，绝不能"默认卸载自己" ----------
+# 少打一个包名就把包管理器删掉属于破坏性的隐式行为（npm/pip/zef 无参数都是报错），
+# 所以要求显式写出名字：要卸自己就写 raku-pm uninstall RakuPM。
+$proc = run('raku', $bin.absolute.Str, 'uninstall', :out, :err, :env(%env));
+nok $proc.exitcode == 0, 'uninstall 不带包名时报错（而不是默默卸载 raku-pm 自身）';
+my $unin-err = $proc.err.slurp(:close);
+ok $unin-err.contains('raku-pm uninstall Foo'),
+   '报错里给出正确的用法示例';
+ok $unin-err.contains('raku-pm uninstall RakuPM'),
+   '并说明卸载自身需要显式写出名字';
+
 done-testing;

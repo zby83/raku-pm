@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.21.2>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.22.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -444,6 +444,21 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
   after installing into `site/`, **both are reachable via `use`** and you pick with `:ver<>`.
 - **Pin a version**: `install JSON --version=1.0.0` (downgrades too).
 - **Upgrade**: `upgrade JSON` moves to the highest version in the repositories.
+  `upgrade` with no package name upgrades **all** installed packages
+  (the `zef upgrade` / `apt upgrade` convention).
+- **Move to a specific version**: `upgrade JSON --version=1.0.0`.
+- **Downgrade caveat (important)**: Raku's `use JSON` *without* a version constraint
+  **always loads the highest version** — that is Rakudo's CUR::Installation behaviour
+  and raku-pm cannot change it. So installing an older version does **not** switch
+  `use` over by default; it just adds another version alongside, and the command
+  tells you so. To make the old version actually take effect, either run
+  `upgrade JSON --version=1.0.0 --only` (removes the higher ones first), or write
+  `use JSON:ver<1.0.0>` in your code.
+- **Uninstall one version**: `uninstall JSON --version=1.0.0` drops just that version
+  and keeps the rest; without `--version` it removes the whole package (all versions).
+- **No implicit self-targeting**: `uninstall` never defaults to raku-pm itself —
+  write `uninstall RakuPM` explicitly, so a missing argument can't delete your
+  package manager.
 - **Coexistence ≠ conflict**: with no version given, `use` gets the highest one;
   with `:ver<>`, Rakudo matches exactly. "Highest" here means real `RakuPM::Version.cmp`
   — `0.13.0` > `0.9.2`. Sorting them as strings (the obvious `.sort`) puts
