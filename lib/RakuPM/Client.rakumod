@@ -310,8 +310,9 @@ method is-installed(RakuPM::Distribution $dist,
     for @$chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         for $repo.installed -> $d {
+            my $n = $d.meta<name>  // '';
             my $v = $d.meta<version> // $d.meta<ver> // '';
-            return True if $d.meta<name> eq $dist.name && $v eq $dist.version;
+            return True if $n eq $dist.name && $v eq $dist.version;
         }
     }
     False
@@ -366,7 +367,7 @@ method maybe-adopt(RakuPM::Distribution $dist,
         my $prefix = (try { $repo.prefix.absolute }) // '';
         next unless $prefix && $prefix eq $own-prefix;
         for $repo.installed -> $d {
-            next unless $d.meta<name> eq $dist.name;
+            next unless ($d.meta<name> // '') eq $dist.name;
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v eq $dist.version;
             my %prov = $d.meta<provides> // {};
@@ -567,7 +568,7 @@ method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
         my $prefix = try { $repo.prefix.absolute } // '';
         next unless $prefix && $prefix eq $!installer.repo-prefix.absolute;
         for $repo.installed -> $d {
-            my $n = $d.meta<name>;
+            my $n = $d.meta<name> // '';
             next if %have{$n};
             my %prov = $d.meta<provides> // {};
             my @p = %prov ~~ Hash ?? %prov.keys !! @(%prov);
@@ -599,8 +600,9 @@ method list-installed(Str :$name = '' --> Nil) {
     for $*REPO.repo-chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         for $repo.installed -> $d {
-            my $n = $d.meta<name>;
+            my $n = $d.meta<name> // '';
             next if %own{$n};
+            next if !$n.chars;
             next if $name.chars && $n ne $name;
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v.chars;
@@ -988,7 +990,7 @@ method !dep-satisfied(Str $module, Str $constraint --> Bool) {
         for $repo.installed -> $d {
             my %prov = $d.meta<provides> // {};
             my @names = %prov ~~ Hash ?? %prov.keys !! @(%prov);
-            next unless $module (elem) @names || $d.meta<name> eq $module;
+            next unless $module (elem) @names || ($d.meta<name> // '') eq $module;
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             return True if $v.chars
                 && RakuPM::Version.from-string($v).satisfies($constraint);
@@ -1033,7 +1035,7 @@ method module-version(Str $name --> Nil) {
     for $*REPO.repo-chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         for $repo.installed -> $d {
-            next unless $d.meta<name> eq $name;
+            next unless ($d.meta<name> // '') eq $name;
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v.chars;
             # raku-pm site 里已列过的版本不再重复（RAKULIB 设了时自己的 site 也在链上）

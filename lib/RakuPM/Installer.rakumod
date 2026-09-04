@@ -263,7 +263,7 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 # 卸载：从 CUR::Installation 摘掉，并更新账本
 method uninstall(Str $name --> Nil) {
     # CUR 侧：该发行版的所有版本都摘掉
-    for self!repo.installed.grep({ .meta<name> eq $name }) -> $d {
+    for self!repo.installed.grep({ (.meta<name> // '') eq $name }) -> $d {
         self!repo.uninstall($d);
     }
 
