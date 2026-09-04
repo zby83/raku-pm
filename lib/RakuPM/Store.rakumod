@@ -166,10 +166,13 @@ method !resource-exists(IO::Path $res-dir, Str $name --> Bool) {
     return True if $res-dir.add($name).e;
     # 只有 libraries/ 子树走平台形状匹配；其他目录保持严格存在性检查
     return False unless $name.starts-with('libraries/');
+    # lib 前缀要加在【叶子名】上：$name 是 'libraries/mydemo' 这样的完整相对路径，
+    # 直接 "lib$name.so" 会拼出 libraries/liblibraries/mydemo.so（WSL 上踩过）。
+    my ($dir-part, $leaf) = $name.split('/', 2);
     my @shapes = (
-        "$name.dll",  "$name.so",  "$name.dylib",
-        "lib$name.so", "lib$name.dylib", "lib$name.dll",
-    );
+        "$leaf.dll", "$leaf.so", "$leaf.dylib",
+        "lib$leaf.so", "lib$leaf.dylib", "lib$leaf.dll",
+    ).map({ "$dir-part/$_" });
     for @shapes -> $c {
         return True if $res-dir.add($c).e;
     }

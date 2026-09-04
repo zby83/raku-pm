@@ -251,4 +251,32 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
        '装完后 %?RESOURCES<built.txt> 读到构建时写入的内容';
 }
 
+# ---------- 7. Linux 形状回归：lib 前缀文件也要被识别 ----------
+# WSL 实测：CUR 在 Linux 找的是 lib<逻辑名>.so（lib 前缀无条件加），
+# Build 生成的就是这种文件；Store 的存在性检查漏了它就会丢声明、
+# 装完 %?RESOURCES 键 miss。Windows 上测不出这个 bug —— 这里手工
+# 构造 Linux 磁盘形态，任何平台都能回归它。
+{
+    my $src = $tmp.add('linux-shape').mkdir;
+    $src.add('lib').mkdir;
+    $src.add('lib').add('LS.rakumod').spurt('unit module LS;');
+    $src.add('resources').mkdir;
+    $src.add('resources').add('libraries').mkdir;
+    $src.add('resources').add('libraries').add('libmydemo.so').spurt('LS-PAYLOAD');
+    $src.add('META6.json').spurt(to-json({
+        name      => 'LS', version => '1.0', auth => 'demo',
+        provides  => { LS => 'lib/LS.rakumod' },
+        resources => ['libraries/mydemo'],
+        depends   => {},
+    }, :sorted-keys));
+    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $store = RakuPM::Store.new(:root($tmp.add('ls-store')));
+    $store.put($dist, $src);
+    nok $store.needs-readmit('LS', '1.0', :$dist),
+       'Linux 形状（lib<名>.so）的资源声明不被误判为过时';
+    my %m = from-json($store.path-for('LS', '1.0').add('META6.json').slurp);
+    ok %m<resources>.first(* eq 'libraries/mydemo'),
+       'store META6 保留 libraries/mydemo 声明（磁盘上是 libmydemo.so）';
+}
+
 done-testing;
