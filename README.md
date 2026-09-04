@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.16.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.17.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -700,8 +700,10 @@ raku -e 'use File::Temp:ver<0.0.10>; say tempfile'
 raku -Ilib bin/raku-pm.raku list        # 仓库里可安装的包
 raku -Ilib bin/raku-pm.raku search Temp # 在所有仓库里搜索（[方括号] 标注来自哪个仓库）
 raku -Ilib bin/raku-pm.raku repos       # 列出已配置的仓库
-raku -Ilib bin/raku-pm.raku installed   # 已安装及其版本
-raku -Ilib bin/raku-pm.raku store       # 本地存储（* 为激活版本）
+raku -Ilib bin/raku-pm.raku installed            # 已安装及其版本
+raku -Ilib bin/raku-pm.raku installed Foo        # 只看 Foo 这个模块的所有版本（* 为激活）
+raku -Ilib bin/raku-pm.raku store                # 本地存储（* 为激活版本，附各版本完整路径）
+raku -Ilib bin/raku-pm.raku store Foo            # 只看 Foo 的缓存版本与各自完整路径
 raku -Ilib bin/raku-pm.raku lock        # 锁文件内容
 raku -Ilib bin/raku-pm.raku verify      # 校验已装包是否被篡改
 ```
@@ -799,7 +801,8 @@ raku -Ilib t/resources.t      # resources/ 复制 + 装完 %?RESOURCES 可读（
 raku -Ilib t/conflict-msg.t   # 依赖冲突报错带完整请求链（16 项）
 raku -Ilib t/build.t          # 构建阶段：Build.pm / builder 字段 / build-depends（28 项）
 raku -Ilib t/skip-installed.t # 跳过已装/已入库 + 老格式 store 自动重新入库 + 安装链账本自愈（39 项）
-raku -Ilib t/bin-and-sort.t   # bin wrapper + semver 排序 + 自包含 wrapper + PATH 扫描 + site-bin promote + Windows .bat（34 项）
+raku -Ilib t/bin-and-sort.t   # bin wrapper + semver 排序 + 自包含 wrapper + PATH 扫描 + site-bin promote + Windows .bat + 跨平台端到端（41 项）
+raku -Ilib t/query-installed-store.t  # installed [模块] / store [模块] 查询：版本与完整路径（24 项）
 raku -Ilib t/cli-version.t    # version / version <模块> 查已装与激活版本（9 项）
 ```
 

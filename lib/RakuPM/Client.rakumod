@@ -513,24 +513,40 @@ method upgrade(Str $name, Bool :$dry = False --> Nil) {
 
 # ============ 查询 ============
 
-# 展示 store 中缓存了哪些包
-method show-store(--> Nil) {
-    my @names = $!store.all-names;
+# 展示 store 中缓存了哪些包。
+# :$name 可选 —— 给模块名时只看那一个（展示它的全部缓存版本与各自的完整路径）；
+# 不给则列全部。行内星号 = 当前激活版本。
+method show-store(Str $name = '' --> Nil) {
+    my @names = $name.chars ?? $!store.all-names.grep(* eq $name) !! $!store.all-names;
+
     if @names.elems == 0 {
-        say "存储为空（{$!store-root}）";
+        say $name.chars
+            ?? "store 里没有 {$name}（试试 `raku-pm store` 看缓存了哪些包）"
+            !! "存储为空（{$!store-root}）";
         return;
     }
-    say "本地存储 {$!store-root}：";
-    for @names -> $name {
-        my @vs = $!store.cached-versions($name);
-        my $active = $!installer.installed-version($name);
-        for @vs.sort -> $v {
+
+    my $store-root = $!store-root.Str;
+    say $name.chars
+        ?? "{$name} 的缓存版本（{$store-root}）："
+        !! "本地存储 {$store-root}：";
+
+    for @names.sort -> $n {
+        my @vs = $!store.cached-versions($n);
+        my $active = $!installer.installed-version($n);
+        # 版本目录按 semver 升序（与 installed-versions 同规则，不用字典序）
+        @vs = @vs.sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) });
+        for @vs -> $v {
             my $mark = ($active.defined && $active eq $v) ?? '*' !! ' ';
-            my $ok = $!store.verify($name, $v) ?? '' !! '  [校验失败]';
-            say "  {$mark} {$name} {$v}{$ok}";
+            my $ok   = $!store.verify($n, $v) ?? '' !! '  [校验失败]';
+            # 完整路径 = store 的真实磁盘目录（名称里的 :: 已换成 -，path-for 给出真相）
+            my $path = $!store.path-for($n, $v).absolute;
+            say "  {$mark} {$n} {$v}{$ok}";
+            say "       {$path}";
         }
     }
-    say "（* 表示当前激活版本）";
+    say "";
+    say "（* = 当前激活版本；路径是 store 里该版本源码缓存的完整位置，重装不需要再下载）";
 }
 
 # 对账自愈：site/（自己的安装仓库）里有、账本却缺记的包 → 补记。
@@ -561,31 +577,17 @@ method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
     }
 }
 
-method list-installed(--> Nil) {
+# 列出已安装。
+# :$name 可选 —— 给模块名时只看那一个（它的全部版本、激活标记与来源）；
+# 不给则列全部（own + zef 侧）。
+method list-installed(Str :$name = '' --> Nil) {
     self.reconcile-installed;
-    my @list = $!installer.list-installed;
-    if @list.elems == 0 {
-        say "尚未安装任何包。";
-        return;
-    }
-    say "已安装（raku-pm）：";
-    for @list -> $r {
-        # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标 *
-        my @vs = $!installer.installed-versions($r<name>);
-        my $top = $!installer.installed-version($r<name>);
-        for @vs -> $v {
-            my $mark = ($v eq $top) ?? '*' !! ' ';
-            say "  {$mark} {$r<name>} {$v}";
-        }
-        # 自装/克隆的包显示来源目录 —— 重装或改代码时知道去哪找
-        say "      源：{$r<source>}" if $r<source>.defined && $r<source>.chars;
-    }
-    say "";
-    say "（* = 不指定版本时 `use` 会拿到的那个；`use <模块>:ver<x.y.z>` 可精确选版本）";
-    say "（要让 raku 找得到这些包：{$!installer.raku-lib-spec}）";
 
-    # zef 侧已装的包（仓库链上、不由 raku-pm 管理）也列出来 ——
-    # 它们同样参与「只装缺失的依赖」的判定，不可见会让用户困惑。
+    # 数据源 1：raku-pm 账本
+    my @list = $!installer.list-installed;
+    @list = @list.grep({ $_<name> eq $name }) if $name.chars;
+
+    # 数据源 2：zef 侧（仓库链上、不由 raku-pm 管理，但依赖解析会认）
     my %own = @list.map({; $_<name> => True });
     my %zef;
     for $*REPO.repo-chain -> $repo {
@@ -593,16 +595,51 @@ method list-installed(--> Nil) {
         for $repo.installed -> $d {
             my $n = $d.meta<name>;
             next if %own{$n};
+            next if $name.chars && $n ne $name;
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v.chars;
             %zef{$n}.push($v);
         }
     }
-    if %zef.elems {
+
+    if $name.chars && @list.elems == 0 && %zef.elems == 0 {
+        say "{$name} 未安装（raku-pm 与 zef 的仓库里都没有）。";
+        say "试试：raku-pm install {$name}";
+        return;
+    }
+    if !$name.chars && @list.elems == 0 && %zef.elems == 0 {
+        say "尚未安装任何包。";
+        return;
+    }
+
+    if @list.elems {
+        say $name.chars ?? "已安装（raku-pm）：{$name}" !! "已安装（raku-pm）：";
+        for @list -> $r {
+            # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标 *
+            my @vs = $!installer.installed-versions($r<name>);
+            my $top = $!installer.installed-version($r<name>);
+            for @vs -> $v {
+                my $mark = ($v eq $top) ?? '*' !! ' ';
+                say "  {$mark} {$r<name>} {$v}";
+            }
+            # 自装/克隆的包显示来源目录 —— 重装或改代码时知道去哪找
+            say "      源：{$r<source>}" if $r<source>.defined && $r<source>.chars;
+        }
         say "";
-        say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：";
-        for %zef.keys.sort -> $n {
-            say "    {$n} {%zef{$n}.unique.sort.join(', ')}";
+        say "（* = 不指定版本时 `use` 会拿到的那个；`use <模块>:ver<x.y.z>` 可精确选版本）";
+        say "（要让 raku 找得到这些包：{$!installer.raku-lib-spec}）";
+    }
+
+    if %zef.elems {
+        say "" unless $name.chars;
+        if $name.chars {
+            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：{$name} {%zef{$name}.unique.sort.join(', ')}";
+        }
+        else {
+            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：";
+            for %zef.keys.sort -> $n {
+                say "    {$n} {%zef{$n}.unique.sort.join(', ')}";
+            }
         }
     }
 }
