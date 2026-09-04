@@ -149,9 +149,14 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root --> Hash) {
 # $dist.resources 是元数据里写的（可能不全、可能有笔误），磁盘才是真相。
 #
 # 【libraries/ 的特殊约定】Rakudo 的 CUR::Installation 把 resources/libraries/
-# 下的资源当 native 库：META6 里声明【无扩展名】的 libraries/libfoo，
-# 安装时自动找 libfoo.dll / libfoo.so / libfoo.dylib。Build 阶段生成的正是
-# 这种带平台后缀的文件 —— 声明名本身在磁盘上不存在，直接 .e 检查会把它漏掉。
+# 下的资源当 native 库：META6 里声明【逻辑名】libraries/<name>（不带 lib 前缀、
+# 不带扩展名），安装时按平台找实际文件：
+#     Windows  →  <name>.dll            （实测：声明 libraries/libres.bin 找 libres.bin.dll）
+#     Linux    →  lib<name>.so          （实测：声明 libraries/libdemo 找 liblibdemo.so！
+#                                Rakudo 无条件加 lib 前缀，连名字已带 lib 也不放过）
+#     macOS    →  lib<name>.dylib       （按同一约定推断）
+# Build 阶段生成的正是这种带平台形状的文件 —— 声明名本身在磁盘上不存在，
+# 直接 .e 检查会把它漏掉。
 method !existing-resources(IO::Path $res-dir, @declared --> List) {
     return () unless $res-dir.d;
     @declared.unique.grep({ self!resource-exists($res-dir, $_) }).sort.List
@@ -159,10 +164,14 @@ method !existing-resources(IO::Path $res-dir, @declared --> List) {
 
 method !resource-exists(IO::Path $res-dir, Str $name --> Bool) {
     return True if $res-dir.add($name).e;
-    # 只有 libraries/ 子树走平台后缀匹配；其他目录保持严格存在性检查
+    # 只有 libraries/ 子树走平台形状匹配；其他目录保持严格存在性检查
     return False unless $name.starts-with('libraries/');
-    for '.dll', '.so', '.dylib' -> $ext {
-        return True if $res-dir.add($name ~ $ext).e;
+    my @shapes = (
+        "$name.dll",  "$name.so",  "$name.dylib",
+        "lib$name.so", "lib$name.dylib", "lib$name.dll",
+    );
+    for @shapes -> $c {
+        return True if $res-dir.add($c).e;
     }
     False
 }

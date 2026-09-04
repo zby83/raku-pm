@@ -26,18 +26,21 @@ sub rmrf(IO::Path $p) {
     }
 }
 
-# 在目录里递归找一个内容等于 $content 的文件（证明资源物理落到了安装前缀）
+# 在目录里递归找一个内容等于 $content 的文件（证明资源物理落到了安装前缀）。
+# 「未找到」必须返回【确定的实例】而不是 IO::Path 类型对象 —— 类型对象调 .e
+# 直接抛「Invocant must be an object instance」（WSL 上递归未命中时就炸过）。
+my $NOT-FOUND = IO::Path.new('___rakupm-not-found___');
 sub find-file-with(IO::Path $dir, Str $content --> IO::Path) {
-    return IO::Path unless $dir.d;
+    return $NOT-FOUND unless $dir.d;
     for $dir.dir -> $p {
         return $p if $p.f && ($p.slurp // '') eq $content;
         my $hit = find-file-with($p, $content);
         return $hit if $hit.e;
     }
-    IO::Path
+    $NOT-FOUND
 }
 
-my $tmp = $*TMPDIR.add('rakupm-res-' ~ $*PID);
+my $tmp = $*TMPDIR.add('rakupm-res-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 LEAVE { rmrf($tmp) }
 

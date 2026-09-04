@@ -18,7 +18,7 @@ like $out, /'raku' \s+ \S+/, '附带 raku 版本（排查环境问题用）';
 
 # ---------- version <模块名>：查已装/激活版本 ----------
 # 用独立的临时 RAKUPM_TARGET，不碰用户真实的账本
-my $tmp = $*TMPDIR.add('rakupm-cliver-' ~ $*PID);
+my $tmp = $*TMPDIR.add('rakupm-cliver-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 END { try { $tmp.add('installed.json').unlink; $tmp.rmdir } }
 my %env = %( %*ENV, RAKUPM_TARGET => $tmp.absolute );

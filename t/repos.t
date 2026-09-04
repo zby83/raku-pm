@@ -8,7 +8,7 @@ use JSON::Fast;
 
 # ---------- 纯配置层 ----------
 
-my $tmp = $*TMPDIR.add('rakupm-repos-test-' ~ $*PID);
+my $tmp = $*TMPDIR.add('rakupm-repos-test-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 # Raku 的 IO::Path 没有 rmtree，自己写一个递归删除
 sub rmrf(IO::Path $p --> Nil) {

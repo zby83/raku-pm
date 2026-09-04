@@ -111,7 +111,7 @@ ok $w.search-paths.grep({ .chars <= 1 }).elems == 0,
    '过滤掉长度不足的无效 PATH 条目';
 
 # ===== 探测：造一个真的存在的文件，验证能找到 =====
-my $tmp = $*TMPDIR.add('rakupm-nativelib-' ~ $*PID).mkdir;
+my $tmp = $*TMPDIR.add('rakupm-nativelib-' ~ $*PID ~ '-' ~ now.floor).mkdir;
 my $probe = RakuPM::NativeLib.new(:os<win32>);
 # 把临时目录塞进 PATH，验证 Windows 分支确实会扫 PATH
 %*ENV<PATH> = $tmp.Str ~ ';' ~ %*ENV<PATH>;

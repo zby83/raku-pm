@@ -27,11 +27,15 @@ sub rmrf(IO::Path $p) {
     }
 }
 
-my $tmp = $*TMPDIR.add('rakupm-build-' ~ $*PID);
+my $tmp = $*TMPDIR.add('rakupm-build-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 LEAVE { rmrf($tmp) }
 
-my $platform-ext = $*DISTRO.is-win ?? 'dll' !! ($*DISTRO.name ~~ /mac/ ?? 'dylib' !! 'so');
+# 平台的 native 库文件形状（Rakudo CUR 约定，META6 声明逻辑名 libraries/mydemo）：
+# Windows 找 mydemo.dll；Linux 找 libmydemo.so；macOS 找 libmydemo.dylib。
+# 【注意】Linux 会无条件加 lib 前缀 —— 声明 libraries/libdemo 会找 liblibdemo.so！
+my $lib-file = $*DISTRO.is-win ?? 'mydemo.dll'
+              !! ($*DISTRO.name ~~ /mac/ ?? 'libmydemo.dylib' !! 'libmydemo.so');
 my $builder = RakuPM::Builder.new;
 
 # ---------- 1. 检测逻辑 ----------
@@ -92,32 +96,32 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
 
 {
     # Build 生成一个资源文件 —— 模拟 LibraryMake 包编译 C 源出 .so 的样子。
-    # 注意 META6 里声明【无扩展名】的 libraries/libdemo（Rakudo 平台后缀约定）。
+    # 注意 META6 里声明【逻辑名】libraries/mydemo（Rakudo 平台形状约定）。
     my $src = $tmp.add('ok-legacy').mkdir;
     $src.add('lib').mkdir;
     $src.add('lib').add('WithBuild.rakumod').spurt(
         'unit module WithBuild;' ~ "\n" ~
-        'sub lib-marker() is export { %?RESOURCES<libraries/libdemo>.slurp }' ~ "\n");
+        'sub lib-marker() is export { %?RESOURCES<libraries/mydemo>.slurp }' ~ "\n");
     $src.add('Build.pm').spurt(
         'class Build {' ~ "\n" ~
         '    method build($d) {' ~ "\n" ~
         '        my $libs = $d.IO.add("resources").add("libraries");' ~ "\n" ~
         '        $libs.mkdir unless $libs.e;' ~ "\n" ~
-        '        $libs.add("libdemo.' ~ $platform-ext ~ '").spurt("BUILT-LIB-CONTENT");' ~ "\n" ~
+        '        $libs.add("' ~ $lib-file ~ '").spurt("BUILT-LIB-CONTENT");' ~ "\n" ~
         '        True' ~ "\n" ~
         '    }' ~ "\n" ~
         '}' ~ "\n");
     $src.add('META6.json').spurt(to-json({
         name      => 'WithBuild', version => '1.0', auth => 'demo:test',
         provides  => { 'WithBuild' => 'lib/WithBuild.rakumod' },
-        resources => ['libraries/libdemo'],
+        resources => ['libraries/mydemo'],
         depends   => {},
     }, :sorted-keys));
     my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
 
     ok $builder.needs-build($src, $d), 'WithBuild：检测到 Build.pm';
     ok $builder.run($d, $src), 'Legacy Build.pm 执行成功';
-    ok $src.add('resources').add('libraries').add("libdemo.$platform-ext").e,
+    ok $src.add('resources').add('libraries').add($lib-file).e,
        'Build 生成的文件落在源码目录的 resources/ 下';
 }
 
@@ -171,10 +175,10 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
     $store.put($d, $src);
 
     my %m6 = from-json($store.path-for('WithBuild', '1.0').add('META6.json').slurp);
-    ok %m6<resources>.first(* eq 'libraries/libdemo'),
-       'store 的 META6 保留了无扩展名的 libraries/libdemo 声明（平台后缀约定）';
+    ok %m6<resources>.first(* eq 'libraries/mydemo'),
+       'store 的 META6 保留了无扩展名的 libraries/mydemo 声明（平台形状约定）';
     ok $store.path-for('WithBuild', '1.0').add('resources').add('libraries')
-             .add("libdemo.$platform-ext").e,
+             .add($lib-file).e,
        'Build 产物被复制进 store';
 
     $inst.install($d);
@@ -183,7 +187,7 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
     is $proc.exitcode, 0, '装完后加载 WithBuild 成功'
         or note $proc.err.slurp(:close);
     is $proc.out.slurp(:close).trim, 'BUILT-LIB-CONTENT',
-       '装完后 %?RESOURCES<libraries/libdemo> 读到的是【构建产物】的内容';
+       '装完后 %?RESOURCES<libraries/mydemo> 读到的是【构建产物】的内容';
 }
 
 # ---------- 6. Client 级：build-depends 先装，构建时可用 ----------

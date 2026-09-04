@@ -24,7 +24,7 @@ sub rmrf(IO::Path $p) {
     }
 }
 
-my $tmp = $*TMPDIR.add('rakupm-skip-' ~ $*PID);
+my $tmp = $*TMPDIR.add('rakupm-skip-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 LEAVE { rmrf($tmp) }
 

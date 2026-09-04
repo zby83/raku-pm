@@ -65,7 +65,7 @@ is $d-h2.keys.sort.join(','), 'Foo', 'Hash 形式：普通依赖进入 raku 依�
 is $native2, ('bar',), 'Hash 形式：from<native> 进入 native-libs';
 
 # ===== 发行版对象暴露 native-libs =====
-my $tmpd = $*TMPDIR.add('rakupm-native-test-' ~ $*PID).mkdir;
+my $tmpd = $*TMPDIR.add('rakupm-native-test-' ~ $*PID ~ '-' ~ now.floor).mkdir;
 my $meta = $tmpd.add('META6.json');
 $meta.spurt(to-json({
     name     => 'DB::SQLite',

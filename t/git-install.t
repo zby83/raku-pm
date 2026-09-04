@@ -51,7 +51,7 @@ my @rows =
 ;
 
 sub client-with(@r) {
-    RakuPM::Client.new(:target($*TMPDIR.add('rakupm-git-test-' ~ $*PID)),
+    RakuPM::Client.new(:target($*TMPDIR.add('rakupm-git-test-' ~ $*PID ~ '-' ~ now.floor)),
                        :repo-root('.'), :repos(@r))
 }
 
