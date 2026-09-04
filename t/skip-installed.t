@@ -218,6 +218,9 @@ LEAVE { rmrf($tmp) }
         provides => { LibPkg => 'lib/LibPkg.rakumod' }, depends => {},
     }, :sorted-keys));
     $client.install-from-dir($lib, :no-test);
+    my $entry = $client.installer.list-installed.first({ $_<name> eq 'LibPkg' });
+    ok $entry<source>.defined && $entry<source>.contains('libpkg-src'),
+       '自装包在账本里记录了来源目录';
 
     # App2 依赖 LibPkg（约束 *）—— 空仓库里没有它，但已装的就该算数
     my $app = $tmp.add('app2-src').mkdir;

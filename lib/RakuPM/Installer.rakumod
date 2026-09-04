@@ -40,8 +40,10 @@ method repo-prefix(--> IO::Path) { $!target.add('site') }
 # 否则会被当成普通文件仓库，多版本元数据就读不出来了。
 method raku-lib-spec(--> Str) { 'inst#' ~ self.repo-prefix.absolute }
 
-# 从 store 激活某个包到 CUR::Installation
-method install(RakuPM::Distribution $dist --> Nil) {
+# 从 store 激活某个包到 CUR::Installation。
+# :source 记录包的来源目录（本地目录/git clone 的那份）—— 账本里带上它，
+# `raku-pm installed` 才能告诉用户「这个包的源码在哪」，重装/修改有迹可循。
+method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     # 校验 store 中确有该版本且内容完整
     die "store 中没有 {$dist.name} {$dist.version}" unless $!store.has($dist.name, $dist.version);
     unless $!store.verify($dist.name, $dist.version) {
@@ -57,7 +59,7 @@ method install(RakuPM::Distribution $dist --> Nil) {
     # :force —— 重复安装同一版本时覆盖，而不是抛「已安装」
     self!repo.install($d6, :force);
 
-    self!record($dist);
+    self!record($dist, :$source);
 }
 
 # 卸载：从 CUR::Installation 摘掉，并更新账本
@@ -109,7 +111,7 @@ method !repo {
 
 # 记录安装信息。同一包的多版本合并成一条：version 记最新，
 # versions 数组记全部——多版本共存后单看 version 是不够的。
-method !record(RakuPM::Distribution $dist --> Nil) {
+method !record(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     my $installed = $!target.add('installed.json');
     my @list = $installed.e ?? from-json($installed.slurp) !! ();
 
@@ -122,6 +124,7 @@ method !record(RakuPM::Distribution $dist --> Nil) {
     %entry<provides>     = $dist.provides.List;
     %entry<digest>       = $!store.digest-of($dist.name, $dist.version);
     %entry<installed-at> = DateTime.now.Str;
+    %entry<source> = $source if $source.chars;
     my @vs = |@(%entry<versions> // []), $dist.version;
     %entry<versions> = @vs.unique.sort.List;
 

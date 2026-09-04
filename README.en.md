@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.10.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.11.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -543,6 +543,26 @@ zef as before.
 To diagnose, `raku-pm version Foo` lists the versions installed by *both*
 managers and marks the "active" one — what `use Foo` actually loads when no
 version is specified.
+
+**Design note: why there is no separate "local package index".** Three layers,
+each with a job:
+
+1. `installed.json` (the ledger) — the local index of installed packages:
+   name, all versions, provides, digest, and the **source directory**
+   (self-installs and git clones record where they came from). Dependency
+   resolution queries it (O(1)); `installed` / `version` display it;
+2. `site/` is itself a CUR::Installation — Rakudo maintains an incremental
+   index there (`short/` + `dist/`), and `use` resolution uses it directly;
+   no scanning needed;
+3. `store/` — the source cache; any installed package's full source can be
+   retrieved from it (reinstalls never re-download).
+
+"Walk the directories every time" is neither necessary nor sufficient:
+scanning only tells you what's *in a directory*, while dependency resolution
+needs to know *what is installed and whether versions satisfy* — that is the
+ledger's job. There is additionally an explicit `local:` repository (a
+`RAKUPM_REPO` directory laid out as `repo/<name>/META6.json`) for the
+"a bunch of local packages as a repo" scenario, scanned on demand.
 
 ## Lockfile
 

@@ -263,7 +263,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
         # 激活：交给 CUR::Installation 装进 target/site。
         # 它 install 时默认 :precompile，预编译由 Rakudo 自己管，
         # 不需要我们再跑一次 `raku -M<mod>`（那是平铺 lib/ 时代的土办法）。
-        $!installer.install($dist);
+        $!installer.install($dist, :source($source.absolute));
         say "==> 已激活 {$dist.name} {$dist.version}";
     }
 }
@@ -465,7 +465,7 @@ method list-installed(--> Nil) {
         say "尚未安装任何包。";
         return;
     }
-    say "已安装：";
+    say "已安装（raku-pm）：";
     for @list -> $r {
         # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标 *
         my @vs = $!installer.installed-versions($r<name>);
@@ -474,10 +474,34 @@ method list-installed(--> Nil) {
             my $mark = ($v eq $top) ?? '*' !! ' ';
             say "  {$mark} {$r<name>} {$v}";
         }
+        # 自装/克隆的包显示来源目录 —— 重装或改代码时知道去哪找
+        say "      源：{$r<source>}" if $r<source>.defined && $r<source>.chars;
     }
     say "";
     say "（* = 不指定版本时 `use` 会拿到的那个；`use <模块>:ver<x.y.z>` 可精确选版本）";
     say "（要让 raku 找得到这些包：{$!installer.raku-lib-spec}）";
+
+    # zef 侧已装的包（仓库链上、不由 raku-pm 管理）也列出来 ——
+    # 它们同样参与「只装缺失的依赖」的判定，不可见会让用户困惑。
+    my %own = @list.map({; $_<name> => True });
+    my %zef;
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        for $repo.installed -> $d {
+            my $n = $d.meta<name>;
+            next if %own{$n};
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $v.chars;
+            %zef{$n}.push($v);
+        }
+    }
+    if %zef.elems {
+        say "";
+        say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：";
+        for %zef.keys.sort -> $n {
+            say "    {$n} {%zef{$n}.unique.sort.join(', ')}";
+        }
+    }
 }
 
 # 打印让 raku 能找到已装包所需的环境变量设置。

@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.10.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.11.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -491,6 +491,20 @@ RAKULIB 里的条目（inst#<target>/site ← raku-pm 的包在这）
 
 排查用 `raku-pm version Foo`：它把两个管理器装的版本一起列出来，
 并标出「激活」的是哪份（不指定版本时 `use Foo` 实际加载的那个）。
+
+**设计说明：为什么不需要单独的「本地包索引」**。三层结构各司其职：
+
+1. `installed.json`（账本）——已装包的本地索引：名字、全部版本、provides、
+   指纹、**来源目录**（自装/git 的包会记录从哪来）。依赖解析查它（O(1)），
+   `installed` / `version` 展示它；
+2. `site/` 本身是 CUR::Installation——Rakudo 用 `short/`+`dist/` 维护
+   自增索引，`use` 的解析直接用，不需要任何遍历；
+3. `store/`——源码缓存，任何已装包都能取回完整源码（重装不用重新下载）。
+
+「每次遍历目录」既不必要也不够用：遍历只能发现「目录里有什么」，
+而依赖解析要的是「已装了什么、版本是否满足」——这正是账本的职责。
+另有一个显式的 `local:` 仓库（`RAKUPM_REPO` 指向的目录，布局
+`repo/包名/META6.json`）用于「一堆本地包当仓库用」的场景，按需扫描。
 
 
 ## 锁文件
