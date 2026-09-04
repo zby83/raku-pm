@@ -6,6 +6,7 @@
 #                                                               安装模块及依赖
 #   install <git-url> [--locked] [--no-test] [--no-build] [--dry]  从 git 仓库安装（含依赖）
 #   version                                                      显示版本号
+#   version <模块>                                        查该模块已装/激活版本
 #   native <本地库>…                                             检查系统本地库是否可用
 #   upgrade <模块名> [--dry]                                     升级到最新
 #   uninstall <模块名>                                           卸载
@@ -72,6 +73,7 @@ sub help-text() {
 
 命令：
   version                                              显示 raku-pm 版本号
+  version <模块>                                       查该模块已装版本与激活版本
   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry]
                                                         安装模块及依赖
   install <git-url> [--locked] [--no-test] [--no-build] [--dry]   从 git 仓库安装（含依赖）
@@ -187,7 +189,7 @@ sub MAIN(*@args) {
         exit 0;
     }
 
-    if $cmd eq 'version' {
+    if $cmd eq 'version' && !@args {
         say "raku-pm v{raku-pm-version()}";
         say "raku {$*RAKU.version()} on {$*VM.name}";
         exit 0;
@@ -259,6 +261,11 @@ sub MAIN(*@args) {
                     :force(?%opts<force>),
                 );
             }
+        }
+        when 'version' {
+            die "请指定模块名，如：raku-pm version DB（查看 raku-pm 自身用 `raku-pm version`）"
+                unless @positional;
+            $client.module-version(@positional[0]);
         }
         when 'upgrade' {
             die "请指定要升级的模块名" unless @positional;

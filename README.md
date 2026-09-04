@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.7.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.8.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`Digest::MD5`、`HTTP::Tiny`，zef 会自动先装依赖
 - `bin` → `bin/raku-pm.raku`，装完变成可执行命令
@@ -758,7 +758,7 @@ raku -Ilib t/resources.t      # resources/ 复制 + 装完 %?RESOURCES 可读（
 raku -Ilib t/conflict-msg.t   # 依赖冲突报错带完整请求链（16 项）
 raku -Ilib t/build.t          # 构建阶段：Build.pm / builder 字段 / build-depends（28 项）
 raku -Ilib t/skip-installed.t # 跳过已装/已入库 + 老格式 store 自动重新入库（14 项）
-raku -Ilib t/cli-version.t    # version 子命令（4 项）
+raku -Ilib t/cli-version.t    # version / version <模块> 查已装与激活版本（9 项）
 ```
 
 `t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、

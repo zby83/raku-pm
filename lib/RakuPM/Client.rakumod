@@ -675,6 +675,50 @@ method resolve-deps-of(RakuPM::Distribution $dist --> List) {
     }).List
 }
 
+# 查某个模块的已装版本与激活版本（raku-pm version <模块名>）。
+# 数据源两处：raku-pm 自己的账本（target/site），以及进程仓库链上的
+# Installation 仓库（zef 装的 site/home/vendor）。激活 = `use <模块>` 时
+# 实际加载的那份：raku-pm site 在 RAKULIB 上排最前，有就取其中最高版本；
+# 否则取仓库链上第一个命中的版本。
+method module-version(Str $name --> Nil) {
+    my @own = $!installer.installed-versions($name);
+
+    my @chain;
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        for $repo.installed -> $d {
+            next unless $d.meta<name> eq $name;
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $v.chars;
+            # raku-pm site 里已列过的版本不再重复（RAKULIB 设了时自己的 site 也在链上）
+            next if $v (elem) @own;
+            my $prefix = try { $repo.prefix.absolute } // '';
+            @chain.push(%( version => $v, source => $prefix ));
+        }
+    }
+
+    unless @own.elems || @chain.elems {
+        say "{$name} 未安装（raku-pm 与 zef 的仓库里都没找到）。";
+        say "试试：raku-pm install {$name}";
+        return;
+    }
+
+    say "{$name} 的已安装版本：";
+    my $active = @own.elems ?? $!installer.installed-version($name) !! @chain[0]<version>;
+    for @own -> $v {
+        my $mark = ($v eq $active) ?? '   ← 激活（raku-pm site）' !! '';
+        say "  {$v}{$mark}";
+    }
+    for @chain -> $r {
+        my $mark = (!@own.elems && $r<version> eq $active)
+            ?? '   ← 激活（仓库链第一个命中）' !! '';
+        say "  {$r<version>}   （{$r<source>}）{$mark}";
+    }
+    say "";
+    say "激活 = 不指定版本时 `use {$name}` 实际加载的那份；";
+    say "多版本精确选：`use {$name}:ver<x.y.z>`（RAKULIB：{$!installer.raku-lib-spec}）。";
+}
+
 # 检测 git 是否可用
 method !has-git(--> Bool) {
     try { run('git', '--version', :out); True } // False
