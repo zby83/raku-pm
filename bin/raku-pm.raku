@@ -45,7 +45,11 @@
 #   bin/raku-pm (CLI) → RakuPM::Client (编排) → Resolver + Store + Installer + Lock
 
 use lib $*PROGRAM.parent.parent.add('lib').Str;
-use RakuPM::Client;
+# RakuPM::Client 特意不在顶部 use —— 它会拖起整条模块图（Resolver / Store /
+# Installer / Builder / Lock / …），冷编译要好几秒。`raku-pm version` / help
+# 根本用不到它，却在每次调用都付这笔钱 —— 这正是 version 卡顿（每次升级后
+# 新 store 快照目录的首跑都要冷编译）的主因。改为在 MAIN 里确定需要时 require
+# （见 $client 构造点）；version / help 在那之前就 exit，一个模块都不编。
 use RakuPM::NativeLib;
 use JSON::Fast;
 
@@ -277,8 +281,10 @@ sub MAIN(*@args) {
 
     # :promote-bin —— zef 同款：装完把 wrapper 也放进 rakudo site/bin（在 PATH 上），
     # 这样 `raku-pm install .` 装完命令立即可用，不用手动改 PATH。
-    my $client = RakuPM::Client.new(:repo-root($repo-root), :target($target),
-                                    :promote-bin(True));
+    # 惰性加载模块图：version / help 在更早处已 exit，永远不走这里。
+    # require 是幂等的：同进程二次 require 只返回已加载的类型对象。
+    my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),
+                                              :promote-bin(True));
 
     given $cmd {
         when 'install' {
@@ -378,7 +384,8 @@ sub MAIN(*@args) {
             my $src  = raku-pm-git-root();
             my $from = %opts<from> ~~ Str ?? %opts<from> !! '';
             $client.self-upgrade(:current(raku-pm-version()),
-                                 :dry(?%opts<dry>), :$src, :$from);
+                                 :dry(?%opts<dry>), :$src, :$from,
+                                 :force(?%opts<force>));
         }
         when 'self-remove' {
             # 卸载 raku-pm 自己（含 store 快照与 bin wrapper）。

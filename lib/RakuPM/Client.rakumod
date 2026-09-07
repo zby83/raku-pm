@@ -14,6 +14,7 @@ use RakuPM::Installer;
 use RakuPM::Builder;
 use RakuPM::Lock;
 use RakuPM::NativeLib;
+use RakuPM::MD5;
 use RakuPM::Distribution;
 use RakuPM::Version;
 
@@ -683,16 +684,18 @@ method !in-git-repo(Str $dir --> Bool) {
     False
 }
 
-# 判断是否需要升级：比较「远端版本」与「本地已装版本」，版本相同时再用
-# git 提交号比对内容。返回 True = 需要装；False = 已提示并跳过。
+# 判断是否需要升级：比较「远端版本」与「本地已装版本」，版本相同时再校验内容。
+# 返回 True = 需要装；False = 已提示并跳过。
 #
-# 版本相同时的三种情况：
-#   · 记录的提交号 == 远端提交号 → 内容一致，跳过；
-#   · 记录的提交号 != 远端提交号 → 上游被强推/改写，即便版本号没变也重装；
-#   · 没记录过提交号（老版本装的）→ 无从判断，保守跳过并提示 --force。
+# 版本相同时的内容校验，按可靠性从高到低三级：
+#   1. 记录的 git 提交号 == 远端提交号 → 内容一致，跳过（0.27.0+ 装的都有记录）；
+#   2. 记录的提交号 != 远端提交号 → 上游被强推/改写，重装；
+#   3. 没记录过提交号（老版本装的）→ 【逐文件比对】远端源码与 store 里已装的
+#      源码快照（:$remote-source），内容一致才跳过、不一致就重装 ——
+#      不再依赖"装的时候有没有记账"，install . / 老版本 self-upgrade 装的都能校验。
 # 公开方法（去 ! ）：要能从测试里直接调它做判定逻辑的回归。
 method upgrade-needed(Str $name, Str $remote-ver, Str $remote-sha,
-                      Bool :$force = False --> Bool) {
+                      Bool :$force = False, IO::Path :$remote-source --> Bool) {
     my @have = $!installer.installed-versions($name);
     my $local-ver = @have.elems ?? @have[*-1] !! '';
 
@@ -722,7 +725,25 @@ method upgrade-needed(Str $name, Str $remote-ver, Str $remote-sha,
             say "    按远端内容重装。";
             return True;
         }
-        # 老版本装的，没有提交号记录
+        # 没记录提交号（老版本装的）→ 别急着保守跳过：远端 clone 与 store 里的
+        # 已装源码快照都在本地，逐文件比对即可（用户指出：不必依赖账本记录）。
+        if $remote-source.defined {
+            my $local-src = $!store.path-for($name, $local-ver);
+            if $local-src.d {
+                my ($same, $n) = self!content-diff($remote-source, $local-src);
+                if $same {
+                    say "✓ 已是最新：{$name} {$local-ver}，远端与已装源码 {$n} 个文件比对一致，跳过。";
+                    return False;
+                }
+                say "==> 版本相同（{$local-ver}）但内容已变（远端与已装源码逐文件比对不一致），重装。";
+                return True;
+            }
+            say "✓ 本地已是 {$local-ver}，与远端版本相同，跳过。";
+            say "  （store 里没有该版本的源码快照，无法比对内容——如 zef 装的那份；";
+            say "    要强制重装：raku-pm self-upgrade --force）";
+            return False;
+        }
+        # 老路径：既没提交号、也没给远端源码可比
         say "✓ 本地已是 {$local-ver}，与远端版本相同，跳过。";
         say "  （该次安装未记录 git 提交号，无法校验内容是否一致；";
         say "    要强制重装：raku-pm self-upgrade --force）";
@@ -731,6 +752,44 @@ method upgrade-needed(Str $name, Str $remote-ver, Str $remote-sha,
 
     say "==> 有新版本：{$local-ver} → {$remote-ver}" if $cmp == More;
     True
+}
+
+# 逐文件比较两个发行版源码目录的内容。返回 (是否一致, 文件数)。
+# 跳过 .git / .precomp / .digest 这类非源码内容（clone 里有 .git，快照里有 .digest）。
+# 比对：文件集合 → 逐文件 MD5。RakuPM 源码量级小（几十文件 / 几百 KB），
+# 纯 Raku MD5 的代价在 self-upgrade 场景可接受，且只在没有提交号记录时才走到。
+method !content-diff(IO::Path $remote, IO::Path $local --> List) {
+    my %r = self!content-map($remote);
+    my %l = self!content-map($local);
+    my $n = %r.elems;
+    return (False, $n) unless $n == %l.elems;
+    for %r.kv -> $rel, $sum {
+        return (False, $n) unless %l{$rel}:exists && %l{$rel} eq $sum;
+    }
+    (True, $n)
+}
+
+# 目录内容清单：相对路径（统一 / 分隔）→ 文件内容 MD5。
+method !content-map(IO::Path $root --> Hash) {
+    my %out;
+    return %out unless $root.d;
+    self!collect-content($root, '', %out);
+    %out
+}
+
+method !collect-content(IO::Path $dir, Str $prefix, %out --> Nil) {
+    for $dir.dir -> $e {
+        my $rel = $prefix.chars ?? "$prefix/" ~ $e.basename !! $e.basename;
+        # .git/.precomp/.digest 只出现在顶层，按整段相对路径排除即可
+        next if $rel eq '.git' || $rel eq '.precomp' || $rel eq '.digest';
+        next if $rel.starts-with('.git/') || $rel.starts-with('.precomp/');
+        if $e.d {
+            self!collect-content($e, $rel, %out);
+        }
+        else {
+            %out{$rel} = md5-hex($e.slurp(:bin));
+        }
+    }
 }
 
 # 从指定 git 远端（URL 或本地仓库路径）升级 raku-pm 自己：
@@ -751,10 +810,11 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False -
     my $remote-ver  = RakuPM::Distribution.from-meta6-file($remote-meta).version;
     my $remote-sha  = self!git-short-sha($cache);
 
-    # 升级检查：已是最新（版本一致且提交号一致，或未记录提交号无法判断内容）
-    # 就跳过 —— upgrade-needed 内部已打印跳过原因。--force 时它恒返回 True，
-    # 跳过这里，进入下面的重装。
-    my $need = self.upgrade-needed('RakuPM', $remote-ver, $remote-sha, :$force);
+    # 升级检查：已是最新（版本一致且提交号一致，或无提交号记录时远端与已装
+    # 源码逐文件比对一致）就跳过 —— upgrade-needed 内部已打印跳过原因。
+    # :remote-source 把 clone 目录递过去供内容比对用（老安装没有提交号记录）。
+    my $need = self.upgrade-needed('RakuPM', $remote-ver, $remote-sha,
+                                   :$force, :remote-source($cache));
     return if !$need;
 
     # install-from-git 会复用 git-cache（代价小）并重装。
