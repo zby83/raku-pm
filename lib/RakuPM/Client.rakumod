@@ -754,13 +754,20 @@ method upgrade-needed(Str $name, Str $remote-ver, Str $remote-sha,
     True
 }
 
-# 逐文件比较两个发行版源码目录的内容。返回 (是否一致, 文件数)。
-# 跳过 .git / .precomp / .digest 这类非源码内容（clone 里有 .git，快照里有 .digest）。
+# 真正会装进 site 的源码内容（其余 t/README/.github/META6.json 不计入「代码是否变」）。
+# store 的 META6.json 是依据 lib/ 反推重建的，与仓库原 META6.json 必然不同，
+# 若把它算进比对，self-upgrade 会对任何包永远误报「内容已变」而重装。
+my @SOURCE-ROOTS = 'lib', 'bin', 'resources';
+
+# 逐文件比较两个发行版【源码内容】。返回 (是否一致, 文件数)。
+# 只比 lib/bin/resources（见 @SOURCE-ROOTS）——其余文件（t/README/.github、
+# META6.json、.git）要么 store 快照里就没有，要么 store 是重建的、与仓库原样不同，
+# 都不代表「已装代码变没变」，算进去会让 MD5 兜底分支永远误判重装。
 # 比对：文件集合 → 逐文件 MD5。RakuPM 源码量级小（几十文件 / 几百 KB），
 # 纯 Raku MD5 的代价在 self-upgrade 场景可接受，且只在没有提交号记录时才走到。
 method !content-diff(IO::Path $remote, IO::Path $local --> List) {
-    my %r = self!content-map($remote);
-    my %l = self!content-map($local);
+    my %r = self!content-map($remote, :roots(@SOURCE-ROOTS));
+    my %l = self!content-map($local, :roots(@SOURCE-ROOTS));
     my $n = %r.elems;
     return (False, $n) unless $n == %l.elems;
     for %r.kv -> $rel, $sum {
@@ -770,18 +777,32 @@ method !content-diff(IO::Path $remote, IO::Path $local --> List) {
 }
 
 # 目录内容清单：相对路径（统一 / 分隔）→ 文件内容 MD5。
-method !content-map(IO::Path $root --> Hash) {
+# :roots 给定时只收这些顶层子树（源码内容比对用），否则收整个目录。
+method !content-map(IO::Path $root, :@roots = () --> Hash) {
     my %out;
     return %out unless $root.d;
-    self!collect-content($root, '', %out);
+    if @roots {
+        for @roots -> $r {
+            my $d = $root.add($r);
+            next unless $d.d;
+            self!collect-content($d, $r, %out);
+        }
+    }
+    else {
+        self!collect-content($root, '', %out);
+    }
     %out
 }
 
 method !collect-content(IO::Path $dir, Str $prefix, %out --> Nil) {
     for $dir.dir -> $e {
         my $rel = $prefix.chars ?? "$prefix/" ~ $e.basename !! $e.basename;
-        # .git/.precomp/.digest 只出现在顶层，按整段相对路径排除即可
-        next if $rel eq '.git' || $rel eq '.precomp' || $rel eq '.digest';
+        # 跳过派生产物 / VCS 元数据：
+        #   · 顶层与任意子目录里的 .git/.precomp/.digest 都排除
+        #     （.precomp 可能出现在 lib/ 等任意子目录，不能只排顶层）。
+        #   · .git 整段子树按前缀排除（clone 里有 .git，快照里没有）。
+        next if $e.basename eq '.git' || $e.basename eq '.precomp'
+             || $e.basename eq '.digest';
         next if $rel.starts-with('.git/') || $rel.starts-with('.precomp/');
         if $e.d {
             self!collect-content($e, $rel, %out);
@@ -1361,6 +1382,18 @@ method install-from-dir(IO::Path $dir,
     self!install-local-dist($dist, $path, "   ← 本地目录: {$path}",
                             :$locked, :$dry, :$no-test, :$no-build,
                             :$no-native-check, :$force);
+
+    # 本地目录若是 git 工作树（开发者 `install .` 自装），记录 HEAD 提交号。
+    # 这样 self-upgrade 能走「提交号一致即跳过」的快路径，而不是退化成
+    # 逐文件比对——store 快照只含 lib/bin/resources/META，不含 t/README，
+    # 与整仓 clone 逐文件比对永远判「内容已变」而误重装（见下面 #2）。
+    # 非 git 目录不记录（!in-git-repo 返回 False），不影响普通本地安装。
+    unless $dry {
+        if self!in-git-repo($path.Str) {
+            my $sha = self!git-short-sha($path);
+            $!installer.set-git-sha($dist.name, $dist.version, $sha) if $sha.chars;
+        }
+    }
 }
 
 # 在一个目录里找元数据文件，优先 Raku 标准的 META6.json

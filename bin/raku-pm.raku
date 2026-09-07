@@ -316,7 +316,14 @@ sub MAIN(*@args) {
             }
             else {
                 # 解析 zef 风格规格串：Foo:ver<1.2.3>:auth<x> 或 Foo@1.2.3
-                my %s = RakuPM::Distribution.parse-spec($spec);
+                # 注意：bin 顶部只惰性 require 了 RakuPM::Client（version/help 不必
+                # 拖整条模块图），RakuPM::Distribution 没在编译期绑定成类型。
+                # 直接写 RakuPM::Distribution.parse-spec 会被编译器当成
+                # 「调用 RakuPM 包里的子例程 &Distribution」而报
+                # "Could not find symbol '&Distribution' in 'RakuPM'"（按模块名
+                # 安装时才首次触发）。用 require 表达式拿回类型对象再调方法即可。
+                my $Distribution = (require RakuPM::Distribution);
+                my %s = $Distribution.parse-spec($spec);
                 my $module = %s<module>;
                 # 约束来源优先级：规格里的 :ver<> > 命令行位置参数
                 my $constraint = %s<ver>.chars
