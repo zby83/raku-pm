@@ -66,6 +66,37 @@ method all-distributions(--> List) {
     %idx<versions>.keys.List
 }
 
+# search 子命令用：返回匹配关键词的发行版精简记录。
+#
+# 必须与 Ecosystem.search-rows 同契约（name/version/auth/description/repo），
+# 否则 Client.search 里的 `next unless $repo.can('search-rows')` 会把本地仓库
+# 整个跳过 —— 结果就是：本地目录仓库里明明有的包（本地开发的、自己放进去的），
+# `raku-pm list` 看得到（它走 all-distributions），`raku-pm search` 却搜不到，
+# 两个命令对同一批包给出不一致的答案。
+#
+# 匹配范围比 Ecosystem 多一项 provides：本地发行版的目录名常与模块名不同
+# （目录 Web-App/ 提供模块 Web::App），只按发行版名搜会漏掉用户真正记得的名字。
+method search-rows(Str $q --> List) {
+    my $lc = $q.lc;
+    my %idx = self!index;
+    my @out;
+    for %idx<metas>.kv -> $name, @metas {
+        for @metas -> $d {
+            my $desc = $d.description // '';
+            my @prov = @($d.provides // []);
+            next unless $name.lc.contains($lc)
+                     || $desc.lc.contains($lc)
+                     || @prov.first({ .lc.contains($lc) }).defined;
+            @out.push(%( name        => $name,
+                         version     => $d.version,
+                         auth        => $d.auth // '',
+                         description => $desc,
+                         repo        => 'local' ));
+        }
+    }
+    @out.List
+}
+
 method available-versions(Str $name --> List) {
     my %idx = self!index;
     @(%idx<versions>{$name} // [])
