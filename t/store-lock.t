@@ -13,7 +13,7 @@ sub rm-tree(IO::Path $d) {
     $d.rmdir;
 }
 
-plan 11;
+plan 14;
 
 my $store = RakuPM::Store.new(:root("$tmp/store".IO));
 my $inst  = RakuPM::Installer.new(:target($tmp.IO), :store($store));
@@ -53,5 +53,16 @@ is $lock.locked-version("JSON"), "1.0.0", '锁文件记录精确版本';
 # --- Lock：严格模式拦截版本漂移 ---
 my @conflict = (json-dist("2.0.0"),);
 dies-ok { $lock.enforce(@conflict) }, '锁与实际解析不一致时报错';
+
+# --- Lock：enforce 也拦「锁里没有的包」（--locked 下新增依赖同样算冲突）---
+my $newpkg = RakuPM::Distribution.new(:name<NewPkg>, :version("1.0"), :auth<demo>, :provides(["NewPkg"]));
+my @missing = (json-dist("1.0.0"), $newpkg);
+dies-ok { $lock.enforce(@missing) }, '锁里没有的包在 --locked 下也算冲突';
+
+# --- Lock：ensure-entry 补记但不覆盖已有条目 ---
+$lock.ensure-entry($newpkg, :store($store));
+is $lock.locked-version("NewPkg"), "1.0", 'ensure-entry 补记新条目';
+$lock.ensure-entry(json-dist("2.0.0"), :store($store));
+is $lock.locked-version("JSON"), "1.0.0", 'ensure-entry 不覆盖已有条目';
 
 done-testing;

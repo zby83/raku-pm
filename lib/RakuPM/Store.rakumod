@@ -314,7 +314,9 @@ method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
     my @parts;
     for @files -> $rel {
         @parts.push($rel);
-        @parts.push(md5-hex($dir.add($rel).slurp(:bin)));
+        # md5-file 是大文件加速的统一入口：≥64KB 走系统 md5 命令，否则纯 Raku，
+        # 见 RakuPM::MD5。指纹语义不变，只是不再对每个文件全量跑纯 Raku MD5。
+        @parts.push(md5-file($dir.add($rel)));
     }
     md5-hex(@parts.join("\0").encode('utf-8'))
 }
@@ -331,8 +333,9 @@ method !collect-files(IO::Path $dir, Bool :$include-precomp = False --> List) {
     @out.List
 }
 
-# md5-hex 来自 RakuPM::MD5（内置纯 Raku 实现，Blob → 小写十六进制），
-# 指纹值与生态版 Digest::MD5 完全一致，老 store 条目兼容。
+# md5-file / md5-hex 来自 RakuPM::MD5。md5-file 对 ≥64KB 文件走系统 md5 命令
+# 加速（内容指纹语义不变，指纹值与纯 Raku 版 / 生态版 Digest::MD5 完全一致），
+# 老 store 条目兼容。
 
 # 递归复制目录树（收进 store 时用）。
 #

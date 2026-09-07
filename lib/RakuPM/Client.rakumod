@@ -146,6 +146,9 @@ method install(Str $module, Str $constraint = '',
                Bool :$no-test = False, Bool :$no-build = False,
                Bool :$no-native-check = False, Bool :$force = False --> Nil) {
 
+    # --locked 要求锁文件已存在（对齐 Cargo 语义）：没有锁直接报错，而不是静默放行。
+    self!assert-lock-exists($locked);
+
     # 精确版本优先级高于范围约束
     my $effective = $version.defined ?? "= $version" !! $constraint;
 
@@ -164,8 +167,8 @@ method install(Str $module, Str $constraint = '',
         return;
     }
 
-    # 严格模式：lock 与解析结果必须一致
-    $!lock.enforce(@order) if $locked && $!lock.exists;
+    # 严格模式：lock 与解析结果必须一致（锁存在性已在 !assert-lock-exists 兜住）
+    $!lock.enforce(@order) if $locked;
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $dist {
@@ -186,6 +189,17 @@ method install(Str $module, Str $constraint = '',
     # 写锁文件
     $!lock.write(@order, :store($!store));
     say "✓ 完成。锁文件已更新：{$!lock-path}";
+}
+
+# --locked 要求锁文件已存在：没有锁就报错，而不是静默放行。
+# 之前是 `if $locked && $!lock.exists` 才 enforce —— 锁不存在时整段检查被跳过，
+# CI 里锁漏提交、--locked 照样装出非预期版本，等于没有保护。对齐 Cargo 语义：
+# 要求 --locked 却没有锁 = 报错。
+method !assert-lock-exists(Bool $locked --> Nil) {
+    return unless $locked;
+    return if $!lock.exists;
+    die "--locked 要求锁文件已存在，但没有找到：{$!lock-path}\n"
+      ~ "提示：先不带 --locked 跑一次 install 生成锁，并把它提交进版本库。";
 }
 
 # 自底向上把一批发行版落地：构建 → 入 store → 跑测试 → 激活到 site。
@@ -229,6 +243,8 @@ method !install-chain(@order, %source-override, %build-guard = %(),
             # 自愈没跑过）→ 在被跳过时顺手补记，否则 `raku-pm installed` 会
             # 看不到它。用户的 Grammar::DSN 案例：旧代码版本装的、账本从未记到。
             self.maybe-adopt($dist, :$chain);
+            # 已装跳过也要把条目补进锁：否则锁长期缺这个包（虽然它已装）。
+            self!record-installed-to-lock($dist);
             say "==> 已安装：{$dist.name} {$dist.version}（跳过，--force 强制重装）";
             next;
         }
@@ -241,11 +257,15 @@ method !install-chain(@order, %source-override, %build-guard = %(),
                 "（已配置的仓库：{@!repos.map(*.id).join(', ')}）";
         }
 
-        # ---- 跳过规则 3：store 里有但是老格式 → 重新入库 ----
-        # 0.2.x 之前的 store 条目没有标准 META6.json，直接激活会炸。
-        my $readmit = !$force && $!store.needs-readmit($dist.name, $dist.version, :$dist);
+        # ---- 跳过规则 3：store 里需要重新入库 → 重新入库 ----
+        # 两类：老格式（0.2.x 之前缺标准 META6.json / 资源声明过时），
+        # 以及内容被篡改（!needs-readmit 里的 verify 不通过）。后者之前
+        # 会「跳过入库 → Installer 完整性校验直接 die」，用户除了手删整个
+        # store 没别的办法；现在自动重新入库，从干净源码恢复。
+        my $readmit = !$force && self!needs-readmit($dist);
         if $readmit {
-            say "==> 存储条目为老格式，重新入库：{$dist.name} {$dist.version}";
+            say "==> 存储条目需要重新入库：{$dist.name} {$dist.version}"
+              ~ "（老格式或内容校验未通过，自动恢复）";
         }
 
         # ---- 跳过规则 2：store 里已有完整条目 → 跳过构建与测试 ----
@@ -296,6 +316,25 @@ method !install-chain(@order, %source-override, %build-guard = %(),
         $!installer.install($dist, :source($source.absolute));
         say "==> 已激活 {$dist.name} {$dist.version}";
     }
+}
+
+# store 里的条目是否需要重新入库（在「已入 store → 跳过」之前判定）。
+# 两类需要：
+#   1. 老格式：Store.needs-readmit（缺标准 META6.json / 资源声明过时）；
+#   2. 内容被篡改：store 有条目但 verify 不通过（.digest 对不上）—— 之前这种
+#      条目会被「跳过入库」，紧接着 Installer 的完整性校验直接 die，用户除了
+#      手删整个 store 没别的办法。现在自动重新入库，从干净源码恢复。
+method !needs-readmit(RakuPM::Distribution $dist --> Bool) {
+    return True if $!store.needs-readmit($dist.name, $dist.version, :$dist);
+    return True if $!store.has($dist.name, $dist.version)
+                 && !$!store.verify($dist.name, $dist.version);
+    False
+}
+
+# 「已装跳过」路径也要把条目补进锁：否则锁长期缺这个包（虽然它已装）。
+# ensure-entry 只在锁里没有同名条目时补记，绝不覆盖已有记录。
+method !record-installed-to-lock(RakuPM::Distribution $dist --> Nil) {
+    $!lock.ensure-entry($dist, :store($!store));
 }
 
 # 这个发行版这个版本是否已经装好 —— 两处账本：
@@ -1412,12 +1451,15 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
                            Bool :$locked = False, Bool :$dry = False,
                            Bool :$no-test = False, Bool :$no-build = False,
                            Bool :$no-native-check = False, Bool :$force = False --> Nil) {
+    # --locked 要求锁文件已存在：没有锁直接报错（git / 本地目录安装同样受保护）。
+    self!assert-lock-exists($locked);
+
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
     my @deps  = self.resolve-deps-of($dist);
     # 目标包接在最后 —— 它不在仓库里，Resolver 看不见它
     my @order = (|@deps, $dist);
 
-    $!lock.enforce(@order) if $locked && $!lock.exists;
+    $!lock.enforce(@order) if $locked;
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $d {

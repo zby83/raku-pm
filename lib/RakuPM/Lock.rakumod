@@ -54,43 +54,59 @@ method locked-digest(Str $name --> Str) {
 # 用一批 Distribution 生成/更新锁文件
 # @dists 是本次解析出的完整闭包（含依赖）
 method write(@dists, RakuPM::Store :$store --> Nil) {
-    my @entries;
-    for @dists -> $dist {
-        @entries.push(%(
-            name    => $dist.name,
-            version => $dist.version,
-            auth    => $dist.auth,
-            digest  => ($store.defined && $store.has($dist.name, $dist.version))
-                        ?? $store.digest-of($dist.name, $dist.version)
-                        !! '',
-            depends => $dist.depends.keys.sort.List,
-            # :from<native> 的本地库依赖也记进锁里，这样 `raku-pm native --installed`
-            # 能反查「已装的包需要哪些系统库」，不用重新解析一遍依赖树
-            native-libs => $dist.native-libs.sort.List,
-        ));
-    }
-    $!path.spurt(to-json({
-        version     => $!format-version,
-        generated-at => DateTime.now.Str,
-        entries     => @entries.sort({ $^a<name> cmp $^b<name> }),
-    }, :sorted-keys));
+    my @entries = @dists.map({ self!entry-for($_, $store) });
+    self!persist(@entries);
+}
+
+# 仅当锁里没有同名条目时补记一条（绝不覆盖已有记录）。
+# 用于「已装跳过」路径：装完一个包后，即使它之前因历史原因没进锁，
+# 也把条目补上，保证锁长期完整（write/remove 之外的第三种写入）。
+method ensure-entry(RakuPM::Distribution $dist, RakuPM::Store :$store --> Nil) {
+    my %entries = self.entries;
+    return if %entries{$dist.name}:exists;
+    %entries{$dist.name} = self!entry-for($dist, $store);
+    self!persist(%entries.values);
 }
 
 # 删除某个包的锁定条目
 method remove(Str $name --> Nil) {
     return unless self.exists;
     my @remaining = self.entries.values.grep({ $_<name> ne $name });
+    self!persist(@remaining);
+}
+
+# 单个锁条目的哈希（write / ensure-entry 共用）
+method !entry-for(RakuPM::Distribution $dist, RakuPM::Store $store? --> Hash) {
+    %(
+        name    => $dist.name,
+        version => $dist.version,
+        auth    => $dist.auth,
+        digest  => ($store.defined && $store.has($dist.name, $dist.version))
+                    ?? $store.digest-of($dist.name, $dist.version)
+                    !! '',
+        depends => $dist.depends.keys.sort.List,
+        # :from<native> 的本地库依赖也记进锁里，这样 `raku-pm native --installed`
+        # 能反查「已装的包需要哪些系统库」，不用重新解析一遍依赖树
+        native-libs => $dist.native-libs.sort.List,
+    )
+}
+
+# 统一的落盘路径（write / remove / ensure-entry 共用）。
+# 避免三处各写一遍「排序 + 序列化 + spurt」，保证锁格式一致。
+method !persist(@entries --> Nil) {
     $!path.spurt(to-json({
         version      => $!format-version,
         generated-at => DateTime.now.Str,
-        entries      => @remaining.sort({ $^a<name> cmp $^b<name> }),
+        entries      => @entries.sort({ $^a<name> cmp $^b<name> }),
     }, :sorted-keys));
 }
 
 # ============ 校验 ============
 
 # 检查现有 lock 是否满足所有约束。
-# 返回不满足的条目列表（空列表表示 lock 可以直接复用）
+# 返回不满足的条目列表（空列表表示 lock 可以直接复用）。
+# 语义边界：只比对「锁里已有的条目」的版本是否漂移，「本次要新增的依赖」
+# 在这里不算冲突 —— 新增由 enforce 单独补一轮（见下）。
 method check-against(@dists --> List) {
     my %locked = self.entries;
     my @conflicts;
@@ -109,9 +125,24 @@ method check-against(@dists --> List) {
     @conflicts.List
 }
 
-# 严格模式：如果 lock 与本次解析结果不一致就报错（CI 场景常用）
+# 严格模式：如果 lock 与本次解析结果不一致就报错（CI 场景常用）。
+# 两种不一致都要拦：
+#   1. 版本漂移（lock 锁定 A 1.0，本次解析出 A 1.5）—— check-against 覆盖；
+#   2. lock 里根本没有这个包（本次要新增依赖）—— check-against 只比对已有
+#      条目，新增在它看来不算冲突，但 --locked 下照样不能装。这里补一轮。
 method enforce(@dists --> Nil) {
     my @conflicts = self.check-against(@dists);
+
+    my %locked = self.entries;
+    for @dists -> $dist {
+        next if %locked{$dist.name}:exists;
+        @conflicts.push({
+            name     => $dist.name,
+            locked   => '（锁里没有此条目）',
+            resolved => $dist.version,
+        });
+    }
+
     return unless @conflicts;
     my $msg = "锁文件 {$!path} 与当前解析结果不一致（用 --locked 时不会自动更新）：\n";
     for @conflicts -> $c {
