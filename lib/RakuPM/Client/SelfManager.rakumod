@@ -1,0 +1,296 @@
+# RakuPM::Client::SelfManager — role（从 RakuPM::Client 拆出）
+
+use RakuPM::Distribution;
+use RakuPM::Version;
+use RakuPM::MD5;
+
+unit role RakuPM::Client::SelfManager;
+# raku-pm 的默认上游 git 仓库。self-upgrade 不依赖是否把 RakuPM 发布到
+# 生态索引（目前没发布），统一从 git 远端拉源码重装；这个地址就是缺省来源。
+my constant DEFAULT-UPSTREAM = 'https://gitee.com/skyter10086/raku-pm.git';
+# 升级 raku-pm 自己。
+#
+# 为什么单独给个命令、而不是让用户敲 `upgrade RakuPM`：
+#   · raku-pm 很可能是 zef 装的，那样它并【不在我们自己的账本里】，
+#     而 `upgrade` 一上来就按自家账本查 installed-version，会直接 die
+#     "尚未安装" —— 需要一个不依赖账本是否已记录的入口；
+#   · 语义更明确：一眼看出这是在动工具本身，而不是某个普通的包。
+#   · raku-pm 没发布到任何生态索引，所以不再走仓库查找（那是之前
+#     "在所有已配置的仓库里都找不到 RakuPM" 报错的根因）。
+#
+# 来源优先级：
+#   1. 显式 --from <url>：从指定 git 远端拉取并升级（覆盖一切）；
+#   2. 当前这份来自某个 git 仓库（$source，开发者自装/自跑）→ pull 该仓库 + 重装；
+#   3. 否则从默认上游（gitee）拉取升级。
+#
+# :$current 由 CLI 传入（raku-pm-version()），仅用于信息展示，不影响升级动作
+# （git HEAD 即权威版本，不与已装版本号做比较）。
+method self-upgrade(Str :$current = '', Bool :$dry = False,
+                    Str :$source = '', Str :$from = '',
+                    Bool :$force = False --> Nil) {
+    # 1) 显式 --from：从指定 git 远端升级（最高优先级，覆盖一切）
+    if $from.trim.chars {
+        self!upgrade-from-remote($from.trim, :$dry, :$force);
+        return;
+    }
+    # 2) 当前这份来自 git 仓库（开发者模式）：直接 pull 该仓库 + 本地重装
+    if $source.trim.chars && self!in-git-repo($source.trim) {
+        self!upgrade-from-git($source.trim, :$dry);
+        return;
+    }
+    # 3) 默认：从上游 git 远端（gitee）拉取升级
+    self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry, :$force);
+}
+# 判断某目录是否位于某个 git 仓库内（向上查找 .git）。
+# 用于 self-upgrade 识别「当前这份 raku-pm 是从源码仓库跑的」。
+method !in-git-repo(Str $dir --> Bool) {
+    my $p = $dir.IO;
+    for ^20 {
+        return True if $p.add('.git').d || $p.add('.git').e;
+        my $up = $p.parent;
+        last if $up eq $p;
+        $p = $up;
+    }
+    False
+}
+# 判断是否需要升级：比较「远端版本」与「本地已装版本」，版本相同时再校验内容。
+# 返回 True = 需要装；False = 已提示并跳过。
+#
+# 版本相同时的内容校验，按可靠性从高到低三级：
+#   1. 记录的 git 提交号 == 远端提交号 → 内容一致，跳过（0.27.0+ 装的都有记录）；
+#   2. 记录的提交号 != 远端提交号 → 上游被强推/改写，重装；
+#   3. 没记录过提交号（老版本装的）→ 【逐文件比对】远端源码与 store 里已装的
+#      源码快照（:$remote-source），内容一致才跳过、不一致就重装 ——
+#      不再依赖"装的时候有没有记账"，install . / 老版本 self-upgrade 装的都能校验。
+# 公开方法（去 ! ）：要能从测试里直接调它做判定逻辑的回归。
+method upgrade-needed(Str $name, Str $remote-ver, Str $remote-sha,
+                      Bool :$force = False, IO::Path :$remote-source --> Bool) {
+    my @have = self.installer.installed-versions($name);
+    my $local-ver = @have.elems ?? @have[*-1] !! '';
+
+    # 本地没装过 → 必装
+    unless $local-ver.chars {
+        return True;
+    }
+
+    my $cmp = RakuPM::Version.from-string($remote-ver).cmp(
+                  RakuPM::Version.from-string($local-ver));
+
+    if $cmp == Less {
+        say "✓ 本地 {$name} {$local-ver} 比远端 {$remote-ver} 还新，跳过（避免降级）。";
+        say "  要强制安装远端版本：raku-pm self-upgrade --force" if $name eq 'RakuPM';
+        return False;
+    }
+
+    if $cmp == Same && !$force {
+        my $rec = self.installer.recorded-git-sha($name, $local-ver);
+        if $rec.chars && $rec eq $remote-sha {
+            say "✓ 已是最新：{$name} {$local-ver}，远端提交 {$remote-sha} 与安装时一致，跳过。";
+            return False;
+        }
+        if $rec.chars {   # 不一致：版本没动、内容动了（强推/改写历史）
+            say "==> 版本相同（{$local-ver}）但内容已变：";
+            say "    安装时提交 {$rec} → 远端现在 {$remote-sha}";
+            say "    按远端内容重装。";
+            return True;
+        }
+        # 没记录提交号（老版本装的）→ 别急着保守跳过：远端 clone 与 store 里的
+        # 已装源码快照都在本地，逐文件比对即可（用户指出：不必依赖账本记录）。
+        if $remote-source.defined {
+            my $local-src = self.store.path-for($name, $local-ver);
+            if $local-src.d {
+                my ($same, $n) = self!content-diff($remote-source, $local-src);
+                if $same {
+                    say "✓ 已是最新：{$name} {$local-ver}，远端与已装源码 {$n} 个文件比对一致，跳过。";
+                    return False;
+                }
+                say "==> 版本相同（{$local-ver}）但内容已变（远端与已装源码逐文件比对不一致），重装。";
+                return True;
+            }
+            say "✓ 本地已是 {$local-ver}，与远端版本相同，跳过。";
+            say "  （store 里没有该版本的源码快照，无法比对内容——如 zef 装的那份；";
+            say "    要强制重装：raku-pm self-upgrade --force）";
+            return False;
+        }
+        # 老路径：既没提交号、也没给远端源码可比
+        say "✓ 本地已是 {$local-ver}，与远端版本相同，跳过。";
+        say "  （该次安装未记录 git 提交号，无法校验内容是否一致；";
+        say "    要强制重装：raku-pm self-upgrade --force）";
+        return False;
+    }
+
+    say "==> 有新版本：{$local-ver} → {$remote-ver}" if $cmp == More;
+    True
+}
+# 真正会装进 site 的源码内容（其余 t/README/.github/META6.json 不计入「代码是否变」）。
+# store 的 META6.json 是依据 lib/ 反推重建的，与仓库原 META6.json 必然不同，
+# 若把它算进比对，self-upgrade 会对任何包永远误报「内容已变」而重装。
+my @SOURCE-ROOTS = 'lib', 'bin', 'resources';
+# 逐文件比较两个发行版【源码内容】。返回 (是否一致, 文件数)。
+# 只比 lib/bin/resources（见 @SOURCE-ROOTS）——其余文件（t/README/.github、
+# META6.json、.git）要么 store 快照里就没有，要么 store 是重建的、与仓库原样不同，
+# 都不代表「已装代码变没变」，算进去会让 MD5 兜底分支永远误判重装。
+# 比对：文件集合 → 逐文件 MD5。RakuPM 源码量级小（几十文件 / 几百 KB），
+# 纯 Raku MD5 的代价在 self-upgrade 场景可接受，且只在没有提交号记录时才走到。
+method !content-diff(IO::Path $remote, IO::Path $local --> List) {
+    my %r = self!content-map($remote, :roots(@SOURCE-ROOTS));
+    my %l = self!content-map($local, :roots(@SOURCE-ROOTS));
+    my $n = %r.elems;
+    return (False, $n) unless $n == %l.elems;
+    for %r.kv -> $rel, $sum {
+        return (False, $n) unless %l{$rel}:exists && %l{$rel} eq $sum;
+    }
+    (True, $n)
+}
+# 目录内容清单：相对路径（统一 / 分隔）→ 文件内容 MD5。
+# :roots 给定时只收这些顶层子树（源码内容比对用），否则收整个目录。
+method !content-map(IO::Path $root, :@roots = () --> Hash) {
+    my %out;
+    return %out unless $root.d;
+    if @roots {
+        for @roots -> $r {
+            my $d = $root.add($r);
+            next unless $d.d;
+            self!collect-content($d, $r, %out);
+        }
+    }
+    else {
+        self!collect-content($root, '', %out);
+    }
+    %out
+}
+method !collect-content(IO::Path $dir, Str $prefix, %out --> Nil) {
+    for $dir.dir -> $e {
+        my $rel = $prefix.chars ?? "$prefix/" ~ $e.basename !! $e.basename;
+        # 跳过派生产物 / VCS 元数据：
+        #   · 顶层与任意子目录里的 .git/.precomp/.digest 都排除
+        #     （.precomp 可能出现在 lib/ 等任意子目录，不能只排顶层）。
+        #   · .git 整段子树按前缀排除（clone 里有 .git，快照里没有）。
+        next if $e.basename eq '.git' || $e.basename eq '.precomp'
+             || $e.basename eq '.digest';
+        next if $rel.starts-with('.git/') || $rel.starts-with('.precomp/');
+        if $e.d {
+            self!collect-content($e, $rel, %out);
+        }
+        else {
+            %out{$rel} = md5-hex($e.slurp(:bin));
+        }
+    }
+}
+# 从指定 git 远端（URL 或本地仓库路径）升级 raku-pm 自己：
+# clone/pull 到本地缓存 + 从源码重装。
+#
+# 先做升级检查（版本 + 提交号内容比对），已是最新就不下载不安装 ——
+# git-cache 的 pull 是增量的，检查本身代价很小。
+method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False --> Nil) {
+    die "升级 raku-pm 需要 git，请先安装 Git 并加入 PATH"
+        unless self!has-git;
+    say "==> 从 git 远端升级 raku-pm：{$url}";
+
+    # 升级检查：clone/pull 到 git-cache（增量），读远端 META6.json 的版本 +
+    # 当前 HEAD 提交号。检查本身不装任何东西。
+    my $cache = self!ensure-git-clone($url);
+    my $remote-meta = $cache.add('META6.json');
+    die "git 仓库 {$url} 缺少 META6.json（不是 Raku 发行版？）" unless $remote-meta.e;
+    my $remote-ver  = RakuPM::Distribution.from-meta6-file($remote-meta).version;
+    my $remote-sha  = self!git-short-sha($cache);
+
+    # 升级检查：已是最新（版本一致且提交号一致，或无提交号记录时远端与已装
+    # 源码逐文件比对一致）就跳过 —— upgrade-needed 内部已打印跳过原因。
+    # :remote-source 把 clone 目录递过去供内容比对用（老安装没有提交号记录）。
+    my $need = self.upgrade-needed('RakuPM', $remote-ver, $remote-sha,
+                                   :$force, :remote-source($cache));
+    return if !$need;
+
+    # install-from-git 会复用 git-cache（代价小）并重装。
+    # :force($force || $need) —— 「版本相同但内容已变」这个场景必须 force，
+    # 否则 install-chain 的「已安装跳过」会把这次重装拦掉；用户显式 --force 同理。
+    self.install-from-git($url, :$dry, :force($force || $need),
+                          :preserve-version);
+    say "";
+    say "✓ raku-pm 已从 git 远端升级（{$url}）。";
+    say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
+    say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+}
+# 从当前这份所在的 git 仓库升级 raku-pm 自己：git pull 最新 + 从本地源码重装。
+# 这是开发者自装/自跑 raku-pm 时 self-upgrade 的优化路径（省一次 clone）。
+method !upgrade-from-git(Str $repo-dir, Bool :$dry = False --> Nil) {
+    # 1) 拉取最新（仅当装了 git、且非 --dry）。
+    #    --ff-only：不会把本地提交和远端合并，避免误吞本地改动；
+    #    若有未提交改动或分叉导致 pull 失败，降级为「用当前本地源码重装」并提示。
+    my $did-pull = False;
+    if $dry {
+        say "（--dry）不执行 git pull，仅用当前本地源码重装";
+    }
+    elsif !self!has-git {
+        note "未检测到 git 命令，将直接用当前本地源码重装（不拉取最新）";
+    }
+    else {
+        my $proc = run('git', '-C', $repo-dir, 'pull', '--ff-only', :out, :err);
+        if $proc.exitcode == 0 {
+            say "==> git pull 完成：{$repo-dir}";
+            $did-pull = True;
+        }
+        else {
+            note "git pull 失败（可能本地有未提交改动或分叉），将用当前本地源码重装：\n"
+               ~ ($proc.err.slurp(:close) // '');
+        }
+    }
+
+    # 2) 从本地源码重装（:force 保证覆盖，即便版本号未变也同步最新代码）。
+    self.install-from-dir($repo-dir.IO, :$dry, :force);
+    say "";
+    say "✓ raku-pm 已从本地仓库升级（{ $did-pull ?? '已 git pull 最新' !! '使用当前本地源码' }）。";
+    say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
+    say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+}
+# 卸载 raku-pm 自己。
+#
+# 与 `uninstall RakuPM` 的区别：那个只是从 CUR::Installation 摘掉发行版，
+# 这个还会清掉 raku-pm 自己在磁盘上留下的东西：
+#   · store/RakuPM/（各版本的源码快照，往往占大头）
+#   · target/bin/ 下的 wrapper（raku-pm / raku-pm.bat）
+#   · 账本与锁文件里的条目
+# 另外必须提醒：zef 装的那份不在我们管理范围内 ——
+# 卸完 `raku-pm` 命令可能仍然存在（会跑 zef 装的那份）。
+method self-remove(Bool :$dry = False --> Nil) {
+    my @versions = self.installer.installed-versions('RakuPM');
+
+    # 1) CUR::Installation + 自家账本 + 锁文件
+    unless $dry {
+        self.installer.uninstall('RakuPM');
+        try { self.lock.remove('RakuPM') };
+    }
+
+    # 2) store 里的源码快照
+    my $snap = self.store.root.add('RakuPM');
+    if $snap.d {
+        say "  清理存储快照：{$snap.absolute}";
+        self!rm-tree($snap) unless $dry;
+    }
+
+    # 3) target/bin 下的 wrapper
+    for 'raku-pm', 'raku-pm.bat' -> $name {
+        my $w = self.target.add('bin').add($name);
+        next unless $w.e;
+        say "  删除 wrapper：{$w.absolute}";
+        try { $w.unlink } unless $dry;
+    }
+
+    say "";
+    say "已卸载 raku-pm"
+      ~ (@versions.elems ?? "（原版本 {@versions.join(', ')}）" !! "")
+      ~ ($dry ?? "（dry-run，未实际删除）" !! "") ~ "。";
+    say "";
+    say "注意：如果 zef 也曾装过 raku-pm，那份不在我们管理范围内 ——";
+    say "      `raku-pm` 命令可能仍然存在（会跑 zef 装的那份）。";
+    say "      要一并清掉：zef uninstall RakuPM";
+}
+# 递归删目录（Raku 的 IO::Path 没有 rmtree）
+method !rm-tree(IO::Path $dir --> Nil) {
+    return unless $dir.d;
+    for $dir.dir -> $e {
+        $e.d ?? self!rm-tree($e) !! (try { $e.unlink });
+    }
+    try { $dir.rmdir }
+}

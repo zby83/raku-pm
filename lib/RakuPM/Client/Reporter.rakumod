@@ -1,0 +1,467 @@
+# RakuPM::Client::Reporter — role（从 RakuPM::Client 拆出）
+
+use RakuPM::Distribution;
+use RakuPM::Version;
+use RakuPM::NativeLib;
+
+unit role RakuPM::Client::Reporter;
+# 汇总一批发行版声明的本地库，逐个探测（返回详细信息供 CLI 展示）
+method check-native-libs(@dists --> List) {
+    my @libs = @dists.map(*.native-libs).flat.unique;
+    return () unless @libs;
+    RakuPM::NativeLib.new.check(@libs)
+}
+# 安装流程里的检查 + 打印。
+# 已装的不啰嗦（一行 ✓），缺的才展开说明并给本系统的安装命令。
+method !check-native-libs(@order --> Nil) {
+    return unless @order;
+    my @got = self.check-native-libs(@order);
+    return unless @got;
+
+    my $nl = RakuPM::NativeLib.new;
+    say "";
+    say "本地库依赖检查（{$nl.os-label}，raku-pm 不打包系统库）：";
+    for @got -> $r {
+        if $r<found> {
+            say "    ✓ {$r<name>}  已在 {$r<path>}";
+        }
+        else {
+            say "    ✗ {$r<name>}  未找到 —— 本系统需要 {$r<files>}";
+            say "                  安装：{$r<hint>}";
+        }
+    }
+
+    my @missing = @got.grep({ !$_<found> }).map(*<name>);
+    if @missing {
+        note "";
+        note "⚠  {$nl.os-label} 上缺少 {@missing.elems} 个本地库：{@missing.join(', ')}";
+        note "   Raku 代码照常会装好，但运行时加载这些库会失败，请先按上面的命令装好。";
+        note "   （`raku-pm native <名字>` 可单独查询；--no-native-check 可跳过本检查）";
+    }
+    else {
+        say "    → 全部就绪。";
+    }
+}
+# 展示 store 中缓存了哪些包。
+# :$name 可选 —— 给模块名时只看那一个（展示它的全部缓存版本与各自的完整路径）；
+# 不给则列全部。行内星号 = 当前激活版本。
+#
+# :$verify 默认 False —— 这是个「列目录」命令，不该顺手把每个版本的全部文件
+# 读一遍算 MD5。纯 Raku 的 MD5 只有 ~0.2MB/s，store 里存了多份 RakuPM 时
+# （每份含 lib + bin）光哈希就要几十秒，看起来像卡死。
+# 真要校验内容完整性请用 --verify，或用专门的 `raku-pm verify`。
+method show-store(Str $name = '', Bool :$verify = False --> Nil) {
+    my @names = $name.chars ?? self.store.all-names.grep(* eq $name) !! self.store.all-names;
+
+    if @names.elems == 0 {
+        say $name.chars
+            ?? "store 里没有 {$name}（试试 `raku-pm store` 看缓存了哪些包）"
+            !! "存储为空（{self.store-root}）";
+        return;
+    }
+
+    my $store-root = self.store-root.Str;
+    say $name.chars
+        ?? "{$name} 的缓存版本（{$store-root}）："
+        !! "本地存储 {$store-root}：";
+
+    for @names.sort -> $n {
+        my @vs = self.store.cached-versions($n);
+        my $active = self.installer.installed-version($n);
+        # 版本目录按 semver 升序（与 installed-versions 同规则，不用字典序）
+        @vs = RakuPM::Version.new.sort-versions(@vs);
+        for @vs -> $v {
+            my $mark = ($active.defined && $active eq $v) ?? '*' !! ' ';
+            # 默认不校验（见方法头注释）：只标出「有没有记过指纹」，O(1) 不读文件内容。
+            my $ok = $verify
+                ?? (self.store.verify($n, $v) ?? '' !! '  [校验失败]')
+                !! (self.store.digest-of($n, $v).chars ?? '' !! '  [无指纹]');
+            # 完整路径 = store 的真实磁盘目录（名称里的 :: 已换成 -，path-for 给出真相）
+            my $path = self.store.path-for($n, $v).absolute;
+            say "  {$mark} {$n} {$v}{$ok}";
+            say "       {$path}";
+        }
+    }
+    say "";
+    if $verify {
+        say "（* = 当前激活版本；[校验失败] = 内容指纹对不上，可能被改动过）";
+    }
+    else {
+        say "（* = 当前激活版本；路径是 store 里该版本源码缓存的完整位置，重装不需要再下载）";
+        say "（默认不重算内容指纹——那要把每个版本的文件全读一遍，很慢；";
+        say "  要校验完整性请加 --verify，或用 `raku-pm verify`）";
+    }
+}
+# 对账自愈：site/（自己的安装仓库）里有、账本却缺记的包 → 补记。
+# 历史版本格式差异、安装中断都可能造成这种不一致；不补记的话
+# installed 看不到它，用户会以为 raku-pm 把自己装的包弄丢了。
+# :$chain 可注入（测试用），生产路径默认走进程仓库链。
+method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
+    my %have = self.installer.list-installed.map({; $_<name> => True });
+    for @$chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        # 只补记自己 site 里的包；zef 侧的包在 installed 里单独展示
+        my $prefix = try { $repo.prefix.absolute } // '';
+        next unless $prefix && $prefix eq self.installer.repo-prefix.absolute;
+        for $repo.installed -> $d {
+            my $n = $d.meta<name> // '';
+            next if %have{$n};
+            my %prov = $d.meta<provides> // {};
+            my @p = %prov ~~ Hash ?? %prov.keys !! @(%prov);
+            my $v = ($d.meta<version> // $d.meta<ver> // '0.0.0').Str;
+            my $rd = RakuPM::Distribution.new(
+                :name($n), :version($v),
+                :auth(($d.meta<auth> // '').Str),
+                :provides(@p), :depends({}));
+            say "  · 账本缺记，从 site 补记：{$n} {$v}";
+            self.installer.record-entry($rd);
+            %have{$n} = True;
+        }
+    }
+}
+# 列出已安装。
+# :$name 可选 —— 给模块名时只看那一个（它的全部版本、激活标记与来源）；
+# 不给则列全部（own + zef 侧）。
+# 版本字符串列表按 semver 升序（去重 + 去空）。
+# 走 RakuPM::Version.sort-versions 统一入口——字典序会把 0.9.2 误判成
+# 高于 0.13.0，显示与「取最高版本」都会错。
+method !sort-versions(@v --> List) {
+    RakuPM::Version.new.sort-versions(@v)
+}
+method list-installed(Str :$name = '' --> Nil) {
+    self.reconcile-installed;
+
+    # 数据源 1：raku-pm 账本
+    my @list = self.installer.list-installed;
+    @list = @list.grep({ $_<name> eq $name }) if $name.chars;
+
+    # 数据源 2：zef 侧（仓库链上、不由 raku-pm 管理，但依赖解析会认）
+    my %own = @list.map({; $_<name> => True });
+    my %zef;
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        for $repo.installed -> $d {
+            my $n = $d.meta<name> // '';
+            next if %own{$n};
+            next if !$n.chars;
+            next if $name.chars && $n ne $name;
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $v.chars;
+            %zef{$n}.push($v);
+        }
+    }
+
+    if $name.chars && @list.elems == 0 && %zef.elems == 0 {
+        say "{$name} 未安装（raku-pm 与 zef 的仓库里都没有）。";
+        say "试试：raku-pm install {$name}";
+        return;
+    }
+    if !$name.chars && @list.elems == 0 && %zef.elems == 0 {
+        say "尚未安装任何包。";
+        return;
+    }
+
+    if @list.elems {
+        say $name.chars ?? "已安装（raku-pm）：{$name}" !! "已安装（raku-pm）：";
+        for @list -> $r {
+            # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标 *
+            my @vs = self.installer.installed-versions($r<name>);
+            my $top = self.installer.installed-version($r<name>);
+            for @vs -> $v {
+                my $mark = ($v eq $top) ?? '*' !! ' ';
+                say "  {$mark} {$r<name>} {$v}";
+            }
+            # 自装/克隆的包显示来源目录 —— 重装或改代码时知道去哪找
+            say "      源：{$r<source>}" if $r<source>.defined && $r<source>.chars;
+        }
+        say "";
+        say "（* = 不指定版本时 `use` 会拿到的那个；`use <模块>:ver<x.y.z>` 可精确选版本）";
+        say "（要让 raku 找得到这些包：{self.installer.raku-lib-spec}）";
+    }
+
+    if %zef.elems {
+        say "" unless $name.chars;
+        if $name.chars {
+            my $vs = self!sort-versions(%zef{$name}).join(', ');
+            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：{$name} $vs";
+        }
+        else {
+            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：";
+            for %zef.keys.sort -> $n {
+                my $vs = self!sort-versions(%zef{$n}).join(', ');
+                say "    {$n} $vs";
+            }
+        }
+    }
+}
+# 打印让 raku 能找到已装包所需的环境变量设置。
+# 多版本解析依赖 CUR::Installation 的元数据，所以必须用 `inst#` 前缀——
+# 少了它，Rakudo 会把目录当普通文件仓库，`:ver<>` 约束就形同虚设。
+method show-env(--> Nil) {
+    my $spec     = self.installer.raku-lib-spec;
+    my $bin-path = self.target.add('bin').absolute;
+    say "# bash / zsh / Git Bash：";
+    say "export RAKULIB=\"$spec\"";
+    say "# 重要：要把 \$bin-path 放到 PATH 最前（在 rakudo site/bin 之前）——";
+    say "# 否则 zef 装的旧 raku-pm wrapper（断链/过期）会排在前面让你敲错版本。";
+    say "export PATH=\"$bin-path:\$PATH\"";
+    say "";
+    say "# PowerShell：";
+    say "\$env:RAKULIB = \"$spec\"";
+    say "\$env:PATH = \"$bin-path;\$env:PATH\"";
+    say "";
+    say "# cmd.exe：";
+    my $w = $spec.subst('\\', '\\\\', :g);
+    my $b = $bin-path.subst('\\', '\\\\', :g);
+    say "set RAKULIB=$w";
+    say "set PATH=$b;%PATH%";
+    say "";
+    say "# 或者每次运行临时指定：";
+    say "raku -I\"$spec\" your-script.raku";
+    say "";
+    say "# bin/ 里是装包时自动放进去的可执行脚本 wrapper（如 raku-pm）——";
+    say "# 加到 PATH 后就能直接敲命令名运行。Windows cmd/PowerShell 上";
+    say "# 如果 PATH 找不到，看看 `$bin-path` 下是不是有 wrapper 文件。";
+    say "";
+
+    # 扫 PATH 中所有 raku-pm 候选：用户装了多个版本后最容易踩这个坑
+    self!show-rakupm-on-path();
+}
+# 列出 PATH 中所有 raku-pm 候选位置 + 状态。
+# 这是「装了多个版本后哪个 raku-pm 会被敲到」的真相来源 —— 如果最前面
+# 那个不是 self.target/bin/raku-pm，用户敲 raku-pm 跑的就是别的副本。
+method !show-rakupm-on-path(--> Nil) {
+    my @cands = self.detect-bin-on-path('raku-pm');
+    return unless @cands;
+    say "PATH 中的 raku-pm 候选（按命中顺序，第一个就是 `raku-pm` 实际跑的那份）：";
+    for @cands.kv -> $i, $c {
+        my $tag = $c<ours> ?? '  ← 自装的（本次）' !! '';
+        # Raku 的 Str **没有 .pad 方法**（那是别的语言的 API）——
+        # 写成 .pad 会直接 "No such method 'pad' for string" 崩掉，
+        # 用户跑 `raku-pm env` 时当场炸。左对齐要用 .fmt('%-Ns')。
+        # 单独存变量：插值里塞引号+格式化串很容易踩转义坑（踩过多次）。
+        my $state = $c<status>.Str.fmt('%-18s');
+        say "  [$i] $state {$c<path>}$tag";
+    }
+    if @cands.first({ !.<ours> && .<status> ~~ any('broken-symlink', 'missing') }) {
+        say "";
+        say "⚠  有断链 / 不存在的旧 wrapper，请手动删除。";
+    }
+}
+# 通用 PATH 候选扫描（按命令名）。简化版：只走 which/where，不碰 cygpath。
+# 返回 List of Hash: path / status / ours。
+#   status = real-file | symlink-ok | broken-symlink | missing
+#   ours   = True 当且仅当 path 解析后等于 self.target/bin/<name>
+# 公开（去掉 !）：测试要直接调，私有方法外部调不到。
+method detect-bin-on-path(Str $name --> List) {
+    my @out;
+    my %seen;
+    my $own-bin = self.target.add('bin').absolute;
+
+    # which -a (Unix) / where (Windows) 列出所有候选。
+    # 不依赖 cygpath —— Windows 用 where（返回 Windows 原生路径），
+    # Unix/Linux/WSL 用 which（返回原生路径），Raku 都能直接处理。
+    # Windows 的 where 只搜标准可执行扩展名（.exe/.bat/.cmd），
+    # 所以额外搜 <name>.bat 以覆盖 bash wrapper 对应的 .bat 文件。
+    my @cands;
+    if $*DISTRO.is-win {
+        for $name, $name ~ '.bat' -> $query {
+            my $proc = run('where', $query, :out, :err);
+            @cands.append($proc.out.slurp(:close).lines.map(*.trim).grep(*.chars))
+                if $proc.exitcode == 0;
+        }
+    }
+    else {
+        my $proc = run('which', '-a', $name, :out, :err);
+        @cands = $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars)
+            if $proc.exitcode == 0;
+    }
+
+    for @cands -> $p {
+        next if %seen{$p}++;
+        my $io = $p.IO;
+        my $status = 'missing';
+        if $io.l {
+            my $target = try { $io.resolve.Str } // '';
+            $status = (!$target.chars || !$target.IO.e) ?? 'broken-symlink' !! 'symlink-ok';
+        }
+        elsif $io.e {
+            $status = 'real-file';
+        }
+        my $ours = $p.starts-with($own-bin);
+        @out.push: %( path => $p, status => $status, ours => $ours );
+    }
+    @out
+}
+method list-available(--> Nil) {
+    say "仓库中的发行版：";
+    my %seen;
+    for self.repos -> $repo {
+        for $repo.all-distributions -> $name {
+            next if %seen{$name}++;
+            say "  · $name";
+        }
+    }
+}
+# 在生态里按名字/描述搜索发行版（同名只显示最新版本）。
+#
+# 已安装的包（raku-pm 账本 + zef 侧仓库链）也纳入结果：
+# search 的真实意图往往是「这东西在哪 / 我装没装」，而不只是「仓库里有没有」。
+# RakuPM 自己就是典型——它不在任何索引里，但已装在 site/（self-upgrade 装的），
+# 过去 search 永远扑空，用户会误以为要把它塞进某个仓库才搜得到。
+method search(Str $q --> Nil) {
+    my @found;
+    for self.repos -> $repo {
+        next unless $repo.can('search-rows');
+        @found.append($repo.search-rows($q));
+    }
+
+    my %installed = self!installed-matching($q);
+
+    my %best;
+    for @found -> %r {
+        my $name = %r<name>;
+        # 注意用 cmp 而不是 > ：RakuPM::Version 只实现了 cmp，
+        # 用 > 会去找 Real/Numeric 而报 "Cannot resolve caller Real(...)"。
+        unless %best{$name}:exists
+            && RakuPM::Version.from-string(%best{$name}<version>).cmp(
+                   RakuPM::Version.from-string(%r<version>)) != Less {
+            %best{$name} = %r;
+        }
+    }
+    # 只装了、仓库里没有的（RakuPM 自己、纯本地开发的包……）
+    my @only-installed = %installed.keys.grep({ %best{$_}:!exists }).sort;
+
+    if %best.elems == 0 && @only-installed.elems == 0 {
+        say "未找到匹配 '$q' 的发行版（仓库与已装包里都没有）";
+        return;
+    }
+
+    say "匹配到 {%best.elems + @only-installed.elems} 个发行版：";
+    for %best.values.sort(*<name>) -> %r {
+        # 注意：字符串里 `$tag{...}` 会被 Raku 当成对 $tag 的关联下标访问
+        # （"Type Str does not support associative indexing"），
+        # 所以这里必须用 `{$tag}` 显式插值块。
+        my $tag = %r<repo> ?? "[{%r<repo>}] " !! '';
+        # 仓库里有、且本地也装了 → 标注已装版本。装了很多个时只报最高 + 数量，
+        # 否则一行能拖出十几屏（自装的 RakuPM 就是重灾区）。
+        my @iv = @(%installed{%r<name>} // []);
+        my $have = @iv.elems
+            ?? "  （已装 " ~ (@iv.elems > 1
+                                ?? "{@iv[*-1]} 等 {@iv.elems} 个版本"
+                                !! @iv[0]) ~ "）"
+            !! '';
+        say "  · {$tag}{%r<name>} {%r<version>}  ({%r<auth> // '?'}){$have}";
+        say "    {%r<description> // ''}" if %r<description>;
+    }
+    for @only-installed -> $n {
+        my @iv = @(%installed{$n});
+        my $vs = @iv.elems > 1 ?? "{@iv[*-1]} 等 {@iv.elems} 个版本" !! (@iv[0] // '');
+        say "  · [已装] $n $vs";
+    }
+    say "\n（[方括号] 为发行版来自哪个仓库；同名只显示最高版本；";
+    say "  [已装] = 本地已安装但不在任何仓库索引里）";
+}
+# 收集本地已安装、且匹配关键词的包：name => 版本列表。
+# 数据源两路：raku-pm 账本（含 self-upgrade 装的 RakuPM 自己）+
+# 仓库链上 zef 装的（跳过自己的 site/，那份已在账本里）。
+# 匹配范围：发行版名 + provides（装了的包常只记得模块名）。
+method !installed-matching(Str $q --> Hash) {
+    my $lc = $q.lc;
+    my %out;
+
+    for self.installer.list-installed -> $e {
+        my $n = $e<name> // '';
+        next unless $n.chars;
+        my @prov = @($e<provides> // []);
+        next unless $n.lc.contains($lc) || @prov.first({ .lc.contains($lc) }).defined;
+        # 外层括号必须加：slurpy 展开会让 sort-versions 收到多个独立参数而报错
+        my @v = RakuPM::Version.new.sort-versions(
+            (|@($e<versions> // []), ($e<version> // '')));
+        %out{$n} = @v if @v.elems;
+    }
+
+    my $own = self.installer.repo-prefix.absolute;
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        next if (try $repo.prefix.absolute) eq $own;
+        for $repo.installed -> $d {
+            my $n = $d.meta<name> // '';
+            next unless $n.chars;
+            my %prov = $d.meta<provides> // %%;
+            my @names = %prov ~~ Hash ?? %prov.keys !! @(%prov);
+            next unless $n.lc.contains($lc) || @names.first({ .lc.contains($lc) }).defined;
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $v.chars;
+            %out{$n} = [] unless %out{$n}:exists;
+            %out{$n}.push($v) unless $v (elem) @(%out{$n});
+        }
+    }
+    %out
+}
+# 展示锁文件内容
+method show-lock(--> Nil) {
+    print self.lock.describe;
+}
+# 校验所有已安装包的内容完整性
+method verify-all(--> Nil) {
+    my @list = self.installer.list-installed;
+    my $bad = 0;
+    for @list -> $r {
+        my $ok = self.store.verify($r<name>, $r<version>);
+        say "  {$r<name>} {$r<version>}: {$ok ?? '正常' !! '已被修改'}";
+        $bad++ unless $ok;
+    }
+    say $bad == 0 ?? "✓ 全部 {@list.elems} 个包校验通过" !! "✗ {$bad} 个包校验失败";
+}
+# :$version 为空 → 整包卸载（所有版本）；指定 → 只卸那一个版本，其余保留。
+method uninstall(Str $name, Str :$version = '' --> Nil) {
+    my $ver = $version.trim;
+    self.installer.uninstall($name, :$ver);
+    # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
+    self.lock.remove($name) unless $ver.chars;
+    say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";
+}
+# 查某个模块的已装版本与激活版本（raku-pm version <模块名>）。
+# 数据源两处：raku-pm 自己的账本（target/site），以及进程仓库链上的
+# Installation 仓库（zef 装的 site/home/vendor）。激活 = `use <模块>` 时
+# 实际加载的那份：raku-pm site 在 RAKULIB 上排最前，有就取其中最高版本；
+# 否则取仓库链上第一个命中的版本。
+method module-version(Str $name --> Nil) {
+    my @own = self.installer.installed-versions($name);
+
+    my @chain;
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        for $repo.installed -> $d {
+            next unless ($d.meta<name> // '') eq $name;
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $v.chars;
+            # raku-pm site 里已列过的版本不再重复（RAKULIB 设了时自己的 site 也在链上）
+            next if $v (elem) @own;
+            my $prefix = try { $repo.prefix.absolute } // '';
+            @chain.push(%( version => $v, source => $prefix ));
+        }
+    }
+
+    unless @own.elems || @chain.elems {
+        say "{$name} 未安装（raku-pm 与 zef 的仓库里都没找到）。";
+        say "试试：raku-pm install {$name}";
+        return;
+    }
+
+    say "{$name} 的已安装版本：";
+    my $active = @own.elems ?? self.installer.installed-version($name) !! @chain[0]<version>;
+    for @own -> $v {
+        my $mark = ($v eq $active) ?? '   ← 激活（raku-pm site）' !! '';
+        say "  {$v}{$mark}";
+    }
+    for @chain -> $r {
+        my $mark = (!@own.elems && $r<version> eq $active)
+            ?? '   ← 激活（仓库链第一个命中）' !! '';
+        say "  {$r<version>}   （{$r<source>}）{$mark}";
+    }
+    say "";
+    say "激活 = 不指定版本时 `use {$name}` 实际加载的那份；";
+    say "多版本精确选：`use {$name}:ver<x.y.z>`（RAKULIB：{self.installer.raku-lib-spec}）。";
+}
