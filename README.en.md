@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.25.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.26.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -866,7 +866,9 @@ raku -e 'use File::Temp:ver<0.0.10>; say tempfile'
 
 ```bash
 raku -Ilib bin/raku-pm.raku list           # packages installable from the repos
-raku -Ilib bin/raku-pm.raku search Temp    # search every repo ([brackets] = which repo)
+raku -Ilib bin/raku-pm.raku search Temp    # searches repo indexes AND locally installed dists
+                                           # ([brackets] = which repo; installed-only dists
+                                           #  are tagged with the literal label "[已装]")
 raku -Ilib bin/raku-pm.raku repos          # list configured repos
 raku -Ilib bin/raku-pm.raku installed      # installed packages and versions
 raku -Ilib bin/raku-pm.raku installed Foo  # just Foo's versions (* = active)

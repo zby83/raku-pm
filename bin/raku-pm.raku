@@ -106,7 +106,7 @@ sub help-text() {
   native <本地库>…                                      检查系统本地库是否可用
   native --installed                                    扫描已装发行版声明的本地库
   fetch <模块> [--version=X] [--to=<目录>]                取源码到指定目录（不安装），用来搭本地仓库
-  search  <关键词>                                      在所有仓库里搜索发行版
+  search  <关键词>                                      搜索发行版（仓库索引 + 本地已装的包）
   repos                                                 列出已配置的仓库
   repos add <别名|URL|本地目录> [--name=名字]              添加索引或本地目录仓库（给目录=本地仓库）
   repos remove <名字|URL|本地目录>                        移除仓库

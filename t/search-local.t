@@ -48,9 +48,16 @@ make-dist($base.add('HTTP-Client'), :name('HTTP-Client'), :version('1.2.0'),
 make-dist($base.add('Web-App'), :name('Web-App'), :version('2.0.0'),
           :desc('Web 应用，依赖 HTTP-Client 和 JSON'), :provides(['Web::App']));
 
+# 仓库根上自己也放一份 META6.json —— 模拟"容器目录 + 单包"两种布局并存
+# （比如站在某个源码仓库根目录里，根是它自己、子目录里还有别的包）
+$base.add('META6.json').spurt(to-json({
+    name => 'SelfDist', version => '3.1.0', auth => 'demo:raku',
+    description => '仓库根上的发行版', provides => ['SelfDist'], depends => {},
+}, :sorted-keys));
+
 my $repo = RakuPM::Repository::Local.new(:root($base));
 
-plan 8;
+plan 11;
 
 # —— 最关键的回归断言：Client.search 就是靠这个 can() 决定要不要跳过本仓库 ——
 ok $repo.can('search-rows'),
@@ -82,5 +89,18 @@ is $repo.search-rows('绝对不存在的包名ZZZ').elems, 0, '搜不到时返�
 my %row = $repo.search-rows('HTTP-Client').first({ .<name> eq 'HTTP-Client' });
 is %row.keys.sort.join(','), 'auth,description,name,repo,version',
    '返回的记录含 Client.search 需要的全部字段（与 Ecosystem 同契约）';
+
+# —— 仓库根上自己是发行版（单包布局）也应被收录 ——
+# 场景：站在某个包的源码仓库根目录里，local:. 指向这里。
+# 以前 Local 只扫子目录，根上的 META6.json 看不见 → search 自己的名字"未找到"
+# （RakuPM 没发布到任何生态索引，两层都落空）。
+my $single = RakuPM::Repository::Local.new(:root($base));
+my @own = $single.all-distributions;
+ok @own.first({ $_ eq 'SelfDist' }).defined,
+   '仓库根上的 META6.json 也被收录（单包布局）';
+
+my @srow = $single.search-rows('SelfDist');
+is @srow.elems, 1, '单包布局下 search 能搜到自己';
+is @srow[0]<version>, '3.1.0', '搜到的是根上 META6.json 的版本';
 
 done-testing;

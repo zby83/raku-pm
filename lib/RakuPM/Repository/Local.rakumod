@@ -45,6 +45,28 @@ method !index(--> Hash) {
                 %providers{$mod}.push($name);
             }
         }
+
+        # 仓库根上自己就是一个发行版（META6.json 在根目录）也收录。
+        #
+        # 之前只扫子目录，于是「指向一个正在开发的单个包的目录」永远看不见它：
+        # 站在 raku-pm 源码仓库根目录里 `search RakuPM` 会报"未找到"——
+        # RakuPM 没发布到任何生态索引，local:. 又看不见根上的 META6.json。
+        # 现在两种布局都认：容器目录（repo/DistA/META6.json）与单包目录
+        # （my-pkg/META6.json）。根上没有 META 文件时行为与以前完全一致。
+        for <META6.json META.json> -> $fname {
+            my $root-meta = $!root.add($fname);
+            next unless $root-meta.e;
+            my $parser = $fname eq 'META6.json' ?? 'from-meta6-file' !! 'from-meta-file';
+            my $dist   = RakuPM::Distribution."$parser"($root-meta);
+            my $name   = $dist.name;
+            %dist-meta{$name}.push($dist);
+            %dist-version{$name}.push($dist.version);
+            %source-dir{"$name\0{$dist.version}"} = $!root;
+            for @(($dist.provides) // []) -> $mod {
+                %providers{$mod}.push($name);
+            }
+            last;   # META6.json 优先，有它就不再看 META.json
+        }
     }
     return %(providers => %providers, versions => %dist-version,
              metas => %dist-meta, source-dirs => %source-dir);

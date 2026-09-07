@@ -1039,17 +1039,21 @@ method list-available(--> Nil) {
     }
 }
 
-# 在生态里按名字/描述搜索发行版（同名只显示最新版本）
+# 在生态里按名字/描述搜索发行版（同名只显示最新版本）。
+#
+# 已安装的包（raku-pm 账本 + zef 侧仓库链）也纳入结果：
+# search 的真实意图往往是「这东西在哪 / 我装没装」，而不只是「仓库里有没有」。
+# RakuPM 自己就是典型——它不在任何索引里，但已装在 site/（self-upgrade 装的），
+# 过去 search 永远扑空，用户会误以为要把它塞进某个仓库才搜得到。
 method search(Str $q --> Nil) {
     my @found;
     for @!repos -> $repo {
         next unless $repo.can('search-rows');
         @found.append($repo.search-rows($q));
     }
-    if @found.elems == 0 {
-        say "未找到匹配 '$q' 的发行版";
-        return;
-    }
+
+    my %installed = self!installed-matching($q);
+
     my %best;
     for @found -> %r {
         my $name = %r<name>;
@@ -1061,16 +1065,76 @@ method search(Str $q --> Nil) {
             %best{$name} = %r;
         }
     }
-    say "匹配到 {%best.elems} 个发行版：";
+    # 只装了、仓库里没有的（RakuPM 自己、纯本地开发的包……）
+    my @only-installed = %installed.keys.grep({ %best{$_}:!exists }).sort;
+
+    if %best.elems == 0 && @only-installed.elems == 0 {
+        say "未找到匹配 '$q' 的发行版（仓库与已装包里都没有）";
+        return;
+    }
+
+    say "匹配到 {%best.elems + @only-installed.elems} 个发行版：";
     for %best.values.sort(*<name>) -> %r {
         # 注意：字符串里 `$tag{...}` 会被 Raku 当成对 $tag 的关联下标访问
         # （"Type Str does not support associative indexing"），
         # 所以这里必须用 `{$tag}` 显式插值块。
         my $tag = %r<repo> ?? "[{%r<repo>}] " !! '';
-        say "  · {$tag}{%r<name>} {%r<version>}  ({%r<auth> // '?'})";
+        # 仓库里有、且本地也装了 → 标注已装版本。装了很多个时只报最高 + 数量，
+        # 否则一行能拖出十几屏（自装的 RakuPM 就是重灾区）。
+        my @iv = @(%installed{%r<name>} // []);
+        my $have = @iv.elems
+            ?? "  （已装 " ~ (@iv.elems > 1
+                                ?? "{@iv[*-1]} 等 {@iv.elems} 个版本"
+                                !! @iv[0]) ~ "）"
+            !! '';
+        say "  · {$tag}{%r<name>} {%r<version>}  ({%r<auth> // '?'}){$have}";
         say "    {%r<description> // ''}" if %r<description>;
     }
-    say "\n（[方括号] 为发行版来自哪个仓库；同名只显示最高版本）";
+    for @only-installed -> $n {
+        my @iv = @(%installed{$n});
+        my $vs = @iv.elems > 1 ?? "{@iv[*-1]} 等 {@iv.elems} 个版本" !! (@iv[0] // '');
+        say "  · [已装] $n $vs";
+    }
+    say "\n（[方括号] 为发行版来自哪个仓库；同名只显示最高版本；";
+    say "  [已装] = 本地已安装但不在任何仓库索引里）";
+}
+
+# 收集本地已安装、且匹配关键词的包：name => 版本列表。
+# 数据源两路：raku-pm 账本（含 self-upgrade 装的 RakuPM 自己）+
+# 仓库链上 zef 装的（跳过自己的 site/，那份已在账本里）。
+# 匹配范围：发行版名 + provides（装了的包常只记得模块名）。
+method !installed-matching(Str $q --> Hash) {
+    my $lc = $q.lc;
+    my %out;
+
+    for $!installer.list-installed -> $e {
+        my $n = $e<name> // '';
+        next unless $n.chars;
+        my @prov = @($e<provides> // []);
+        next unless $n.lc.contains($lc) || @prov.first({ .lc.contains($lc) }).defined;
+        # 外层括号必须加：slurpy 展开会让 sort-versions 收到多个独立参数而报错
+        my @v = RakuPM::Version.new.sort-versions(
+            (|@($e<versions> // []), ($e<version> // '')));
+        %out{$n} = @v if @v.elems;
+    }
+
+    my $own = $!installer.repo-prefix.absolute;
+    for $*REPO.repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        next if (try $repo.prefix.absolute) eq $own;
+        for $repo.installed -> $d {
+            my $n = $d.meta<name> // '';
+            next unless $n.chars;
+            my %prov = $d.meta<provides> // %%;
+            my @names = %prov ~~ Hash ?? %prov.keys !! @(%prov);
+            next unless $n.lc.contains($lc) || @names.first({ .lc.contains($lc) }).defined;
+            my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $v.chars;
+            %out{$n} = [] unless %out{$n}:exists;
+            %out{$n}.push($v) unless $v (elem) @(%out{$n});
+        }
+    }
+    %out
 }
 
 # 展示锁文件内容
