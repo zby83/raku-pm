@@ -353,9 +353,7 @@ method installed-versions(Str $name --> List) {
     # 兼容老账本：早期只记单个 version 字段
     my @v = |@($r<versions> // []), ($r<version> // '');
     # 注意：semver 比较才是对的，"0.13.0" > "0.9.2"，不是字典序
-    @v.grep(*.chars).unique
-        .sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) })
-        .List
+    RakuPM::Version.new.sort-versions(@v)
 }
 
 # ============ 内部实现 ============
@@ -386,7 +384,9 @@ method !record(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     %entry<installed-at> = DateTime.now.Str;
     %entry<source> = $source if $source.chars;
     my @vs = |@(%entry<versions> // []), $dist.version;
-    %entry<versions> = @vs.unique.sort.List;
+    # 同样按 semver 升序存（与 installed-versions 同规则）。虽然读取时会重新
+    # 按 semver 排序，但让盘上的顺序也正确，免得以后有人直接取 [*-1] 踩坑。
+    %entry<versions> = RakuPM::Version.new.sort-versions(@vs);
 
     $idx.defined ?? (@list[$idx] = %entry) !! @list.push(%entry);
 

@@ -75,4 +75,26 @@ is RakuPM::Version.new.pick-best("0.2+", <0.1 0.2 0.3>), "0.3",
     is %h<ver>,    '1.0',           '深层模块名 + :ver<> 正常';
 }
 
+# 版本排序（统一入口 sort-versions）
+# 回归：installed 的 zef 侧展示曾用 .unique.sort（字典序），
+# 把 0.9.2 排到 0.13.0 后面 —— 与 raku-pm 账本侧（semver）不一致。
+{
+    my @in  = <0.9.2 0.13.0 0.10.0 0.2.0>;
+    my @got = RakuPM::Version.new.sort-versions(@in);
+
+    is @got.join(', '), '0.2.0, 0.9.2, 0.10.0, 0.13.0',
+       'sort-versions 按 semver 升序（不是字典序）';
+
+    # 排序结果的最高版本必须是 semver 意义上的最高
+    is @got[*-1], '0.13.0', '取末位得到 semver 最高版本（字典序会错成 0.9.2）';
+
+    # 去重 + 去空串
+    my @dup = RakuPM::Version.new.sort-versions(['1.0.0', '', '1.0.0', '0.1.0', Str]);
+    is @dup.join(', '), '0.1.0, 1.0.0', 'sort-versions 去重并去掉空版本串';
+
+    # 单元素 / 空输入不能炸
+    is RakuPM::Version.new.sort-versions(['2.0.0']).join(','), '2.0.0', '单元素正常';
+    is RakuPM::Version.new.sort-versions([]).elems, 0, '空输入返回空列表';
+}
+
 done-testing;

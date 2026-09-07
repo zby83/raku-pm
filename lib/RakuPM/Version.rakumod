@@ -109,3 +109,18 @@ method pick-best(Str $constraint, @versions --> Str) {
     # 否则像 "0.2" 会被归一成 "0.2.0"，与 available-versions 对不上导致找不到。
     @ok[0][0]
 }
+
+# 版本字符串列表按 semver 升序（去重 + 去空）。
+#
+# 不能用字典序：字典序里 "0.13.0" < "0.9.2"（因为 '1' < '9'），
+# 会把 0.9.2 误当成最高版本（用户的实测案例：装了 0.9.2 与 0.13.0 后，
+# installed 的星号标在 0.9.2 上）。
+#
+# 这是全项目统一的版本排序入口——别在调用处再手写比较器，
+# 否则容易有的地方 semver、有的地方字典序，显示与取最高版本就会不一致。
+method sort-versions(@versions --> List) {
+    # .defined 不能省：账本里偶尔会混进未定义值，直接 .chars 会刷一屏警告
+    @versions.grep({ .defined && .chars }).unique
+        .sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) })
+        .List
+}

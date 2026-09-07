@@ -791,7 +791,7 @@ method show-store(Str $name = '' --> Nil) {
         my @vs = $!store.cached-versions($n);
         my $active = $!installer.installed-version($n);
         # 版本目录按 semver 升序（与 installed-versions 同规则，不用字典序）
-        @vs = @vs.sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) });
+        @vs = RakuPM::Version.new.sort-versions(@vs);
         for @vs -> $v {
             my $mark = ($active.defined && $active eq $v) ?? '*' !! ' ';
             my $ok   = $!store.verify($n, $v) ?? '' !! '  [校验失败]';
@@ -836,6 +836,13 @@ method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
 # 列出已安装。
 # :$name 可选 —— 给模块名时只看那一个（它的全部版本、激活标记与来源）；
 # 不给则列全部（own + zef 侧）。
+# 版本字符串列表按 semver 升序（去重 + 去空）。
+# 走 RakuPM::Version.sort-versions 统一入口——字典序会把 0.9.2 误判成
+# 高于 0.13.0，显示与「取最高版本」都会错。
+method !sort-versions(@v --> List) {
+    RakuPM::Version.new.sort-versions(@v)
+}
+
 method list-installed(Str :$name = '' --> Nil) {
     self.reconcile-installed;
 
@@ -890,12 +897,14 @@ method list-installed(Str :$name = '' --> Nil) {
     if %zef.elems {
         say "" unless $name.chars;
         if $name.chars {
-            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：{$name} {%zef{$name}.unique.sort.join(', ')}";
+            my $vs = self!sort-versions(%zef{$name}).join(', ');
+            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：{$name} $vs";
         }
         else {
             say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：";
             for %zef.keys.sort -> $n {
-                say "    {$n} {%zef{$n}.unique.sort.join(', ')}";
+                my $vs = self!sort-versions(%zef{$n}).join(', ');
+                say "    {$n} $vs";
             }
         }
     }
