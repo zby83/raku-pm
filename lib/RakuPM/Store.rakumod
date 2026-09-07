@@ -310,10 +310,21 @@ method !collect-files(IO::Path $dir --> List) {
 # md5-hex 来自 RakuPM::MD5（内置纯 Raku 实现，Blob → 小写十六进制），
 # 指纹值与生态版 Digest::MD5 完全一致，老 store 条目兼容。
 
-# 递归复制目录树
+# 递归复制目录树（收进 store 时用）。
+#
+# 跳过 .precomp：它是预编译字节码——派生产物，装包时会重新生成，不是发行版内容。
+# 实测一份 RakuPM：源码 lib 224KB，而 lib/.precomp 有 3.8MB（49 个文件），
+# 是源码的 17 倍。收进来只会让 store 无谓膨胀，更要命的是内容指纹
+# （!fingerprint，纯 Raku MD5 只有 ~0.2MB/s）得把这 3.8MB 全读一遍算哈希，
+# 单版本就要十几秒——`raku-pm store` 在多版本 RakuPM 上「卡住」就是它。
+#
+# 注意：只改【复制进 store】这一步，不改 !collect-files/!fingerprint。
+# 老条目里已经带着 .precomp，它们的 .digest 当初就是「含 .precomp」算出来的，
+# 指纹逻辑一动就会全部误报 [校验失败]。新条目不含 .precomp，自洽即可。
 method !copy-tree(IO::Path $src, IO::Path $dest --> Nil) {
     $dest.mkdir;
     for $src.dir -> $entry {
+        next if $entry.basename eq '.precomp';
         my $d = $dest.add($entry.basename);
         $entry.d ?? self!copy-tree($entry, $d) !! $entry.copy($d);
     }

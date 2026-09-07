@@ -118,7 +118,8 @@ sub help-text() {
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
   env                                                   打印 RAKULIB/PATH 该怎么设
-  store [模块名]                                         查看本地存储（给模块名只看它，附各版本完整路径）
+  store [模块名] [--verify]                              查看本地存储（给模块名只看它，附各版本完整路径）
+                                                          --verify 才重算内容指纹（默认不校验：很慢）
   lock                                                  查看锁文件
   verify                                                校验已装包完整性
 
@@ -407,7 +408,7 @@ sub MAIN(*@args) {
         when 'list'      { $client.list-available; }
         when 'installed' { $client.list-installed(:name(@positional[0] // '')); }
         when 'env'       { $client.show-env; }
-        when 'store'     { $client.show-store(@positional[0] // ''); }
+        when 'store'     { $client.show-store(@positional[0] // '', :verify(?%opts<verify>)); }
         when 'lock'      { $client.show-lock; }
         when 'verify'    { $client.verify-all; }
         default          { die "未知命令 '$cmd'（试试 `raku-pm help`）"; }

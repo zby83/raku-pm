@@ -772,7 +772,12 @@ method !rm-tree(IO::Path $dir --> Nil) {
 # 展示 store 中缓存了哪些包。
 # :$name 可选 —— 给模块名时只看那一个（展示它的全部缓存版本与各自的完整路径）；
 # 不给则列全部。行内星号 = 当前激活版本。
-method show-store(Str $name = '' --> Nil) {
+#
+# :$verify 默认 False —— 这是个「列目录」命令，不该顺手把每个版本的全部文件
+# 读一遍算 MD5。纯 Raku 的 MD5 只有 ~0.2MB/s，store 里存了多份 RakuPM 时
+# （每份含 lib + bin）光哈希就要几十秒，看起来像卡死。
+# 真要校验内容完整性请用 --verify，或用专门的 `raku-pm verify`。
+method show-store(Str $name = '', Bool :$verify = False --> Nil) {
     my @names = $name.chars ?? $!store.all-names.grep(* eq $name) !! $!store.all-names;
 
     if @names.elems == 0 {
@@ -794,7 +799,10 @@ method show-store(Str $name = '' --> Nil) {
         @vs = RakuPM::Version.new.sort-versions(@vs);
         for @vs -> $v {
             my $mark = ($active.defined && $active eq $v) ?? '*' !! ' ';
-            my $ok   = $!store.verify($n, $v) ?? '' !! '  [校验失败]';
+            # 默认不校验（见方法头注释）：只标出「有没有记过指纹」，O(1) 不读文件内容。
+            my $ok = $verify
+                ?? ($!store.verify($n, $v) ?? '' !! '  [校验失败]')
+                !! ($!store.digest-of($n, $v).chars ?? '' !! '  [无指纹]');
             # 完整路径 = store 的真实磁盘目录（名称里的 :: 已换成 -，path-for 给出真相）
             my $path = $!store.path-for($n, $v).absolute;
             say "  {$mark} {$n} {$v}{$ok}";
@@ -802,7 +810,14 @@ method show-store(Str $name = '' --> Nil) {
         }
     }
     say "";
-    say "（* = 当前激活版本；路径是 store 里该版本源码缓存的完整位置，重装不需要再下载）";
+    if $verify {
+        say "（* = 当前激活版本；[校验失败] = 内容指纹对不上，可能被改动过）";
+    }
+    else {
+        say "（* = 当前激活版本；路径是 store 里该版本源码缓存的完整位置，重装不需要再下载）";
+        say "（默认不重算内容指纹——那要把每个版本的文件全读一遍，很慢；";
+        say "  要校验完整性请加 --verify，或用 `raku-pm verify`）";
+    }
 }
 
 # 对账自愈：site/（自己的安装仓库）里有、账本却缺记的包 → 补记。
