@@ -105,10 +105,11 @@ sub help-text() {
   install <路径>    [--locked] [--no-test] [--no-build] [--dry]   从本地目录安装，如 install .
   native <本地库>…                                      检查系统本地库是否可用
   native --installed                                    扫描已装发行版声明的本地库
+  fetch <模块> [--version=X] [--to=<目录>]                取源码到指定目录（不安装），用来搭本地仓库
   search  <关键词>                                      在所有仓库里搜索发行版
   repos                                                 列出已配置的仓库
-  repos add <别名|URL>                                   添加生态索引（rea/cpan/p6c/zef）
-  repos remove <名字|URL>                                移除仓库
+  repos add <别名|URL|本地目录> [--name=名字]              添加索引或本地目录仓库（给目录=本地仓库）
+  repos remove <名字|URL|本地目录>                        移除仓库
   repos update [名字|URL]                                刷新索引缓存（不加名 = 全部）
   upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
@@ -142,8 +143,23 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
                               rea   …/Raku/REA/main/META.json              生态存档，约 15k，含历史版本
                               cpan  …/Perl6-ecosystems/master/cpan1.json   CPAN 上的 Perl6 模块
                               p6c   …/Perl6-ecosystems/master/p6c1.json    旧生态存档
-  repos remove <名字|URL>   移除仓库
+  repos remove <名字|URL|本地目录>   移除仓库
   repos update [名字|URL]   强制刷新索引缓存（zef update 同款；不加名 = 全部）
+
+本地目录仓库（不需要任何索引文件）：
+  一个目录下挂多个「发行版子目录」，每个子目录里放 META6.json + lib/ 即被收录：
+    ~/my-dists/
+      ├── HTTP-Client/{META6.json, lib/...}
+      └── Web-App/{META6.json, lib/...}
+  配置它：raku-pm repos add ~/my-dists        （给的是目录 → 自动识别为本地仓库）
+  填内容：raku-pm fetch HTTP::Client --to=~/my-dists   或自己把包目录放/软链进去
+  之后：  install / search / 依赖解析 都会认这个仓库里的包。
+  注意：本地仓库是【源码来源】，不是已安装的包 —— 已装的在 $RAKUPM_TARGET/site/。
+  单个正在开发的包不必建仓库，直接 raku-pm install ./my-pkg 即可（会自动装依赖）。
+
+安装位置：
+  --target=<路径> 可指定安装到哪（优先于环境变量 RAKUPM_TARGET，默认 ~/.raku-pm）。
+  RAKUPM_TARGET 仍是环境变量形式的等价写法。
 
 说明：
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
@@ -231,10 +247,6 @@ sub MAIN(*@args) {
     }
 
     my $repo-root = %*ENV<RAKUPM_REPO>   // '.';
-    # $*HOME 是 Raku 内置变量，类型就是 IO::Path：Windows 上给 C:\Users\...、
-    # Unix 上给 /home/...，配合 .add 自动用对分隔符 —— 不需要自己判断系统。
-    # （外层 .IO 是给 RAKUPM_TARGET 那个字符串兜的，不是给 $*HOME 的。）
-    my $target    = (%*ENV<RAKUPM_TARGET> // $*HOME.add('.raku-pm')).IO;
 
     # 解析 --key 或 --key=value 形式的选项
     my (%opts, @positional);
@@ -247,6 +259,21 @@ sub MAIN(*@args) {
             @positional.push($a);
         }
     }
+
+    # 安装目标根：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm
+    # （命令行显式指定优先于环境，两级都允许。）
+    # $*HOME 是 Raku 内置变量，类型就是 IO::Path：Windows 上给 C:\Users\...、
+    # Unix 上给 /home/...，配合 .add 自动用对分隔符 —— 不需要自己判断系统。
+    # （外层 .IO 是给 RAKUPM_TARGET 那个字符串兜的，不是给 $*HOME 的。）
+    # 注意 --target= 必须跟在命令后面写（本 CLI 所有选项都这样；写在命令前会被
+    # Raku MAIN 当成命名参数拦掉并打印 USAGE，--dry / --from 等同理）。
+    my $target = do {
+        my $t = (%opts<target> ~~ Str && %opts<target>.trim.chars)
+            ?? %opts<target>.trim
+            !! '';
+        $t.chars ?? $t.IO
+                 !! (%*ENV<RAKUPM_TARGET> // $*HOME.add('.raku-pm')).IO;
+    };
 
     # :promote-bin —— zef 同款：装完把 wrapper 也放进 rakudo site/bin（在 PATH 上），
     # 这样 `raku-pm install .` 装完命令立即可用，不用手动改 PATH。
@@ -320,6 +347,15 @@ sub MAIN(*@args) {
                             :only(?%opts<only>),
                             :dry(?%opts<dry>));
         }
+        when 'fetch' {
+            # 只取源码不安装。用于填充本地目录仓库：
+            #   raku-pm fetch Foo --to=~/my-dists && raku-pm repos add ~/my-dists
+            die "请指定要获取的模块名，例如：raku-pm fetch Foo --to=./my-dists"
+                unless @positional;
+            $client.fetch(@positional[0],
+                          :to(%opts<to> ~~ Str ?? %opts<to> !! '.'),
+                          :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
+        }
         when 'search' {
             die "请指定搜索关键词" unless @positional;
             $client.search(@positional.join(' '));
@@ -354,9 +390,14 @@ sub MAIN(*@args) {
             given $sub {
                 when 'list' | 'ls' { $client.list-repos; }
                 when 'add' {
-                    die "请指定要添加的仓库别名或 URL（如 rea / cpan / https://...）"
+                    die "请指定要添加的仓库：别名 / URL / 本地目录\n"
+                      ~ "  例：repos add rea            （生态索引别名）\n"
+                      ~ "      repos add https://...    （生态索引 URL）\n"
+                      ~ "      repos add ./my-dists     （本地目录，目录即索引）"
                         unless @positional;
-                    $client.add-repo(@positional[0]);
+                    # --name= 只在添加【本地目录】时有意义（目录名不好看时可自起）
+                    my $nm = %opts<name> ~~ Str ?? %opts<name> !! '';
+                    $client.add-repo(@positional[0], :name($nm));
                 }
                 when 'remove' | 'rm' | 'del' {
                     die "请指定要移除的仓库名字或 URL" unless @positional;

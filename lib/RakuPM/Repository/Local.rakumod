@@ -9,6 +9,9 @@ use RakuPM::Repository;
 unit class RakuPM::Repository::Local does RakuPM::Repository;
 
 has IO::Path $.root is required;
+# 仓库名（配置里给的）。多本地仓库时 search 结果靠它区分来自哪个仓库；
+# 缺省 'local' 对应那条内置的 local:. 目录仓库。
+has Str $.name = 'local';
 
 method id(--> Str) { "local:{$!root}" }
 
@@ -91,7 +94,7 @@ method search-rows(Str $q --> List) {
                          version     => $d.version,
                          auth        => $d.auth // '',
                          description => $desc,
-                         repo        => 'local' ));
+                         repo        => $!name ));
         }
     }
     @out.List

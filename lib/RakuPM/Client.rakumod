@@ -106,9 +106,10 @@ method list-repos(--> Nil) {
     }
 }
 
-method add-repo(Str $spec --> Nil) {
+# :$name 仅对本地目录仓库有意义（目录名不好看时可以自己起一个）。
+method add-repo(Str $spec, Str :$name = '' --> Nil) {
     self!ensure-configurable;
-    say $!repositories.add($spec);
+    say $!repositories.add($spec, :$name);
 }
 
 method remove-repo(Str $spec --> Nil) {
@@ -1445,6 +1446,82 @@ method !source-dir-for(RakuPM::Distribution $dist --> IO::Path) {
         return $dir if $dir.defined && $dir.d;
     }
     die "无法定位发行版 {$dist.name} {$dist.version} 的源码目录";
+}
+
+# 把某个发行版的源码取到指定目录 —— 只取源码，不安装、不解析依赖。
+#
+# 主要用途是填充「本地目录仓库」：
+#   raku-pm fetch HTTP::Client --to=~/my-dists
+#   raku-pm repos add ~/my-dists
+# 之后这些包就能按名安装、能被依赖解析自动找到、也能被 search 搜到。
+#
+# 刻意不复用 !resolve：那边会把依赖一起解析，而 fetch 只想要目标这一份源码；
+# 本地场景里依赖未必在任何仓库中，一 resolve 就死。
+#
+# :$version  精确版本；不给则取满足约束的最高版本（即最新）
+# :$to       目标目录，默认当前目录。会在其下建 <发行版名>/ 子目录。
+method fetch(Str $spec, Str :$to = '.', Str :$version = '' --> Nil) {
+    my $constraint = $version.trim.chars ?? "= {$version.trim}" !! '';
+
+    # 既能按模块名（provides）也能按发行版名取
+    my @names = |self!dist-names-for-module($spec);
+    @names.push($spec) unless @names.elems;
+
+    my ($name, $ver) = ('', '');
+    for @names.unique -> $n {
+        my @vs;
+        for @!repos -> $r { @vs.append(|$r.available-versions($n)) }
+        @vs = @vs.grep(*.chars).unique;
+        next unless @vs.elems;
+        my $best = RakuPM::Version.new.pick-best($constraint, @vs);
+        next unless $best.chars;
+        ($name, $ver) = ($n, $best);
+        last;
+    }
+
+    unless $name.chars {
+        die "在所有已配置的仓库里都找不到 {$spec}"
+          ~ ($constraint.chars ?? "（版本约束 {$constraint}）" !! '')
+          ~ "。\n已配置的仓库：{@!repos.map(*.id).join(', ')}";
+    }
+
+    my $dist;
+    for @!repos -> $r {
+        $dist = try $r.fetch-distribution($name, $ver);
+        last if $dist.defined;
+    }
+    die "无法从仓库读取 {$name} {$ver} 的元数据" unless $dist.defined;
+
+    # 生态仓库会在这一步下载 tar 包并解包（带缓存，重复取不重复下载）
+    my $src = self!source-dir-for($dist);
+
+    my $dest-root = $to.IO;
+    $dest-root.mkdir;
+    my $safe = $name.subst('::', '-', :g);
+    my $dest = $dest-root.add($safe);
+    # 同名不同版本并存：目录已存在就带上版本号，避免静默覆盖
+    $dest = $dest-root.add("{$safe}-{$ver}") if $dest.d;
+
+    self!copy-dir($src, $dest);
+
+    say "==> 已取到源码：{$name} {$ver}";
+    say "    源  ：{$src.absolute}";
+    say "    目标：{$dest.absolute}";
+    say "";
+    say "把它加成仓库就能按名安装（依赖解析与 search 也认）：";
+    say "    raku-pm repos add {$dest-root.absolute}";
+}
+
+# 递归复制目录树（fetch 用）。
+# 跳过 .precomp：预编译字节码是派生产物，复制它只会白占空间、
+# 并让后续内容指纹计算慢十几倍（见 Store.!copy-tree 的同款处理）。
+method !copy-dir(IO::Path $src, IO::Path $dest --> Nil) {
+    $dest.mkdir;
+    for $src.dir -> $e {
+        next if $e.basename eq '.precomp';
+        my $d = $dest.add($e.basename);
+        $e.d ?? self!copy-dir($e, $d) !! $e.copy($d);
+    }
 }
 
 # 找到能提供某模块名的发行版名字

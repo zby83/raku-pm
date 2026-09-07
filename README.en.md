@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.24.5>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.25.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -265,6 +265,45 @@ raku -Ilib bin/raku-pm.raku repos remove rea
 
 # or point at several indexes without touching disk
 RAKUPM_ECOSYSTEM='https://360.zef.pm,rea' raku -Ilib bin/raku-pm.raku install ADT
+```
+
+### Local directory repos (no index file needed)
+
+One directory holding one subdirectory per distribution, each with `META6.json` + `lib/`:
+
+```
+~/my-dists/
+├── HTTP-Client/{META6.json, lib/...}
+└── Web-App/{META6.json, lib/...}
+```
+
+```bash
+# a directory is detected as a local repo (name defaults to the basename,
+# override with --name=; the absolute path is stored)
+raku -Ilib bin/raku-pm.raku repos add ~/my-dists
+# fill it: fetch sources (download only, no install), or drop/symlink dirs yourself
+raku -Ilib bin/raku-pm.raku fetch HTTP::Client --to=~/my-dists
+raku -Ilib bin/raku-pm.raku repos remove ~/my-dists     # by path or by name
+```
+
+Afterwards `install` / `search` / dependency resolution all consult this repo.
+
+Two things worth keeping apart:
+- A local repo is a **source of sources**, not installed packages — installed ones live in
+  `$RAKUPM_TARGET/site/`;
+- A single package you are developing does **not** need a repo: just
+  `raku-pm install ./my-pkg` (its dependencies are installed automatically).
+  A repo pays off for **several** local packages you want to install by name and have
+  resolved as dependencies.
+
+### Install location
+
+`--target=<path>` chooses where packages go (overrides the `RAKUPM_TARGET` env var,
+default `~/.raku-pm`). Like every other option it must come **after** the command
+(Raku's MAIN swallows it as a named argument otherwise):
+
+```bash
+raku -Ilib bin/raku-pm.raku install Foo --target=./vendor
 ```
 
 Output:

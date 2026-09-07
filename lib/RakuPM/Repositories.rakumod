@@ -133,7 +133,9 @@ method build(--> List) {
         given %e<type> {
             when 'local' {
                 @repos.push(RakuPM::Repository::Local.new(
-                    :root((%e<path> // $!repo-root).IO)));
+                    :root((%e<path> // $!repo-root).IO),
+                    # 名字用于 search 结果里区分「来自哪个本地仓库」
+                    :name(%e<name> // 'local')));
             }
             when 'ecosystem' {
                 @repos.push(RakuPM::Repository::Ecosystem.new(
@@ -152,27 +154,57 @@ method build(--> List) {
 
 # ============ 增删改 ============
 
-# 添加一个生态仓库。$spec 可以是内置别名（rea/cpan/…）或完整 URL。
-method add(Str $spec --> Str) {
-    my $url = self.url-for-alias($spec);
-    my $name = self.name-for-url($url);
+# 添加一个仓库。
+#
+# $spec 可以是三种东西，按这个顺序判定：
+#   1. 本地目录（$spec.IO.d）      → type=local，path=绝对路径
+#   2. 内置别名（rea / cpan / …）  → type=ecosystem
+#   3. 完整 URL                    → type=ecosystem
+#
+# 以前只认 ecosystem，传个目录进来会被当成 URL 存下（"已添加仓库 'repo' → ./repo"），
+# 不报错但之后拿它当 JSON 索引去 HTTP 拉，必失败——静默的坑。
+#
+# 名字：--name 显式指定 > 本地目录取 basename > URL 由 name-for-url 推。
+# 本地路径存【绝对路径】：local:. 那种相对路径是刻意的（跟随 cwd），
+# 但用户 add 进来的仓库不该跟着 cwd 漂移，换目录跑就找不到了。
+method add(Str $spec, Str :$name = '' --> Str) {
+    if $spec.IO.d {
+        my $path  = $spec.IO.absolute;
+        my $lname = $name.trim || $path.IO.basename || 'local';
+        if @!entries.first({ .<type> eq 'local' && (.<path> // '') eq $path }) {
+            return "本地仓库 '$lname' 已在列表中（$path）";
+        }
+        my $at = @!entries.elems;
+        @!entries.push(%( :name($lname), type => 'local', :$path ));
+        self.save;
+        return "已添加本地仓库 '$lname' → $path（优先级 #{$at}）\n"
+             ~ "  目录即索引：往里放「含 META6.json 的子目录」就等于收录一个发行版";
+    }
+
+    my $url  = self.url-for-alias($spec);
+    my $ename = $name.trim || self.name-for-url($url);
     if @!entries.first({ .<type> eq 'ecosystem' && .<url> eq $url }) {
-        return "仓库 '$name' 已在列表中";
+        return "仓库 '$ename' 已在列表中";
     }
     # 追加到【最后一个远程索引之后】（也就是 local 之前），而不是顶到最前面。
     # 理由：后加的通常是 rea / cpan 这类补充源，收录杂、版本老；
     # 让主索引 zef 保持在最前，解析时的提示信息与缓存归属才符合直觉。
     # （Resolver 会把所有索引的版本候选合并后取最高，所以顺序只影响平局时的归属。）
     my $at = @!entries.first({ .<type> ne 'ecosystem' }, :k) // @!entries.elems;
-    @!entries.splice($at, 0, %( :$name, type => 'ecosystem', :$url ));
+    @!entries.splice($at, 0, %( :name($ename), type => 'ecosystem', :$url ));
     self.save;
-    "已添加仓库 '$name' → $url（优先级 #{$at}）"
+    "已添加索引仓库 '$ename' → $url（优先级 #{$at}）"
 }
 
-# 移除仓库。$spec 可以是名字（rea / local）或完整 URL。
+# 移除仓库。$spec 可以是名字（rea / local / 自己 add 的目录名）、完整 URL，
+# 或本地目录路径（本地条目存的是 path 不是 url，得一并匹配，否则按路径删不掉）。
 method remove(Str $spec --> Str) {
+    my $lc = $spec.lc;
     my $idx = @!entries.first({
-        .<name>.lc eq $spec.lc || (.<url> // '').lc eq $spec.lc
+        (.<name> // '').lc eq $lc
+        || (.<url>  // '').lc eq $lc
+        || (.<path> // '').lc eq $lc
+        || (.<path>.defined && $spec.IO.d && (.<path> // '') eq $spec.IO.absolute)
     }, :k);
     return "未找到仓库 '$spec'" unless $idx.defined;
     my %gone = @!entries.splice($idx, 1)[0];

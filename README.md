@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.24.5>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.25.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -225,6 +225,40 @@ raku -Ilib bin/raku-pm.raku repos remove rea
 
 # 也可以不落盘，临时指定多个索引
 RAKUPM_ECOSYSTEM='https://360.zef.pm,rea' raku -Ilib bin/raku-pm.raku install ADT
+```
+
+### 本地目录仓库（不需要任何索引文件）
+
+一个目录下挂多个「发行版子目录」，每个子目录里放 `META6.json` + `lib/` 即被收录：
+
+```
+~/my-dists/
+├── HTTP-Client/{META6.json, lib/...}
+└── Web-App/{META6.json, lib/...}
+```
+
+```bash
+# 给的是目录 → 自动识别为本地仓库（名字默认取目录名，可用 --name= 指定，存绝对路径）
+raku -Ilib bin/raku-pm.raku repos add ~/my-dists
+# 往里填内容：取源码（只下载不安装），或自己把包目录放/软链进去
+raku -Ilib bin/raku-pm.raku fetch HTTP::Client --to=~/my-dists
+raku -Ilib bin/raku-pm.raku repos remove ~/my-dists      # 按目录/名字都能删
+```
+
+之后 `install` / `search` / 依赖解析都会认这个仓库里的包。
+
+两点要分清：
+- 本地仓库是**源码来源**，不是已安装的包 —— 已装的在 `$RAKUPM_TARGET/site/`；
+- 单个正在开发的包**不必**建仓库，直接 `raku-pm install ./my-pkg` 即可（会自动装依赖）。
+  建仓库的价值在于「多个本地包 + 按名安装 + 依赖能被自动解析」。
+
+### 安装位置
+
+`--target=<路径>` 可指定安装到哪（优先于环境变量 `RAKUPM_TARGET`，默认 `~/.raku-pm`）。
+注意它跟其它选项一样要**写在命令后面**（写在命令前会被 Raku 的 MAIN 当命名参数拦掉）：
+
+```bash
+raku -Ilib bin/raku-pm.raku install Foo --target=./vendor
 ```
 
 输出示例：
