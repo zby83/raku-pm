@@ -490,10 +490,26 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
     }
 }
 
+# 计算测试文件的【调用路径】（相对发行版根目录，zef 语义）。
+# 公开方法（无 !）：让回归测试能直接钉死这个契约，不依赖真去跑一个子进程
+# （Windows 的 Rakudo 会把 $?FILE 无条件规范化成绝对路径，夹具在 Windows
+# 上验不出相对形态，但路径计算本身在哪都能验）。
+method test-invocation-rel-path(IO::Path $test, IO::Path $source --> Str) {
+    # 注意：这版 Rakudo 没有 relative-to，只有 IO::Path.relative($base)；
+    # absolute+relative 是为了不依赖 $test/$source 原本是不是相对形式。
+    $test.absolute.IO.relative($source.absolute.IO).Str
+}
+
 # 跑单个测试文件，返回是否通过。失败时把 stdout/stderr 打出来便于排查。
 method !run-one-test(IO::Path $test, @inc, IO::Path $source --> Bool) {
-    my @cmd = 'raku', |@inc, $test.Str;
-    # 【关键】必须把工作目录切到包自己的源码目录。理由见调用处的注释，
+    # 【关键一】用【相对路径】调用测试文件（zef 语义）。zef 是在发行版根目录下
+    # 跑 `raku t/foo.rakutest` 的，不少上游测试会把 $?FILE / callframe 的 file
+    # 写进断言（实测 Log::Async 0.0.17 的 12-context.rakutest 期望
+    # "file t/12-context.rakutest, line 18"）—— 传绝对路径的话编译器记录的
+    # 就是绝对路径，这类用例【必然】失败，且重试也没用（不是偶发，是路径形态）。
+    my $rel  = self.test-invocation-rel-path($test, $source);
+    my @cmd  = 'raku', |@inc, $rel;
+    # 【关键二】必须把工作目录切到包自己的源码目录。理由见调用处的注释，
     # 不设 :cwd 会让相对路径与 t/lib 全部错位 —— 那是「zef 能装、raku-pm
     # 装不了」的主因之一（zef 是在发行版根目录跑测试的）。
     my $proc = run(|@cmd, :cwd($source.Str), :out, :err);
