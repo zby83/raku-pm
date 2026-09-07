@@ -1,6 +1,6 @@
 {
     "name": "RakuPM",
-    "version": "0.28.0",
+    "version": "0.28.1",
     "auth": "gitee:skyter10086",
     "api": "1",
     "description": "一个教学用的 Raku 包管理器：多索引仓库、依赖解析、跨系统本地库(:from<native>)探测、内容寻址存储、锁文件、单版本激活",
@@ -13,6 +13,10 @@
         "RakuPM::Builder": "lib/RakuPM/Builder.rakumod",
         "RakuPM::MD5": "lib/RakuPM/MD5.rakumod",
         "RakuPM::Client": "lib/RakuPM/Client.rakumod",
+        "RakuPM::Client::Git": "lib/RakuPM/Client/Git.rakumod",
+        "RakuPM::Client::Reporter": "lib/RakuPM/Client/Reporter.rakumod",
+        "RakuPM::Client::SelfManager": "lib/RakuPM/Client/SelfManager.rakumod",
+        "RakuPM::Client::Tester": "lib/RakuPM/Client/Tester.rakumod",
         "RakuPM::Distribution": "lib/RakuPM/Distribution.rakumod",
         "RakuPM::Installer": "lib/RakuPM/Installer.rakumod",
         "RakuPM::Lock": "lib/RakuPM/Lock.rakumod",
