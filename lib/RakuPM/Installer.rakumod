@@ -340,7 +340,35 @@ method installed-version(Str $name --> Str) {
     @v ?? @v[*-1] !! Str
 }
 
-# 某个包已安装的【全部】版本（升序）。多版本共存后这才是真相，
+# 记录 / 读取某次安装对应的 git 提交号。
+#
+# self-upgrade 的「版本相同但内容不同」检测靠它：git 仓库的 HEAD 提交号与
+# 安装时不一致，说明上游被强推或改写了历史 —— 即便 META6 版本号没变，
+# 内容也已经不是当初装的那份，该重装。版本号是唯一可靠的「内容指纹」来源时
+# （git 装的包没有 tar 包校验和），提交号就是最便宜且足够强的替代品。
+#
+# 按版本分别记录（一条账本条目可有多个版本，各自来自不同提交）。
+method set-git-sha(Str $name, Str $version, Str $sha --> Nil) {
+    my $installed = $!target.add('installed.json');
+    return unless $installed.e;
+    my @list = from-json($installed.slurp);
+    my $idx = @list.first({ $_<name> eq $name }, :k);
+    return unless $idx.defined;
+    my %shas = @list[$idx]<git-shas> ?? %(@list[$idx]<git-shas>) !! %();
+    %shas{$version} = $sha;
+    @list[$idx]<git-shas> = %shas;
+    $installed.spurt(to-json(@list, :sorted-keys));
+}
+
+# 读某版本安装时记录的提交号；没记录过（老版本装的）返回空串。
+method recorded-git-sha(Str $name, Str $version --> Str) {
+    my $r = self.list-installed.first({ $_<name> eq $name });
+    return '' unless $r.defined;
+    return '' unless $r<git-shas>;
+    (%($r<git-shas>){$version} // '')
+}
+
+# 查某包已安装的【全部】版本（升序）。多版本共存后这才是真相，
 # installed-version 只是它的「取最高」视图。
 #
 # 排序用 RakuPM::Version.cmp 而不是字符串字典序——字典序里

@@ -638,10 +638,11 @@ my constant DEFAULT-UPSTREAM = 'https://gitee.com/skyter10086/raku-pm.git';
 # :$current 由 CLI 传入（raku-pm-version()），仅用于信息展示，不影响升级动作
 # （git HEAD 即权威版本，不与已装版本号做比较）。
 method self-upgrade(Str :$current = '', Bool :$dry = False,
-                    Str :$source = '', Str :$from = '' --> Nil) {
+                    Str :$source = '', Str :$from = '',
+                    Bool :$force = False --> Nil) {
     # 1) 显式 --from：从指定 git 远端升级（最高优先级，覆盖一切）
     if $from.trim.chars {
-        self!upgrade-from-remote($from.trim, :$dry);
+        self!upgrade-from-remote($from.trim, :$dry, :$force);
         return;
     }
     # 2) 当前这份来自 git 仓库（开发者模式）：直接 pull 该仓库 + 本地重装
@@ -650,7 +651,7 @@ method self-upgrade(Str :$current = '', Bool :$dry = False,
         return;
     }
     # 3) 默认：从上游 git 远端（gitee）拉取升级
-    self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry);
+    self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry, :$force);
 }
 
 # 判断某目录是否位于某个 git 仓库内（向上查找 .git）。
@@ -666,17 +667,85 @@ method !in-git-repo(Str $dir --> Bool) {
     False
 }
 
+# 判断是否需要升级：比较「远端版本」与「本地已装版本」，版本相同时再用
+# git 提交号比对内容。返回 True = 需要装；False = 已提示并跳过。
+#
+# 版本相同时的三种情况：
+#   · 记录的提交号 == 远端提交号 → 内容一致，跳过；
+#   · 记录的提交号 != 远端提交号 → 上游被强推/改写，即便版本号没变也重装；
+#   · 没记录过提交号（老版本装的）→ 无从判断，保守跳过并提示 --force。
+# 公开方法（去 ! ）：要能从测试里直接调它做判定逻辑的回归。
+method upgrade-needed(Str $name, Str $remote-ver, Str $remote-sha,
+                      Bool :$force = False --> Bool) {
+    my @have = $!installer.installed-versions($name);
+    my $local-ver = @have.elems ?? @have[*-1] !! '';
+
+    # 本地没装过 → 必装
+    unless $local-ver.chars {
+        return True;
+    }
+
+    my $cmp = RakuPM::Version.from-string($remote-ver).cmp(
+                  RakuPM::Version.from-string($local-ver));
+
+    if $cmp == Less {
+        say "✓ 本地 {$name} {$local-ver} 比远端 {$remote-ver} 还新，跳过（避免降级）。";
+        say "  要强制安装远端版本：raku-pm self-upgrade --force" if $name eq 'RakuPM';
+        return False;
+    }
+
+    if $cmp == Same && !$force {
+        my $rec = $!installer.recorded-git-sha($name, $local-ver);
+        if $rec.chars && $rec eq $remote-sha {
+            say "✓ 已是最新：{$name} {$local-ver}，远端提交 {$remote-sha} 与安装时一致，跳过。";
+            return False;
+        }
+        if $rec.chars {   # 不一致：版本没动、内容动了（强推/改写历史）
+            say "==> 版本相同（{$local-ver}）但内容已变：";
+            say "    安装时提交 {$rec} → 远端现在 {$remote-sha}";
+            say "    按远端内容重装。";
+            return True;
+        }
+        # 老版本装的，没有提交号记录
+        say "✓ 本地已是 {$local-ver}，与远端版本相同，跳过。";
+        say "  （该次安装未记录 git 提交号，无法校验内容是否一致；";
+        say "    要强制重装：raku-pm self-upgrade --force）";
+        return False;
+    }
+
+    say "==> 有新版本：{$local-ver} → {$remote-ver}" if $cmp == More;
+    True
+}
+
 # 从指定 git 远端（URL 或本地仓库路径）升级 raku-pm 自己：
 # clone/pull 到本地缓存 + 从源码重装。
-method !upgrade-from-remote(Str $url, Bool :$dry = False --> Nil) {
+#
+# 先做升级检查（版本 + 提交号内容比对），已是最新就不下载不安装 ——
+# git-cache 的 pull 是增量的，检查本身代价很小。
+method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False --> Nil) {
     die "升级 raku-pm 需要 git，请先安装 Git 并加入 PATH"
         unless self!has-git;
     say "==> 从 git 远端升级 raku-pm：{$url}";
-    # install-from-git 会 clone/pull 到 git-cache 并完成解析与重装。
-    # :preserve-version —— 用 META6.json 里的真版本（如 0.24.0），
-    # 否则会被 !distribution-from-git 强制改写成 0.0.0-<sha>，让
-    # `raku-pm version` 误导成 0.0.0。
-    self.install-from-git($url, :$dry, :force, :preserve-version);
+
+    # 升级检查：clone/pull 到 git-cache（增量），读远端 META6.json 的版本 +
+    # 当前 HEAD 提交号。检查本身不装任何东西。
+    my $cache = self!ensure-git-clone($url);
+    my $remote-meta = $cache.add('META6.json');
+    die "git 仓库 {$url} 缺少 META6.json（不是 Raku 发行版？）" unless $remote-meta.e;
+    my $remote-ver  = RakuPM::Distribution.from-meta6-file($remote-meta).version;
+    my $remote-sha  = self!git-short-sha($cache);
+
+    # 升级检查：已是最新（版本一致且提交号一致，或未记录提交号无法判断内容）
+    # 就跳过 —— upgrade-needed 内部已打印跳过原因。--force 时它恒返回 True，
+    # 跳过这里，进入下面的重装。
+    my $need = self.upgrade-needed('RakuPM', $remote-ver, $remote-sha, :$force);
+    return if !$need;
+
+    # install-from-git 会复用 git-cache（代价小）并重装。
+    # :force($force || $need) —— 「版本相同但内容已变」这个场景必须 force，
+    # 否则 install-chain 的「已安装跳过」会把这次重装拦掉；用户显式 --force 同理。
+    self.install-from-git($url, :$dry, :force($force || $need),
+                          :preserve-version);
     say "";
     say "✓ raku-pm 已从 git 远端升级（{$url}）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
@@ -1186,6 +1255,14 @@ method install-from-git(Str $url,
     self!install-local-dist($dist, $cache-dir, "   ← git: $url",
                             :$locked, :$dry, :$no-test, :$no-build,
                             :$no-native-check, :$force);
+
+    # 记录安装时对应的 git 提交号：self-upgrade 的「同版本不同内容」检测靠它
+    # 判断「版本号没变但上游被强推 / 改写历史」—— 此时版本相同、内容已不同。
+    # --dry 不落盘，不记录；安装失败（Installer 抛错）也走不到这里。
+    unless $dry {
+        my $sha = self!git-short-sha($cache-dir);
+        $!installer.set-git-sha($dist.name, $dist.version, $sha);
+    }
 }
 
 # 从本地目录安装一个发行版【及其全部依赖】—— 对应 zef 的 `zef install .`。

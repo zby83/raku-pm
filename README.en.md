@@ -143,7 +143,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.26.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.27.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -510,6 +510,10 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
       3. otherwise pull from the default upstream
          <https://gitee.com/skyter10086/raku-pm.git>.
     Requires Git on PATH. `--dry` resolves only, without actually replacing anything.
+    Before upgrading it compares versions: if the local copy is already up to date
+    (same version AND same git commit) it skips the download/install entirely; if the
+    version matches but the git commit differs (upstream force-pushed / rewrote history,
+    so content changed) it reinstalls anyway. `--force` skips all checks and reinstalls.
   - `self-remove [--dry]` — uninstall raku-pm itself, doing more than
     `uninstall RakuPM`: ① remove the distribution from CUR::Installation;
     ② delete `store/RakuPM/` (per-version source snapshots, usually the bulk of the

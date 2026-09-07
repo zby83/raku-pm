@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.26.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.27.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -448,6 +448,9 @@ $RAKUPM_TARGET/                   默认 ~/.raku-pm
       2. 当前这份来自某个 git 仓库（开发者自装/自跑）→ `git pull` 该仓库 + 本地重装；
       3. 否则从默认上游 <https://gitee.com/skyter10086/raku-pm.git> 拉取升级。
     需要本机已装 Git。`--dry` 只解析、不真正替换。
+    升级前会比对版本号：本地已是最新（版本一致**且** git 提交号也一致）就**跳过下载安装**；
+    版本号相同但 git 提交号不同（上游被强推 / 改写历史，内容已变）则照常重装。
+    `--force` 跳过所有比对、强制重装。
   - `self-remove [--dry]` —— 卸载 raku-pm 自身。比 `uninstall RakuPM` 多清几样东西：
     ① 从 CUR::Installation 摘掉发行版；② 删 `store/RakuPM/`（各版本源码快照，
     往往占大头）；③ 删 `target/bin/` 下的 `raku-pm` / `raku-pm.bat` wrapper；

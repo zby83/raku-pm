@@ -114,7 +114,7 @@ sub help-text() {
   upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
   uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
-  self-upgrade [--from=<git-url>] [--dry]                 升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库）
+  self-upgrade [--from=<git-url>] [--dry] [--force]       升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库；--force 强制重装）
   self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
