@@ -4,8 +4,10 @@ use RakuPM::Distribution;
 
 unit role RakuPM::Client::Tester;
 # 在源码目录上运行 t/ 下的测试（用 raku -I 同时加载源码 lib 与已装依赖）。
-# 任一测试失败即中止安装（除非调用方已传 :no-test 跳过）。
-method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
+# 任一测试失败即中止安装（除非调用方已传 :no-test 跳过，或 :allow-test-failure
+# 软通过 —— 后者只打 warning 不中断，给已知平台 bug 留逃生口）。
+method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
+                  Bool :$allow-test-failure = False --> Nil) {
     my $t = $source.add('t');
     return unless $t.d;
     # 两种扩展名都要收：老包用 t/foo.t，新包（zef 生态主流）用 t/foo.rakutest
@@ -25,6 +27,7 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
     @inc.push('-I', $source.add('t/lib').Str) if $source.add('t/lib').d;
     @inc.push('-I', $repo-spec);
 
+    my @fails;   # 收集「重试也挂」的用例文件名（--allow-test-failure 时不中断）
     my $fail = 0;
     for @tests -> $test {
         if self!run-one-test($test, @inc, $source) {
@@ -45,11 +48,24 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
         else {
             note "    ✗ {$test.basename}（重试仍失败）";
             $fail++;
+            @fails.push($test.basename);
         }
     }
     if $fail {
+        if $allow-test-failure {
+            # 软通过：把失败用例列在 warning 里给用户看，不中断 install。
+            # 用例场景：Log::Async 0.0.17 的 t/12-context.rakutest 在 Windows 上
+            # 必挂（Log::Async::Context.generate 用 .contains('Log/Async') 过滤
+            # 自己的帧，Windows 路径是 Log\Async，正斜杠子串匹配不上 → 把模块
+            # 自己的帧当 caller 返回 —— 这是 Log::Async 上游 bug，不是 raku-pm 的）。
+            note "⚠ 测试失败：{$dist.name} 有 $fail 个用例未通过（--allow-test-failure 软通过）：";
+            for @fails -> $n { note "    · $n" }
+            note "  这通常意味着上游包有平台特定的已知 bug。";
+            note "  取消 --allow-test-failure 重新跑可看到完整报错。";
+            return;
+        }
         die "测试失败：{$dist.name} 有 $fail 个用例未通过（已自动重试过一次；"
-          ~ "仍要用 --no-test 跳过）";
+          ~ "仍要用 --no-test 跳过，或用 --allow-test-failure 软通过）";
     }
 }
 # 计算测试文件的【调用路径】（相对发行版根目录，zef 语义）。

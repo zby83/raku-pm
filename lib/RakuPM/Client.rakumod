@@ -152,7 +152,8 @@ method !ensure-configurable(--> Nil) {
 method install(Str $module, Str $constraint = '',
                Str :$version, Str :$auth, Bool :$locked = False, Bool :$dry = False,
                Bool :$no-test = False, Bool :$no-build = False,
-               Bool :$no-native-check = False, Bool :$force = False --> Nil) {
+               Bool :$no-native-check = False, Bool :$force = False,
+               Bool :$allow-test-failure = False --> Nil) {
 
     # --locked 要求锁文件已存在（对齐 Cargo 语义）：没有锁直接报错，而不是静默放行。
     self!assert-lock-exists($locked);
@@ -192,7 +193,7 @@ method install(Str $module, Str $constraint = '',
     }
 
     # 逐包：构建 → 入 store → 跑测试 → 激活到 site
-    self!install-chain(@order, {}, :$no-test, :$no-build, :$force);
+    self!install-chain(@order, {}, :$no-test, :$no-build, :$force, :$allow-test-failure);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
@@ -226,7 +227,8 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 #   3. store 里有该版本但是老格式（缺标准 META6.json）→ 自动重新入库。
 method !install-chain(@order, %source-override, %build-guard = %(),
                       Bool :$no-test = False, Bool :$no-build = False,
-                      Bool :$force = False) {
+                      Bool :$force = False,
+                      Bool :$allow-test-failure = False) {
     for @order -> $dist {
         my $key = "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
@@ -315,7 +317,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
 
             # 测试：在源码目录上跑 t/（依赖从 CUR::Installation 里加载）
-            self!run-tests($dist, $source) unless $no-test;
+            self!run-tests($dist, $source, :$allow-test-failure) unless $no-test;
         }
 
         # 激活：交给 CUR::Installation 装进 target/site。

@@ -12,7 +12,8 @@ method install-from-git(Str $url,
                         Bool :$locked = False, Bool :$dry = False,
                         Bool :$no-test = False, Bool :$no-build = False,
                         Bool :$no-native-check = False, Bool :$force = False,
-                        Bool :$preserve-version = False --> Nil) {
+                        Bool :$preserve-version = False,
+                        Bool :$allow-test-failure = False --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
     # clone（或复用已有 clone）并读出 META6.json
@@ -21,7 +22,7 @@ method install-from-git(Str $url,
 
     self!install-local-dist($dist, $cache-dir, "   ← git: $url",
                             :$locked, :$dry, :$no-test, :$no-build,
-                            :$no-native-check, :$force);
+                            :$no-native-check, :$force, :$allow-test-failure);
 
     # 记录安装时对应的 git 提交号：self-upgrade 的「同版本不同内容」检测靠它
     # 判断「版本号没变但上游被强推 / 改写历史」—— 此时版本相同、内容已不同。
@@ -39,7 +40,8 @@ method install-from-git(Str $url,
 method install-from-dir(IO::Path $dir,
                         Bool :$locked = False, Bool :$dry = False,
                         Bool :$no-test = False, Bool :$no-build = False,
-                        Bool :$no-native-check = False, Bool :$force = False --> Nil) {
+                        Bool :$no-native-check = False, Bool :$force = False,
+                        Bool :$allow-test-failure = False --> Nil) {
     my $path = $dir.absolute.IO;
     die "目录不存在：{$path}" unless $path.d;
 
@@ -50,7 +52,7 @@ method install-from-dir(IO::Path $dir,
     my $dist = RakuPM::Distribution.from-meta-file($meta);
     self!install-local-dist($dist, $path, "   ← 本地目录: {$path}",
                             :$locked, :$dry, :$no-test, :$no-build,
-                            :$no-native-check, :$force);
+                            :$no-native-check, :$force, :$allow-test-failure);
 
     # 本地目录若是 git 工作树（开发者 `install .` 自装），记录 HEAD 提交号。
     # 这样 self-upgrade 能走「提交号一致即跳过」的快路径，而不是退化成
@@ -78,7 +80,8 @@ method !find-meta-file(IO::Path $dir --> IO::Path) {
 method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $tag,
                            Bool :$locked = False, Bool :$dry = False,
                            Bool :$no-test = False, Bool :$no-build = False,
-                           Bool :$no-native-check = False, Bool :$force = False --> Nil) {
+                           Bool :$no-native-check = False, Bool :$force = False,
+                           Bool :$allow-test-failure = False --> Nil) {
     # --locked 要求锁文件已存在：没有锁直接报错（git / 本地目录安装同样受保护）。
     self!assert-lock-exists($locked);
 
@@ -105,7 +108,8 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 
     # 目标包的源码目录不在仓库里，用调用方给的这份
     my %override = "{ $dist.name }\0{ $dist.version }" => $source;
-    self!install-chain(@order, %override, :$no-test, :$no-build, :$force);
+    self!install-chain(@order, %override, :$no-test, :$no-build, :$force,
+                       :$allow-test-failure);
 
     self.lock.write(@order, :store(self.store));
     say "✓ 完成。锁文件已更新：{self.lock-path}";
