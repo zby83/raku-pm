@@ -267,7 +267,24 @@ method verify(Str $name, Str $version --> Bool) {
     my $dir = self.path-for($name, $version);
     my $digest-file = $dir.add('.digest');
     return False unless $digest-file.e;
-    self!fingerprint($dir) eq $digest-file.slurp.trim
+    my $stored = $digest-file.slurp.trim;
+    # 主路径：内容指纹（不含 .precomp）。包被加载后 Rakudo 会在 store 目录里
+    # 重新生成 .precomp，但它只是派生产物，不该让「内容是否被篡改」误报。
+    # 见下方 !fingerprint / !collect-files 对 .precomp 的排除。
+    my $fp = self!fingerprint($dir);
+    return True if $fp eq $stored;
+    # 旧条目兼容：早期 !copy-tree 没有跳过 .precomp，那时的 .digest 是「含
+    # .precomp」算出来的。若内容指纹对不上、但把 .precomp 算进去能对上，
+    # 说明是旧条目而非被篡改 —— 接受，并把 .digest 重写为内容指纹完成迁移，
+    # 之后就不再走这条兼容分支。
+    if $dir.add('.precomp').d {
+        my $fp2 = self!fingerprint($dir, :include-precomp);
+        if $fp2 eq $stored {
+            try $digest-file.spurt($fp);   # 迁移：重写为内容指纹
+            return True;
+        }
+    }
+    False
 }
 
 # 读取已记录的内容指纹
@@ -287,8 +304,13 @@ method remove(Str $name, Str $version --> Nil) {
 
 # 内容指纹：对 META.json + 所有 lib 下文件做 MD5
 # 借鉴 nix 的「内容寻址」思想：内容变了指纹就变，可用于防篡改与缓存失效
-method !fingerprint(IO::Path $dir --> Str) {
-    my @files = self!collect-files($dir).map({ .relative($dir).Str }).sort;
+#
+# 默认【排除 .precomp】：它是预编译字节码——派生产物，包被加载时 Rakudo 会
+# 在 store 目录里重新生成，不是发行版内容。指纹一旦把它算进去，正常重装/复用
+# 就会因 .precomp 漂移而误报「内容已被修改」（install 复用同一版本被拦死就是这个
+# 原因）。:include-precomp 仅用于 verify 对旧条目的兼容回退。
+method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
+    my @files = self!collect-files($dir, :$include-precomp).map({ .relative($dir).Str }).sort;
     my @parts;
     for @files -> $rel {
         @parts.push($rel);
@@ -297,12 +319,14 @@ method !fingerprint(IO::Path $dir --> Str) {
     md5-hex(@parts.join("\0").encode('utf-8'))
 }
 
-# 递归收集所有文件（跳过 .digest 自身，避免自指）
-method !collect-files(IO::Path $dir --> List) {
+# 递归收集所有文件（跳过 .digest 自身，避免自指；默认也跳过 .precomp）
+method !collect-files(IO::Path $dir, Bool :$include-precomp = False --> List) {
     my @out;
     for $dir.dir -> $entry {
         next if $entry.basename eq '.digest';
-        $entry.d ?? @out.append(self!collect-files($entry)) !! @out.push($entry);
+        next if $entry.basename eq '.precomp' && !$include-precomp;
+        $entry.d ?? @out.append(self!collect-files($entry, :$include-precomp))
+                 !! @out.push($entry);
     }
     @out.List
 }
@@ -318,9 +342,11 @@ method !collect-files(IO::Path $dir --> List) {
 # （!fingerprint，纯 Raku MD5 只有 ~0.2MB/s）得把这 3.8MB 全读一遍算哈希，
 # 单版本就要十几秒——`raku-pm store` 在多版本 RakuPM 上「卡住」就是它。
 #
-# 注意：只改【复制进 store】这一步，不改 !collect-files/!fingerprint。
-# 老条目里已经带着 .precomp，它们的 .digest 当初就是「含 .precomp」算出来的，
-# 指纹逻辑一动就会全部误报 [校验失败]。新条目不含 .precomp，自洽即可。
+# 注意：!collect-files / !fingerprint 现在【也】跳过 .precomp（见上面注释）。
+# 因此内容指纹只覆盖「源码」而非预编译产物，store 条目无论新旧都不会因
+# .precomp 漂移而误报篡改。早期版本（!copy-tree 还没跳过 .precomp 时）写下的
+# .digest 是「含 .precomp」的，verify 里保留了对它们的兼容回退（含 .precomp
+# 重算一次对上就接受并迁移成内容指纹）。
 method !copy-tree(IO::Path $src, IO::Path $dest --> Nil) {
     $dest.mkdir;
     for $src.dir -> $entry {

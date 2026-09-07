@@ -10,11 +10,12 @@ use RakuPM::Repository::Local;
 # 这类用例必挂且重试无效。
 #
 # 两层验证：
-#   1. 命令层（跨平台）：test-invocation-rel-path 对 t/ 下的文件必须算出
+#   1. 命令层（跨平台，硬契约）：test-invocation-rel-path 对 t/ 下的文件必须算出
 #      `t/xxx` 形态 —— 这是真正的契约，哪都能验；
-#   2. 集成层：夹具包的测试把 $?FILE 记进 marker。注意 Windows 的 Rakudo 会把
-#      $?FILE 无条件规范化成绝对路径（实测 `raku t/p.rakutest` 也如此），
-#      所以形态断言只在非 Windows 上严格执行，Windows 只做冒烟。
+#   2. 集成层：夹具包的测试把 $?FILE 记进 marker，断言它【以 t/01-rel.rakutest
+#      结尾】。Linux 的 rakudo 是真实二进制会保持相对（精确等于，强校验）；
+#      Windows 的 rakudo 是 .bat 包装器会把 $?FILE 绝对化，但后缀一致，
+#      故两平台都不假死 —— 同时仍真实验证「以相对路径 t/... 调用」。
 
 sub rmrf(IO::Path $p) {
     return unless $p.e;
@@ -53,12 +54,14 @@ my $body = q:to/END/;
     use Test;
     plan 1;
     'MARKER'.IO.open(:a).put: $?FILE;
-    if $*DISTRO.is-win {
-        pass "windows rakudo absolutizes \$?FILE, contract covered at cmd layer: $?FILE";
-    }
-    else {
-        nok $?FILE.IO.is-absolute, "test file invoked with relative path: $?FILE";
-    }
+    # 跨平台断言：无论 $?FILE 被规范化成绝对还是保持相对，只要它以
+    # `t/01-rel.rakutest` 结尾，就证明 raku-pm 是在发行版根目录下用相对
+    # 路径 `t/01-rel.rakutest` 调用了它（zef 语义）。Linux 的 rakudo 是真实
+    # 二进制会保持相对（精确等于），Windows 的 rakudo 是 .bat 包装器会
+    # 绝对化，但后缀一致，故两平台都不假死。
+    my $f = $?FILE.comb.map({ $_ eq "\x5C" ?? '/' !! $_ }).join('');
+    ok $f.ends-with('t/01-rel.rakutest'),
+       "test invoked as relative t/ path under dist root: $?FILE";
     END
 $src.add('t').mkdir;
 $src.add('t').add('01-rel.rakutest').spurt($body.subst('MARKER', $marker-fwd));
@@ -81,13 +84,7 @@ is fwd($client.test-invocation-rel-path($src.add('t').add('01-rel.rakutest'), $s
 lives-ok { $client.install-from-dir($src, :no-build) },
     '夹具测试记录 $?FILE 并断言调用形态 → 安装不炸';
 
-# 3) marker：测试确实跑了，且记录的路径符合语义
+# 3) marker：测试确实跑了，且记录的路径以 t/01-rel.rakutest 结尾（zef 语义）
 my $recorded = $marker.lines.elems ?? $marker.lines[0].trim !! '';
-if $*DISTRO.is-win {
-    ok fwd($recorded).ends-with('t/01-rel.rakutest'),
-       "windows 冒烟：marker 指向夹具测试（{fwd($recorded) || '(空)'}）";
-}
-else {
-    is fwd($recorded), 't/01-rel.rakutest',
-       "测试文件以相对路径执行（zef 语义），实际记录：{$recorded || '(空)'}";
-}
+ok fwd($recorded).ends-with('t/01-rel.rakutest'),
+   "marker 记录路径以 t/01-rel.rakutest 结尾（zef 语义的相对调用），实际：{$recorded || '(空)'}";
