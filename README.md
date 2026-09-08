@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.28.5>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.29.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -160,6 +160,9 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │
         ├── RakuPM::FileLock        跨进程文件锁（flock）：写命令串行化
         │                           可重入、超时报错、进程被杀自动释放
+        │
+        ├── RakuPM::Cleaner         缓存回收（clean / gc）：判定哪些版本还在被用
+        │                           默认只试算，--yes 才真删
         │
         └── RakuPM::Lock            锁文件（精确版本 + 指纹 + native-libs，
                                     保证可复现）
@@ -672,6 +675,47 @@ $ raku-pm install Foo          # 另一个终端同时装别的包
 现在改成写临时文件 + `rename` 覆盖（同一分区上 rename 是原子的），读者只会看到
 旧文件或新文件。
 
+## 缓存回收：`raku-pm clean`
+
+store 只增不减 —— self-upgrade 每升一次就留一份快照，升级留下的旧版本、
+卸载后剩下的 store 条目、下载解压的源码包全都堆在那里。实测一台用了一段
+时间的机器：**store 193M（其中 RakuPM 一个包 30 个版本）、`cache/dist` 110M**，
+而真正装着的只有最新那份。
+
+```bash
+raku-pm clean                 # 试算：列出能回收什么（默认一个字节都不删）
+raku-pm clean --yes           # 确认后真删
+raku-pm clean --all --yes     # 连索引缓存与 git 克隆缓存一并回收
+raku-pm clean --older-than=30 # 只回收 30 天没动过的
+raku-pm clean --name=RakuPM   # 只看某一个发行版
+```
+
+回收四类，默认就做：
+
+| 类别 | 是什么 | 删了会怎样 |
+| --- | --- | --- |
+| 旧版本快照 | store 里没被引用的历史版本 | 下次重装要重新下载/入库 |
+| 入库残骸 | `store/<名>/<版本>/` 里没有 `META.json`（入库中断） | 只有清理价值 |
+| 预编译产物 | store 条目里的 `.precomp` | Rakudo 按需重建 |
+| 下载缓存 | `cache/dist/` 下的 tar 包与解压目录 | 下次重新下载 |
+
+`--all` 才追加两类（重建成本是网络/克隆，默认留着）：`cache/index-*.json`
+索引缓存、`git-cache/` 克隆缓存。
+
+**安全边界**是这套东西唯一要紧的地方：只删「没有被任何地方引用」的版本，
+受保护的有三类 ——
+
+1. `installed.json` 账本里记的版本（多版本共存时 `versions` 里的全部版本）；
+2. 自家 `site/`（CUR::Installation）里真实装着的版本 —— 账本可能缺记，以磁盘为准；
+3. `raku-pm.lock` 锁定的版本 —— `--locked` 安装会直接复用它。
+
+`site/` 里已装的内容不受影响（它跟 store 是两份拷贝），删掉 store 条目最坏
+的结果是下次重装时重新下载，不会让已装好的包失效。删除前还有一道护栏：
+只删 `$RAKUPM_TARGET` 以内的路径。
+
+删文件不可撤销，所以**默认是试算**；执行时逐项删，某一项被占用（Windows 上
+常见）不会中断整轮，最后汇总说明哪几项没删掉。
+
 ## 与 zef 的对应关系
 
 | raku-pm 组件 | zef 对应 | 作用 |
@@ -947,6 +991,7 @@ raku -Ilib t/by-distro-depends.t  # 平台条件依赖 by-distro.name：按当�
 raku -Ilib t/external-deps.t  # :from<bin>/:from<Perl5> 外部命令与 {"any":...} 多选一（17 项）
 raku -Ilib t/file-lock.t         # 跨进程文件锁：互斥 / 可重入 / 进程被杀自动释放 / 超时报错（20 项）
 raku -Ilib t/client-write-lock.t # Client.with-write-lock：写命令真的串行、嵌套不自锁（9 项）
+raku -Ilib t/clean.t          # 缓存回收：受保护版本一个不删 / 默认试算 / --all 与 --name 与 --older-than（31 项）
 raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化 + repos update 刷新索引缓存（36 项）
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）

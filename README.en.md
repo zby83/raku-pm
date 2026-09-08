@@ -144,7 +144,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.28.5>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.29.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -188,6 +188,9 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
         │
         ├── RakuPM::NativeLib       system library (:from<native>) probing
         │                           logical name → per-OS file names + search paths + install command
+        │
+        ├── RakuPM::Cleaner         cache cleanup (`clean` / `gc`): decides which
+        │                           versions are still in use; dry-run by default
         │
         └── RakuPM::Lock            lockfile (exact versions + digests + native-libs,
                                     guarantees reproducibility)
@@ -774,6 +777,51 @@ JSON file — and the victim is the **next** command, long after the evidence is
 It now writes a temp file and `rename`s it into place (atomic within a filesystem),
 so readers only ever see the old file or the new one.
 
+## Cache cleanup: `raku-pm clean`
+
+The store only ever grows — every self-upgrade leaves a snapshot, upgrades leave
+old versions behind, uninstalled packages leave their store entries, and
+downloaded/unpacked tarballs pile up in `cache/dist/`. Measured on a machine
+that had been in use for a while: **store 193M (a single package, RakuPM, held
+30 versions), `cache/dist` 110M** — while only the newest copy was actually
+installed.
+
+```bash
+raku-pm clean                 # dry run: list what could be reclaimed (deletes nothing)
+raku-pm clean --yes           # actually delete
+raku-pm clean --all --yes     # also reclaim index cache and git clone cache
+raku-pm clean --older-than=30 # only entries untouched for 30 days
+raku-pm clean --name=RakuPM   # only look at one distribution
+```
+
+Four categories are reclaimed by default:
+
+| Category | What it is | Effect of deleting |
+| --- | --- | --- |
+| Old version snapshots | unreferenced historical versions in the store | reinstall would re-download / re-admit |
+| Interrupted admissions | `store/<name>/<ver>/` without `META.json` | cleanup value only |
+| Precompiled artifacts | `.precomp` inside store entries | Rakudo rebuilds on demand |
+| Download cache | tarballs + unpacked trees under `cache/dist/` | re-downloaded next time |
+
+`--all` adds two more (rebuilding them costs a download/clone, so they are kept
+by default): the `cache/index-*.json` index caches and the `git-cache/` clones.
+
+**The safety boundary is the only thing that matters here:** only versions that
+are referenced nowhere are deleted. Three sources are protected —
+
+1. versions recorded in the `installed.json` ledger (all entries of `versions`);
+2. versions actually installed in our own `site/` (CUR::Installation) — the
+   ledger may have gaps, disk wins;
+3. versions pinned by `raku-pm.lock` — a `--locked` install would reuse them.
+
+Nothing inside `site/` is touched (it is a separate copy from the store); the
+worst outcome of deleting a store entry is a re-download on the next install.
+One more guardrail: only paths inside `$RAKUPM_TARGET` are ever deleted.
+
+Deleting files is irreversible, so **the default is a dry run**. Deletions run
+item by item; one busy entry (common on Windows) does not abort the round —
+failures are summarized at the end.
+
 ## Mapping onto zef
 
 | raku-pm component | zef equivalent | role |
@@ -1070,6 +1118,7 @@ raku -Ilib t/by-distro-depends.t # by-distro.name platform-conditional deps (13)
 raku -Ilib t/external-deps.t     # :from<bin>/:from<Perl5> external commands & {"any":...} alternatives (17)
 raku -Ilib t/file-lock.t          # cross-process lock: mutual exclusion, re-entrancy, auto-release on kill, timeout (20)
 raku -Ilib t/client-write-lock.t  # Client.with-write-lock: writes really serialise, nesting doesn't self-lock (9)
+raku -Ilib t/clean.t              # cache cleanup: protected versions are never deleted / dry-run default / --all --name --older-than (31)
 raku -Ilib t/repos.t             # multi-repo config CRUD & persistence + repos update (36)
 raku -Ilib t/resolve-provides.t  # the three version-picking traps (18)
 raku -Ilib t/native-lib.t        # native libs: per-OS file names, search paths, install commands (50)

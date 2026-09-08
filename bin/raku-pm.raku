@@ -127,6 +127,8 @@ sub help-text() {
                                                           --verify 才重算内容指纹（默认不校验：很慢）
   lock                                                  查看锁文件
   verify                                                校验已装包完整性
+  clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
+  gc                                                    clean 的别名
 
 装完之后：包在 $RAKUPM_TARGET/site/ 里，要让 raku 找得到必须设 RAKULIB；
 $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
@@ -172,6 +174,25 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   默认最多等 600 秒（RAKUPM_LOCK_TIMEOUT 可调），超时会明确报错而不是无限等。
   确认无并发时可加 --no-lock（或 RAKUPM_NO_LOCK=1）跳过；进程被 kill 时锁由
   操作系统回收，不会留下卡死的陈旧锁。
+
+缓存回收（store 只增不减，攒久了会有几百 MB）：
+  raku-pm clean                     试算：列出可以回收什么（默认不删任何文件）
+  raku-pm clean --yes               确认后真删
+  raku-pm clean --all --yes         连索引缓存与 git 克隆缓存一并回收
+  raku-pm clean --older-than=30     只回收 30 天没动过的
+  raku-pm clean --name=RakuPM       只看某一个发行版
+
+  回收四类：store 里的旧版本快照、入库中断的残骸、store 里的 .precomp
+  预编译产物、cache/dist 下已下载的源码包与解压目录。
+  --all 才追加索引缓存（cache/index-*.json）与 git 克隆缓存（git-cache/）——
+  这两个重建要重新下载/克隆，默认留着。
+
+  【安全边界】只删「没有被任何地方引用」的版本。受保护的有三类：
+    · installed.json 账本里记的版本（多版本共存的全部版本）；
+    · 自家 site/ 里真实装着的版本；
+    · raku-pm.lock 锁定的版本。
+  site/ 里已装的内容不受影响（它跟 store 是两份拷贝），删掉 store 条目
+  最坏的结果是下次重装时重新下载，不会让已装好的包失效。
 
 说明：
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
@@ -461,6 +482,18 @@ sub MAIN(*@args) {
                 }
                 default { die "未知的 repos 子命令 '$sub'（list / add / remove / update）"; }
             }
+        }
+        when 'clean' | 'gc' {
+            # 回收缓存（store 历史版本 / 下载缓存 / 残骸 …）。
+            # 默认只试算不删 —— 删文件不可撤销，必须显式 --yes。
+            guarded('clean', {
+                $client.clean(
+                    :all(?%opts<all>),
+                    :yes(?(%opts<yes> // %opts<force>)),
+                    :older-than(%opts<older-than> ~~ Str ?? %opts<older-than>.Int !! 0),
+                    :name(%opts<name> ~~ Str ?? %opts<name> !! ''),
+                );
+            });
         }
         when 'native' {
             # 本地库（:from<native>）探测。os / distro 可强制指定，
