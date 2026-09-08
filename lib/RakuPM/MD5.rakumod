@@ -131,13 +131,23 @@ sub slurp-bytes(IO::Path $path --> Buf) {
     $buf
 }
 
+# Distro 只提供 is-win，没有 is-macosx —— 这是个真踩过的坑：写
+# `$*DISTRO.is-macosx` 时，Windows 上 is-win 为真、elsif 短路根本走不到，
+# 测试全绿；一到 Linux/macOS 就「No such method 'is-macosx' for invocant of
+# type 'Distro'」，直接崩在 Store 的指纹计算上（md5-file → system-md5）。
+# macOS 识别与 NativeLib.!detect-os 保持一致：看 $*DISTRO.name。
+sub is-macos-distro(--> Bool) {
+    my $n = ($*DISTRO.name // '').lc;
+    so $n.contains('macos') || $n.contains('darwin') || $n.contains('osx')
+}
+
 # 用系统 md5 命令算文件指纹；失败/格式不对返回 ''。
 sub system-md5(IO::Path $path --> Str) {
     my @cmd;
     if $*DISTRO.is-win {
         @cmd = ('certutil', '-hashfile', $path.Str, 'MD5');
     }
-    elsif $*DISTRO.is-macosx {
+    elsif is-macos-distro() {
         @cmd = ('md5', '-q', $path.Str);
     }
     else {
@@ -156,7 +166,7 @@ sub system-md5(IO::Path $path --> Str) {
         # certutil 输出第二行是哈希值
         $hex = $out.lines[1] // '';
     }
-    elsif $*DISTRO.is-macosx {
+    elsif is-macos-distro() {
         $hex = $out.lines[0] // '';
     }
     else {
