@@ -129,7 +129,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.30.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.31.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -153,7 +153,10 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │       │       ├── Repository::Local        本地目录仓库
         │       │       └── Repository::Ecosystem    远程 JSON 生态（zef/rea/cpan…）
         │       │
-        │       └── RakuPM::Version     语义化版本 + 约束匹配
+        │       ├── RakuPM::Version     语义化版本 + 约束匹配
+        │       │
+        │       └── RakuPM::Spec        安装规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）
+        │                               零依赖轻量模块：install 与查询命令共用
         │
         ├── RakuPM::Store           包存储（多版本共存 + 内容指纹）
         │
@@ -826,7 +829,10 @@ raku-pm install /abs/path/to/dist      # 绝对路径也行
 
 ### 指定版本（与 zef 语法一致）
 
-安装规格串支持 zef 的那套 phaser 写法，`Distribution.parse-spec` 负责解析 ——
+安装规格串支持 zef 的那套 phaser 写法，解析器是独立的轻量模块 `RakuPM::Spec`
+（`Distribution.parse-spec` 保留为委托）—— 独立出来是因为这套写法后来不止
+install 在用：search / installed / store / version / fetch 这些查询与取源码
+命令同样要认，而查询路径不该为了解析规格串把 Distribution 整条模块图拖起来。
 它正是 `identity()` 的逆操作：
 
 | 写法 | 含义 |
@@ -846,6 +852,22 @@ raku-pm install /abs/path/to/dist      # 绝对路径也行
   装另一份。这挺有用 —— 生态里同一个包换维护者的事并不少见，比如
   `Concurrent::Stack` 的 1.1 是 `cpan:JNTHN`、1.3 是 `zef:raku-community-modules`。
 - 模块名里的 `::` 不会被误判成 phaser（`:ver<>` 必须带 `<...>` 才算）。
+
+这套写法不止 install 认 —— 查询/取源码命令同款（shell 里 `<>` 会被当重定向，
+记得给整串加引号）：
+
+| 命令 | 效果 |
+| --- | --- |
+| `search 'Foo:ver<1.2+>'` | 仓库与已装两侧都按版本筛；同名在【满足约束】的版本里取最高 —— 最高版本不满足、低版本满足的包也能被搜出来 |
+| `installed 'Foo:ver<1.0>'` | 已装列表只看满足约束的版本；一个都不满足时明确提示（而不是悄悄空输出） |
+| `installed 'Foo:auth<zef:x>'` | 已装列表再按作者筛（auth 筛选作用于仓库行与账本条目） |
+| `store 'Foo@1.0'` | store 缓存只看满足约束的版本，附完整路径 |
+| `version 'Foo:ver<1.0>'` | 查已装版本时按约束筛（激活标记仍按全局激活版本算） |
+| `fetch 'Foo:ver<1.2+>'` | 取源码按约束挑版本（`--version` 仍为精确语义，优先级同 install） |
+
+查询命令对「不是合法约束」的 ver（如 `search foo@bar` 里的 `bar`）有兜底：
+整串当普通关键词，行为与不带版本写法的旧版完全一致 —— 坏约束不该把
+所有版本悄悄筛没。
 
 装旧版本需要先挂 REA —— zef 索引只收录当前版本：
 
@@ -896,11 +918,15 @@ raku -e 'use File::Temp:ver<0.0.10>; say tempfile'
 raku -Ilib bin/raku-pm.raku list        # 仓库里可安装的包
 raku -Ilib bin/raku-pm.raku search Temp # 仓库索引 + 本地已装的包都搜（[方括号] 标注来自哪个仓库）
                                         # 已装但不在任何索引里的（如 RakuPM 自己）标 [已装]
+raku -Ilib bin/raku-pm.raku search 'JSON::Fast:ver<1.0+>'  # 查询词也认安装规格串：按版本筛
 raku -Ilib bin/raku-pm.raku repos       # 列出已配置的仓库
 raku -Ilib bin/raku-pm.raku installed            # 已安装及其版本
 raku -Ilib bin/raku-pm.raku installed Foo        # 只看 Foo 这个模块的所有版本（* 为激活）
+raku -Ilib bin/raku-pm.raku installed 'Foo:ver<1.0>'   # 只看满足约束的版本；:auth<> 同理
 raku -Ilib bin/raku-pm.raku store                # 本地存储（* 为激活版本，附各版本完整路径）
 raku -Ilib bin/raku-pm.raku store Foo            # 只看 Foo 的缓存版本与各自完整路径
+raku -Ilib bin/raku-pm.raku store 'Foo@1.0'      # @ 简写同款，按约束筛缓存版本
+raku -Ilib bin/raku-pm.raku version 'Foo:ver<1.0>'  # 查已装版本时按约束筛
 raku -Ilib bin/raku-pm.raku lock        # 锁文件内容
 raku -Ilib bin/raku-pm.raku verify      # 校验已装包是否被篡改
 ```
@@ -1010,6 +1036,8 @@ raku -Ilib t/skip-installed.t # 跳过已装/已入库 + 老格式 store 自动�
 raku -Ilib t/bin-and-sort.t   # bin wrapper + semver 排序 + 自包含 wrapper + PATH 扫描 + which/cygpath 失败自扫兜底 + site-bin promote + Windows .bat + raku 路径 fallback + 跨平台端到端（46 项）
 raku -Ilib t/query-installed-store.t  # installed [模块] / store [模块] 查询：版本与完整路径（24 项）
 raku -Ilib t/cli-version.t    # version / version <模块> 查已装与激活版本（9 项）
+raku -Ilib t/spec.t           # 规格串解析 RakuPM::Spec：各形态 parse + 约束合法性 + Distribution 委托等价（70 项）
+raku -Ilib t/search-spec.t    # 查询/取源码命令的规格串：installed/store/version/fetch/search 按版本与 auth 筛（61 项）
 ```
 
 `t/resolve-provides.t` 用内存假仓库复现真实生态的畸形数据（DBIish 捆绑 NativeLibs、
@@ -1031,6 +1059,16 @@ raku -Ilib t/cli-version.t    # version / version <模块> 查已装与激活版
 URL 被收进 `git-deps`、轮到主包前先把它 clone 装完、账本同时记下两个包、
 重复安装幂等。另有纯解析断言覆盖 `git://` / `git@…` / `https://…/xxx.git`
 等 URL 形态与「普通模块不受影响」。
+
+`t/spec.t` 钉死规格串解析器本身：`parse` 的各形态（`:ver<>` / `:auth<>` /
+`:api<>` / `@` 简写 / 未知 phaser 不吞模块名）、`constraint-valid` 的合法与
+非法边界（纯单词 "bar" 必须判非法，否则查询会把所有版本筛没），以及
+`Distribution.parse-spec` 委托与 `Spec.parse` 的逐项等价。
+
+`t/search-spec.t` 走真 CLI 子进程验证查询命令的规格串支持：installed 的
+版本/auth 筛、store 的缓存筛、version 的约束筛、fetch 按约束挑版本取源码
+（含 at-least `1.0+` 与取不到时的非 0 退出）、search 仓库与已装两侧筛。
+子进程预写只含 local 条目的 `repositories.json`，全程离线。
 
 `t/multi-version.t` 会**真的起 raku 子进程**去 `use MultiVer:ver<...>`，
 用「模块自己声明的 `:ver<>` 里写的版本号」来断言到底加载了哪一份。
@@ -1087,7 +1125,10 @@ git 仓库安装（clone + **递归解析依赖** + 自底向上，与仓库安�
 那个目录默认在 PATH 上——所以 `raku-pm` 自装后直接敲 `raku-pm` 就能跑；
 wrapper 是自包含 bash 脚本，不依赖软链解析/外部 RAKULIB；Windows 额外生成 `.bat`
 wrapper 供 cmd/PowerShell 用；macOS 的 BSD `sort` 无 `-V` 时自动退回字典序兜底；
-site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**多版本激活按 semver 取最高**（不是字符串字典序）。
+site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**多版本激活按 semver 取最高**（不是字符串字典序）、
+**查询/取源码命令也认安装规格串**（search / installed / store / version / fetch
+都能写 `Foo:ver<1.2+>` / `Foo@1.2.3` / `:auth<>`，解析器抽成零依赖的
+`RakuPM::Spec`，install 与查询共用；非法约束整串当关键词兜底）。
 
 在 `CompUnit::Repository::Installation`（zef 装包用的就是它）里装包，多版本可并存，
 `use Foo:ver<1.2.3>` 由 Rakudo 自己解析。

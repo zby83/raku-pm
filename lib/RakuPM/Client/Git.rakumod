@@ -261,8 +261,14 @@ method !host-of(Str $url --> Str) {
 #
 # :$version  精确版本；不给则取满足约束的最高版本（即最新）
 # :$to       目标目录，默认当前目录。会在其下建 <发行版名>/ 子目录。
-method fetch(Str $spec, Str :$to = '.', Str :$version = '' --> Nil) {
-    my $constraint = $version.trim.chars ?? "= {$version.trim}" !! '';
+# :$constraint 版本约束串（"1.2+" / ">=1.0"…，CLI 由规格串解析填入，
+#              `raku-pm fetch 'Foo:ver<1.2+>'`）。与 :$version 同时给时
+#              精确版本优先 —— 与 install 的优先级一致。
+method fetch(Str $spec, Str :$to = '.', Str :$version = '',
+             Str :$constraint = '' --> Nil) {
+    my $eff = $version.trim.chars        ?? "= {$version.trim}"
+            !! $constraint.trim.chars    ?? $constraint.trim
+            !! '';
 
     # 既能按模块名（provides）也能按发行版名取
     my @names = |self!dist-names-for-module($spec);
@@ -274,7 +280,7 @@ method fetch(Str $spec, Str :$to = '.', Str :$version = '' --> Nil) {
         for self.repos -> $r { @vs.append(|$r.available-versions($n)) }
         @vs = @vs.grep(*.chars).unique;
         next unless @vs.elems;
-        my $best = RakuPM::Version.new.pick-best($constraint, @vs);
+        my $best = RakuPM::Version.new.pick-best($eff, @vs);
         next unless $best.chars;
         ($name, $ver) = ($n, $best);
         last;
@@ -282,7 +288,7 @@ method fetch(Str $spec, Str :$to = '.', Str :$version = '' --> Nil) {
 
     unless $name.chars {
         die "在所有已配置的仓库里都找不到 {$spec}"
-          ~ ($constraint.chars ?? "（版本约束 {$constraint}）" !! '')
+          ~ ($eff.chars ?? "（版本约束 {$eff}）" !! '')
           ~ "。\n已配置的仓库：{self.repos.map(*.id).join(', ')}";
     }
 

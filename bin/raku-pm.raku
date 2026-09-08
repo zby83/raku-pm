@@ -51,6 +51,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # 新 store 快照目录的首跑都要冷编译）的主因。改为在 MAIN 里确定需要时 require
 # （见 $client 构造点）；version / help 在那之前就 exit，一个模块都不编。
 use RakuPM::NativeLib;
+use RakuPM::Spec;      # 规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）—— 零依赖，冷启动无负担
 use JSON::Fast;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
@@ -102,7 +103,7 @@ sub help-text() {
 
 命令：
   version                                              显示 raku-pm 版本号
-  version <模块>                                       查该模块已装版本与激活版本
+  version <模块>                                       查该模块已装版本与激活版本（可带：version 'Foo:ver<1.0>'）
   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry] [--allow-test-failure]
                                                         安装模块及依赖
   install <git-url> [--locked] [--no-test] [--no-build] [--dry] [--allow-test-failure]   从 git 仓库安装（含依赖）
@@ -111,6 +112,7 @@ sub help-text() {
   native --installed                                    扫描已装发行版声明的本地库
   fetch <模块> [--version=X] [--to=<目录>]                取源码到指定目录（不安装），用来搭本地仓库
   search  <关键词>                                      搜索发行版（仓库索引 + 本地已装的包）
+                                                        关键词可带版本：search 'Foo:ver<1.0+>'
   repos                                                 列出已配置的仓库
   repos add <别名|URL|本地目录> [--name=名字]              添加索引或本地目录仓库（给目录=本地仓库）
   repos remove <名字|URL|本地目录>                        移除仓库
@@ -122,8 +124,10 @@ sub help-text() {
   self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
+                                                        模块名可带版本/作者：installed 'Foo:ver<1.0>'
   env                                                   打印 RAKULIB/PATH 该怎么设
   store [模块名] [--verify]                              查看本地存储（给模块名只看它，附各版本完整路径）
+                                                        模块名可带版本：store 'Foo@1.0'
                                                           --verify 才重算内容指纹（默认不校验：很慢）
   lock                                                  查看锁文件
   verify                                                校验已装包完整性
@@ -220,6 +224,14 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
                                        版本 + 作者 + api
 
   优先级：--version > 规格串里的 :ver<> > 位置参数约束。
+
+  这套规格写法不止 install 认 —— 查询/取源码命令同样支持：
+  raku-pm search 'Foo:ver<1.2+>'        搜索时按版本筛（同名在满足约束的版本里取最高）
+  raku-pm installed 'Foo:ver<1.0>'      已装列表只看满足约束的版本
+  raku-pm store 'Foo@1.0'               store 缓存只看满足约束的版本
+  raku-pm version 'Foo:ver<1.0>'        查询已装版本时按约束筛
+  raku-pm fetch 'Foo:ver<1.2+>'         取源码时按约束挑版本（--version 仍为精确语义）
+  （shell 里 <> 会被当重定向，记得给整串加引号）
 
   install <本地路径> 装当前目录这个发行版（对应 zef 的 `zef install .`）：
   raku-pm install .                      装当前目录
@@ -360,14 +372,10 @@ sub MAIN(*@args) {
             }
             else {
                 # 解析 zef 风格规格串：Foo:ver<1.2.3>:auth<x> 或 Foo@1.2.3
-                # 注意：bin 顶部只惰性 require 了 RakuPM::Client（version/help 不必
-                # 拖整条模块图），RakuPM::Distribution 没在编译期绑定成类型。
-                # 直接写 RakuPM::Distribution.parse-spec 会被编译器当成
-                # 「调用 RakuPM 包里的子例程 &Distribution」而报
-                # "Could not find symbol '&Distribution' in 'RakuPM'"（按模块名
-                # 安装时才首次触发）。用 require 表达式拿回类型对象再调方法即可。
-                my $Distribution = (require RakuPM::Distribution);
-                my %s = $Distribution.parse-spec($spec);
+                # 解析器在 RakuPM::Spec（顶部已 use，零依赖不拖模块图）。
+                # 以前这里用 require RakuPM::Distribution 再调它的 parse-spec ——
+                # 现在 parse-spec 只是委托 RakuPM::Spec 的壳，直接用 Spec。
+                my %s = RakuPM::Spec.parse($spec);
                 my $module = %s<module>;
                 # 约束来源优先级：规格里的 :ver<> > 命令行位置参数
                 my $constraint = %s<ver>.chars
@@ -393,7 +401,9 @@ sub MAIN(*@args) {
         when 'version' {
             die "请指定模块名，如：raku-pm version DB（查看 raku-pm 自身用 `raku-pm version`）"
                 unless @positional;
-            $client.module-version(@positional[0]);
+            # 查询命令也认规格串：version 'Foo:ver<1.0>' 只看满足约束的版本
+            my %s = RakuPM::Spec.parse(@positional[0]);
+            $client.module-version(%s<module>, :constraint(%s<ver>));
         }
         when 'upgrade' {
             # 不带包名 = 更新所有已装包（zef upgrade / apt upgrade / npm update 的惯例）。
@@ -414,14 +424,20 @@ sub MAIN(*@args) {
             #   raku-pm fetch Foo --to=~/my-dists && raku-pm repos add ~/my-dists
             die "请指定要获取的模块名，例如：raku-pm fetch Foo --to=./my-dists"
                 unless @positional;
-            guarded("fetch @positional[0]", {
-            $client.fetch(@positional[0],
+            # fetch 也认规格串：fetch 'Foo:ver<1.2+>' / fetch 'Foo@1.2.3'
+            # 精确度优先级与 install 一致：--version > 规格串里的 :ver<>
+            my %s = RakuPM::Spec.parse(@positional[0]);
+            guarded("fetch %s<module>", {
+            $client.fetch(%s<module>,
                           :to(%opts<to> ~~ Str ?? %opts<to> !! '.'),
-                          :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
+                          :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
+                          :constraint(%s<ver>));
             });
         }
         when 'search' {
             die "请指定搜索关键词" unless @positional;
+            # search 内部先做规格串解析：'JSON::Fast:ver<1.0+>' 的名字部分当
+            # 关键词、版本当筛选；不像规格串就整串当关键词（行为与旧版一致）
             $client.search(@positional.join(' '));
         }
         when 'uninstall' {
@@ -534,9 +550,22 @@ sub MAIN(*@args) {
             }
         }
         when 'list'      { $client.list-available; }
-        when 'installed' { $client.list-installed(:name(@positional[0] // '')); }
+        when 'installed' {
+            # 认规格串：installed 'Foo:ver<1.0>' 只看满足约束的版本，
+            # installed 'Foo:auth<zef:x>' 再按作者筛
+            my %s = @positional.elems ?? RakuPM::Spec.parse(@positional[0])
+                                     !! %( module => '', ver => '', auth => '' );
+            $client.list-installed(:name(%s<module>),
+                                   :constraint(%s<ver>), :auth(%s<auth>));
+        }
         when 'env'       { $client.show-env; }
-        when 'store'     { $client.show-store(@positional[0] // '', :verify(?%opts<verify>)); }
+        when 'store'     {
+            # 认规格串：store 'Foo:ver<1.0>' 只看满足约束的缓存版本
+            my %s = @positional.elems ?? RakuPM::Spec.parse(@positional[0])
+                                     !! %( module => '', ver => '' );
+            $client.show-store(%s<module>, :constraint(%s<ver>),
+                               :verify(?%opts<verify>));
+        }
         when 'lock'      { $client.show-lock; }
         when 'verify'    { $client.verify-all; }
         default          { die "未知命令 '$cmd'（试试 `raku-pm help`）"; }

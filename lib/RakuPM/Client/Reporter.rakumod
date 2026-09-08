@@ -2,6 +2,7 @@
 
 use RakuPM::Distribution;
 use RakuPM::Version;
+use RakuPM::Spec;
 use RakuPM::NativeLib;
 
 unit role RakuPM::Client::Reporter;
@@ -89,12 +90,14 @@ method !check-native-libs(@order --> Nil) {
 # 展示 store 中缓存了哪些包。
 # :$name 可选 —— 给模块名时只看那一个（展示它的全部缓存版本与各自的完整路径）；
 # 不给则列全部。行内星号 = 当前激活版本。
+# :$constraint 版本约束（"1.0" / ">=1.0" / "1.0+"…）：只显示满足约束的版本。
+#   CLI 侧由规格串解析填进来（`raku-pm store 'Foo:ver<1.0>'` / `store Foo@1.0`）。
 #
 # :$verify 默认 False —— 这是个「列目录」命令，不该顺手把每个版本的全部文件
 # 读一遍算 MD5。纯 Raku 的 MD5 只有 ~0.2MB/s，store 里存了多份 RakuPM 时
 # （每份含 lib + bin）光哈希就要几十秒，看起来像卡死。
 # 真要校验内容完整性请用 --verify，或用专门的 `raku-pm verify`。
-method show-store(Str $name = '', Bool :$verify = False --> Nil) {
+method show-store(Str $name = '', Str :$constraint = '', Bool :$verify = False --> Nil) {
     my @names = $name.chars ?? self.store.all-names.grep(* eq $name) !! self.store.all-names;
 
     if @names.elems == 0 {
@@ -109,11 +112,18 @@ method show-store(Str $name = '', Bool :$verify = False --> Nil) {
         ?? "{$name} 的缓存版本（{$store-root}）："
         !! "本地存储 {$store-root}：";
 
+    my $shown = 0;   # 带约束时可能一个版本都筛不出来，别让输出静默为空
     for @names.sort -> $n {
         my @vs = self.store.cached-versions($n);
         my $active = self.installer.installed-version($n);
         # 版本目录按 semver 升序（与 installed-versions 同规则，不用字典序）
         @vs = RakuPM::Version.new.sort-versions(@vs);
+        # 版本约束筛选（`store 'Foo:ver<1.0>'` 同款语义）：不满足的版本不显示
+        if $constraint.chars {
+            @vs = @vs.grep({ RakuPM::Version.from-string($_).satisfies($constraint) });
+            next unless @vs.elems;
+        }
+        $shown++;
         for @vs -> $v {
             my $mark = ($active.defined && $active eq $v) ?? '*' !! ' ';
             # 默认不校验（见方法头注释）：只标出「有没有记过指纹」，O(1) 不读文件内容。
@@ -126,8 +136,11 @@ method show-store(Str $name = '', Bool :$verify = False --> Nil) {
             say "       {$path}";
         }
     }
-    say "";
-    if $verify {
+    say "" if $shown;
+    if $shown == 0 && $constraint.chars {
+        say "（没有版本满足约束 {$constraint}）";
+    }
+    elsif $verify {
         say "（* = 当前激活版本；[校验失败] = 内容指纹对不上，可能被改动过）";
     }
     else {
@@ -166,18 +179,32 @@ method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
 # 列出已安装。
 # :$name 可选 —— 给模块名时只看那一个（它的全部版本、激活标记与来源）；
 # 不给则列全部（own + zef 侧）。
+# :$constraint / :$auth —— 版本约束与作者筛选（CLI 由规格串解析填入，
+# `raku-pm installed 'Foo:ver<1.0>'` / `installed 'Foo:auth<zef:x>'`）。
+# 只显示满足约束的版本；一个都不满足时明确提示，而不是悄悄什么都不出。
 # 版本字符串列表按 semver 升序（去重 + 去空）。
 # 走 RakuPM::Version.sort-versions 统一入口——字典序会把 0.9.2 误判成
 # 高于 0.13.0，显示与「取最高版本」都会错。
 method !sort-versions(@v --> List) {
     RakuPM::Version.new.sort-versions(@v)
 }
-method list-installed(Str :$name = '' --> Nil) {
+method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --> Nil) {
     self.reconcile-installed;
 
     # 数据源 1：raku-pm 账本
     my @list = self.installer.list-installed;
     @list = @list.grep({ $_<name> eq $name }) if $name.chars;
+    # auth 规格（`installed 'Foo:auth<zef:x>'`）：账本条目的 auth 是最后
+    # 安装版本的 auth，同名多 auth 的极端情况按条目粒度取舍
+    @list = @list.grep({ ($_<auth> // '') eq $auth }) if $auth.chars;
+    # 版本约束预筛：整包没有任何版本满足约束时连条目一起剔除，
+    # 让后面的「未安装」提示统一覆盖这种情况
+    if $constraint.chars {
+        @list = @list.grep({
+            self.installer.installed-versions($_<name>)
+                .first({ RakuPM::Version.from-string($_).satisfies($constraint) }).defined
+        });
+    }
 
     # 数据源 2：zef 侧（仓库链上、不由 raku-pm 管理，但依赖解析会认）
     my %own = @list.map({; $_<name> => True });
@@ -189,15 +216,28 @@ method list-installed(Str :$name = '' --> Nil) {
             next if %own{$n};
             next if !$n.chars;
             next if $name.chars && $n ne $name;
+            next if $auth.chars && (($d.meta<auth> // '').Str ne $auth);
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v.chars;
+            # 版本约束（`installed 'Foo:ver<1.0>'`）同样作用于 zef 侧
+            next if $constraint.chars
+                && !RakuPM::Version.from-string($v).satisfies($constraint);
             %zef{$n}.push($v);
         }
     }
 
     if $name.chars && @list.elems == 0 && %zef.elems == 0 {
-        say "{$name} 未安装（raku-pm 与 zef 的仓库里都没有）。";
-        say "试试：raku-pm install {$name}";
+        if $constraint.chars || $auth.chars {
+            my $spec = $name
+                ~ ($constraint.chars ?? ":ver<{$constraint}>" !! '')
+                ~ ($auth.chars       ?? ":auth<{$auth}>"       !! '');
+            say "{$spec} 未安装（raku-pm 与 zef 的仓库里都没有满足约束的版本）。";
+            say "试试：raku-pm installed {$name}   ← 不带约束看它已装的全部版本";
+        }
+        else {
+            say "{$name} 未安装（raku-pm 与 zef 的仓库里都没有）。";
+            say "试试：raku-pm install {$name}";
+        }
         return;
     }
     if !$name.chars && @list.elems == 0 && %zef.elems == 0 {
@@ -210,6 +250,9 @@ method list-installed(Str :$name = '' --> Nil) {
         for @list -> $r {
             # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标 *
             my @vs = self.installer.installed-versions($r<name>);
+            # 版本约束（`installed 'Foo:ver<1.0>'`）：只显示满足约束的版本行
+            @vs = @vs.grep({ RakuPM::Version.from-string($_).satisfies($constraint) })
+                if $constraint.chars;
             my $top = self.installer.installed-version($r<name>);
             for @vs -> $v {
                 my $mark = ($v eq $top) ?? '*' !! ' ';
@@ -349,21 +392,48 @@ method list-available(--> Nil) {
 }
 # 在生态里按名字/描述搜索发行版（同名只显示最新版本）。
 #
+# 查询词也认安装规格串的写法（与 install 同一套解析，RakuPM::Spec）：
+#   raku-pm search 'JSON::Fast:ver<1.0+>'   名字部分当关键词，版本当筛选
+#   raku-pm search 'JSON::Fast@1.0'         @ 简写同款
+#   raku-pm search 'Foo:auth<zef:x>'        再按作者过滤
+# ver 不是合法约束（如 `foo@bar`）或没有名字部分时，整串当普通关键词，
+# 行为与不带版本写法的旧版完全一致。
+#
 # 已安装的包（raku-pm 账本 + zef 侧仓库链）也纳入结果：
 # search 的真实意图往往是「这东西在哪 / 我装没装」，而不只是「仓库里有没有」。
 # RakuPM 自己就是典型——它不在任何索引里，但已装在 site/（self-upgrade 装的），
 # 过去 search 永远扑空，用户会误以为要把它塞进某个仓库才搜得到。
 method search(Str $q --> Nil) {
+    my ($kw, $constraint, $auth) = self!split-query-spec($q);
+
     my @found;
     for self.repos -> $repo {
         next unless $repo.can('search-rows');
-        @found.append($repo.search-rows($q));
+        @found.append($repo.search-rows($kw));
     }
 
-    my %installed = self!installed-matching($q);
+    my %installed = self!installed-matching($kw);
 
+    # 版本约束同样作用在「本地已装」侧：只留满足约束的版本，筛空了就不算命中。
+    # （%installed 的值是版本串列表，没有 auth 信息，auth 筛选只作用于仓库行。）
+    if $constraint.chars {
+        for %installed.keys -> $n {
+            my @ok = RakuPM::Version.new.sort-versions(%installed{$n})
+                .grep({ RakuPM::Version.from-string($_).satisfies($constraint) });
+            # 注意别写成 `?? !! %installed{$n}:delete` —— :delete 在值表达式
+            # 位置会被解析成 adverb 直接编译错（"You can't adverb ??"）
+            if @ok.elems { %installed{$n} = @ok } else { %installed{$n}:delete }
+        }
+    }
+
+    # 同名只留一个 row：无约束时取全部里的最高版（旧行为）；
+    # 带约束时在【满足约束】的版本里取最高 —— 最高版本不满足约束、
+    # 低版本满足的包也能被搜出来（这正是带版本搜索的意义）。
     my %best;
     for @found -> %r {
+        next if $constraint.chars
+            && !RakuPM::Version.from-string(%r<version>).satisfies($constraint);
+        next if $auth.chars && (%r<auth> // '') ne $auth;
         my $name = %r<name>;
         # 注意用 cmp 而不是 > ：RakuPM::Version 只实现了 cmp，
         # 用 > 会去找 Real/Numeric 而报 "Cannot resolve caller Real(...)"。
@@ -381,7 +451,11 @@ method search(Str $q --> Nil) {
         return;
     }
 
-    say "匹配到 {%best.elems + @only-installed.elems} 个发行版：";
+    # 提示行把约束带出来，用户能看出版本筛选生效了
+    my $filters = '';
+    $filters ~= "，版本约束 {$constraint}" if $constraint.chars;
+    $filters ~= "，auth {$auth}"           if $auth.chars;
+    say "匹配到 {%best.elems + @only-installed.elems} 个发行版{$filters}：";
     for %best.values.sort(*<name>) -> %r {
         # 注意：字符串里 `$tag{...}` 会被 Raku 当成对 $tag 的关联下标访问
         # （"Type Str does not support associative indexing"），
@@ -405,6 +479,21 @@ method search(Str $q --> Nil) {
     }
     say "\n（[方括号] 为发行版来自哪个仓库；同名只显示最高版本；";
     say "  [已装] = 本地已安装但不在任何仓库索引里）";
+}
+
+# 把查询词拆成 (关键词, 版本约束, auth)。
+# 不是规格串（没拆出 ver/auth、或 ver 不是合法约束）时整串当关键词。
+method !split-query-spec(Str $q --> List) {
+    my %s = RakuPM::Spec.parse($q);
+    my $kw = (%s<module> // '').trim;
+    my $c  = (%s<ver>   // '').Str;
+    my $a  = (%s<auth>  // '').Str;
+    # ver 部分不是合法约束（如 `foo@bar` 里的 bar）→ 整串当关键词，
+    # 别让坏约束把所有版本筛没，行为退回与旧版一致
+    if $c.chars && !RakuPM::Spec.constraint-valid($c) {
+        return ($q, '', '');
+    }
+    ($kw, $c, $a)
 }
 # 收集本地已安装、且匹配关键词的包：name => 版本列表。
 # 数据源两路：raku-pm 账本（含 self-upgrade 装的 RakuPM 自己）+
@@ -467,12 +556,17 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
     say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";
 }
 # 查某个模块的已装版本与激活版本（raku-pm version <模块名>）。
+# :$constraint 版本约束（CLI 由规格串解析填入：`raku-pm version 'Foo:ver<1.0>'`）。
+#   只显示满足约束的版本；激活标记仍按全局激活版本算 —— `use` 实际加载的
+#   那份不受查询约束影响，若激活版本不满足约束它自然不会带星号。
 # 数据源两处：raku-pm 自己的账本（target/site），以及进程仓库链上的
 # Installation 仓库（zef 装的 site/home/vendor）。激活 = `use <模块>` 时
 # 实际加载的那份：raku-pm site 在 RAKULIB 上排最前，有就取其中最高版本；
 # 否则取仓库链上第一个命中的版本。
-method module-version(Str $name --> Nil) {
+method module-version(Str $name, Str :$constraint = '' --> Nil) {
     my @own = self.installer.installed-versions($name);
+    @own = @own.grep({ RakuPM::Version.from-string($_).satisfies($constraint) })
+        if $constraint.chars;
 
     my @chain;
     for $*REPO.repo-chain -> $repo {
@@ -481,6 +575,10 @@ method module-version(Str $name --> Nil) {
             next unless ($d.meta<name> // '') eq $name;
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v.chars;
+            # 版本约束（`version 'Foo:ver<1.0>'`）同样作用于 zef 侧；
+            # 注意要先筛约束再去重 —— @own 可能已被约束筛掉一部分
+            next if $constraint.chars
+                && !RakuPM::Version.from-string($v).satisfies($constraint);
             # raku-pm site 里已列过的版本不再重复（RAKULIB 设了时自己的 site 也在链上）
             next if $v (elem) @own;
             my $prefix = try { $repo.prefix.absolute } // '';
@@ -489,8 +587,14 @@ method module-version(Str $name --> Nil) {
     }
 
     unless @own.elems || @chain.elems {
-        say "{$name} 未安装（raku-pm 与 zef 的仓库里都没找到）。";
-        say "试试：raku-pm install {$name}";
+        if $constraint.chars {
+            say "{$name}:ver<{$constraint}> 没有已安装的版本满足约束。";
+            say "试试：raku-pm version {$name}   ← 不带约束看它已装的全部版本";
+        }
+        else {
+            say "{$name} 未安装（raku-pm 与 zef 的仓库里都没找到）。";
+            say "试试：raku-pm install {$name}";
+        }
         return;
     }
 

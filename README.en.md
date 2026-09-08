@@ -151,7 +151,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.30.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.31.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -187,7 +187,10 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
         │       │       ├── Repository::Local        local directory repo
         │       │       └── Repository::Ecosystem    remote JSON ecosystem (zef/rea/cpan…)
         │       │
-        │       └── RakuPM::Version     semver + constraint matching
+        │       ├── RakuPM::Version     semver + constraint matching
+        │       │
+        │       └── RakuPM::Spec        install-spec parsing (Foo:ver<1.2.3> / Foo@1.2.3)
+        │                               zero-dependency: shared by install and the query commands
         │
         ├── RakuPM::Store           package store (multi-version + content digest)
         │
@@ -949,8 +952,12 @@ source directory differs (clone directory vs local directory).
 
 ### Pinning a version (zef-compatible syntax)
 
-Install specs accept zef's phaser syntax, parsed by `Distribution.parse-spec` —
-the exact inverse of `identity()`:
+Install specs accept zef's phaser syntax. Parsing lives in a standalone
+lightweight module, `RakuPM::Spec` (`Distribution.parse-spec` remains as a
+delegate) — extracted because this syntax is no longer install-only:
+search / installed / store / version / fetch understand it too, and the query
+paths shouldn't have to drag in the whole Distribution module graph just to
+parse a spec string. It is the exact inverse of `identity()`:
 
 | Spelling | Meaning |
 | --- | --- |
@@ -971,6 +978,22 @@ Two things worth knowing:
   `cpan:JNTHN` while 1.3 is `zef:raku-community-modules`.
 - The `::` in a module name is never mistaken for a phaser (a phaser must carry
   `<...>`).
+
+This syntax is not install-only — the query/source commands accept it too
+(quote the whole string in your shell, or `<>` becomes redirection):
+
+| Command | Effect |
+| --- | --- |
+| `search 'Foo:ver<1.2+>'` | filters both repo rows and locally installed dists; ties resolve to the highest version **among those satisfying the constraint** — a package whose newest release fails the constraint but whose older one passes is still found |
+| `installed 'Foo:ver<1.0>'` | only versions satisfying the constraint; none match → an explicit "not installed (no version satisfies…)" message instead of silent empty output |
+| `installed 'Foo:auth<zef:x>'` | additionally filter by author (applies to repo rows and ledger entries) |
+| `store 'Foo@1.0'` | only cached versions matching the constraint, full paths included |
+| `version 'Foo:ver<1.0>'` | filters installed versions (the active marker still follows the globally active version) |
+| `fetch 'Foo:ver<1.2+>'` | picks the source version by constraint (`--version` stays exact-match, same precedence as install) |
+
+If the `ver` part is not a valid constraint (e.g. the `bar` in `search foo@bar`),
+the whole input falls back to a plain keyword — identical to the old behavior.
+A broken constraint must never silently filter out every version.
 
 Installing an old version needs REA mounted — the zef index only carries current
 versions:
@@ -1024,11 +1047,15 @@ raku -Ilib bin/raku-pm.raku list           # packages installable from the repos
 raku -Ilib bin/raku-pm.raku search Temp    # searches repo indexes AND locally installed dists
                                            # ([brackets] = which repo; installed-only dists
                                            #  are tagged with the literal label "[已装]")
+raku -Ilib bin/raku-pm.raku search 'JSON::Fast:ver<1.0+>'  # queries accept install specs: filter by version
 raku -Ilib bin/raku-pm.raku repos          # list configured repos
 raku -Ilib bin/raku-pm.raku installed      # installed packages and versions
 raku -Ilib bin/raku-pm.raku installed Foo  # just Foo's versions (* = active)
+raku -Ilib bin/raku-pm.raku installed 'Foo:ver<1.0>'  # only versions matching the constraint; :auth<> too
 raku -Ilib bin/raku-pm.raku store          # local store (* active; each version + full cache path)
 raku -Ilib bin/raku-pm.raku store Foo      # just Foo's cached versions and their full paths
+raku -Ilib bin/raku-pm.raku store 'Foo@1.0'   # @ shorthand likewise; filter cached versions
+raku -Ilib bin/raku-pm.raku version 'Foo:ver<1.0>'  # filter installed versions by the constraint
 raku -Ilib bin/raku-pm.raku lock           # lockfile contents
 raku -Ilib bin/raku-pm.raku verify         # check installed packages for tampering
 raku -Ilib bin/raku-pm.raku native sqlite3 # is a system library present?
@@ -1140,9 +1167,11 @@ raku -Ilib t/skip-installed.t    # skipping installed/stored dists + auto re-adm
 raku -Ilib t/bin-and-sort.t      # bin wrapper + semver sort + self-wrapper + PATH scan + which/cygpath-failure fallback + site-bin promote + bat + raku-fallback + cross-platform e2e (46)
 raku -Ilib t/query-installed-store.t  # installed [mod] / store [mod]: versions & full paths (24)
 raku -Ilib t/cli-version.t       # `version` / `version <module>` (9)
+raku -Ilib t/spec.t              # spec-string parser RakuPM::Spec: parse forms + constraint validity + delegate equivalence (70)
+raku -Ilib t/search-spec.t       # query/source commands take install specs: installed/store/version/fetch/search filter by version & auth (61)
 ```
 
-685 assertions across 38 test files.
+816 assertions across 40 test files.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version
@@ -1170,6 +1199,21 @@ the URL is collected into `git-deps`, the dependency is cloned and installed
 before the declaring distribution, both land in the ledger, and re-installing is
 idempotent. Pure-parsing assertions also cover the `git://`, `git@…` and
 `https://…/xxx.git` URL shapes and confirm ordinary modules are unaffected.
+
+`t/spec.t` pins the spec-string parser itself: the `parse` forms (`:ver<>` /
+`:auth<>` / `:api<>` / `@` shorthand / unknown phasers must not swallow the
+module name), the valid/invalid boundaries of `constraint-valid` (a bare word
+like "bar" must be rejected, otherwise queries would filter out every
+version), and item-by-item equivalence between the `Distribution.parse-spec`
+delegate and `Spec.parse`.
+
+`t/search-spec.t` runs real CLI subprocesses to verify the query commands'
+spec support: installed's version/auth filters, store's cache filter,
+version's constraint filter, fetch picking a version by constraint (including
+at-least `1.0+` and a non-zero exit when nothing matches), and search
+filtering both the repo rows and the installed side. The subprocesses
+pre-write a `repositories.json` containing only a local entry, so everything
+runs offline.
 
 `t/multi-version.t` **spawns real raku subprocesses** that `use MultiVer:ver<...>`,
 asserting on the version the module reports about itself. That is the only way to
@@ -1220,7 +1264,12 @@ legacy store entries (missing META6.json or with stale empty resources) auto re-
 dists present in site/ but missing from the ledger are re-recorded, so a
 self-installed package can no longer "disappear"); `--force` re-runs it all),
 dependency-conflict errors showing the **full chain of requesters** (who asked for
-which version, so you can see at a glance which side to pin).
+which version, so you can see at a glance which side to pin),
+**query/source commands accepting install specs** (search / installed / store /
+version / fetch all understand `Foo:ver<1.2+>` / `Foo@1.2.3` / `:auth<>`; the
+parser is the zero-dependency `RakuPM::Spec`, shared by install and the
+queries; an invalid constraint falls back to treating the whole input as a
+keyword).
 
 **Not implemented** (real zef still does these):
 
