@@ -257,6 +257,7 @@ method !upgrade-from-git(Str $repo-dir, Bool :$dry = False --> Nil) {
         say "    然后【新开一个】PowerShell 窗口生效。验证：raku-pm help 应该指向 ps1 wrapper。";
     }
 }
+
 # 用户当前 session 的 PATHEXT 是否已含 .PS1？没含就提示 PowerShell 用户。
 # 读注册表 HKCU\Environment\PATHEXT —— 永久生效版本；也读 $env:PATHEXT
 # 当下（用户可能已经 `setx` 过但还没重开，或临时 export 过）。任一处含

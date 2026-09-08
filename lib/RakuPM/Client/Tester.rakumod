@@ -27,6 +27,17 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     @inc.push('-I', $source.add('t/lib').Str) if $source.add('t/lib').d;
     @inc.push('-I', $repo-spec);
 
+    # 【关键】预编译阶段：native 包用 `is native(%?RESOURCES<libraries/...>)`
+    # 定位动态库，而 %?RESOURCES 只在模块从 CompUnit::Installation 加载、或
+    # 【已从源码目录预编译过】时才被填充。raku-pm 用 `raku -I lib` 从平铺源码
+    # 目录跑测试，模块首次编译时 %?RESOURCES 为空 → is native(...) 拿到空
+    # Slip → NativeCall 崩溃（"expected IO::Path but got Slip (Empty)"）。
+    # zef 在构建阶段预编译了模块，把资源解析烘焙进 .precomp，测试复用该
+    # 预编译就正常。这里照做：测试前先把本发行版提供的模块从源码目录
+    # 预编译一次（与上面 @inc 同环境，保证预编译键一致、测试能复用）。
+    # best-effort：预编译失败不中断 —— 退回「测试时现场编译」的旧行为。
+    self!precompile-source($dist, $source, @inc);
+
     my @fails;   # 收集「重试也挂」的用例文件名（--allow-test-failure 时不中断）
     my $fail = 0;
     for @tests -> $test {
@@ -68,6 +79,28 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
           ~ "仍要用 --no-test 跳过，或用 --allow-test-failure 软通过）";
     }
 }
+# 测试前预编译本发行版提供的模块（best-effort）。
+# 见 !run-tests 里的注释：native 包靠 %?RESOURCES<libraries/...> 定位动态库，
+# 该资源元数据只在「从 CUR 加载」或「已从源码目录预编译过」时存在。从平铺
+# 源码目录 `raku -I lib` 首次编译时 %?RESOURCES 为空 → NativeCall 崩溃。
+# 这里用与测试相同的 @inc 把模块预编译一次，把资源解析烘焙进 .precomp，
+# 测试复用该预编译即正常（zef 也是构建阶段预编译，机理一致）。
+# 预编译失败不中断：退回「测试时现场编译」的旧行为，不影响非 native 包。
+method !precompile-source(RakuPM::Distribution $dist, IO::Path $source, @inc --> Nil) {
+    my @mods = $dist.provides;
+    return unless @mods.elems;
+    return unless $source.add('lib').d;
+    # 用 `use` 触发预编译（不跑模块 INIT——预编译期不执行模块体）。
+    # 模块名里可能含 ::，直接拼进 -e 的 use 语句即可。
+    my $code = @mods.map({ "use $_;" }).join(' ') ~ q{ say 'precomp-ok'; };
+    try {
+        my $proc = run('raku', |@inc, '-e', $code, :out, :err);
+        # 成功与否都不回显：失败只是退回旧行为，不是安装错误。
+        $proc.out.close if $proc.out;
+        $proc.err.close if $proc.err;
+    }
+}
+
 # 计算测试文件的【调用路径】（相对发行版根目录，zef 语义）。
 # 公开方法（无 !）：让回归测试能直接钉死这个契约，不依赖真去跑一个子进程
 # （Windows 的 Rakudo 会把 $?FILE 无条件规范化成绝对路径，夹具在 Windows

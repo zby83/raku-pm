@@ -83,8 +83,14 @@ method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
 
     # Distribution::Path 会自己按 META6.json 里的 provides 把 lib/ 下的文件收进来
     my $d6 = Distribution::Path.new($dir, :meta-file($meta));
-    # :force —— 重复安装同一版本时覆盖，而不是抛「已安装」
-    self!repo.install($d6, :force);
+    # :force —— 重复安装同一版本时覆盖，而不是抛「已安装」。
+    # :precompile(False) —— 关键：CUR::Installation.install 的预编译只把【目标
+    # CUR 自身】当加载上下文，不含 rakudo core 仓库。native 包 `use NativeCall`
+    # 在预编译期就因 core 不在链上而「Could not find NativeCall」崩溃，导致
+    # 整个安装失败。跳过安装期预编译，让模块在用户首次 `use` 时（那时 core
+    # 在 $*REPO 链上）再懒预编译 —— 与 zef 装 native 包同源机理（zef 把目标
+    # CUR 注册进仓库链，所以它能预编译；这里退一步用懒预编译，效果等价）。
+    self!repo.install($d6, :force, :precompile(False));
 
     # bin 字段（CUR::Installation 不处理它，zef 也是另起一个 ExtractBin 服务）
     self!install-bin($dir);

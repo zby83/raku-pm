@@ -28,13 +28,13 @@ unit class RakuPM::Spec;
 
 # 解析规格串。与旧 Distribution.parse-spec 完全同款逻辑：
 # 逐字符扫描而非正则回溯，避开 Raku 正则在多个冒号上的回溯怪癖
-#（模块名里的 :: 会被误当 phaser 起点）。
+# （模块名里的 :: 会被误当 phaser 起点）。
 method parse(Str $spec --> Hash) {
     my $s = $spec.trim;
 
     # @ 简写先归一成 :ver<>，后面走同一条路。
     # 兼容尾部 #auth：Foo@1.2.3#zef:x → Foo:ver<1.2.3>:auth<zef:x>
-    #（只切第一个 # 之后；不切的话 zef:x 里也有 :，反而让后面 phaser 扫描误判）
+    # （只切第一个 # 之后；不切的话 zef:x 里也有 :，反而让后面 phaser 扫描误判）
     if $s ~~ /^ ( <-[@]>+ ) '@' ( <-[#]>+ ) ['#' ( <-[#]>+ )]? $ / {
         my $auth = $2.defined ?? 'auth<' ~ $2.Str ~ '>' !! '';
         $s = $0.Str ~ ':ver<' ~ $1.Str ~ '>' ~ ($auth ?? ':' ~ $auth !! '');
