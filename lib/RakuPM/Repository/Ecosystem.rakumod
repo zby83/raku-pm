@@ -178,7 +178,7 @@ method versions-providing(Str $module, Str $dist-name --> List) {
 method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
     my %row = self!row-for($name, $version);
     die "生态 {self.id} 中找不到 $name 版本 $version" unless %row;
-    my ($dep-hash, $native-libs, $external-deps) =
+    my ($dep-hash, $native-libs, $external-deps, $git-deps) =
         RakuPM::Distribution.normalize-dependencies-and-native-libs(%row<depends> // {});
     RakuPM::Distribution.new:
         :name(%row<name>),
@@ -189,6 +189,7 @@ method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
         :depends($dep-hash),
         :native-libs($native-libs),
         :external-deps($external-deps),
+        :git-deps($git-deps),
         # resources 不能省：它决定入库时 store 的 META6.json 能不能声明资源。
         # 少了它，CUR::Installation 就不知道这个包带了资源，%?RESOURCES<key>
         # 取不到 → 资源对象回退成 resources 目录 → 模块一 .open 就崩。

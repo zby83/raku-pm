@@ -46,6 +46,10 @@ has Bool $.promote-bin = False;
 # 同时让测试可以断言「确实出了警告」而不是 grep stderr。
 # 标记、提示方法都是 public，便于测试访问；项目本身只在自己内部调用。
 has Bool $.did-self-shadow-warn = False;
+# git URL 依赖（depends 里的裸 URL）安装去重守卫：同一 URL 在一次命令里
+# 只 clone + 装一次。嵌套 git 依赖可能成环（A 的 git 依赖是 B、B 又依赖 A），
+# 没有这个已见集合会无限递归下去。
+has SetHash $!git-seen = SetHash.new;
 
 # 把 Git Bash / MSYS 风格的路径（/c/Users/foo）转成 Windows 原生路径（C:\Users\foo）。
 # 否则 Raku 会把 /c/Users/foo 当字面相对路径，写到 C:\c\Users\foo 这种鬼位置。
@@ -336,6 +340,8 @@ method !install-chain(@order, %source-override, %build-guard = %(),
             # 老格式重新入库前也要先构建：老条目入库时可能还没支持 Build 阶段，
             # 生成的资源文件在源码目录上，重新入库才能把它们复制进去。
             if !$no-build && $!builder.needs-build($source, $dist) {
+                # git URL 依赖先进场：构建脚本可能要 use 它们
+                self!ensure-git-deps($dist, :$no-test, :$no-build, :$force, :$allow-test-failure);
                 self!ensure-build-deps($dist, %build-guard, :$no-test, :$no-build, :$force);
                 unless $!builder.run($dist, $source,
                                      :repo-spec($!installer.raku-lib-spec)) {
@@ -353,6 +359,9 @@ method !install-chain(@order, %source-override, %build-guard = %(),
             }
         }
         else {
+            # git URL 依赖先进场：build 与 test 都可能要 use 它们（Draku 案例）
+            self!ensure-git-deps($dist, :$no-test, :$no-build, :$force, :$allow-test-failure);
+
             # 构建阶段（zef 的顺序：build 在 test 之前 —— 测试可能要用构建产物）。
             # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
             if !$no-build && $!builder.needs-build($source, $dist) {
@@ -418,6 +427,28 @@ method is-installed(RakuPM::Distribution $dist,
         }
     }
     False
+}
+
+# git URL 形式的依赖（depends 里的裸 URL）先行安装。
+# 典型：Draku 的 META6.json 依赖里直接写
+#   "git://github.com/jkramer/p6-Text-Wrap.git"
+# 这种依赖没法按名字进仓库解析，只能在轮到该发行版之前先把仓库 clone 下来、
+# 当普通发行版走完整安装链（install-from-git 内部会递归处理它自己的依赖）。
+# 与 !ensure-build-deps 同一思路；$!git-seen 记 URL 防环（A→B→A 死循环）。
+method !ensure-git-deps(RakuPM::Distribution $dist,
+                        Bool :$no-test, Bool :$no-build, Bool :$force,
+                        Bool :$allow-test-failure = False --> Nil) {
+    my @urls = $dist.git-deps;
+    return unless @urls.elems;
+
+    for @urls -> $url {
+        next if $url (elem) $!git-seen;
+        $!git-seen{$url} = True;   # 先标记再装：嵌套成环时靠它截断
+        say "";
+        say "==> {$dist.name} 声明了 git 仓库依赖（先装它）：{$url}";
+        self.install-from-git($url,
+            :$no-test, :$no-build, :$force, :$allow-test-failure);
+    }
 }
 
 # 构建依赖（build-depends）先行安装。

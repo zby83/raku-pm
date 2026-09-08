@@ -327,7 +327,9 @@ sub MAIN(*@args) {
             die "请指定要安装的模块名、路径或 git URL" unless @positional;
             my $spec = @positional.shift;
             # git URL：clone 下来当源码目录装（会递归解析依赖）
-            if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /'.git' $/ {
+            # git:// 开头也要认 —— 老式 Raku 生态习惯写 git://… 且未必带 .git
+            if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /^ 'git://' /
+               || $spec ~~ /'.git' $/ {
                 guarded("install $spec", {
                 $client.install-from-git(
                     $spec,

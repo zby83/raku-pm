@@ -120,12 +120,16 @@ clone 目录这一项。
 - 解析 `META6.json`（Raku 标准格式）而非我们自己的 `META.json`。两种格式 `Distribution.from-meta-file` 都认。
 - 依赖同样受 `--dry` / `--no-test` / `--locked` / `--no-native-check` 控制，锁文件记录整条链。
 - 仓库必须带 `META6.json` 才认；缺这个文件会报错。
+- **`depends` 里写裸 git URL 也认**（zef 同款非标准写法）。Draku 的 META6.json 就依赖
+  `git://github.com/jkramer/p6-Text-Wrap.git` —— URL 本身就是依赖，不能当模块名去仓库解析。
+  raku-pm 会把这类串收进 `git-deps`，在轮到声明它的包之前先 `clone` 下来、
+  当普通发行版走完整安装链（`git://` / `git@…` / `https://…/xxx.git` 都认）。
 
 ### META6.json 里写了什么
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.29.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.30.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -996,6 +1000,8 @@ raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化 + repos 
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）
 raku -Ilib t/git-install.t    # git 安装的依赖闭包：递归 / 去重 / 冲突 / 自提供模块（17 项）
+raku -Ilib t/git-url-dep.t    # depends 里的裸 git URL：识别进 git-deps + 先 clone 装完再装声明它的包 + 幂等（13 项）
+raku -Ilib t/git-version.t    # install-from-git 的版本约定：preserve-version 保留真版本 / 否则 0.0.0-*（3 项）
 raku -Ilib t/multi-version.t  # 多版本与 use :ver<>：真的挑到指定版本而不是静默给最新版（27 项）
 raku -Ilib t/resources.t      # resources/ 复制 + 装完 %?RESOURCES 可读（12 项）
 raku -Ilib t/conflict-msg.t   # 依赖冲突报错带完整请求链（16 项）
@@ -1018,6 +1024,13 @@ raku -Ilib t/cli-version.t    # version / version <模块> 查已装与激活版
 验证 git 安装的依赖闭包：递归到两层深、共享依赖只装一份、拓扑序正确、
 跨根版本冲突能检出、目标包自己提供的模块不重复装。
 它测的是 `Client.resolve-deps-of`，不需要真的 git clone。
+
+`t/git-url-dep.t` 回归 Draku 那类 `depends` 写裸 git URL 的包：本地起两个 git
+仓库（主包依赖另一个），主包 `depends` 里写 `https://…/GitDep.git`。依赖仓库的
+`git-cache` 预置一份拷贝让嵌套 clone 走「复用缓存」分支，全程离线 —— 验证
+URL 被收进 `git-deps`、轮到主包前先把它 clone 装完、账本同时记下两个包、
+重复安装幂等。另有纯解析断言覆盖 `git://` / `git@…` / `https://…/xxx.git`
+等 URL 形态与「普通模块不受影响」。
 
 `t/multi-version.t` 会**真的起 raku 子进程**去 `use MultiVer:ver<...>`，
 用「模块自己声明的 `:ver<>` 里写的版本号」来断言到底加载了哪一份。

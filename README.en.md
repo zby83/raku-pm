@@ -138,13 +138,20 @@ Also:
 - Dependencies obey `--dry` / `--no-test` / `--locked` / `--no-native-check`, and
   the lockfile records the whole chain.
 - A repo without `META6.json` is rejected with an error.
+- **Bare git URLs inside `depends` are honored** (a non-standard form zef also
+  accepts). Draku's META6.json, for instance, depends on
+  `git://github.com/jkramer/p6-Text-Wrap.git` — the URL *is* the dependency, so it
+  must not be looked up in repositories as a module name. raku-pm collects such
+  entries into `git-deps`, and before the declaring distribution is processed it
+  clones the URL and installs it as an ordinary distribution through the full
+  chain (`git://`, `git@…`, `https://…/xxx.git` are all recognized).
 
 ### What's in META6.json
 
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.29.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.30.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1123,6 +1130,8 @@ raku -Ilib t/repos.t             # multi-repo config CRUD & persistence + repos 
 raku -Ilib t/resolve-provides.t  # the three version-picking traps (18)
 raku -Ilib t/native-lib.t        # native libs: per-OS file names, search paths, install commands (50)
 raku -Ilib t/git-install.t       # git install dependency closure (17)
+raku -Ilib t/git-url-dep.t       # bare git URLs inside depends: collected into git-deps, cloned & installed first, idempotent (13)
+raku -Ilib t/git-version.t       # install-from-git version convention: preserve-version keeps the real version / else 0.0.0-* (3)
 raku -Ilib t/multi-version.t     # multiple versions & use :ver<> (27)
 raku -Ilib t/resources.t         # resources/ copy + %?RESOURCES after install (12)
 raku -Ilib t/conflict-msg.t      # conflict errors with full requester chain (16)
@@ -1133,7 +1142,7 @@ raku -Ilib t/query-installed-store.t  # installed [mod] / store [mod]: versions 
 raku -Ilib t/cli-version.t       # `version` / `version <module>` (9)
 ```
 
-410 assertions total.
+685 assertions across 38 test files.
 
 `t/resolve-provides.t` reproduces real ecosystem pathologies (DBIish bundling
 NativeLibs, mutual dependencies, self-cycles, cross-distribution version
@@ -1151,6 +1160,16 @@ win32 / darwin / linux. All three are testable on one machine because
 two levels deep, shared deps installed once, order correct, cross-root version
 conflicts detected, modules provided by the target not installed twice.
 It exercises `Client.resolve-deps-of`, so no real `git clone` is needed.
+
+`t/git-url-dep.t` is the regression test for Draku-style distributions whose
+`depends` list a bare git URL: it creates two local git repos (the main one
+depends on the other) and writes `https://…/GitDep.git` into the main repo's
+`depends`. A copy of the dependency repo is pre-seeded into `git-cache` so the
+nested clone takes the "reuse the cached copy" branch — fully offline. It proves
+the URL is collected into `git-deps`, the dependency is cloned and installed
+before the declaring distribution, both land in the ledger, and re-installing is
+idempotent. Pure-parsing assertions also cover the `git://`, `git@…` and
+`https://…/xxx.git` URL shapes and confirm ordinary modules are unaffected.
 
 `t/multi-version.t` **spawns real raku subprocesses** that `use MultiVer:ver<...>`,
 asserting on the version the module reports about itself. That is the only way to

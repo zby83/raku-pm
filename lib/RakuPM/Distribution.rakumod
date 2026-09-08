@@ -17,6 +17,9 @@ has      @.native-libs;          # 非 Raku 的本地库依赖（zef 用 :from<n
 has      @.external-deps;        # 外部命令 / 非 Raku 依赖（zef 用 :from<bin>、:from<Perl5> 标记）
                                  # 典型：Doc::TypeGraph 要 graphviz 的 dot、Documentable 要 node
                                  # 这些不是 Raku 包，装不了也解析不得，只在安装时提示
+has      @.git-deps;             # git 仓库形式的依赖 —— URL 本身就是依赖（zef 也认）
+                                 # 典型：Draku 依赖 "git://github.com/jkramer/p6-Text-Wrap.git"
+                                 # 装法：clone → 读 META6.json → 当普通发行版走完整安装链
 has      @.resources;            # 随包分发的资源文件（%?RESOURCES 取的那批）
                                  # 常见用途：native 库放在 resources/libraries/ 下
 has Str  $.builder = '';         # META6 "builder" 字段（Distribution::Builder::* 类名）
@@ -26,7 +29,8 @@ has      %!build-depends;        # build-depends：构建阶段才需要的包�
 # 用构造器把 %depends / @native-libs / @resources 接收进来
 submethod BUILD(:$!name!, :$!version!, :$!auth = 'unknown',
                 :$!description = '', :@provides = [$!name],
-                :%depends = {}, :@!native-libs = (), :@!external-deps = (), :@!resources = (),
+                :%depends = {}, :@!native-libs = (), :@!external-deps = (),
+                :@!git-deps = (), :@!resources = (),
                 :$!builder = '', :%build-depends = {}) {
     @!provides    = @provides;
     %!depends     = %depends;
@@ -61,7 +65,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     #   my (%dep, @native) = ...
     # Raku 在「同一声明里混合 Hash 和 Array 解构」时遇到 Array 字面量会把它
     # 当作 hash initializer 的特殊元素，触发 "Odd number of elements"。
-    my ($dep-hash, $native-list, $external-list) = self!normalize-depends(%meta<depends> // {});
+    my ($dep-hash, $native-list, $external-list, $git-list) = self!normalize-depends(%meta<depends> // {});
     RakuPM::Distribution.new:
         :name(%meta<name>),
         :version(%meta<version>),
@@ -71,6 +75,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :depends($dep-hash),
         :native-libs($native-list),
         :external-deps($external-list),
+        :git-deps($git-list),
         :resources(self!normalize-resources(%meta<resources>)),
         :builder(%meta<builder> // ''),
         :build-depends(self!normalize-build-depends(%meta<build-depends> // {}));
@@ -143,25 +148,31 @@ method !normalize-provides($p --> List) {
 #   - 数组内 Hash 元素：  [ { :name<X>, :ver<1.0>, :auth<...> } ]
 #   - 平台条件依赖：      [ { "name" => { "by-distro.name" => { "mswin32" => "X" } } } ]
 #                        （见 !collect-by-distro，按当前发行版挑，挑不到就是没有依赖）
+#   - 裸 git URL：       [ "git://github.com/jkramer/p6-Text-Wrap.git" ]
+#                        URL 本身就是依赖（zef 也认），装法只能是 clone 后当
+#                        普通发行版装 —— 收集到 git-deps，不进模块依赖表。
 # 约束字符串支持 "1.0" / ">=1.0" / "0.2+"（at-least）等写法。
-# 返回 (raku-deps-hash, native-libs-list, external-deps-list)：
+# 返回 (raku-deps-hash, native-libs-list, external-deps-list, git-url-list)：
 #   · :from<native> 这类 phaser 表示「需要本地库，不是 Raku 包」，
 #     我们不替用户装（也无能为力），只收集到 native-libs 列表里在安装时提示；
 #   · :from<bin> / :from<Perl5> 表示「需要外部命令 / 别的语言运行时」
 #     （如 Doc::TypeGraph 要 graphviz 的 dot），同样收集起来只提示，不能当成
 #     Raku 模块去查仓库（否则会报“找不到模块 'dot'”）；
+#   · 裸 git URL（git:// / git@ / https://…/.git 等）收集到 git-url-list，
+#     由安装链 clone 后安装 —— 也不能当成模块名去仓库里找；
 #   · 其他 phaser（:build<cake>、:api<>、:test<> 等）属于配置信息，
 #     直接忽略（不影响名字与版本解析）。
 method !normalize-depends($d --> List) {
-    return ({}, [], []) unless $d.defined;
+    return ({}, [], [], []) unless $d.defined;
 
     my @reqs;
     my @native;                     # :from<native>   —— 本地库
     my @external;                   # :from<bin>/<Perl5> —— 外部命令 / 别的语言
+    my @git;                        # 裸 git URL —— 依赖本身就是仓库地址
     if $d ~~ Hash {
         # 平台条件依赖写在顶层：{ "by-distro.name" => { "mswin32" => "X" } }
         my %dspec;
-        return (%dspec, @native, @external) if self!collect-by-distro($d, %dspec, @external);
+        return (%dspec, @native, @external, @git) if self!collect-by-distro($d, %dspec, @external);
 
         # META6 分阶段依赖：安装时只关心 runtime.requires（构建/测试依赖留给测试阶段）。
         if $d<runtime> ~~ Hash {
@@ -172,9 +183,11 @@ method !normalize-depends($d --> List) {
             my %h;
             for $d.kv -> $k, $v {
                 next if $k eq 'runtime' | 'build' | 'test';
+                # 极端形态：git URL 直接当键（值是约束），同数组形态一样收集
+                if self!is-git-url($k) { @git.push: $k; next }
                 %h{$k} = self!constraint-from($v);
             }
-            return (%h, @native, @external) if %h.elems;
+            return (%h, @native, @external, @git) if %h.elems || @git.elems;
         }
     }
     elsif $d ~~ Positional {
@@ -212,6 +225,8 @@ method !normalize-depends($d --> List) {
             }
 
             my $n = $raw // next;
+            # name 字段直接写了 git URL 的形态（{ name => "https://…/x.git" }）
+            if self!is-git-url($n.Str) { @git.push: $n.Str; next }
             given self!dep-kind($req<from> // '') {
                 when 'native'   { @native.push: $n.Str }
                 when 'bin'      { @external.push: $n.Str }
@@ -222,7 +237,11 @@ method !normalize-depends($d --> List) {
             }
         }
         else {
-            my ($n, $c, $kind) = self!parse-req-str($req.Str);
+            my $s = $req.Str.trim;
+            # git URL 不能当模块名解析（否则报「找不到模块 'git://…'」），
+            # 也不该进依赖表 —— clone 后当普通发行版装（见 !is-git-url）
+            if self!is-git-url($s) { @git.push: $s; next }
+            my ($n, $c, $kind) = self!parse-req-str($s);
             if $kind eq 'native' {
                 @native.push: $n;
             }
@@ -234,7 +253,26 @@ method !normalize-depends($d --> List) {
             }
         }
     }
-    (%h, @native, @external)
+    (%h, @native, @external, @git)
+}
+
+# 判断一个依赖串是不是「裸 git URL」—— URL 本身就是依赖（zef 也认这种写法）。
+# 真实样本：Draku 的 META6.json 里直接写了
+#   "git://github.com/jkramer/p6-Text-Wrap.git"
+# 它没法进仓库按名字解析，装法只能是 clone → 读 META6.json → 当普通发行版装。
+# 识别范围（模块名绝不会长这样，可放心判定）：
+#   git://…       老式 git 协议（draku 那个样本就是）
+#   git@…         SSH 简写（git@github.com:user/repo.git）
+#   https://…/.git 带 .git 结尾的 https 仓库（GitHub/Gitee 克隆地址最常见）
+method !is-git-url(Str $s --> Bool) {
+    my $t = $s.trim;
+    return False unless $t.chars;
+    return True if $t ~~ /^ 'git://' /;
+    return True if $t ~~ /^ 'git@' /;
+    # 注意 s? 的量词要写在引号外面（'https?://' 会匹配字面问号，永远不中）
+    # http(s) 只有带 .git 结尾才算仓库（否则可能是别的协议，宁可不猜）
+    return True if $t ~~ /^ 'http' 's'? '://' / && $t ~~ /'.git' $/;
+    False
 }
 
 # 平台条件依赖（zef 的 META6 扩展，不在核心规范里但生态普遍使用）：
@@ -424,7 +462,9 @@ method normalize-dependencies($d --> Hash) {
     return self!normalize-depends($d)[0]
 }
 
-# 同时返回 raku 依赖与本地库列表。Ecosystem 等生产代码应使用此方法。
+# 同时返回 raku 依赖、本地库列表与 git URL 依赖。
+# Ecosystem 等生产代码应使用此方法（返回 4 元组；只需要模块依赖时
+# 取 [0] 即可，多余元素在列表解构中被自然忽略）。
 method normalize-dependencies-and-native-libs($d --> List) {
     self!normalize-depends($d)
 }

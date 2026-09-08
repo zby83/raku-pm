@@ -201,6 +201,13 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :provides($dist.provides),
             :depends($dist.depends),
             :external-deps($dist.external-deps),
+            # 下面这些之前被漏传：META6 里有 git URL 依赖 / 资源 / build-depends
+            # 的仓库，重建后全被丢光（曾导致 draku 的裸 git 依赖装不上）。
+            # build-depends 决定构建期要不要先装 builder，更不能丢。
+            :native-libs($dist.native-libs),
+            :git-deps($dist.git-deps),
+            :resources($dist.resources),
+            :build-depends($dist.build-depends),
         );
     }
 
@@ -213,6 +220,10 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :provides($dist.provides),
             :depends($dist.depends),
             :external-deps($dist.external-deps),
+            :native-libs($dist.native-libs),
+            :git-deps($dist.git-deps),
+            :resources($dist.resources),
+            :build-depends($dist.build-depends),
         )
 }
 method !git-short-sha(IO::Path $dir --> Str) {
@@ -231,6 +242,10 @@ method !host-of(Str $url --> Str) {
         # git@host:path
         my $rest = $url.substr(4);
         return $rest.split(':', 2)[0] // 'unknown';
+    }
+    if $url.starts-with('git://') {
+        my $rest = $url.substr('git://'.chars);
+        return $rest.split('/', 2)[0] // 'unknown';
     }
     'unknown'
 }
