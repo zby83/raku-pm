@@ -4,9 +4,12 @@ use RakuPM::Store;
 use RakuPM::Installer;
 use RakuPM::Lock;
 
-# 每个测试用独立临时目录
-my $tmp = "./_t-store-lock-{$*PID}";
-END { rm-tree($tmp.IO) if $tmp.IO.d }
+# 每个测试用独立临时目录。
+# 放 $*TMPDIR 而不是当前工作目录：早先写成 "./_t-store-lock-<PID>"，异常路径下
+# END 块清不干净，会在仓库根目录留下 _t-store-lock-* 垃圾（git status 冒出未跟踪
+# 文件，还容易被误提交）。系统临时目录由 OS 回收，干净得多。
+my $tmp = $*TMPDIR.add("_t-store-lock-{$*PID}");
+END { rm-tree($tmp) if $tmp.d }
 
 sub rm-tree(IO::Path $d) {
     for $d.dir -> $e { $e.d ?? rm-tree($e) !! $e.unlink }

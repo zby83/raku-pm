@@ -87,7 +87,11 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
 
         my $esc-src  = self!quote($source.absolute);
         my $esc-meta = self!quote($meta-file.absolute);
-        $cmd   = "exit((require ::(q|$bn|)).new("
+        # builder 名同样要转义，且别用 q|...| 做分隔符：
+        # 它来自 META6.json 的 "builder" 字段，名字里含 | 就会提前闭合分隔符，
+        # 后半截被当成代码拼进 -e（恶意包可注入）。统一走单引号 + !quote。
+        my $esc-bn   = self!quote($bn);
+        $cmd   = "exit((require ::('$esc-bn')).new("
                ~ ":meta(Distribution::Path.new('$esc-src'.IO,"
                ~ ":meta-file('$esc-meta'.IO)).meta.hash)"
                ~ ").build('$esc-src') ?? 0 !! 1);";
@@ -114,9 +118,16 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
     $proc.exitcode == 0
 }
 
-# 单引号字符串里的路径转义：' → \'（与 zef 同款）。
-# 用 chr(39) 写单引号本身，避免源码里的引号嵌套。
+# 把路径塞进 Raku 单引号字符串前要转义的字符：反斜杠 + 单引号。
+# 【顺序不能反】必须先把 \ 转义成 \\，再把 ' 转义成 \'：
+#   · 先 ' 后 \ 的话，刚生成的 \' 里的 \ 会被二次转义成 \\，引号又裸了。
+#   · 不转义 \ 的话，路径以反斜杠结尾时（C:\Users\Admin\、盘符根 C:\）
+#     末尾的 \ 会和收尾的 ' 连成 \' —— 被解析成【转义的引号】，字符串
+#     没闭合，生成的 -e 代码直接编译失败（实测 exit=1 / ===SORRY!===）。
+#     Windows 路径必然含 \，所以这不是理论边界，是必现 bug。
+# 用 chr(39) / chr(92) 写字面量，避免源码里引号与反斜杠的嵌套地狱。
 method !quote(Str $p --> Str) {
-    my $q = chr(39);
-    $p.trans([$q] => ["\x5C" ~ $q])
+    my $bs = chr(92);   # \
+    my $q  = chr(39);   # '
+    $p.trans([$bs, $q] => [$bs ~ $bs, $bs ~ $q])
 }

@@ -13,13 +13,29 @@ has IO::Path $.root is required;
 # 缺省 'local' 对应那条内置的 local:. 目录仓库。
 has Str $.name = 'local';
 
+# 索引的进程内缓存。!index 要扫目录 + 解析每个 META*.json，而这个仓库对象
+# 在一次 install 里会被问 7 次（find-providers / available-versions /
+# versions-providing / source-dir-for / search-rows / all-distributions …），
+# 每次全量重扫纯属浪费 —— Ecosystem 那边早就用 $!loaded 做了同样的事。
+# 目录内容中途变了（比如往仓库里放了新包）就调 refresh 清掉。
+has %!idx-cache;
+has Bool $!indexed = False;
+
 method id(--> Str) { "local:{$!root}" }
+
+# 丢弃缓存，下次 !index 重新扫描目录。
+# 对齐 Ecosystem.refresh 的语义（那边是「重新拉远端索引」）。
+method refresh(--> Nil) {
+    $!indexed = False;
+    %!idx-cache = %();
+}
 
 # 扫描 root 下所有含 META*.json 的子目录，构建索引。
 # 优先 META6.json（Raku 标准），回退 META.json（我们的简化版）。
 # 注意：目录名不重要，身份由 meta 文件里的 name+version 决定。
 # 这样同一个发行版的多个版本可以放在任意目录（如 JSON/ 与 JSON2/）。
 method !index(--> Hash) {
+    return %!idx-cache if $!indexed;
     my %providers;                     # module => @dist-names
     my %dist-version;                  # dist-name => @versions
     my %dist-meta;                     # dist-name => @metas (每个版本一份)
@@ -68,8 +84,10 @@ method !index(--> Hash) {
             last;   # META6.json 优先，有它就不再看 META.json
         }
     }
-    return %(providers => %providers, versions => %dist-version,
-             metas => %dist-meta, source-dirs => %source-dir);
+    %!idx-cache = %(providers => %providers, versions => %dist-version,
+                    metas => %dist-meta, source-dirs => %source-dir);
+    $!indexed = True;
+    %!idx-cache
 }
 
 # 某发行版某版本的源码目录（仓库内部才知道布局，不该由 Client 猜）

@@ -78,6 +78,15 @@ method test-invocation-rel-path(IO::Path $test, IO::Path $source --> Str) {
     $test.absolute.IO.relative($source.absolute.IO).Str
 }
 # 跑单个测试文件，返回是否通过。失败时把 stdout/stderr 打出来便于排查。
+#
+# 【暂无超时】试过做，但本版 Rakudo（v2026.08）下做不到「超时且干净」：
+#   · run(:cwd) 有 cwd 但同步阻塞，拿不到 pid，超时也杀不掉；
+#   · Proc::Async 有 kill 但【没有 cwd 属性】，而 :cwd 正是 0.27.1 修
+#     「$?FILE 相对性」的关键（Log::Async 12-context 依赖它），不能让；
+#   · 折中成「超时后放弃等待」实测更糟 —— 外层的 run 会一直等子进程
+#     及其后代持有的 stdout 管道关闭，孙子进程（sleep 300）不死就永远不返回。
+# 要真正落地得走 shell wrapper（sh -c / cmd /c + cd + 路径转义）并杀进程树，
+# 那会引入命令注入面，收益（防坏包挂死）配不上这个风险，暂不做。
 method !run-one-test(IO::Path $test, @inc, IO::Path $source --> Bool) {
     # 【关键一】用【相对路径】调用测试文件（zef 语义）。zef 是在发行版根目录下
     # 跑 `raku t/foo.rakutest` 的，不少上游测试会把 $?FILE / callframe 的 file

@@ -527,19 +527,33 @@ method upgrade-all(Bool :$dry = False --> Nil) {
             @skipped.push($n);
             next;
         }
-        if try { self.upgrade($n, :$dry); True } // False {
+        # 【三态】upgrade 的返回值语义（别再写成 try { ...; True }）：
+        #   · 返回 True  → 真的升/降了级
+        #   · 返回 False → 已是最新版，无需升级（不是失败！）
+        #   · 抛异常     → 升级失败
+        # 之前写成 `try { self.upgrade($n, :$dry); True }` —— try 块最后一句
+        # 是字面 True，于是「失败」和「已是最新」统统被计进 @upgraded，
+        # 汇总永远显示「已更新 N 个」且 N 恒等于包总数。
+        my $ok = try { self.upgrade($n, :$dry) };
+        if $!.defined {
+            my $why = $!.Str.chars ?? $!.Str.lines[0] !! '原因未知';
+            note "  ! $n 升级失败：$why";
+            @failed.push($n);
+        }
+        elsif $ok {
             @upgraded.push($n);
         }
         else {
-            my $why = ($!.defined && $!.Str.chars) ?? $!.Str.lines[0] !! '原因未知';
-            note "  ! $n 升级失败：$why";
-            @failed.push($n);
+            # 已是最新版 —— upgrade 内部已打过 "$name 已是版本 X"
+            @skipped.push($n);
         }
     }
 
     say "";
     say "已更新 {@upgraded.elems} 个" ~ (@upgraded.elems ?? "：{@upgraded.join(', ')}" !! "");
-    say "跳过 {@skipped.elems} 个（源码安装）" if @skipped.elems;
+    if @skipped.elems {
+        say "无需更新 {@skipped.elems} 个（已是最新 / 源码安装）";
+    }
     if @failed.elems {
         say "失败 {@failed.elems} 个：{@failed.join(', ')}（上面的错误里有原因）";
     }
