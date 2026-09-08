@@ -9,6 +9,15 @@ use RakuPM::Repository::Local;
 #   2. 提前 return（--no-lock）时 LEAVE 对未初始化的 $lock 调 release 而崩；
 #   3. 持锁期间没给子进程开绿灯，导致 Build.pm 里再调 raku-pm 时自锁等到超时。
 
+# 本文件在【锁的持有时段内】也可能被跑：raku-pm 自升级/自装（self-upgrade、
+# install-from-git、`raku-pm install .`）时，外层写命令持着 ~/.raku-pm 上的锁，
+# 会把 RAKUPM_NO_LOCK=1 广播进环境（给 Build.pm / 测试里嵌套的 raku-pm 开绿灯），
+# 而这里要跑的测试套件是它的子进程、会继承这个值 —— 一旦继承，with-write-lock
+# 全走 no-lock 快路径，「锁文件没建、另一个进程拿得到锁」三个用例当场失真失败。
+# 锁行为测试必须在自己洁净的环境里验真锁：清掉继承的旁路 env。外层持的锁在
+# ~/.raku-pm 上、本测试的锁在 $*TMPDIR 的临时 target 上，本就是不同文件，无冲突。
+%*ENV<RAKUPM_NO_LOCK>:delete;
+
 my $dir  = $*TMPDIR.add('rakupm-wl-' ~ $*PID ~ '-' ~ now.floor).mkdir;
 LEAVE { try { .unlink } for $dir.dir; try { $dir.rmdir } }
 my $lib-str = $*PROGRAM.parent.parent.add('lib').Str;
