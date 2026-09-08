@@ -15,6 +15,7 @@ use RakuPM::Builder;
 use RakuPM::Lock;
 use RakuPM::NativeLib;
 use RakuPM::MD5;
+use RakuPM::FileLock;
 use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::Client::SelfManager;
@@ -95,6 +96,53 @@ submethod TWEAK(:$repo-root) {
                                         :promote-bin($!promote-bin));
     $!builder   = RakuPM::Builder.new;
     $!lock      = RakuPM::Lock.new(:path($!lock-path));
+}
+
+# ============ 并发保护：跨进程文件锁 ============
+#
+# 会写 target 的命令（store / site / installed.json / repositories.json / 索引缓存）
+# 都必须走这里。两个 raku-pm 同时跑的典型事故：
+#   · 同时往 store 放同一个版本 → 半份文件，指纹对不上，之后 verify 必失败；
+#   · 同时回写 installed.json → 后写的把先写的整份冲掉，装过的信息凭空消失；
+#   · 同时 promote bin / 装进 site → wrapper 指向还没写完的路径。
+#
+# 锁是 flock（详见 RakuPM::FileLock）：进程崩了由内核回收，不会留下陈旧锁；
+# 同一进程内可重入（install 内部还会调 install / upgrade），靠引用计数管理，
+# 只有最外层 release 才真正 unlock。
+method !run-lock-path(--> IO::Path) {
+    %*ENV<RAKUPM_LOCK_FILE>.defined
+        ?? normalize-path(%*ENV<RAKUPM_LOCK_FILE>)
+        !! $!target.add('.raku-pm.run.lock')
+}
+
+method with-write-lock(&block, Str :$what = '写操作',
+                       Bool :$no-lock = False, Int :$timeout is copy) {
+    # 逃生舱：--no-lock 或 RAKUPM_NO_LOCK=1（并发写会损坏 store / installed.json，
+    # 只在确认没有别的 raku-pm 在跑时用）。
+    # 注意 LEAVE 要在最前面声明并用 .defined 兜着：下面那条 return 发生在
+    # $lock 赋值之前，不兜的话 LEAVE 会对 Any 调 release 直接崩。
+    my $lock;
+    my $prev-no-lock = %*ENV<RAKUPM_NO_LOCK>;
+    LEAVE {
+        $lock.release if $lock.defined;
+        $prev-no-lock.defined
+            ?? (%*ENV<RAKUPM_NO_LOCK> = $prev-no-lock)
+            !! (%*ENV<RAKUPM_NO_LOCK>:delete);
+    }
+
+    return &block()
+        if $no-lock || ?(%*ENV<RAKUPM_NO_LOCK> // '').match(/\S/);
+
+    $timeout //= (%*ENV<RAKUPM_LOCK_TIMEOUT> // 600).Int;
+    $lock  = RakuPM::FileLock.new(:path(self!run-lock-path));
+    $lock.acquire(:$what, :$timeout);
+
+    # 持锁期间给子进程开绿灯：包的 Build.pm / 测试里可能再调 `raku-pm install X`，
+    # 那是【本进程派生的子进程】，会继承环境变量；不设这个它就会等自己手里的锁
+    # 等到超时（自锁）。另一个终端手动跑的 raku-pm 不继承这里的环境，照样排队。
+    %*ENV<RAKUPM_NO_LOCK> = '1';
+
+    &block()
 }
 
 method !repos-config-file(--> IO::Path) {

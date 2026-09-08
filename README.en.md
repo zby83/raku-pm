@@ -144,7 +144,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.28.4>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.28.5>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -728,6 +728,52 @@ write was missed (e.g. interrupted installs, ledger written by old code).
 - A normal `install` **updates** the lock automatically;
 - `--locked` turns on **strict mode**: any mismatch aborts. Good for CI.
 
+## Concurrency: a cross-process file lock
+
+One install is a long chain of writes — read `raku-pm.lock`, resolve, write to the
+store, admit into `site`, write the lockfile back. Two raku-pm processes running at
+once step on each other:
+
+- both writing the same version into the store → half a package, digest mismatch,
+  `verify` fails forever after;
+- both writing `raku-pm.lock` → the later write wipes the earlier one wholesale;
+- both promoting bin wrappers → a wrapper pointing at a path that isn't finished yet.
+
+So every **write command** (`install` / `uninstall` / `upgrade` / `fetch` /
+`self-upgrade` / `repos add|remove|update`) takes a cross-process file lock first,
+and any other raku-pm queues up:
+
+```
+$ raku-pm install Foo          # while another terminal installs something else
+⏳ 另一个 raku-pm 正在写入 /home/zby/.raku-pm，等待它结束…
+```
+
+Details (all in `RakuPM::FileLock`):
+
+- **flock, not "lock file exists"**: when a process is killed, Ctrl+C'd, or the
+  machine restarts, the OS reclaims the lock — no stale lock to clean by hand. The
+  lock file is `target/.raku-pm.run.lock`; it holds no state. Who/what/when lives
+  in a sidecar `.owner` file instead, because Windows' LockFileEx is a **mandatory**
+  lock — while it's held, even reading the locked file is refused.
+- **Timeout, not an infinite wait**: 600s by default (`RAKUPM_LOCK_TIMEOUT`); on
+  timeout it fails loudly and says who is holding the lock.
+- **Re-entrant within one process**: `install` calls `install`/`upgrade` internally,
+  so a reference count is kept — only the outermost release really unlocks,
+  otherwise a nested release would hand the lock away too early.
+- **Green light for child processes**: `Build.pm` calling `raku-pm install X` is
+  common; such children inherit `RAKUPM_NO_LOCK=1` so they don't wait on the lock
+  their own parent holds (self-deadlock). A raku-pm started by hand in another
+  terminal doesn't inherit that and still queues.
+- **Escape hatch**: `--no-lock` or `RAKUPM_NO_LOCK=1` skips the lock entirely —
+  concurrent writes corrupt the store and lockfile, so only use it when you're sure
+  nothing else is running.
+
+One more from the same family: the ecosystem index cache (~10MB) used to be written
+with `$cache.spurt($text)`, so two refreshes at once could interleave into a half
+JSON file — and the victim is the **next** command, long after the evidence is gone.
+It now writes a temp file and `rename`s it into place (atomic within a filesystem),
+so readers only ever see the old file or the new one.
+
 ## Mapping onto zef
 
 | raku-pm component | zef equivalent | role |
@@ -1022,6 +1068,8 @@ raku -Ilib t/meta6-local.t       # META6.json parsing & local repo (11)
 raku -Ilib t/depends.t           # normalising the many shapes of depends, incl. :from<native> (18)
 raku -Ilib t/by-distro-depends.t # by-distro.name platform-conditional deps (13)
 raku -Ilib t/external-deps.t     # :from<bin>/:from<Perl5> external commands & {"any":...} alternatives (17)
+raku -Ilib t/file-lock.t          # cross-process lock: mutual exclusion, re-entrancy, auto-release on kill, timeout (20)
+raku -Ilib t/client-write-lock.t  # Client.with-write-lock: writes really serialise, nesting doesn't self-lock (9)
 raku -Ilib t/repos.t             # multi-repo config CRUD & persistence + repos update (36)
 raku -Ilib t/resolve-provides.t  # the three version-picking traps (18)
 raku -Ilib t/native-lib.t        # native libs: per-OS file names, search paths, install commands (50)

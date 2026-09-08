@@ -85,7 +85,27 @@ method refresh(--> Nil) {
     @!rows = from-json($text);
     $!loaded = True;
     $!cache-root.mkdir;
-    $cache.spurt($text);
+    self!atomic-spurt($cache, $text);
+}
+
+# 原子写：先写同目录的临时文件，再 rename 覆盖目标。
+#
+# 直接 `$cache.spurt($text)` 在并发下会出事：索引有 10MB 上下，两个 raku-pm
+# 同时刷新（比如一个在 search、一个在 install）就会把两份内容交错写进同一个
+# 文件，留下的半份 JSON 下次 from-json 必然报错，而且受害者是**下一次**命令，
+# 现场已经没了，极难排查。rename 在同一分区上是原子的，读者只会看到旧文件或
+# 新文件，不会看到写了一半的。
+#
+# 临时文件名带 PID：并发两个进程各自写自己的临时文件，不会互相截断。
+method !atomic-spurt(IO::Path $path, Str $text --> Nil) {
+    my $tmp = $path.parent.add($path.basename ~ ".tmp-{$*PID}");
+    $tmp.spurt($text);
+    unless try { $tmp.rename($path) } {
+        # rename 失败（跨分区 / 权限 / Windows 上目标被占用）时退回普通写：
+        # 仍有并发风险，但总比把索引丢了强
+        try { $tmp.unlink }
+        $path.spurt($text);
+    }
 }
 
 method !rows(--> List) {

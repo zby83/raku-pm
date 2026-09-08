@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.28.4>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.28.5>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -157,6 +157,9 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │
         ├── RakuPM::NativeLib       系统本地库（:from<native>）探测
         │                           逻辑名 → 各系统文件名 + 搜索路径 + 安装命令
+        │
+        ├── RakuPM::FileLock        跨进程文件锁（flock）：写命令串行化
+        │                           可重入、超时报错、进程被杀自动释放
         │
         └── RakuPM::Lock            锁文件（精确版本 + 指纹 + native-libs，
                                     保证可复现）
@@ -631,6 +634,44 @@ RAKULIB 里的条目（inst#<target>/site ← raku-pm 的包在这）
 - 普通 `install` 会**自动更新**锁；
 - `--locked` 开启**严格模式**：锁与解析结果不符则直接报错，适合 CI。
 
+## 并发：跨进程文件锁
+
+一次安装是「读 `raku-pm.lock` → 解析依赖 → 写 store → 装进 site → 回写锁文件」
+这一长串写操作，两个 raku-pm 同时跑会互相踩：
+
+- 同时往 store 放同一个版本 → 留下半份文件，指纹对不上，之后 `verify` 必失败；
+- 同时回写 `raku-pm.lock` → 后写的把先写的整份冲掉，装过的信息凭空消失；
+- 同时 promote bin / 装进 site → wrapper 指向还没写完的路径。
+
+所以所有**写命令**（`install` / `uninstall` / `upgrade` / `fetch` / `self-upgrade` /
+`repos add|remove|update`）都会先拿一把跨进程文件锁，别的 raku-pm 只能排队：
+
+```
+$ raku-pm install Foo          # 另一个终端同时装别的包
+⏳ 另一个 raku-pm 正在写入 /home/zby/.raku-pm，等待它结束…
+```
+
+细节（都在 `RakuPM::FileLock`）：
+
+- **用 flock，不是「锁文件存在就算锁住」**：进程被 kill、Ctrl+C、机器重启时锁由
+  操作系统回收，不会留下需要手工清理的陈旧锁。锁文件是 `目标目录/.raku-pm.run.lock`，
+  里面不存状态，只在同一目录的 `.owner` 旁路文件里写「谁、在干什么、什么时候开始的」
+  —— 因为 Windows 的 LockFileEx 是**强制锁**，持锁期间连读锁文件本身都会被拒。
+- **超时而不是无限等**：默认最多等 600 秒（`RAKUPM_LOCK_TIMEOUT` 可调），
+  等不到就明确报错并说明是谁在占着，不卡死。
+- **同一进程可重入**：`install` 内部还会调 `install` / `upgrade`，靠引用计数管理，
+  只有最外层 release 才真正 unlock —— 否则嵌套释放会把外层的锁提前交出去。
+- **持锁期间给子进程开绿灯**：包的 Build.pm 里再调 `raku-pm install X` 是常态，
+  那种子进程会继承 `RAKUPM_NO_LOCK=1`，不会等自己手里的锁等到超时（自锁）。
+  另一个终端手动跑的 raku-pm 不继承这个环境，照样排队。
+- **逃生舱**：`--no-lock` 或 `RAKUPM_NO_LOCK=1` 完全跳过锁 —— 并发写会损坏
+  store 与锁文件，只在确认没有别的 raku-pm 在跑时用。
+
+顺带一个同源问题：生态索引缓存（10MB 上下）以前是 `$cache.spurt($text)` 直接写，
+两个进程同时刷新会交错写出半份 JSON，而受害者是**下一次**命令（现场已消失，极难排查）。
+现在改成写临时文件 + `rename` 覆盖（同一分区上 rename 是原子的），读者只会看到
+旧文件或新文件。
+
 ## 与 zef 的对应关系
 
 | raku-pm 组件 | zef 对应 | 作用 |
@@ -904,6 +945,8 @@ raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（11 项）
 raku -Ilib t/depends.t        # depends 的多种写法归一化，含 :from<native>（18 项）
 raku -Ilib t/by-distro-depends.t  # 平台条件依赖 by-distro.name：按当前平台取舍，不再把 Hash 当模块名（13 项）
 raku -Ilib t/external-deps.t  # :from<bin>/:from<Perl5> 外部命令与 {"any":...} 多选一（17 项）
+raku -Ilib t/file-lock.t         # 跨进程文件锁：互斥 / 可重入 / 进程被杀自动释放 / 超时报错（20 项）
+raku -Ilib t/client-write-lock.t # Client.with-write-lock：写命令真的串行、嵌套不自锁（9 项）
 raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化 + repos update 刷新索引缓存（36 项）
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）

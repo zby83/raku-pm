@@ -165,6 +165,14 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   --target=<路径> 可指定安装到哪（优先于环境变量 RAKUPM_TARGET，默认 ~/.raku-pm）。
   RAKUPM_TARGET 仍是环境变量形式的等价写法。
 
+并发保护：
+  install / uninstall / upgrade / fetch / self-upgrade / repos 等写命令会先拿一把
+  跨进程文件锁（目标目录下的 .raku-pm.run.lock，flock 实现），别的 raku-pm 只能
+  排队等 —— 两个进程同时写 store 与 installed.json 会互相覆盖，必须串行。
+  默认最多等 600 秒（RAKUPM_LOCK_TIMEOUT 可调），超时会明确报错而不是无限等。
+  确认无并发时可加 --no-lock（或 RAKUPM_NO_LOCK=1）跳过；进程被 kill 时锁由
+  操作系统回收，不会留下卡死的陈旧锁。
+
 说明：
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
   按模块名解析、下载 tar 包、递归解析依赖，自底向上 构建→跑测试→入库→装进 site/。
@@ -287,12 +295,19 @@ sub MAIN(*@args) {
     my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),
                                               :promote-bin(True));
 
+    # 写命令统一包一层跨进程文件锁：两个 raku-pm 同时跑会互相踩 store 与
+    # installed.json（详见 RakuPM::FileLock）。--no-lock 可跳过。
+    sub guarded(Str $what, &block) {
+        $client.with-write-lock(&block, :$what, :no-lock(?%opts<no-lock>));
+    }
+
     given $cmd {
         when 'install' {
             die "请指定要安装的模块名、路径或 git URL" unless @positional;
             my $spec = @positional.shift;
             # git URL：clone 下来当源码目录装（会递归解析依赖）
             if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /'.git' $/ {
+                guarded("install $spec", {
                 $client.install-from-git(
                     $spec,
                     :locked(?%opts<locked>),
@@ -303,9 +318,11 @@ sub MAIN(*@args) {
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                 );
+                });
             }
             # 本地路径：对应 zef 的 `zef install .`
             elsif looks-like-path($spec) {
+                guarded("install $spec", {
                 $client.install-from-dir(
                     $spec.IO,
                     :locked(?%opts<locked>),
@@ -316,6 +333,7 @@ sub MAIN(*@args) {
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                 );
+                });
             }
             else {
                 # 解析 zef 风格规格串：Foo:ver<1.2.3>:auth<x> 或 Foo@1.2.3
@@ -332,6 +350,7 @@ sub MAIN(*@args) {
                 my $constraint = %s<ver>.chars
                     ?? %s<ver>
                     !! (@positional.elems ?? @positional.join(' ') !! '');
+                guarded("install $module", {
                 $client.install(
                     $module,
                     $constraint,
@@ -345,6 +364,7 @@ sub MAIN(*@args) {
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                 );
+                });
             }
         }
         when 'version' {
@@ -356,22 +376,26 @@ sub MAIN(*@args) {
             # 不带包名 = 更新所有已装包（zef upgrade / apt upgrade / npm update 的惯例）。
             # 只更新自己请显式写：raku-pm upgrade RakuPM
             unless @positional {
-                $client.upgrade-all(:dry(?%opts<dry>));
+                guarded('upgrade-all', { $client.upgrade-all(:dry(?%opts<dry>)) });
                 exit 0;
             }
+            guarded("upgrade @positional[0]", {
             $client.upgrade(@positional[0],
                             :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
                             :only(?%opts<only>),
                             :dry(?%opts<dry>));
+            });
         }
         when 'fetch' {
             # 只取源码不安装。用于填充本地目录仓库：
             #   raku-pm fetch Foo --to=~/my-dists && raku-pm repos add ~/my-dists
             die "请指定要获取的模块名，例如：raku-pm fetch Foo --to=./my-dists"
                 unless @positional;
+            guarded("fetch @positional[0]", {
             $client.fetch(@positional[0],
                           :to(%opts<to> ~~ Str ?? %opts<to> !! '.'),
                           :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
+            });
         }
         when 'search' {
             die "请指定搜索关键词" unless @positional;
@@ -384,8 +408,10 @@ sub MAIN(*@args) {
               ~ "  只卸某个版本：raku-pm uninstall Foo --version=0.1\n"
               ~ "  卸载 raku-pm 自身：raku-pm uninstall RakuPM（需显式写出名字）"
               unless @positional;
+            guarded("uninstall @positional[0]", {
             $client.uninstall(@positional[0],
                               :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
+            });
         }
         when 'self-upgrade' {
             # 升级 raku-pm 自己。
@@ -394,14 +420,16 @@ sub MAIN(*@args) {
             # $src 是当前这份 raku-pm 所属的 git 仓库根目录（开发者从源码跑时）。
             my $src  = raku-pm-git-root();
             my $from = %opts<from> ~~ Str ?? %opts<from> !! '';
+            guarded('self-upgrade', {
             $client.self-upgrade(:current(raku-pm-version()),
                                  :dry(?%opts<dry>), :$src, :$from,
                                  :force(?%opts<force>));
+            });
         }
         when 'self-remove' {
             # 卸载 raku-pm 自己（含 store 快照与 bin wrapper）。
             # 想先看会删什么就加 --dry。
-            $client.self-remove(:dry(?%opts<dry>));
+            guarded('self-remove', { $client.self-remove(:dry(?%opts<dry>)) });
         }
         when 'repos' {
             my $sub = @positional.shift // 'list';
@@ -415,15 +443,21 @@ sub MAIN(*@args) {
                         unless @positional;
                     # --name= 只在添加【本地目录】时有意义（目录名不好看时可自起）
                     my $nm = %opts<name> ~~ Str ?? %opts<name> !! '';
-                    $client.add-repo(@positional[0], :name($nm));
+                    guarded("repos add @positional[0]", {
+                        $client.add-repo(@positional[0], :name($nm));
+                    });
                 }
                 when 'remove' | 'rm' | 'del' {
                     die "请指定要移除的仓库名字或 URL" unless @positional;
-                    $client.remove-repo(@positional[0]);
+                    guarded("repos remove @positional[0]", {
+                        $client.remove-repo(@positional[0]);
+                    });
                 }
                 when 'update' {
                     # 不加名字更新全部索引；加名字只更新那一个
-                    $client.update-repos(@positional[0] // '');
+                    guarded('repos update', {
+                        $client.update-repos(@positional[0] // '');
+                    });
                 }
                 default { die "未知的 repos 子命令 '$sub'（list / add / remove / update）"; }
             }
