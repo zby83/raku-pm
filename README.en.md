@@ -155,7 +155,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.31.3>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.31.4>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -983,8 +983,7 @@ Two things worth knowing:
 - The `::` in a module name is never mistaken for a phaser (a phaser must carry
   `<...>`).
 
-This syntax is not install-only — the query/source commands accept it too
-(quote the whole string in your shell, or `<>` becomes redirection):
+This syntax is not install-only — the query/source commands accept it too:
 
 | Command | Effect |
 | --- | --- |
@@ -994,6 +993,18 @@ This syntax is not install-only — the query/source commands accept it too
 | `store 'Foo@1.0'` | only cached versions matching the constraint, full paths included |
 | `version 'Foo:ver<1.0>'` | filters installed versions (the active marker still follows the globally active version) |
 | `fetch 'Foo:ver<1.2+>'` | picks the source version by constraint (`--version` stays exact-match, same precedence as install) |
+
+> **`<>` is a shell redirection operator.** How to write it per platform:
+> - **bash / zsh**: quote the whole string, e.g. `search 'Foo:ver<1.2+>'`.
+> - **Windows cmd**: *quoting is not enough* — `raku-pm.bat` ends in `raku ... %*`,
+>   and cmd re-parses `%*` while the quotes have already been stripped before the
+>   batch file sees them, so `search "Foo:ver<1.2.0>"` still fails with
+>   "The syntax of the command is incorrect." Use the bracket-free `@` form
+>   instead — exactly equivalent to `:ver<>` and safe in every shell:
+>   ```bat
+>   raku-pm search Foo@1.2+
+>   raku-pm installed Foo@1.0
+>   ```
 
 If the `ver` part is not a valid constraint (e.g. the `bar` in `search foo@bar`),
 the whole input falls back to a plain keyword — identical to the old behavior.

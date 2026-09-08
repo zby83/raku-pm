@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.31.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.31.4>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -855,8 +855,7 @@ install 在用：search / installed / store / version / fetch 这些查询与取
   `Concurrent::Stack` 的 1.1 是 `cpan:JNTHN`、1.3 是 `zef:raku-community-modules`。
 - 模块名里的 `::` 不会被误判成 phaser（`:ver<>` 必须带 `<...>` 才算）。
 
-这套写法不止 install 认 —— 查询/取源码命令同款（shell 里 `<>` 会被当重定向，
-记得给整串加引号）：
+这套写法不止 install 认 —— 查询/取源码命令同款：
 
 | 命令 | 效果 |
 | --- | --- |
@@ -866,6 +865,17 @@ install 在用：search / installed / store / version / fetch 这些查询与取
 | `store 'Foo@1.0'` | store 缓存只看满足约束的版本，附完整路径 |
 | `version 'Foo:ver<1.0>'` | 查已装版本时按约束筛（激活标记仍按全局激活版本算） |
 | `fetch 'Foo:ver<1.2+>'` | 取源码按约束挑版本（`--version` 仍为精确语义，优先级同 install） |
+
+> **`<>` 是 shell 重定向符**，各平台怎么写：
+> - **bash / zsh**：整串加引号即可，如 `search 'Foo:ver<1.2+>'`。
+> - **Windows cmd**：**加引号也不够** —— `raku-pm.bat` 里是 `raku ... %*`，
+>   cmd 会对 `%*` 二次解析，而引号在传给 .bat 之前就被剥掉了，于是
+>   `search "Foo:ver<1.2.0>"` 照样报「命令语法不正确」。改用不带尖括号的
+>   `@` 写法，与 `:ver<>` 完全等价、任何 shell 都不用转义：
+>   ```bat
+>   raku-pm search Foo@1.2+
+>   raku-pm installed Foo@1.0
+>   ```
 
 查询命令对「不是合法约束」的 ver（如 `search foo@bar` 里的 `bar`）有兜底：
 整串当普通关键词，行为与不带版本写法的旧版完全一致 —— 坏约束不该把

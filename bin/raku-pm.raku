@@ -231,7 +231,14 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   raku-pm store 'Foo@1.0'               store 缓存只看满足约束的版本
   raku-pm version 'Foo:ver<1.0>'        查询已装版本时按约束筛
   raku-pm fetch 'Foo:ver<1.2+>'         取源码时按约束挑版本（--version 仍为精确语义）
-  （shell 里 <> 会被当重定向，记得给整串加引号）
+
+  <> 是 shell 重定向符，各平台怎么写：
+  · bash / zsh —— 整串加引号即可：search 'Foo:ver<1.2+>'
+  · Windows cmd —— 加引号也不够：.bat 会对 %* 二次解析，引号在传进来前
+    就被剥掉了，照样报「命令语法不正确」。改用不带尖括号的 @ 写法，
+    与 :ver<> 完全等价且任何 shell 都不用转义：
+      raku-pm search Foo@1.2+
+      raku-pm installed Foo@1.0
 
   install <本地路径> 装当前目录这个发行版（对应 zef 的 `zef install .`）：
   raku-pm install .                      装当前目录
