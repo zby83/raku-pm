@@ -243,6 +243,36 @@ method !upgrade-from-git(Str $repo-dir, Bool :$dry = False --> Nil) {
     say "✓ raku-pm 已从本地仓库升级（{ $did-pull ?? '已 git pull 最新' !! '使用当前本地源码' }）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
     say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+
+    # 3) 装完顺手给 PowerShell 用户提个醒：.ps1 wrapper 已写到 target/bin，
+    #    但 Windows 默认 PATHEXT 是 .COM;.EXE;.BAT;.CMD... 不含 .PS1，
+    #    所以 `raku-pm` 仍然会走 .bat 入口，< > & | 这些字符依然会撞 cmd。
+    #    一行命令让 PowerShell 也能用 .ps1：
+    if $*DISTRO.is-win && self!ps1-pathhelp-needed {
+        say "";
+        say "  ※ Windows PowerShell 用户：";
+        say "    target/bin/raku-pm.ps1 已写好，但需要先把 .PS1 加进 PATHEXT 才会优先用它";
+        say "    （绕开 cmd 的 < > 重定向二次解析，< > & | % 全程安全）。一次性：";
+        say "      [Environment]::SetEnvironmentVariable('PATHEXT', \$env:PATHEXT + ';.PS1', 'User')";
+        say "    然后【新开一个】PowerShell 窗口生效。验证：raku-pm help 应该指向 ps1 wrapper。";
+    }
+}
+# 用户当前 session 的 PATHEXT 是否已含 .PS1？没含就提示 PowerShell 用户。
+# 读注册表 HKCU\Environment\PATHEXT —— 永久生效版本；也读 $env:PATHEXT
+# 当下（用户可能已经 `setx` 过但还没重开，或临时 export 过）。任一处含
+# .PS1 就不再提示。
+method !ps1-pathhelp-needed(--> Bool) {
+    my $cur = (%*ENV<PATHEXT> // '').uc;
+    return False if $cur.contains('.PS1');
+
+    try {
+        my $key = 'HKCU\Environment';   # Raku 字面量里 \E 是反斜杠转义符；用单引号避免
+        my $val = run('reg', 'query', $key, '/v', 'PATHEXT', :out, :err);
+        return False if $val.exitcode != 0;
+        my $s = $val.out.slurp(:close).uc;
+        return False if $s.contains('.PS1');
+    }
+    return True;
 }
 # 卸载 raku-pm 自己。
 #
@@ -270,7 +300,7 @@ method self-remove(Bool :$dry = False --> Nil) {
     }
 
     # 3) target/bin 下的 wrapper
-    for 'raku-pm', 'raku-pm.bat' -> $name {
+    for 'raku-pm', 'raku-pm.bat', 'raku-pm.ps1' -> $name {
         my $w = self.target.add('bin').add($name);
         next unless $w.e;
         say "  删除 wrapper：{$w.absolute}";

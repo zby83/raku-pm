@@ -6,6 +6,10 @@
 #   Foo::Bar:ver<1.2.3>:auth<zef:someone>      → 版本 + 作者
 #   Foo::Bar:ver<1.2.3>:auth<zef:x>:api<1>     → 再加 api
 #   Foo::Bar@1.2.3                             → @ 简写，等价于 :ver<1.2.3>
+#   Foo::Bar@1.2.3#zef:someone                 → @ver 后跟 #auth，等价 :auth<...>
+#                                               （# 在所有 shell 里都不是元字符，
+#                                                Windows cmd 下唯一不会撞重定向的
+#                                                写法 —— :auth<> 一律要绕路）
 #
 # 返回 %( module, ver, auth, api )，没写的字段是空串。
 #
@@ -24,13 +28,16 @@ unit class RakuPM::Spec;
 
 # 解析规格串。与旧 Distribution.parse-spec 完全同款逻辑：
 # 逐字符扫描而非正则回溯，避开 Raku 正则在多个冒号上的回溯怪癖
-# （模块名里的 :: 会被误当 phaser 起点）。
+#（模块名里的 :: 会被误当 phaser 起点）。
 method parse(Str $spec --> Hash) {
     my $s = $spec.trim;
 
-    # @ 简写先归一成 :ver<>，后面走同一条路
-    if $s ~~ /^ ( <-[@]>+ ) '@' ( <-[@]>+ ) $ / {
-        $s = $0.Str ~ ':ver<' ~ $1.Str ~ '>';
+    # @ 简写先归一成 :ver<>，后面走同一条路。
+    # 兼容尾部 #auth：Foo@1.2.3#zef:x → Foo:ver<1.2.3>:auth<zef:x>
+    #（只切第一个 # 之后；不切的话 zef:x 里也有 :，反而让后面 phaser 扫描误判）
+    if $s ~~ /^ ( <-[@]>+ ) '@' ( <-[#]>+ ) ['#' ( <-[#]>+ )]? $ / {
+        my $auth = $2.defined ?? 'auth<' ~ $2.Str ~ '>' !! '';
+        $s = $0.Str ~ ':ver<' ~ $1.Str ~ '>' ~ ($auth ?? ':' ~ $auth !! '');
     }
 
     my %out = module => $s, ver => '', auth => '', api => '';
