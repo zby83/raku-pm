@@ -125,7 +125,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.28.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.28.4>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -395,6 +395,44 @@ raku-pm native sqlite3 --os=linux --distro=ubuntu   # 不切机器查另一台�
 
 最后一条能查别的系统，是因为 `os` / `distro` 可强制指定——这也让三套规则能在
 同一台机器上被测试完整覆盖（`t/native-lib.t`）。
+
+### 4. 还有两种「不是 Raku 包」的依赖：外部命令与平台条件依赖
+
+除了 `:from<native>`，生态里还有两种写法，一样不能当 Raku 模块去查仓库：
+
+**`:from<bin>` / `:from<Perl5>`——外部命令或别的语言**
+
+`Doc::TypeGraph` 依赖 `dot:from<bin>`（graphviz 的 `dot`），`Documentable` 依赖
+`node:from<bin>`，`POSIX:from<Perl5>` 则是 Perl 5 的模块。raku-pm 的处理与本地库
+同构：解析时从 Raku 依赖表里摘出来，安装时在 `PATH` 里查一下，缺了就提示，
+**不阻断安装**（Raku 代码照常装好）：
+
+```
+外部命令依赖检查（raku-pm 不负责安装系统命令）：
+    ✗ dot  未在 PATH 中找到
+⚠  缺少 1 个外部命令：dot
+   请先用系统包管理器装好（apt / brew / choco …）；Raku 代码照常会装好。
+```
+
+**平台条件依赖 `by-distro.name`**
+
+zef 允许把依赖写成「按平台取」：
+
+```json
+"depends": [ { "name": { "by-distro.name": { "": "", "mswin32": "Win32::Registry" } } } ]
+```
+
+意思是只有 `$*DISTRO.name` 为 `mswin32` 时才需要 `Win32::Registry`，其它平台取
+兜底键 `""` —— 也就是空。真实样本是 `File::Which 1.0.4`；不认这个语法时整块 Hash
+会被当成模块名（字符串化后形如 `by-distro.name\nmswin32 Win32::Registry`），
+于是 Linux / WSL 上装任何依赖它的包都会死在「找不到模块」——
+`raku-pm install Digest::SHA1::Native` 就是这么挂的（LibraryMake → File::Which）。
+
+现在的处理：按当前平台取键（优先 `$*DISTRO.name`，其次 `*`，最后 `""` 兜底），
+取不到就当**没有这条依赖**。注意方向不能反：平台条件依赖的含义是「别的平台
+不用装」，把全部分支都装上会让 Linux 去装 `Win32::Registry`，同样必失败。
+
+**`{"any": [...]}` 多选一**：逐个看，跳过外部命令与本地库，取第一个 Raku 模块。
 
 ## 本地目录布局
 
@@ -864,6 +902,8 @@ raku -Ilib t/version.t        # 版本解析与约束匹配（15 项）
 raku -Ilib t/store-lock.t     # 存储、版本切换、锁文件（11 项）
 raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（11 项）
 raku -Ilib t/depends.t        # depends 的多种写法归一化，含 :from<native>（18 项）
+raku -Ilib t/by-distro-depends.t  # 平台条件依赖 by-distro.name：按当前平台取舍，不再把 Hash 当模块名（13 项）
+raku -Ilib t/external-deps.t  # :from<bin>/:from<Perl5> 外部命令与 {"any":...} 多选一（17 项）
 raku -Ilib t/repos.t          # 多仓库配置的增删改与持久化 + repos update 刷新索引缓存（36 项）
 raku -Ilib t/resolve-provides.t  # 挑版本的三个坑：provides 漂移 / 跨发行版比版本 / 环（18 项）
 raku -Ilib t/native-lib.t     # 本地库的跨系统文件名、搜索路径、安装命令（50 项）

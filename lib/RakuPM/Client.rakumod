@@ -186,6 +186,8 @@ method install(Str $module, Str $constraint = '',
 
     # :from<native> 不是 Raku 包，只是系统级本地库，逐个探测后按需提示
     self!check-native-libs(@order) unless $no-native-check;
+    # :from<bin>/:from<Perl5> 是外部命令 / 别的语言，同样只提示不安装
+    self!check-external-deps(@order) unless $no-native-check;
 
     if $dry {
         say "--dry：仅解析，未落盘";

@@ -100,6 +100,8 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 
     # 本地库检查覆盖整条链：依赖包同样可能依赖系统库
     self!check-native-libs(@order) unless $no-native-check;
+    # 外部命令（:from<bin>）同理，只提示不安装
+    self!check-external-deps(@order) unless $no-native-check;
 
     if $dry {
         say "--dry：仅解析，未落盘";
@@ -198,6 +200,7 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :description($dist.description),
             :provides($dist.provides),
             :depends($dist.depends),
+            :external-deps($dist.external-deps),
         );
     }
 
@@ -209,6 +212,7 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :description($dist.description),
             :provides($dist.provides),
             :depends($dist.depends),
+            :external-deps($dist.external-deps),
         )
 }
 method !git-short-sha(IO::Path $dir --> Str) {

@@ -14,6 +14,9 @@ has Str  $.description = '';     # 一句话描述
 has      @.provides;             # 这个发行版「提供」哪些模块（模块名列表）
 has      %!depends;              # 依赖：模块名 => 版本约束字符串
 has      @.native-libs;          # 非 Raku 的本地库依赖（zef 用 :from<native> 标记）
+has      @.external-deps;        # 外部命令 / 非 Raku 依赖（zef 用 :from<bin>、:from<Perl5> 标记）
+                                 # 典型：Doc::TypeGraph 要 graphviz 的 dot、Documentable 要 node
+                                 # 这些不是 Raku 包，装不了也解析不得，只在安装时提示
 has      @.resources;            # 随包分发的资源文件（%?RESOURCES 取的那批）
                                  # 常见用途：native 库放在 resources/libraries/ 下
 has Str  $.builder = '';         # META6 "builder" 字段（Distribution::Builder::* 类名）
@@ -23,7 +26,7 @@ has      %!build-depends;        # build-depends：构建阶段才需要的包�
 # 用构造器把 %depends / @native-libs / @resources 接收进来
 submethod BUILD(:$!name!, :$!version!, :$!auth = 'unknown',
                 :$!description = '', :@provides = [$!name],
-                :%depends = {}, :@!native-libs = (), :@!resources = (),
+                :%depends = {}, :@!native-libs = (), :@!external-deps = (), :@!resources = (),
                 :$!builder = '', :%build-depends = {}) {
     @!provides    = @provides;
     %!depends     = %depends;
@@ -58,7 +61,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     #   my (%dep, @native) = ...
     # Raku 在「同一声明里混合 Hash 和 Array 解构」时遇到 Array 字面量会把它
     # 当作 hash initializer 的特殊元素，触发 "Odd number of elements"。
-    my ($dep-hash, $native-list) = self!normalize-depends(%meta<depends> // {});
+    my ($dep-hash, $native-list, $external-list) = self!normalize-depends(%meta<depends> // {});
     RakuPM::Distribution.new:
         :name(%meta<name>),
         :version(%meta<version>),
@@ -67,6 +70,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :provides(self!normalize-provides(%meta<provides>)),
         :depends($dep-hash),
         :native-libs($native-list),
+        :external-deps($external-list),
         :resources(self!normalize-resources(%meta<resources>)),
         :builder(%meta<builder> // ''),
         :build-depends(self!normalize-build-depends(%meta<build-depends> // {}));
@@ -137,17 +141,28 @@ method !normalize-provides($p --> List) {
 #   - META6 结构：       { runtime => { requires => [...] }, build => {...}, test => {...} }
 #   - 纯数组：           [ "MIME::Base64", "Foo::Bar:ver<1.0+>:auth<zef:x>" ]
 #   - 数组内 Hash 元素：  [ { :name<X>, :ver<1.0>, :auth<...> } ]
+#   - 平台条件依赖：      [ { "name" => { "by-distro.name" => { "mswin32" => "X" } } } ]
+#                        （见 !collect-by-distro，按当前发行版挑，挑不到就是没有依赖）
 # 约束字符串支持 "1.0" / ">=1.0" / "0.2+"（at-least）等写法。
-# 返回 (raku-deps-hash, native-libs-list)：
+# 返回 (raku-deps-hash, native-libs-list, external-deps-list)：
 #   · :from<native> 这类 phaser 表示「需要本地库，不是 Raku 包」，
 #     我们不替用户装（也无能为力），只收集到 native-libs 列表里在安装时提示；
+#   · :from<bin> / :from<Perl5> 表示「需要外部命令 / 别的语言运行时」
+#     （如 Doc::TypeGraph 要 graphviz 的 dot），同样收集起来只提示，不能当成
+#     Raku 模块去查仓库（否则会报“找不到模块 'dot'”）；
 #   · 其他 phaser（:build<cake>、:api<>、:test<> 等）属于配置信息，
 #     直接忽略（不影响名字与版本解析）。
 method !normalize-depends($d --> List) {
-    return ({}, []) unless $d.defined;
+    return ({}, [], []) unless $d.defined;
 
     my @reqs;
+    my @native;                     # :from<native>   —— 本地库
+    my @external;                   # :from<bin>/<Perl5> —— 外部命令 / 别的语言
     if $d ~~ Hash {
+        # 平台条件依赖写在顶层：{ "by-distro.name" => { "mswin32" => "X" } }
+        my %dspec;
+        return (%dspec, @native, @external) if self!collect-by-distro($d, %dspec, @external);
+
         # META6 分阶段依赖：安装时只关心 runtime.requires（构建/测试依赖留给测试阶段）。
         if $d<runtime> ~~ Hash {
             @reqs.append: |@($d<runtime><requires> // []);
@@ -159,7 +174,7 @@ method !normalize-depends($d --> List) {
                 next if $k eq 'runtime' | 'build' | 'test';
                 %h{$k} = self!constraint-from($v);
             }
-            return (%h, []) if %h.elems;
+            return (%h, @native, @external) if %h.elems;
         }
     }
     elsif $d ~~ Positional {
@@ -170,15 +185,40 @@ method !normalize-depends($d --> List) {
     }
 
     my %h;
-    my @native;
     for @reqs -> $req {
         if $req ~~ Hash {
-            my $n = $req<name> // $req<module> // next;
-            if self!is-native-phaser($req<from> // '') {
-                @native.push: $n;
+            my $raw = $req<name> // $req<module>;
+            # name 字段本身又是一层平台条件结构（File::Which 1.0.4 就是这个形态）
+            if $raw ~~ Hash {
+                self!collect-by-distro($raw, %h, @external);
+                next;
             }
-            else {
-                %h{$n} = self!constraint-from($req<ver> // $req<version> // '*');
+            next if self!collect-by-distro($req, %h, @external);
+
+            # {"any": [...]} 多选一（zef 语法）：取第一个 Raku 备选，
+            # 外部命令 / 本地库类的备选只记不装。生态里目前只出现在
+            # App::Ebread 上（elinks/links/lynx 任选一个浏览器）。
+            if $req<any> ~~ Positional {
+                for @($req<any>) -> $alt {
+                    my $s = ($alt ~~ Hash ?? ($alt<name> // '') !! $alt).Str.trim;
+                    next unless $s.chars;
+                    my ($an, $ac, $ak) = self!parse-req-str($s);
+                    next if $ak eq 'native';
+                    if $ak eq 'bin' || $ak eq 'external' { @external.push: $an; next }
+                    %h{$an} = $ac;
+                    last;
+                }
+                next;
+            }
+
+            my $n = $raw // next;
+            given self!dep-kind($req<from> // '') {
+                when 'native'   { @native.push: $n.Str }
+                when 'bin'      { @external.push: $n.Str }
+                when 'external' { @external.push: $n.Str }
+                default {
+                    %h{$n.Str} = self!constraint-from($req<ver> // $req<version> // '*');
+                }
             }
         }
         else {
@@ -186,21 +226,79 @@ method !normalize-depends($d --> List) {
             if $kind eq 'native' {
                 @native.push: $n;
             }
+            elsif $kind eq 'bin' || $kind eq 'external' {
+                @external.push: $n;
+            }
             else {
                 %h{$n} = $c;
             }
         }
     }
-    (%h, @native)
+    (%h, @native, @external)
 }
 
-# :from<native> 是 zef 用来标记「本地库依赖」的 phaser。
-# 一般出现在 require 串里（Module:from<native>）或独立 from 字段里。
-method !is-native-phaser($from --> Bool) {
-    return False unless $from.defined;
-    # 容许多种写法：'native'、'<native>'、':from<native>'（前面可能带冒号）。
-    # `?` 把 Match 强制成 Bool。
-    return ?($from ~~ /^ ':?from<'? 'native' '>'? $/);
+# 平台条件依赖（zef 的 META6 扩展，不在核心规范里但生态普遍使用）：
+#
+#   "depends": [ { "name": { "by-distro.name": { "": "", "mswin32": "Win32::Registry" } } } ]
+#
+# 含义：按当前 $*DISTRO.name（mswin32 / ubuntu / macos …）挑依赖，键 "" 是兜底
+# （其它平台的取值）—— 也就是「Windows 专有依赖」。同理还有 by-kernel.name。
+#
+# 真实样本：File::Which 1.0.4（REA 与 cpan 索引里都是这个形态），它只在 Windows
+# 上需要 Win32::Registry。以前我们不认这个语法，直接把整个 Hash 当模块名塞进依赖
+# 表，Hash 字符串化后变成 "by-distro.name\nmswin32\tWin32::Registry"，于是
+# Linux/WSL 上也会去解析这个根本不存在的模块：
+#   raku-pm install Digest::SHA1::Native
+#   → 在所有已配置的仓库里都找不到模块 'by-distro.name
+#     mswin32 Win32::Registry'
+#
+# 取值：优先当前平台键，其次 '*'，最后 '' 兜底；取不到（也没有兜底）就等于
+# 【没有这条依赖】—— 平台条件依赖本来就是「别的平台不用装」，不能反过来
+# 把所有分支的依赖都装上（那样 Linux 上会去装 Win32::Registry，必失败）。
+# 返回值：是否命中了这个语法（没命中就交给常规解析，保持原行为）。
+method !collect-by-distro(Hash $spec, %h, @external --> Bool) {
+    my $hit = False;
+    my @keys = ('by-distro.name', $*DISTRO.name.Str), ('by-kernel.name', $*KERNEL.name.Str);
+    for @keys -> $pair {
+        my $key = $pair[0];
+        my $cur = $pair[1].Str;
+        my $m = $spec{$key} // next;
+        next unless $m ~~ Hash;
+        $hit = True;
+        my $pick = $m{$cur}:exists ?? $m{$cur}
+                !! ($m{'*'}:exists  ?? $m{'*'}
+                !! ($m{''}:exists   ?? $m{''} !! Nil));
+        next unless $pick.defined;
+        for flat($pick) -> $dep {
+            my $s = ($dep ~~ Hash ?? ($dep<name> // '') !! $dep).Str.trim;
+            next unless $s.chars;
+            my ($n, $c, $kind) = self!parse-req-str($s);
+            next if $kind eq 'native';      # 本地库：由 !normalize-depends 的调用方提示
+            if $kind eq 'bin' || $kind eq 'external' { @external.push: $n; next }
+            %h{$n} = $c;
+        }
+    }
+    $hit
+}
+
+# :from<...> 是 zef 用来标记「这个依赖不是普通 Raku 包」的 phaser，
+# 可以写在依赖串里（Module:from<native>），也可以写在独立的 from 字段里。
+# 生态里实际出现的只有三种取值（扫 REA + cpan 索引确认）：
+#   native → 本地库（libfoo.so），不装，只提示
+#   bin    → 外部命令（graphviz 的 dot、node…），不装，只提示
+#   Perl5  → Perl 5 模块，装不了
+# 返回 'native' / 'bin' / 'external' / ''（'' = 普通 Raku 包）。
+method !dep-kind($from --> Str) {
+    my $v = ($from // '').Str.trim;
+    return '' unless $v.chars;
+    $v = $0.Str if $v ~~ / 'from<' (<-[>]>+) '>' /;
+    $v .= subst(/^ ':' /, '');
+    given $v.lc {
+        when 'native' { 'native' }
+        when 'bin'    { 'bin' }
+        when 'perl5'  { 'external' }
+        default       { '' }
+    }
 }
 
 # 把约束值归一成字符串（处理 * / Str / {ver,auth} Hash 三种形态）
@@ -300,13 +398,13 @@ method !parse-req-str(Str $s --> List) {
                     $ver = $s.substr($p + 1, $e - $p - 1) if $e.defined;
                 }
                 elsif $word eq 'from' {
-                    # 读取 from<...> 里的内容；native 是关键值
+                    # 读取 from<...> 里的内容：native / bin / Perl5 都不是 Raku 包
                     my $open  = $s.substr($p, 1);
                     my $close = $open eq '<' ?? '>' !! ')';
                     my $e = $s.index($close, $p + 1);
                     if $e.defined {
                         my $val = $s.substr($p + 1, $e - $p - 1);
-                        $kind = 'native' if $val.lc eq 'native';
+                        $kind = self!dep-kind($val) if $val.chars;
                     }
                 }
                 # 其他 phaser（auth/api/build/test/repo）只用于信息展示，忽略

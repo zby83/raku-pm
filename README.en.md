@@ -144,7 +144,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.28.3>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.28.4>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -450,6 +450,50 @@ raku-pm native sqlite3 --os=linux --distro=ubuntu   # what another machine would
 
 That last one works because `os` / `distro` can be forced — which is also what
 lets `t/native-lib.t` cover all three rule sets on a single machine.
+
+### 4. Two more "not a Raku package" cases: external commands and per-platform deps
+
+Beyond `:from<native>`, the ecosystem uses two more forms that must never be
+looked up as Raku modules:
+
+**`:from<bin>` / `:from<Perl5>` — external commands or another language**
+
+`Doc::TypeGraph` depends on `dot:from<bin>` (graphviz), `Documentable` on
+`node:from<bin>`, and `POSIX:from<Perl5>` is a Perl 5 module. raku-pm treats
+them like native libs: stripped from the Raku dependency table at parse time,
+looked up in `PATH` at install time, and merely reported when missing —
+**installation is never blocked**:
+
+```
+外部命令依赖检查（raku-pm 不负责安装系统命令）：
+    ✗ dot  未在 PATH 中找到
+⚠  缺少 1 个外部命令：dot
+   请先用系统包管理器装好（apt / brew / choco …）；Raku 代码照常会装好。
+```
+
+**Per-platform deps: `by-distro.name`**
+
+zef lets a dependency be chosen by platform:
+
+```json
+"depends": [ { "name": { "by-distro.name": { "": "", "mswin32": "Win32::Registry" } } } ]
+```
+
+Meaning `Win32::Registry` is required only when `$*DISTRO.name` is `mswin32`;
+other platforms take the fallback key `""`, i.e. nothing. The real-world sample
+is `File::Which 1.0.4`. Without support for this syntax the whole Hash becomes a
+"module name" (stringified as `by-distro.name\nmswin32 Win32::Registry`), so on
+Linux/WSL every package depending on it dies with "module not found" —
+`raku-pm install Digest::SHA1::Native` failed exactly this way
+(LibraryMake → File::Which).
+
+We now pick the key for the current platform (`$*DISTRO.name`, then `*`, then the
+`""` fallback); a miss means **no dependency**. Do not invert this: a
+platform-conditional dep means "other platforms don't need it", so installing
+every branch would make Linux fetch `Win32::Registry` and fail just as hard.
+
+**`{"any": [...]}`**: alternatives — external commands and native libs are
+skipped, the first Raku module wins.
 
 ## Local directory layout
 
@@ -976,6 +1020,8 @@ raku -Ilib t/version.t           # version parsing & constraint matching (15)
 raku -Ilib t/store-lock.t        # store, version switching, lockfile (11)
 raku -Ilib t/meta6-local.t       # META6.json parsing & local repo (11)
 raku -Ilib t/depends.t           # normalising the many shapes of depends, incl. :from<native> (18)
+raku -Ilib t/by-distro-depends.t # by-distro.name platform-conditional deps (13)
+raku -Ilib t/external-deps.t     # :from<bin>/:from<Perl5> external commands & {"any":...} alternatives (17)
 raku -Ilib t/repos.t             # multi-repo config CRUD & persistence + repos update (36)
 raku -Ilib t/resolve-provides.t  # the three version-picking traps (18)
 raku -Ilib t/native-lib.t        # native libs: per-OS file names, search paths, install commands (50)

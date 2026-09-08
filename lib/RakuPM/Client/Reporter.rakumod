@@ -11,6 +11,50 @@ method check-native-libs(@dists --> List) {
     return () unless @libs;
     RakuPM::NativeLib.new.check(@libs)
 }
+# 外部命令依赖（META6 的 :from<bin> / :from<Perl5>）：不是 Raku 包，raku-pm
+# 既不会去仓库里找它、也装不了它。以前这类条目会被当普通模块解析，于是
+# Doc::TypeGraph（要 graphviz 的 dot）之类直接报“找不到模块 'dot'”而装不上。
+# 现在只在 PATH 里查一下，缺了就提示，不阻断安装。
+method check-external-deps(@dists --> List) {
+    @dists.map(*.external-deps).flat.map(*.Str).unique.sort.List
+}
+
+method !check-external-deps(@order --> Nil) {
+    my @need = self.check-external-deps(@order);
+    return unless @need;
+    my (@ok, @miss);
+    for @need -> $cmd {
+        self!has-command($cmd) ?? @ok.push($cmd) !! @miss.push($cmd);
+    }
+    return unless @miss;              # 全都有就不啰嗦
+
+    say "";
+    say "外部命令依赖检查（raku-pm 不负责安装系统命令）：";
+    say "    ✓ $_  已在 PATH 中" for @ok;
+    say "    ✗ $_  未在 PATH 中找到" for @miss;
+    note "";
+    note "⚠  缺少 {@miss.elems} 个外部命令：{@miss.join(', ')}";
+    note "   请先用系统包管理器装好（apt / brew / choco …）；Raku 代码照常会装好。";
+}
+
+# 在 PATH 里找可执行文件（Windows 上补 .exe/.bat/.cmd 后缀）
+method !has-command(Str $cmd --> Bool) {
+    return False unless $cmd.chars;
+    my $path = %*ENV<PATH> // %*ENV<Path> // %*ENV<path> // '';
+    my $sep  = $*DISTRO.is-win ?? ';' !! ':';
+    for $path.split($sep) -> $dir {
+        next unless $dir.chars;
+        my $d = $dir.IO;
+        return True if $d.add($cmd).f;
+        if $*DISTRO.is-win {
+            for <.exe .bat .cmd .ps1> -> $ext {
+                return True if $d.add($cmd ~ $ext).f;
+            }
+        }
+    }
+    False
+}
+
 # 安装流程里的检查 + 打印。
 # 已装的不啰嗦（一行 ✓），缺的才展开说明并给本系统的安装命令。
 method !check-native-libs(@order --> Nil) {
