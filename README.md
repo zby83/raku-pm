@@ -124,12 +124,14 @@ clone 目录这一项。
   `git://github.com/jkramer/p6-Text-Wrap.git` —— URL 本身就是依赖，不能当模块名去仓库解析。
   raku-pm 会把这类串收进 `git-deps`，在轮到声明它的包之前先 `clone` 下来、
   当普通发行版走完整安装链（`git://` / `git@…` / `https://…/xxx.git` 都认）。
+  ※ clone 时 `git://` 会自动升级成 `https://`：GitHub 已于 2022-01 关闭 git 协议
+  （9418 端口），Draku 这类老写法直接 clone 必失败，升级后语义等价（公开仓库）。
 
 ### META6.json 里写了什么
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.31.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.31.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`

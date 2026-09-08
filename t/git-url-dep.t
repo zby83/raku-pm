@@ -26,7 +26,7 @@ if !$has-git {
     skip-rest 'git 不可用，跳过 git URL 依赖测试';
     exit 0;
 }
-plan 13;
+plan 17;
 
 my $base = $*TMPDIR.add('rakupm-giturldep-' ~ $*PID ~ '-' ~ now.floor);
 $base.mkdir;
@@ -159,6 +159,24 @@ ok !$err2.chars, "重复安装不抛错" ~ ($err2.chars ?? "：$err2" !! '');
         RakuPM::Distribution.normalize-dependencies-and-native-libs(%d);
     is $gl.join(','), 'git://github.com/x/y.git', '平铺 Hash 键为 git URL 时收进 git-deps';
     is $h.keys.sort.join(','), 'JSON::Fast', '平铺 Hash 里普通模块键不受影响';
+}
+
+# ---- git:// 协议升级（clone 前自动改成 https://）----
+# GitHub 2022-01 关闭 git 协议（9418 端口）后，Draku 那种 git:// URL 直接
+# clone 必失败；ensure-git-clone 在克隆前把 git:// 升级成 https://。
+{
+    is $cl.normalize-git-url('git://github.com/jkramer/p6-Text-Wrap.git'),
+       'https://github.com/jkramer/p6-Text-Wrap.git',
+       'git:// → https://（GitHub 已关 git 协议，Draku 场景）';
+    is $cl.normalize-git-url('git://git.example.com/a/b.git'),
+       'https://git.example.com/a/b.git',
+       'git:// 任意 host 都升级（host/路径保留）';
+    is $cl.normalize-git-url('https://github.com/a/b.git'),
+       'https://github.com/a/b.git',
+       'https:// 不变';
+    is $cl.normalize-git-url('git@github.com:a/b.git'),
+       'git@github.com:a/b.git',
+       'ssh 形态（git@…）不变';
 }
 
 done-testing;

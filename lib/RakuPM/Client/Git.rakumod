@@ -32,6 +32,15 @@ method install-from-git(Str $url,
         self.installer.set-git-sha($dist.name, $dist.version, $sha);
     }
 }
+# git URL 规范化：`git://` 协议已被主流托管商关闭（GitHub 2022-01 起不再提供
+# 9418 端口的未加密 git 协议），Draku 这类老包的 depends 里写的 git:// URL 现在
+# clone 必失败（exit=128）。官方迁移路径就是 git:// → https://，对公开仓库语义
+# 等价。自建且仍开着 git daemon 的极少见；教学工具直接升级协议，clone 失败时
+# 报错会带 stderr 供排查。
+# 公开（去掉 !）：纯字符串函数，测试要直接断言各形态的改写结果。
+method normalize-git-url(Str $url --> Str) {
+    $url.starts-with('git://') ?? 'https://' ~ $url.substr('git://'.chars) !! $url
+}
 # 从本地目录安装一个发行版【及其全部依赖】—— 对应 zef 的 `zef install .`。
 #
 # 注意：不能靠 `RAKUPM_REPO=<发行版根目录>` 来做这件事。Local 仓库的布局是
@@ -123,7 +132,11 @@ method !has-git(--> Bool) {
     try { run('git', '--version', :out); True } // False
 }
 # 把 git URL 规整成一个本地 cache 目录，已存在则 pull，否则 clone。
-method !ensure-git-clone(Str $url --> IO::Path) {
+# clone 前先把 git:// 升级成 https://（见 normalize-git-url）——这里是不管
+# 从哪进来的唯一克隆汇聚点：install-from-git / git URL 依赖 / self-upgrade
+# 的 clone/pull 全走它。
+method !ensure-git-clone(Str $url is copy --> IO::Path) {
+    $url = self.normalize-git-url($url);
     my $cache-root = self.target.add('git-cache');
     my $key        = self!git-cache-key($url);
     my $cache-dir  = $cache-root.add($key);
@@ -141,7 +154,12 @@ method !ensure-git-clone(Str $url --> IO::Path) {
         say "==> 克隆到本地缓存：$cache-dir";
         my $proc = run('git', 'clone', '--depth', '1', $url, $cache-dir.Str,
                        :out, :err);
-        die "git clone 失败（exit={$proc.exitcode}）" if $proc.exitcode != 0;
+        if $proc.exitcode != 0 {
+            # 裸报 exit code 用户没法排查（真实原因在网络/认证，藏在 stderr）。
+            # 取 stderr 尾部几行拼进报错，超时的 DNS/端口/代理问题一眼可见。
+            my $why = $proc.err.slurp(:close).lines.grep(*.chars).tail(2).join(' ｜ ');
+            die "git clone 失败（exit={$proc.exitcode}）{$why.chars ?? "：{$why}" !! ''}";
+        }
     }
 
     $cache-dir

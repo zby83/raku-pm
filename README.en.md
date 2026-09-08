@@ -145,13 +145,17 @@ Also:
   entries into `git-deps`, and before the declaring distribution is processed it
   clones the URL and installs it as an ordinary distribution through the full
   chain (`git://`, `git@…`, `https://…/xxx.git` are all recognized).
+  ※ At clone time a `git://` URL is transparently upgraded to `https://`: GitHub
+  shut down the git protocol (port 9418) in January 2022, so old `git://` specs
+  like Draku's would otherwise always fail; the upgrade is semantically
+  equivalent for public repositories.
 
 ### What's in META6.json
 
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.31.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.31.2>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
