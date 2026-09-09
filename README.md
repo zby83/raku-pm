@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.33.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.34.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -295,6 +295,32 @@ raku-pm autoremove --dry      # 只看不动
 
 `autoremove` 会循环到收敛：卸掉 `Mid` 可能让只被 `Mid` 依赖的 `Leaf` 变成新孤儿，
 一并處理。
+
+## 校验：内容完整性 + 安装一致性
+
+```bash
+raku-pm verify              # 两段都跑
+raku-pm verify --content    # 只看内容完整性（旧行为）
+raku-pm verify --fix        # 顺便修能修的
+```
+
+**① 内容完整性** —— store 里的源码有没有被改动（覆盖 `versions[]` 全部版本，
+不是只查激活版本）。
+
+**② 安装一致性** —— 账本 / CUR / store / resources 四者对不对得上。这一段是后来
+加的：只做 ① 会给人虚假安全感——GDBM 那次 CUR 已经半残（`site/dist/<id>` 丢了），
+而 store 副本完好无损，① 照样报「全部正常」。
+
+| 问题 | 含义 | 能自动修吗 |
+|---|---|---|
+| 账本有、CUR 没有 | dist 条目损坏那类半截状态 | 否，需重装 |
+| 账本有、store 没有 | 回滚/重装装不回来 | 否，需重装 |
+| CUR 有、账本没记 | 影响 `installed` / 依赖回收 / 世代回滚 | ✅ 补记账本 |
+| 声明过的资源文件没了 | 构建产物被删 | 否，需重装 |
+
+一条诚实的边界：**「构建压根没跑成功」查不出来**。`Store` 只声明磁盘上真实存在
+的资源（声明了却找不到会让 `CUR::Installation` 装不上），所以构建失败导致的资源
+缺失在 store 元数据里不留痕迹。不假装能查。
 
 ## 仓库：可配置的数组
 

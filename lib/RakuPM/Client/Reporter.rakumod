@@ -590,16 +590,66 @@ method rollback(Str $to = '' --> Nil) {
     self.installer.rollback-to($target-id);
     say "✓ 已退回到世代 {$target-id}（当前世代：{self.installer.current-generation}）";
 }
-# 校验所有已安装包的内容完整性
-method verify-all(--> Nil) {
-    my @list = self.installer.list-installed;
-    my $bad = 0;
-    for @list -> $r {
-        my $ok = self.store.verify($r<name>, $r<version>);
-        say "  {$r<name>} {$r<version>}: {$ok ?? '正常' !! '已被修改'}";
-        $bad++ unless $ok;
+# 校验。两段：
+#   ① 内容完整性 —— store 里的源码有没有被改动（覆盖 versions[] 全部版本，
+#      原来只查激活版本，历史版本是盲区）
+#   ② 安装一致性 —— 账本 / CUR / store / resources 四者对不对得上。
+#      只做 ① 是不够的：GDBM 那次 CUR 已经半残（site/dist/<id> 丢了），
+#      而 store 副本完好无损 —— ① 会报「全部正常」，等于虚假安全感。
+# :$content-only 只看 ①（旧行为）；:$fix 顺便修能修的（补记账本）。
+method verify-all(Bool :$content-only = False, Bool :$fix = False --> Nil) {
+    say "内容完整性（store 源码有没有被改动）：";
+    my ($bad, $checked) = 0, 0;
+    for self.installer.list-installed -> $r {
+        my $name = $r<name> // next;
+        my @vs = (|@($r<versions> // []), ($r<version> // ''))
+                    .grep({ .defined && .chars }).unique;
+        for @vs -> $v {
+            next unless self.store.has($name, $v);
+            $checked++;
+            unless self.store.verify($name, $v) {
+                $bad++;
+                say "  ✗ {$name} {$v}: 已被修改";
+            }
+        }
     }
-    say $bad == 0 ?? "✓ 全部 {@list.elems} 个包校验通过" !! "✗ {$bad} 个包校验失败";
+    say $bad == 0
+        ?? "  ✓ {$checked} 个 store 副本完好"
+        !! "  ✗ {$bad} / {$checked} 个副本校验失败";
+
+    return if $content-only;
+
+    say "";
+    say "安装一致性（账本 / CUR / store / resources 是否对得上）：";
+    my @issues = self.installer.consistency-issues;
+    unless @issues.elems {
+        say "  ✓ 没有不一致";
+        return;
+    }
+    for @issues -> %i {
+        say "  ✗ {%i<name>} {%i<version>}：{%i<detail>}";
+    }
+    say "  共 {@issues.elems} 处不一致";
+
+    if $fix {
+        my $n = self.installer.adopt-from-cur;
+        say "  --fix：补记了 {$n} 条账本条目";
+        my @left = self.installer.consistency-issues;
+        if @left.elems {
+            say "  还剩 {@left.elems} 处无法自动修复，需重装对应包：";
+            for @left.map({ .<name> }).unique -> $nm {
+                say "      raku-pm install {$nm} --force";
+            }
+        }
+        else {
+            say "  ✓ 已全部修复";
+        }
+    }
+    else {
+        my $fixable = @issues.grep({ .<fixable> }).elems;
+        note "  --fix 可自动修复 {$fixable} 处（补记账本）；"
+           ~ "其余需重装对应包（raku-pm install <包> --force）" if $fixable;
+    }
 }
 # :$version 为空 → 整包卸载（所有版本）；指定 → 只卸那一个版本，其余保留。
 # :$force     明知道还有包依赖它也照卸（会留下坏掉的依赖，自己负责）。

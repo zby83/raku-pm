@@ -440,6 +440,137 @@ method rollback-to(Str $id --> Nil) {
     self!set-current-generation($id);
 }
 
+# ============ 安装一致性检查（raku-pm verify 的第二段） ============
+#
+# 「内容完整性」只回答 store 源码有没有被改；这里回答的是更致命的问题：
+# 账本 / CUR / store / resources 四者是否对得上。今天踩的坑基本都在这里：
+#   · 账本记着已装、CUR 里没有（= site/dist/<id> 损坏那类半截状态）
+#   · CUR 有、账本没记（影响 installed / 依赖回收 / 世代回滚）
+#   · 声明了 resources 但文件没生成（构建没跑成功 → libresources.so）
+#   · 账本有、store 没有（回滚装不回来）
+#
+# 返回 [{ kind, name, version, detail, fixable }]。
+method consistency-issues(--> List) {
+    my @issues;
+
+    # CUR 里实际装着什么
+    my %cur;
+    for self!repo.installed -> $d {
+        my $n = ($d.meta<name> // '').Str;
+        my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+        next unless $n.chars && $v.chars;
+        %cur{"$n\0$v"} = True;
+    }
+
+    # ① 账本有、CUR 没有 / ② 账本有、store 没有
+    for self.list-installed -> %e {
+        my $name = %e<name> // next;
+        for self!versions-of(%e) -> $v {
+            unless %cur{"$name\0$v"}:exists {
+                @issues.push(%( kind => 'missing-in-cur', name => $name, version => $v,
+                    detail => '账本记着已装，但 CUR 里没有（dist 条目可能损坏）',
+                    fixable => False ));
+            }
+            unless $!store.has($name, $v) {
+                @issues.push(%( kind => 'missing-in-store', name => $name, version => $v,
+                    detail => 'store 里没有源码（回滚/重装装不回来）',
+                    fixable => False ));
+            }
+        }
+    }
+
+    # ③ CUR 有、账本没记
+    my %ledger;
+    for self.list-installed -> %e {
+        my $name = %e<name> // next;
+        %ledger{"$name\0$_"} = True for self!versions-of(%e);
+    }
+    for self!repo.installed -> $d {
+        my $n = ($d.meta<name> // '').Str;
+        my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
+        next unless $n.chars && $v.chars;
+        next if %ledger{"$n\0$v"}:exists;
+        @issues.push(%( kind => 'missing-in-ledger', name => $n, version => $v,
+            detail => 'CUR 里装着，但账本没记（不影响加载，影响 installed / 依赖回收 / 回滚）',
+            fixable => True ));
+    }
+
+    # ④ 入库时声明过的 resources，文件后来没了。
+    # 【查不到的一类，别硬查】：如果构建压根没跑成功，资源就不会被声明进去
+    # —— Store.!existing-resources 故意只声明磁盘上真实存在的资源（声明了却
+    # 找不到会让 CUR::Installation 装不上）。所以「构建失败导致资源缺失」在
+    # store 元数据里不留痕迹，这里查不出来，也不假装能查。
+    for self.list-installed -> %e {
+        my $name = %e<name> // next;
+        my $v = self!active-version-of(%e);
+        next unless $v.chars && $!store.has($name, $v);
+        my $mf = $!store.path-for($name, $v).add('META6.json');
+        next unless $mf.e;
+        my $dist = try RakuPM::Distribution.from-meta-file($mf);
+        next unless $dist.defined;
+        my $dir = $!store.path-for($name, $v);
+        for @($dist.resources) -> $res {
+            next unless $res.chars;
+            next if self!resource-present($dir, $res);
+            @issues.push(%( kind => 'missing-resource', name => $name, version => $v,
+                detail => "声明了资源 {$res} 但文件没生成（构建可能没跑成功）",
+                fixable => False ));
+        }
+    }
+    @issues.List
+}
+
+# 资源文件是否已经生成。
+# libraries/* 用【包含匹配】而不是硬编平台文件名：
+# libraries/gdbmhelper 在磁盘上可能是 libgdbmhelper.so / gdbmhelper.dll /
+# libgdbmhelper.dylib，声明里带不带 lib 前缀两种写法都有，硬编形状必误报。
+method !resource-present(IO::Path $store-dir, Str $res --> Bool) {
+    return True if $store-dir.add('resources').add($res).e;
+    if $res.starts-with('libraries/') {
+        my $base = $res.substr('libraries/'.chars);
+        my $ldir = $store-dir.add('resources').add('libraries');
+        return True if $ldir.d && $ldir.dir.first({ .basename.contains($base) });
+    }
+    False
+}
+
+# 把「CUR 有、账本没记」的条目补进账本（verify --fix）。返回补了几条。
+method adopt-from-cur(:$chain --> Int) {
+    my $n = 0;
+    # 默认用【自己这个 CUR】，不要用进程的 $*REPO 链：
+    # 库调用/测试场景下 $*REPO 里根本没有 inst#<target>/site（CLI 之所以能靠它，
+    # 是因为 wrapper 设了 RAKULIB），拿进程链去找会认不到自己的包；更糟的是
+    # 若不过滤，会把 zef 站里的发行版也补进我们的账本（实测会误补 51 条）。
+    my @repos = $chain.defined ?? @$chain !! (self!repo,);
+    my $own-prefix = self.repo-prefix.absolute;
+    for @repos -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        # 显式传 :$chain 时才需要按前缀筛（只认自家 site）
+        if $chain.defined {
+            my $prefix = (try { $repo.prefix.absolute }) // '';
+            next unless $prefix && $prefix eq $own-prefix;
+        }
+        for $repo.installed -> $d {
+            my $name = ($d.meta<name> // '').Str;
+            my $v    = ($d.meta<version> // $d.meta<ver> // '').Str;
+            next unless $name.chars && $v.chars;
+            next if $v (elem) self.installed-versions($name);
+            # 先把 CUR 的 dist 元数据落成临时 META6.json，再走 from-meta-file ——
+            # 不手工挑字段构造 Distribution（漏字段这个坑已经踩过三次）。
+            my $tmp = $*TMPDIR.add("rakupm-adopt-{$*PID}-{$name}-{$v}.json");
+            my $dist = do {
+                my $ok = try { $tmp.spurt(to-json($d.meta)); True };
+                $ok ?? (try RakuPM::Distribution.from-meta-file($tmp)) !! Nil;
+            };
+            try $tmp.unlink;
+            next unless $dist.defined;
+            self.record-entry($dist);
+            $n++;
+        }
+    }
+    $n
+}
+
 # 一条账本/清单条目里的全部版本（兼容只有 version 字段的老格式）
 method !versions-of(%e --> List) {
     (|@(%e<versions> // []), (%e<version> // ''))

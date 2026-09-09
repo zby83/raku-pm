@@ -155,7 +155,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.33.3>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.34.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -349,6 +349,34 @@ same idea as apt's auto/manual marker: without it, "auto reclamation" is just
 
 `autoremove` loops until it converges: removing `Mid` can turn `Leaf` (only depended on
 by `Mid`) into a new orphan, which is then handled too.
+
+## Verify: content integrity + install consistency
+
+```bash
+raku-pm verify              # both sections
+raku-pm verify --content    # content integrity only (old behaviour)
+raku-pm verify --fix        # also repair what can be repaired
+```
+
+**1. Content integrity** — has the source in the store been modified? Covers every
+version in `versions[]`, not just the active one.
+
+**2. Install consistency** — do the ledger / CUR / store / resources agree? This
+section was added later because section 1 alone gives *false confidence*: in the GDBM
+incident the CUR was already half-broken (`site/dist/<id>` gone) while the store copy
+was perfectly intact, so section 1 still reported "all fine".
+
+| Issue | Meaning | Auto-fixable |
+|---|---|---|
+| In ledger, not in CUR | broken/half-installed CUR entry | no, reinstall |
+| In ledger, not in store | rollback/reinstall can't restore it | no, reinstall |
+| In CUR, not in ledger | breaks `installed`, reclamation, rollback | yes, re-record |
+| Declared resource file gone | build output was deleted | no, reinstall |
+
+One honest limit: **"the build never succeeded" is not detectable.** The store only
+declares resources that actually exist on disk (declaring a phantom resource makes
+`CUR::Installation` fail), so a build failure leaves no trace in store metadata. We
+don't pretend otherwise.
 
 ## Repositories: a configurable array
 

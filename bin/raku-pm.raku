@@ -29,7 +29,7 @@
 #   env                                                          打印 RAKULIB 该怎么设
 #   store [模块名]                                                查看本地存储（可只看一个，附完整路径）
 #   lock                                                         查看锁文件
-#   verify                                                       校验已装包完整性
+#   verify [--content] [--fix]                                    校验：内容完整性 + 安装一致性
 #   generations                                                  列出安装世代（原子安装留下的可回滚快照）
 #   rollback [世代号]                                             退回上一世代（不给 = 上一个，给 = 指定那个）
 #
@@ -140,7 +140,8 @@ sub help-text() {
   lock                                                  查看锁文件
   generations                                            列出安装世代（每次成功安装留一个，可回滚）
   rollback [世代号]                                       退回上一世代（不给世代号 = 上一个；给 = 指定那个）
-  verify                                                校验已装包完整性
+  verify [--content] [--fix]                          校验：内容完整性 + 安装一致性
+                                                      （账本 / CUR / store / resources 是否对得上）
   clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
   gc                                                    clean 的别名
 
@@ -596,7 +597,8 @@ sub MAIN(*@args) {
                                :verify(?%opts<verify>));
         }
         when 'lock'      { $client.show-lock; }
-        when 'verify'    { $client.verify-all; }
+        when 'verify'    { $client.verify-all(:content-only(?%opts<content>),
+                                              :fix(?%opts<fix>)); }
         when 'generations' | 'gens' { $client.list-generations; }
         when 'rollback' {
             # 写命令：包进跨进程文件锁（会改 CUR 与账本）
