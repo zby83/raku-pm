@@ -283,7 +283,8 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 method !install-chain(@order, %source-override, %build-guard = %(),
                       Bool :$no-test = False, Bool :$no-build = False,
                       Bool :$force = False,
-                      Bool :$allow-test-failure = False) {
+                      Bool :$allow-test-failure = False,
+                      Bool :$mark-explicit = True) {
     # ---- P6 原子安装：整条链当一个事务 ----
     # 任何一个包失败（构建/测试/激活/写账本），都把 target 恢复成本次操作前的
     # 样子，而不是留下「装了一半」的坏状态。成功则落一个世代，可 `raku-pm rollback`
@@ -302,7 +303,11 @@ method !install-chain(@order, %source-override, %build-guard = %(),
     # 自底向上的顺序里最后一个就是本次的【目标包】（依赖都在它前面）。
     # 把它标成 explicit —— 用户点名要的；其余保持 dependency（依赖拉进来的）。
     # 卸载时的依赖回收靠这个区分：只回收 dependency 且已无人依赖的孤儿。
-    $!installer.mark-explicit(@order[*-1].name) if @order.elems;
+    #
+    # :$mark-explicit = False 的场景：【构建依赖】。ensure-build-deps 也走这条链，
+    # 但 MakeFromJSON 这类包是「为了构建别人才装」的，不是用户点名要的 —— 标成
+    # explicit 会导致卸掉 GDBM 之后它永远回收不掉。所以那边传 :!mark-explicit。
+    $!installer.mark-explicit(@order[*-1].name) if @order.elems && $mark-explicit;
     $!installer.commit-transaction();
 }
 
@@ -519,7 +524,10 @@ method !ensure-build-deps(RakuPM::Distribution $dist, %build-guard,
     return unless @order.elems;
 
     say "  · 先装构建依赖：{@order.map(*.name).join(', ')}";
-    self!install-chain(@order, %(), %build-guard, :$no-test, :$no-build, :$force);
+    # :!mark-explicit —— 构建依赖不是用户点名要的，保持 dependency，
+    # 这样卸掉依赖它的包之后，它们能被 autoremove 回收。
+    self!install-chain(@order, %(), %build-guard,
+                       :$no-test, :$no-build, :$force, :!mark-explicit);
 }
 
 # 在「已安装跳过」路径上顺手把账本补齐。
