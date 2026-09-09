@@ -14,8 +14,8 @@
 
 use RakuPM::Distribution;
 use RakuPM::Repository;
+use RakuPM::HTTP;
 use JSON::Fast;
-use HTTP::Tiny;
 
 unit class RakuPM::Repository::Ecosystem does RakuPM::Repository;
 
@@ -24,14 +24,22 @@ has Str      $.index-url  is required;            # 如 https://360.zef.pm
 has Str      $.base-url   = self!derive-base($!index-url);
 has IO::Path $.cache-root is required;            # 索引 + tar 包 + 解压目录
 has Bool     $.refresh    = False;                # 强制重新拉取索引
+has Str      $.proxy      = '';                   # 代理 URL（空串=不代理），透传给 HTTP 门面
+has          $.http;                               # HTTP 客户端门面（类型不锁定以便注入测试桩；
+                                                  # 默认 Nil，BUILD 里再按 proxy 自建）
 
 has @!rows;                                       # 缓存的索引数组
 has Bool $!loaded;
 
 submethod BUILD(:$!index-url!, :$!cache-root!, :$!name = '', :$!refresh = False,
+                :$!proxy = '', :$!http,
                 :$!base-url = self!derive-base($!index-url)) {
     $!base-url = $!base-url || self!derive-base($!index-url);
     $!name     = $!name || self!derive-name($!index-url);
+    # 没显式传 HTTP 门面就用默认（按 proxy 建一个；门面内部再读环境代理）。
+    # 不能用 `=:= Any` 判：未传时 Raku 给的是 Any 的**新实例**，不是类型对象。
+    # 用 duck-type（能不能 get-text）兜底：测试桩 FakeHTTP 没 get-text 时也能注入。
+    $!http = RakuPM::HTTP.new(:proxy($!proxy)) unless $!http.can('get-text');
 }
 
 # 由 URL 推出一个名字（仅在本模块被直接 new、没传 name 时用）
@@ -71,21 +79,96 @@ method !index-cache-file(--> IO::Path) {
     $!cache-root.add("index-{$tag}.json")
 }
 
-# 拉取并缓存索引（仅在未加载时执行一次）
+# 拉取并缓存索引（仅在未加载时执行一次）。
+#
+# TTL（解决对比文档点名的「缓存一旦生成便持续使用、不手动 update 就永远看到旧快照
+# 的静默断裂」）：
+#   · RAKUPM_INDEX_TTL 缺省（或 ≤0）→ 老行为：有缓存就用，除非 :refresh 强制重拉；
+#   · RAKUPM_INDEX_TTL > 0            → 缓存未过期（age ≤ TTL）才复用，过期则重新拉取。
+#   默认 86400 秒（1 天）。
+# 韧性：重新拉取若失败但本地有旧缓存，则回退用旧缓存并告警，而不是让整个安装崩掉
+# （单点网络抖动不应升级成安装失败）。
+#
+# 缓存文件格式（0.36.0 起）：{"_rakupm_t": <unix>, "rows": [...]}。
+# 把 fetched_at 塞进 JSON 而不是用 IO::Path.changed，是因为这版 Windows Rakudo 上
+# IO::Path.changed 几乎总是一个远小于 Unix 时代的常量（~Instant:1.5，无法
+# 与 now 比较、无法区分「新写」与「几分钟前」）——靠文件系统 mtime 不可靠。
+# 把时间写进缓存文件本身：单文件、原子写、跨平台一致，且未来改格式也不依赖
+# OS 层回退。
 method refresh(--> Nil) {
     return if $!loaded;
     my $cache = self!index-cache-file;
-    if !$!refresh && $cache.e {
-        @!rows = from-json($cache.slurp);
+    if self!cache-valid($cache) {
+        # 注意：直接 @a = List-返回值 不会展平（List 被当成单个元素塞进 @a），
+        # 之前是 1 element 而不是 2；要用 |$r 显式展平。
+        @!rows = |self!load-rows($cache);
         $!loaded = True;
         return;
     }
+    self!refetch-index($cache);
+}
+
+# 缓存是否可以直接复用:未强制刷新、文件存在、且(无 TTL 或 未过期)
+method !cache-valid(IO::Path $cache --> Bool) {
+    return False if $!refresh || !$cache.e;
+    my $ttl = self!index-ttl;
+    return True  if $ttl <= 0;                 # 无 TTL：有就用
+    my $t = self!read-fetched-at($cache);
+    return False unless $t.defined;            # 老格式/损坏 → 不算新鲜
+    ($t + $ttl) > now.Int                       # 未过期（用 Int 避免 Instant 单位歧义）
+}
+
+method !index-ttl(--> Int) {
+    my $e = %*ENV<RAKUPM_INDEX_TTL>;
+    return $e.defined && $e.chars ?? ($e.Int // 86400) !! 86400;
+}
+
+# 从缓存文件抽 fetched_at 字段。文件不在或损坏 → 不算新鲜（让调用方去 refetch）。
+method !read-fetched-at(IO::Path $cache --> Int) {
+    return Nil unless $cache.e;
+    try {
+        my $obj = from-json($cache.slurp);
+        return $obj<_rakupm_t> if $obj ~~ Hash && $obj<_rakupm_t>.defined ~~ Int;
+    }
+    Nil
+}
+
+# 从缓存文件抽 rows 数组（旧 raw-array 格式无 wrapper 时返回空，触发 refetch）
+method !load-rows(IO::Path $cache --> List) {
+    try {
+        my $obj = from-json($cache.slurp);
+        # 注意：返回类型签名是 List，| 在 $rows 只有 1 个元素时会被压平成
+        # 那个元素本身（Hash），不再包成 List，违反返回类型 → 抛 Type check。
+        # 改用 $rows.List 永远保留 List 包装（哪怕只有 0/1 个元素）。
+        return ($obj<rows> // ()).List if $obj ~~ Hash;
+        return $obj.List if $obj ~~ Array;        # 旧格式（pre-0.36.0）兜底
+    }
+    ()
+}
+
+# 真正去拉索引（带旧缓存兜底）
+method !refetch-index(IO::Path $cache --> Nil) {
     say "==> 拉取生态索引 [{$!name}]：{$!index-url}";
-    my $text = self!http-get-text($!index-url);
-    @!rows = from-json($text);
-    $!loaded = True;
-    $!cache-root.mkdir;
-    self!atomic-spurt($cache, $text);
+    my $text;
+    try { $text = $!http.get-text($!index-url) }
+    if $text.defined && $text.chars {
+        $!cache-root.mkdir;
+        self!atomic-spurt($cache, $text);
+        # 远端直给 raw array；写入本地时再 wrap。同样要展平
+        @!rows = |((try { from-json($text).List }) // ());
+        $!loaded = True;
+        return;
+    }
+    # 拉取失败但本地有旧缓存 → 韧性兜底
+    if $cache.e {
+        @!rows = |self!load-rows($cache);
+        if @!rows {
+            note "⚠ 索引拉取失败，暂用本地旧缓存（{$!name}）：可能已过期，跑 `raku-pm repos update` 可强制刷新";
+            $!loaded = True;
+            return;
+        }
+    }
+    die "生态索引拉取失败且本地无缓存（{$!index-url}）";
 }
 
 # 原子写：先写同目录的临时文件，再 rename 覆盖目标。
@@ -97,14 +180,22 @@ method refresh(--> Nil) {
 # 新文件，不会看到写了一半的。
 #
 # 临时文件名带 PID：并发两个进程各自写自己的临时文件，不会互相截断。
+#
+# 同时把 $text（远端原始 raw array JSON）包成 {_rakupm_t, rows}
+# 格式再写：fetched_at 内嵌其中，跨平台无需依赖 IO::Path.changed。
 method !atomic-spurt(IO::Path $path, Str $text --> Nil) {
+    my $rows;
+    try { $rows = from-json($text) }
+    # 远端不是合法 JSON 也照原样塞 rows（出问题时 human-readable）
+    my $obj = { _rakupm_t => now.Int.Int, rows => $rows // $text };
+    my $wrapped = to-json($obj);
     my $tmp = $path.parent.add($path.basename ~ ".tmp-{$*PID}");
-    $tmp.spurt($text);
+    $tmp.spurt($wrapped);
     unless try { $tmp.rename($path) } {
         # rename 失败（跨分区 / 权限 / Windows 上目标被占用）时退回普通写：
         # 仍有并发风险，但总比把索引丢了强
         try { $tmp.unlink }
-        $path.spurt($text);
+        $path.spurt($wrapped);
     }
 }
 
@@ -268,7 +359,7 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
 
     say "==> 下载源码包 [{$!name}]：$url";
     $tarball.parent.mkdir;
-    self!http-download($url, $tarball);
+    $!http.download($url, $tarball);
 
     $dest.mkdir;
     # 注意：Windows 上 GNU tar 会把参数里 `C:/...` 的 `C:` 当成远程主机
@@ -323,42 +414,4 @@ method !tar-exe(--> Str) {
     'tar'
 }
 
-# 找一个可用的 curl（Windows 上优先用 Git 自带的 curl）
-method !curl-exe(--> Str) {
-    return 'curl' if %*ENV<RAKUPM_CURL>.defined;   # 允许用户显式指定
-    for 'curl',
-        'C:/Program Files/Git/usr/bin/curl.exe',
-        'C:/Program Files (x86)/Git/usr/bin/curl.exe' -> $c {
-        return $c if $c eq 'curl' || $c.IO.e;
-    }
-    'curl'
-}
-
-# 拉取文本（索引 JSON）。优先 curl（TLS 兼容性最好，zef 也用 curl/wget 插件），
-# 失败再退回纯 Raku 的 HTTP::Tiny。
-method !http-get-text(Str $url --> Str) {
-    my $proc = run(self!curl-exe, '-sSL', '--max-time', '120', $url, :out, :err);
-    if $proc.exitcode == 0 {
-        return $proc.out.slurp(:close);
-    }
-    note "curl 拉取 $url 失败（exit={$proc.exitcode}），回退 HTTP::Tiny";
-    my $res = HTTP::Tiny.new.get($url);
-    die "生态索引请求失败（{$!index-url}）：status={$res<status>}" unless $res<success>;
-    return $res<content> ~~ Blob ?? $res<content>.decode('utf-8') !! $res<content>.Str;
-}
-
-# 下载二进制文件（tar 包）到指定路径
-method !http-download(Str $url, IO::Path $dest --> Nil) {
-    my $proc = run(self!curl-exe, '-sSL', '--max-time', '120', '-o', $dest.Str, $url,
-                   :out, :err);
-    return if $proc.exitcode == 0;
-    note "curl 下载 $url 失败（exit={$proc.exitcode}），回退 HTTP::Tiny";
-    my $res = HTTP::Tiny.new.get($url);
-    die "源码包下载失败（$url）：status={$res<status>}" unless $res<success>;
-    if $res<content> ~~ Blob {
-        $dest.spurt($res<content>, :bin);
-    }
-    else {
-        $dest.spurt($res<content>.Str);
-    }
-}
+# 注意：curl 探测已抽到 RakuPM::HTTP::Curl 后端；Ecosystem 不再内联任何 HTTP 细节。
