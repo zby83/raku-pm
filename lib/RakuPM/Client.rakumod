@@ -336,6 +336,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
         # ---- 跳过规则 2：store 里已有完整条目 → 跳过构建与测试 ----
         # 入库的前提就是构建和测试都通过了，再来一遍纯属浪费时间。
         # （--force 时照常全跑，用于「我就是想重验一遍」。）
+        my $stage-spec = '';   # 测试用暂存 CUR 的 inst# 前缀（见下面 else 分支）
         if $readmit || !$force && $!store.has($dist.name, $dist.version) {
             # 老格式重新入库前也要先构建：老条目入库时可能还没支持 Build 阶段，
             # 生成的资源文件在源码目录上，重新入库才能把它们复制进去。
@@ -376,14 +377,25 @@ method !install-chain(@order, %source-override, %build-guard = %(),
             my $digest = $!store.put($dist, $source);
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
 
-            # 测试：在源码目录上跑 t/（依赖从 CUR::Installation 里加载）
-            self!run-tests($dist, $source, :$allow-test-failure) unless $no-test;
+            # 测试前把包暂存进一个【临时 CUR】：native 包靠 %?RESOURCES 找动态库，
+            # 而 %?RESOURCES 只在模块从 CUR 加载时才被填充（平铺 -I lib 加载时
+            # 它是 Nil → is native(Nil) 在调用时报 Slip (Empty)，正是 GDBM 现场）。
+            # zef 也是先把包装进 CUR 再跑测试，这里照做。仅对声明了 resources /
+            # native-libs 的包做（其余包走原 -I lib 路径，零行为变化）。
+            # 暂存失败则退回 -I lib 旧行为（best-effort，不影响非 native 包）。
+            if $dist.resources || $dist.native-libs {
+                $stage-spec = $!installer.stage($dist);
+            }
+
+            # 测试：在源码目录上跑 t/，但本包优先从暂存 CUR 加载（见 Tester @inc 顺序）
+            self!run-tests($dist, $source, :$allow-test-failure, :$stage-spec) unless $no-test;
         }
 
         # 激活：交给 CUR::Installation 装进 target/site。
         # 它 install 时默认 :precompile，预编译由 Rakudo 自己管，
         # 不需要我们再跑一次 `raku -M<mod>`（那是平铺 lib/ 时代的土办法）。
         $!installer.install($dist, :source($source.absolute));
+        $!installer.cleanup-stage($dist) if $stage-spec.chars;
         say "==> 已激活 {$dist.name} {$dist.version}";
     }
 }

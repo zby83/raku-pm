@@ -98,6 +98,50 @@ method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     self!record($dist, :$source);
 }
 
+# 测试用「暂存安装」：把包装进一个【临时 CUR】（target/stage/<name>-<ver>），
+# 返回它的 inst# 前缀串。目的：让测试用例能像 zef 那样从 CUR 加载模块，
+# 于是 %?RESOURCES 被填充，native 包才能找到 resources/libraries/* 下的动态库。
+# 平铺 -I lib 加载时 %?RESOURCES 是 Nil → is native(Nil) 在调用时报
+# Slip (Empty)。这是 GDBM 在 raku-pm 下测试崩溃的根因，zef 靠「先装 CUR 再测」
+# 绕开。本方法只装 CUR、不写账本、不装 bin、不进锁；装失败返回空串（调用方
+# best-effort 退回 -I lib 旧行为，非 native 包完全不受影响）。
+method stage(RakuPM::Distribution $dist --> Str) {
+    return '' unless $!store.has($dist.name, $dist.version);
+    my $dir  = $!store.path-for($dist.name, $dist.version);
+    my $meta = $dir.add('META6.json');
+    return '' unless $meta.e;
+
+    my $stage-prefix = $!target.add('stage').add("{$dist.name}-{$dist.version}");
+    try {
+        $stage-prefix.mkdir;
+        my $cur = CompUnit::Repository::Installation.new(prefix => $stage-prefix.absolute);
+        my $d6  = Distribution::Path.new($dir, :meta-file($meta));
+        # :precompile(False) —— 与 install 同款理由（CUR 预编译缺 core 链会
+        # 让 native 包 use NativeCall 在预编译期崩）。懒预编译即可。
+        $cur.install($d6, :force, :precompile(False));
+        return 'inst#' ~ $stage-prefix.absolute;
+    }
+    return '';   # 暂存失败（极少数平台 CUR 构造异常）：best-effort 退回旧行为
+}
+
+# 删掉某包的暂存 CUR（测试跑完、最终也装好了之后清理，避免 target/stage 累积）。
+method cleanup-stage(RakuPM::Distribution $dist --> Nil) {
+    my $sp = $!target.add('stage').add("{$dist.name}-{$dist.version}");
+    self!rm-tree($sp);
+}
+
+# 递归删目录树（Raku 没有内置的 rm -rf；best-effort，忽略单文件失败）。
+method !rm-tree(IO::Path $p --> Nil) {
+    return unless $p.e;
+    if $p.d {
+        for $p.dir -> $child { self!rm-tree($child) }
+        try $p.rmdir;
+    }
+    else {
+        try $p.unlink;
+    }
+}
+
 # 把 META6.json bin 字段里的脚本放到 $!target/bin/ 下，去掉 .raku/.rakumod 后缀。
 #
 # 为什么不靠 CUR::Installation：Distribution::Path 的 install 语义只覆盖
