@@ -104,18 +104,52 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
     say "  · 构建：{$dist.name} {$dist.version}（$label）" unless $quiet;
     my $proc = run('raku', |@inc, '-e', $cmd,
                    :cwd($source.Str), :out, :err);
+    my $out-text = '';
+    my $err-text = '';
     if $quiet {
         # 仍要读完管道（防子进程写满缓冲区卡死），只是不回显
-        $proc.out.slurp(:close);
-        $proc.err.slurp(:close);
+        $out-text = $proc.out.slurp(:close);
+        $err-text = $proc.err.slurp(:close);
     }
     else {
         # 构建脚本往往打进度信息，原样回显（带 | 前缀区分是我们的转发）
-        for $proc.out.lines -> $l { say "    | $l" }
-        my $err = $proc.err.slurp(:close);
-        note "    ! $err".trim-trailing if $err.trim ne '';
+        $out-text = $proc.out.slurp(:close);
+        for $out-text.lines -> $l { say "    | $l" }
+        $err-text = $proc.err.slurp(:close);
+        note "    ! $err-text".trim-trailing if $err-text.trim ne '';
     }
-    $proc.exitcode == 0
+    my $ok = $proc.exitcode == 0;
+    # 失败时给一句人话提示：native 包最常见的失败原因是缺 -dev 系统包，
+    # 但报错只有一行 "fatal error: libxml/tree.h: No such file or directory"，
+    # 不看明白的人只会以为包坏了（zby 的 LibXML 现场：缺 libxml2-dev）。
+    self!hint-missing-dev-deps($out-text ~ "\n" ~ $err-text) unless $ok || $quiet;
+    $ok
+}
+
+# 构建输出里若出现「缺 C 头文件」，提示去装对应的 -dev 系统包。
+# 只做字符串匹配，不猜包名（各发行版包名不同，猜错更误导）。
+method !hint-missing-dev-deps(Str $output --> Nil) {
+    my @missing;
+    for $output.lines -> $l {
+        next unless $l.contains('fatal error:')
+                 && $l.contains('.h')
+                 && $l.contains('No such file');
+        my $i = $l.index('fatal error:');
+        next unless $i.defined;
+        my $rest = $l.substr($i + 12).trim;
+        $rest .= subst(/^ '<' /, '');                 # <libxml/tree.h>
+        my $h = $rest.split(':')[0].trim;
+        @missing.push($h) if $h.ends-with('.h');
+    }
+    @missing .= unique;
+    return unless @missing.elems;
+
+    note "";
+    note "  💡 症结像是【缺 C 头文件】—— native 包编译时要先有对应的 -dev 系统包：";
+    for @missing -> $h { note "       缺 {$h}" }
+    note "       这不是 raku-pm 或这个包坏了，先用系统包管理器装好再重试。";
+    note "       例：Debian/Ubuntu 上 libxml/tree.h 对应 libxml2-dev。";
+    note "       已声明的本地库依赖可用 `raku-pm native --installed` 查看。";
 }
 
 # 把路径塞进 Raku 单引号字符串前要转义的字符：反斜杠 + 单引号。

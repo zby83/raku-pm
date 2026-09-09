@@ -320,22 +320,35 @@ method rollback-transaction(--> Nil) {
 }
 
 # 账本里有、但 CUR 里没有的版本 → 从 store 装回（best-effort）。
+#
+# 【只补「激活版本」，绝不按 versions[] 逐个补】
+# 账本的 versions[] 是「这个包装过的所有版本」的【历史】，里面很多版本早就不在
+# CUR 里了 —— 最典型的就是 raku-pm 自己：每次 self-upgrade 都往里加一条。
+# 若按 versions[] 逐个装回，就会把历史上每个版本都重装一遍：
+#   · 每装一次就重写一遍 bin wrapper（自包含 wrapper 带版本号）→ 输出刷屏，
+#     看着像死循环（zby 的 LibXML 现场：构建失败后回滚，刷了几十行
+#     "bin/raku-pm ← 自包含 bash wrapper"，只能 ^C）；
+#   · 更糟的是 wrapper 最后可能指向一个【旧版本】的 raku-pm。
+# 回滚的目标是「恢复成事务前的样子」，而那个样子就是当时的【激活版本】。
 method !restore-missing-from-store(Str $ledger-json --> Nil) {
     my @entries = (try from-json($ledger-json)) // ();
+    return unless @entries.elems;
     for @entries -> %e {
         my $name = %e<name> // next;
-        for (|@(%e<versions> // []), (%e<version> // '')).grep({ .defined && .chars }).unique -> $v {
-            next if self!cur-has($name, $v);
-            next unless $!store.has($name, $v);
-            my $meta = $!store.path-for($name, $v).add('META6.json');
-            next unless $meta.e;
-            try self.install(RakuPM::Distribution.from-meta-file($meta));
-        }
+        my $v = self!active-version-of(%e);
+        next unless $v.chars;
+        next if self.cur-has($name, $v);
+        next unless $!store.has($name, $v);
+        my $meta = $!store.path-for($name, $v).add('META6.json');
+        next unless $meta.e;
+        try self.install(RakuPM::Distribution.from-meta-file($meta));
     }
 }
 
 # CUR 里是否已装了某个包的某个版本
-method !cur-has(Str $name, Str $version --> Bool) {
+# CUR（site）里是否已装了某个包的某个版本。
+# 公开：回滚/世代回滚都靠它判断「要不要装回」，测试也要能查。
+method cur-has(Str $name, Str $version --> Bool) {
     so self!repo.installed.first({
         (.meta<name> // '') eq $name && (.meta<version> // '') eq $version
     })
@@ -414,7 +427,7 @@ method rollback-to(Str $id --> Nil) {
     for @want -> %w {
         my $name = %w<name> // next;
         for self!versions-of(%w) -> $v {
-            next if self!cur-has($name, $v);
+            next if self.cur-has($name, $v);
             unless $!store.has($name, $v) {
                 note "  ⚠ store 里没有 {$name} {$v}，无法装回（跳过）";
                 next;
