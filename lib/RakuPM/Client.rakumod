@@ -378,7 +378,7 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
             if !$no-build && $!builder.needs-build($source, $dist) {
                 # git URL 依赖先进场：构建脚本可能要 use 它们
                 self!ensure-git-deps($dist, :$no-test, :$no-build, :$force, :$allow-test-failure);
-                self!ensure-build-deps($dist, %build-guard, :$no-test, :$no-build, :$force);
+                self!ensure-phase-deps($dist, %build-guard, 'build', :$no-test, :$no-build, :$force);
                 unless $!builder.run($dist, $source,
                                      :repo-spec($!installer.raku-lib-spec)) {
                     die "构建失败：{$dist.name} {$dist.version}"
@@ -401,7 +401,7 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
             # 构建阶段（zef 的顺序：build 在 test 之前 —— 测试可能要用构建产物）。
             # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
             if !$no-build && $!builder.needs-build($source, $dist) {
-                self!ensure-build-deps($dist, %build-guard, :$no-test, :$no-build, :$force);
+                self!ensure-phase-deps($dist, %build-guard, 'build', :$no-test, :$no-build, :$force);
                 unless $!builder.run($dist, $source,
                                      :repo-spec($!installer.raku-lib-spec)) {
                     die "构建失败：{$dist.name} {$dist.version}"
@@ -433,7 +433,7 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
                 # 只在测试期被 use，装完即可回收。与 build-depends 同思路——自底向上，
                 # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
                 # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
-                self!ensure-test-deps($dist, %build-guard, :$no-test-deps, :$no-test, :$no-build, :$force);
+                self!ensure-phase-deps($dist, %build-guard, 'test', :$no-test-deps, :$no-test, :$no-build, :$force);
                 self!run-tests($dist, $source, :$allow-test-failure, :$stage-spec);
             }
         }
@@ -493,7 +493,7 @@ method is-installed(RakuPM::Distribution $dist,
 #   "git://github.com/jkramer/p6-Text-Wrap.git"
 # 这种依赖没法按名字进仓库解析，只能在轮到该发行版之前先把仓库 clone 下来、
 # 当普通发行版走完整安装链（install-from-git 内部会递归处理它自己的依赖）。
-# 与 !ensure-build-deps 同一思路；$!git-seen 记 URL 防环（A→B→A 死循环）。
+# 与 !ensure-phase-deps 同一思路；$!git-seen 记 URL 防环（A→B→A 死循环）。
 method !ensure-git-deps(RakuPM::Distribution $dist,
                         Bool :$no-test, Bool :$no-build, Bool :$force,
                         Bool :$allow-test-failure = False --> Nil) {
@@ -510,18 +510,22 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
     }
 }
 
-# 构建依赖（build-depends）先行安装。
-# 典型场景：META6 写 "builder": "Distribution::Builder::MakeFromJSON" 的包，
-# builder 类本身是生态里的一个包，通常声明在 build-depends 里。
-# 自底向上原则同样适用：构建依赖必须在构建开始前可用。
-method !ensure-build-deps(RakuPM::Distribution $dist, %build-guard,
-                          Bool :$no-test, Bool :$no-build, Bool :$force --> Nil) {
-    my %bd = $dist.build-depends;
-    return unless %bd.elems;
+# 按「阶段」先行安装依赖：build 相（构建依赖）或 test 相（测试依赖）。
+# 两阶段逻辑完全同构，区别仅在：取哪个 *.depends 访问器、以及 test 相可被
+# --no-test-deps 显式跳过。0.35.0 初版曾把 build/test 各写一份方法，正是
+# 《软件设计哲学》点名的「浅层重复 + 纠缠」——改归一逻辑得同时改两处；收成一份后
+# build/test 归一永远同步，注释也不会漂移。
+# 自底向上原则同样适用：这些依赖必须在构建/测试开始前可用。
+method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
+                          Bool :$no-test, Bool :$no-build, Bool :$no-test-deps,
+                          Bool :$force --> Nil) {
+    return if $phase eq 'test' && $no-test-deps;   # 仅 test 相支持跳过
+    # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
+    my %deps = $phase eq 'test' ?? $dist.test-depends !! $dist.build-depends;
+    return unless %deps.elems;
 
     my @specs;
-    for %bd.kv -> $module, $constraint {
-        # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
+    for %deps.kv -> $module, $constraint {
         next if $dist.provides-module($module);
         @specs.push(%( module => $module, constraint => $constraint ));
     }
@@ -534,44 +538,9 @@ method !ensure-build-deps(RakuPM::Distribution $dist, %build-guard,
     @order = @order.grep({ !%build-guard{"{.name}\0{.version}"} });
     return unless @order.elems;
 
-    say "  · 先装构建依赖：{@order.map(*.name).join(', ')}";
-    # :!mark-explicit —— 构建依赖不是用户点名要的，保持 dependency，
-    # 这样卸掉依赖它的包之后，它们能被 autoremove 回收。
-    self!install-chain(@order, %(), %build-guard,
-                       :$no-test, :$no-build, :$force, :!mark-explicit);
-}
-
-# 测试依赖（test-depends）先行安装。
-# 典型场景：META6 写 "test-depends": ["Test::META"] 的包，Test::META 本身是
-# 生态里的一个包，只在跑测试时才被 use（装完即可回收，不是运行时依赖）。
-# 与 !ensure-build-deps 同一思路：$!build-guard 记已装项防重复，
-# :!mark-explicit 让它们保持 dependency，卸掉目标包后能被 autoremove 回收。
-# 仅在「真要跑测试」时由调用方发起；--no-test 整体不跑测试自然也不会进这里，
-# --no-test-deps 则显式跳过安装（用户自担测试可能因缺依赖而挂的风险）。
-method !ensure-test-deps(RakuPM::Distribution $dist, %build-guard,
-                         Bool :$no-test-deps, Bool :$no-test, Bool :$no-build,
-                         Bool :$force --> Nil) {
-    return if $no-test-deps;       # 用户显式要求跳过测试依赖的安装
-    my %td = $dist.test-depends;
-    return unless %td.elems;
-
-    my @specs;
-    for %td.kv -> $module, $constraint {
-        # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
-        next if $dist.provides-module($module);
-        @specs.push(%( module => $module, constraint => $constraint ));
-    }
-    return unless @specs;
-
-    my $resolver = RakuPM::Resolver.new(:repos(@!repos));
-    my @order = $resolver.resolve-all(@specs);
-    self!report-cycles($resolver.cycles);
-    # 已被主链处理过（或正在处理）的跳过，防重复
-    @order = @order.grep({ !%build-guard{"{.name}\0{.version}"} });
-    return unless @order.elems;
-
-    say "  · 先装测试依赖：{@order.map(*.name).join(', ')}";
-    # :!mark-explicit —— 测试依赖不是用户点名要的，保持 dependency，
+    my $label = $phase eq 'test' ?? '测试依赖' !! '构建依赖';
+    say "  · 先装{$label}：{@order.map(*.name).join(', ')}";
+    # :!mark-explicit —— 这些依赖不是用户点名要的，保持 dependency，
     # 这样卸掉依赖它的包之后，它们能被 autoremove 回收。
     self!install-chain(@order, %(), %build-guard,
                        :$no-test, :$no-build, :$force, :!mark-explicit);

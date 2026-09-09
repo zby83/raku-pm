@@ -123,61 +123,41 @@ method from-meta6-file(IO::Path $path --> RakuPM::Distribution) {
     self.from-meta-file($path);
 }
 
-# 【公开】从「META 哈希」（生态索引行，或 META6.json 的解析结果）推导 build-depends。
-# 生态里两种写法都存在，必须都认：
-#   1) 顶层 "build-depends": ["LibraryMake"] 或 {"LibraryMake" => "0.1+"}
-#   2) META6 分阶段写法 "depends": { "build": { "requires": [...] } }
-#      —— GDBM 0.1.4 就是这种：它【没有】顶层 build-depends，只把
-#      Distribution::Builder::MakeFromJSON 写在 depends.build.requires 里。
-# 只写顶层 build-depends 的话，GDBM 这类包的 build-depends 恒为空 →
-# 构建前不会去装 MakeFromJSON → 构建阶段 require 不到 builder 类而失败。
-# 索引行还会把 build-depends 显式写成【空数组】(GDBM 在 360.zef.pm 里就是这样)，
-# 所以「定义了但为空」也必须继续回退到 depends.build，不能就此收手。
-# 统一在这里归一，避免 Ecosystem / Git / from-meta-file 各写一遍各漏一半。
-method build-depends-from(%meta --> Hash) {
-    my $src = %meta<build-depends>;
-    my $empty = !$src.defined
-             || ($src ~~ Positional && !$src.elems)
-             || ($src ~~ Hash       && !$src.elems);
+# 【公开】按「阶段」从 META 哈希（生态索引行，或 META6.json 的解析结果）归一依赖。
+# $phase 为 'build' 时等价于旧 build-depends-from，'test' 时等价于 test-depends-from；
+# build/test 共用一份逻辑，避免 0.35.0 初版「复制两份归一函数」造成的漂移纠缠。
+# 生态里每种写法都存在，必须都认：
+#   1) 顶层 "<phase>-depends": ["Foo"] 或 {"Foo" => "0.1+"}
+#   2) META6 分阶段写法 "depends": { "<phase>": { "requires": [...] } }
+#      —— GDBM 0.1.4 的 builder 写在 depends.build.requires；Test::META 之类写在
+#         depends.test.requires。只写顶层 "<phase>-depends" 的话，分阶段同相依赖
+#         会恒为空 → 构建/测试前不会去装它们 → require 不到而失败。
+# 索引行还把 "<phase>-depends" 显式写成【空数组】，所以「定义了但为空」也
+# 要继续回退到 depends.<phase>，不能就此收手。
+# 统一在这里归一，避免 Ecosystem / from-meta-file 各写一遍各漏一半。
+method phase-depends-from(%meta, Str $phase --> Hash) {
+    my $top = %meta{ $phase ~ '-depends' };
+    my $empty = !$top.defined
+             || ($top ~~ Positional && !$top.elems)
+             || ($top ~~ Hash       && !$top.elems);
     # depends 也可能是【数组】（"depends": ["Foo","Bar"] 这种平铺写法很常见），
-    # 直接 %meta<depends><build> 会对 Array 做关联索引 →
+    # 直接 %meta<depends>{$phase} 会对 Array 做关联索引 →
     # "Type Array does not support associative indexing"（0.31.8 实测刷屏警告）。
-    # 所以先确认它是 Hash 再取 <build>。
+    # 所以先确认它是 Hash 再取 <$phase>。
     my $dep = %meta<depends>;
-    $src = $dep if $empty && ($dep ~~ Hash) && ($dep<build> ~~ Hash);
-    return {} unless $src.defined;
+    $top = $dep if $empty && ($dep ~~ Hash) && ($dep{$phase} ~~ Hash);
+    return {} unless $top.defined;
 
-    my $v = $src;
-    $v = ($src<build><requires> // []) if $src ~~ Hash && $src<build> ~~ Hash;
+    my $v = $top;
+    $v = ($top{$phase}<requires> // []) if $top ~~ Hash && $top{$phase} ~~ Hash;
     self.normalize-dependencies($v)
 }
 
-# 【公开】从「META 哈希」（生态索引行，或 META6.json 的解析结果）推导 test-depends。
-# 与 build-depends-from 同构，只是这里取的是 test 相而不是 build 相：
-#   1) 顶层 "test-depends": ["Test::META"] 或 {"Test::META" => "0.1+"}
-#   2) META6 分阶段写法 "depends": { "test": { "requires": [...] } }
-#      —— 与 depends.build.requires 同构，只是阶段名换成 test。
-# 只写顶层 test-depends 的话，depends.test 里声明的测试依赖会恒为空 →
-# 跑测试前不会去装它们 → 测试用例里 `use Test::META` 之类会找不到而失败。
-# 索引行也可能把 test-depends 显式写成【空数组】，所以「定义了但为空」也
-# 要继续回退到 depends.test，不能就此收手（同 build-depends 的处理）。
-# 统一在这里归一，避免 Ecosystem / Git / from-meta-file 各写一遍各漏一半。
-method test-depends-from(%meta --> Hash) {
-    my $src = %meta<test-depends>;
-    my $empty = !$src.defined
-             || ($src ~~ Positional && !$src.elems)
-             || ($src ~~ Hash       && !$src.elems);
-    # depends 也可能是【数组】（"depends": ["Foo","Bar"] 这种平铺写法很常见），
-    # 直接 %meta<depends><test> 会对 Array 做关联索引 → "Type Array does not
-    # support associative indexing"。所以先确认它是 Hash 再取 <test>。
-    my $dep = %meta<depends>;
-    $src = $dep if $empty && ($dep ~~ Hash) && ($dep<test> ~~ Hash);
-    return {} unless $src.defined;
+# build-depends 归一（见 phase-depends-from；GDBM 的 builder 走 depends.build.requires 回退）。
+method build-depends-from(%meta --> Hash) { self.phase-depends-from(%meta, 'build') }
 
-    my $v = $src;
-    $v = ($src<test><requires> // []) if $src ~~ Hash && $src<test> ~~ Hash;
-    self.normalize-dependencies($v)
-}
+# test-depends 归一（见 phase-depends-from；Test::META 之类走 depends.test.requires 回退）。
+method test-depends-from(%meta --> Hash) { self.phase-depends-from(%meta, 'test') }
 
 # build-depends（构建阶段依赖）归一化。真实生态的写法：
 #   - 数组（主流）：["Distribution::Builder::MakeFromJSON:ver<...>"]

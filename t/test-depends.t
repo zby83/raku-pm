@@ -51,4 +51,21 @@ my $dist = RakuPM::Distribution.from-meta-file($tmp);
 is-deeply $dist.test-depends, {'Test::META' => '*'}, 'from-meta-file 保留 test-depends';
 $tmp.unlink;
 
+# 合并回归：phase-depends-from 必须与旧 build/test-depends-from 完全等价，
+# 防止 0.35.0「复制两份归一函数」的纠缠退化重现。
+is-deeply RakuPM::Distribution.phase-depends-from(%meta1, 'test'),
+          RakuPM::Distribution.test-depends-from(%meta1),
+          'phase-depends-from(test) 等价于 test-depends-from';
+
+my %meta-build = (
+    name => 'Foo', version => '1.0.0', auth => 'zef:x', provides => ['Foo'],
+    build-depends => ['LibraryMake'],
+);
+is-deeply RakuPM::Distribution.phase-depends-from(%meta-build, 'build'),
+          {'LibraryMake' => '*'},
+          'phase-depends-from(build) 归一顶层 build-depends';
+is-deeply RakuPM::Distribution.phase-depends-from(%meta-build, 'build'),
+          RakuPM::Distribution.build-depends-from(%meta-build),
+          'phase-depends-from(build) 等价于 build-depends-from';
+
 done-testing;
