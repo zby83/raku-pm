@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.33.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.33.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -450,7 +450,13 @@ role 里还有一份通用兜底（逐个版本物化后检查 provides）。
 
 **搜索路径**同样分系统：
 
-- Windows：`PATH` 上的目录 → `System32`/`SysWOW64` → vcpkg 的 `installed/*/bin`
+- Windows：**`<rakudo>/bin`（raku.exe 所在目录，Windows 找 DLL 的第一站）** →
+  `System32`/`SysWOW64` → `PATH` 上的目录 → vcpkg 的 `installed/*/bin`
+
+  ⚠ 第一条最容易漏：Windows 的 DLL 搜索顺序里，**可执行文件所在目录**排在 `PATH`
+  之前，所以 zef / 各发行版常把配套 DLL 直接放在 `<rakudo>/bin` 下
+  （`moar.dll`、`readline.dll`，以及拷进去的 `sqlite3.dll` 之类）。NativeCall 加载
+  得到，但只扫 `PATH` 的工具会把它报成「未找到」。raku-pm 已把这一路径放在最前。
 - macOS：`DYLD_LIBRARY_PATH` → `/opt/homebrew/lib`（Apple Silicon）→
   `/usr/local/lib`（Intel）→ `/opt/local/lib`（MacPorts）→ `/usr/lib`
 - Linux：`LD_LIBRARY_PATH` → `/usr/local/lib`、`/usr/lib` →

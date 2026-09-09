@@ -274,9 +274,16 @@ method candidates(Str $lib --> List) {
 method search-paths(--> List) {
     my @raw = do given self.os-key {
         when 'win32' {
-            # Windows 找 DLL 的顺序就是 PATH，外加系统目录与常见包管理器安装点
-            ( self!env-dirs('PATH', ';'),
+            # Windows 找 DLL 的顺序：① 可执行文件所在目录 ② 系统目录 ③ PATH …
+            # ① 正是【rakudo 的 bin 目录】（raku.exe 就在那儿）——
+            #    zef / 各发行版常把配套的 DLL 直接放在 <rakudo>/bin 下
+            #    （本机实测就有 moar.dll / readline.dll / libwinpthread-1.dll …），
+            #    NativeCall 加载时也能找到，但 raku-pm 的检查原先只看 PATH 与
+            #    系统目录，于是把一个【明明可用】的库报成「未找到」。
+            #    所以这一项必须放进来，且优先于 PATH。
+            ( self!rakudo-bin-dirs,
               'C:/Windows/System32', 'C:/Windows/SysWOW64',
+              self!env-dirs('PATH', ';'),
               'C:/vcpkg/installed/x64-windows/bin',
               'C:/vcpkg/installed/x86-windows/bin',
             ).flat
@@ -299,10 +306,26 @@ method search-paths(--> List) {
         }
     };
 
+    # 去掉结尾的分隔符，避免拼出双斜杠。Windows 的 PATH 条目常以【反斜杠】结尾
+    # （C:\foo\），原先只处理了正斜杠，反斜杠会漏掉。
     @raw.grep({ .defined && .chars > 1 })    # 过滤 PATH 里的垃圾条目（如单独的 "C"）
-        .map({ .subst(/ \/ $ /, '') })       # 去掉结尾斜杠，避免拼出双斜杠
+        .map({ .subst(/ <[\\/]> $ /, '') })
         .unique
         .List
+}
+
+# rakudo 的 bin 目录（raku.exe 所在目录）。
+# Windows 的 DLL 搜索顺序第一条就是【可执行文件所在目录】，所以放在
+# <rakudo>/bin 下的 DLL（moar.dll、readline.dll，以及各发行版自己拷进去的
+# sqlite3.dll 之类）NativeCall 加载得到 —— 检查路径必须包含它。
+# 取不到就返回空，不影响其它搜索路径。
+method !rakudo-bin-dirs(--> List) {
+    my @out;
+    try {
+        my $bin = $*EXECUTABLE.absolute.IO.parent;
+        @out.push($bin.absolute) if $bin.defined && $bin.d;
+    }
+    @out.unique.List
 }
 
 # 读环境变量里的目录列表（Windows 用分号分隔，Unix 用冒号）
