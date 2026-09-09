@@ -79,7 +79,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :git-deps($git-list),
         :resources(self!normalize-resources(%meta<resources>)),
         :builder(%meta<builder> // ''),
-        :build-depends(self!normalize-build-depends(%meta<build-depends> // {}));
+        :build-depends(self.build-depends-from(%meta));
 }
 
 # auth 在 META6 规范里是字符串，但生态里确实有包把它写成了数组 ——
@@ -115,6 +115,30 @@ method !normalize-resources($r --> List) {
 # Raku 标准的 META6.json 用同一解析逻辑（顶层字段名一致，只是子结构不同）
 method from-meta6-file(IO::Path $path --> RakuPM::Distribution) {
     self.from-meta-file($path);
+}
+
+# 【公开】从「META 哈希」（生态索引行，或 META6.json 的解析结果）推导 build-depends。
+# 生态里两种写法都存在，必须都认：
+#   1) 顶层 "build-depends": ["LibraryMake"] 或 {"LibraryMake" => "0.1+"}
+#   2) META6 分阶段写法 "depends": { "build": { "requires": [...] } }
+#      —— GDBM 0.1.4 就是这种：它【没有】顶层 build-depends，只把
+#      Distribution::Builder::MakeFromJSON 写在 depends.build.requires 里。
+# 只写顶层 build-depends 的话，GDBM 这类包的 build-depends 恒为空 →
+# 构建前不会去装 MakeFromJSON → 构建阶段 require 不到 builder 类而失败。
+# 索引行还会把 build-depends 显式写成【空数组】(GDBM 在 360.zef.pm 里就是这样)，
+# 所以「定义了但为空」也必须继续回退到 depends.build，不能就此收手。
+# 统一在这里归一，避免 Ecosystem / Git / from-meta-file 各写一遍各漏一半。
+method build-depends-from(%meta --> Hash) {
+    my $src = %meta<build-depends>;
+    my $empty = !$src.defined
+             || ($src ~~ Positional && !$src.elems)
+             || ($src ~~ Hash       && !$src.elems);
+    $src = %meta<depends> if $empty && (%meta<depends><build> ~~ Hash);
+    return {} unless $src.defined;
+
+    my $v = $src;
+    $v = ($src<build><requires> // []) if $src ~~ Hash && $src<build> ~~ Hash;
+    self.normalize-dependencies($v)
 }
 
 # build-depends（构建阶段依赖）归一化。真实生态的写法：

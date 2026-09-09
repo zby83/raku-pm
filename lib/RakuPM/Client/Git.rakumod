@@ -226,6 +226,9 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :git-deps($dist.git-deps),
             :resources($dist.resources),
             :build-depends($dist.build-depends),
+            # builder 也要带上（与 Ecosystem.fetch-distribution 同款漏传）：
+            # 漏了它，git 装的包即便 META6 声明了 builder 也不会跑构建阶段。
+            :builder($dist.builder),
         );
     }
 
@@ -242,6 +245,9 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :git-deps($dist.git-deps),
             :resources($dist.resources),
             :build-depends($dist.build-depends),
+            # builder 也要带上（与 Ecosystem.fetch-distribution 同款漏传）：
+            # 漏了它，git 装的包即便 META6 声明了 builder 也不会跑构建阶段。
+            :builder($dist.builder),
         )
 }
 method !git-short-sha(IO::Path $dir --> Str) {

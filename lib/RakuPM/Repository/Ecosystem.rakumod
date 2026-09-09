@@ -196,7 +196,16 @@ method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
         # 实测 Data::Generators 0.1.11：索引里明明有
         # resources=["dfEnglishWords.csv","dfPetNameCounts.csv"]，
         # 就因为这一步没传，raku-pm 装必崩而 zef 装正常。
-        :resources(self!norm-resources(%row<resources>));
+        :resources(self!norm-resources(%row<resources>)),
+        # builder / build-depends 同样不能省（与 resources 同类的「字段漏传」）：
+        # 索引里 GDBM 写着 "builder": "Distribution::Builder::MakeFromJSON"，
+        # 少了它 → needs-build 为假 → 构建阶段被整个跳过 → native 库
+        # (resources/libraries/libgdbmhelper.so) 根本没被编出来 → 测试期
+        # %?RESOURCES<libraries/gdbmhelper> 回退成 resources 目录，NativeCall
+        # 去找 <CUR>/libresources.so 而崩。360.zef.pm 索引里【120 个】包声明了
+        # builder，全都受影响，不只是 GDBM。
+        :builder(%row<builder> // ''),
+        :build-depends(RakuPM::Distribution.build-depends-from(%row));
 }
 
 # 有些索引（比如 REA）顶层没有 auth 字段，而是把身份写在 dist 串里：
