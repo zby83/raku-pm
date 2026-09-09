@@ -88,4 +88,15 @@ my $plain = write-meta('plain', {
 is RakuPM::Distribution.from-meta-file($plain).builder, '',
    '未声明 builder 的包 builder 为空（needs-build 不会误触发）';
 
+# ---- 6) depends 写成【数组】时不能炸（0.31.8 现场：Array 关联索引警告刷屏）----
+# "depends": ["Foo","Bar"] 这种平铺数组写法在生态里很常见。
+# 若不做 Hash 判断就写 %meta<depends><build>，会对 Array 做关联索引，
+# 每次解析都刷一条 "Type Array does not support associative indexing"。
+my %row4 = ( depends => ['Some::Runtime', 'Other'], 'build-depends' => [] );
+my %bd5;
+lives-ok { %bd5 = RakuPM::Distribution.build-depends-from(%row4) },
+         'depends 为数组时不抛异常（不对 Array 做关联索引）';
+is %bd5.elems, 0,
+   'depends 为数组时不产生构建依赖';
+
 done-testing;

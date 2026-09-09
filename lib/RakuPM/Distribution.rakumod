@@ -133,7 +133,12 @@ method build-depends-from(%meta --> Hash) {
     my $empty = !$src.defined
              || ($src ~~ Positional && !$src.elems)
              || ($src ~~ Hash       && !$src.elems);
-    $src = %meta<depends> if $empty && (%meta<depends><build> ~~ Hash);
+    # depends 也可能是【数组】（"depends": ["Foo","Bar"] 这种平铺写法很常见），
+    # 直接 %meta<depends><build> 会对 Array 做关联索引 →
+    # "Type Array does not support associative indexing"（0.31.8 实测刷屏警告）。
+    # 所以先确认它是 Hash 再取 <build>。
+    my $dep = %meta<depends>;
+    $src = $dep if $empty && ($dep ~~ Hash) && ($dep<build> ~~ Hash);
     return {} unless $src.defined;
 
     my $v = $src;
