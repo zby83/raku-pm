@@ -406,6 +406,11 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
             # native-libs 的包做（其余包走原 -I lib 路径，零行为变化）。
             # 暂存失败则退回 -I lib 旧行为（best-effort，不影响非 native 包）。
             if $dist.resources || $dist.native-libs {
+                # 测试前先摘掉 site 里同名同版的旧副本：那份可能是上一轮留下的
+                # 半截状态（sources 在、dist 丢了），会被 `use` 解析到、让
+                # %?RESOURCES 指向不存在的 site/dist/<id>。摘掉后测试才会打到
+                # 我们刚建好的暂存 CUR 上；装完会重新写回（install 里也有一次清理）。
+                $!installer.purge-cur-entry($dist);
                 $stage-spec = $!installer.stage($dist);
             }
 

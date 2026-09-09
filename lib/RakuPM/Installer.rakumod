@@ -129,6 +129,24 @@ method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
 # Slip (Empty)。这是 GDBM 在 raku-pm 下测试崩溃的根因，zef 靠「先装 CUR 再测」
 # 绕开。本方法只装 CUR、不写账本、不装 bin、不进锁；装失败返回空串（调用方
 # best-effort 退回 -I lib 旧行为，非 native 包完全不受影响）。
+# 摘掉 CUR 里【同名同版】的旧条目。返回是否真摘掉了东西。
+#
+# 为什么要在「测试之前」就摘：site 里可能留着上一轮的半截副本
+#（sources/<hash> 在、dist/<id> 已丢，或资源根本没生成）。那份会被 `use`
+# 解析到，于是 %?RESOURCES 指向已经不存在的 site/dist/<id> —— 报
+# "Failed to open file .../site/dist/<id>"，而实际上我们刚建好的暂存 CUR 里
+# 那份是好的（zby 的 GDBM 现场）。先摘掉旧副本，测试才会打到新装的这份上。
+# 只摘同版本，不影响多版本共存。装着再写回（install 里还有一次同款清理）。
+method purge-cur-entry(RakuPM::Distribution $dist --> Bool) {
+    my $n = 0;
+    for self!repo.installed.grep({
+            (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
+    }) -> $old {
+        try { self!repo.uninstall($old); $n++ }
+    }
+    $n > 0
+}
+
 method stage(RakuPM::Distribution $dist --> Str) {
     return '' unless $!store.has($dist.name, $dist.version);
     my $dir  = $!store.path-for($dist.name, $dist.version);
@@ -150,7 +168,11 @@ method stage(RakuPM::Distribution $dist --> Str) {
         # :precompile(False) —— 与 install 同款理由（CUR 预编译缺 core 链会
         # 让 native 包 use NativeCall 在预编译期崩）。懒预编译即可。
         $cur.install($d6, :force, :precompile(False));
-        return 'inst#' ~ $stage-prefix.absolute;
+        # 自检：暂存 CUR 里必须真有这个发行版。「spec 给了、里面却没有」会让
+        # 测试静默打到 site 的旧副本上 —— 那是最难查的一类问题。
+        return 'inst#' ~ $stage-prefix.absolute
+            if $cur.installed.first({ (.meta<name> // '')    eq $dist.name
+                                   && (.meta<version> // '') eq $dist.version });
     }
     # 暂存失败：best-effort 退回 -I lib 旧行为。但【必须】说出来 —— 静默失败
     # 会让 native 包的报错指向完全不相干的地方（比如 site 里那份旧副本），
