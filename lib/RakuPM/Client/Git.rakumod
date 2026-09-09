@@ -11,6 +11,7 @@ unit role RakuPM::Client::Git;
 method install-from-git(Str $url,
                         Bool :$locked = False, Bool :$dry = False,
                         Bool :$no-test = False, Bool :$no-build = False,
+                        Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$preserve-version = False,
                         Bool :$allow-test-failure = False --> Nil) {
@@ -21,7 +22,7 @@ method install-from-git(Str $url,
     my $dist      = self!distribution-from-git($url, $cache-dir, :$preserve-version);
 
     self!install-local-dist($dist, $cache-dir, "   ← git: $url",
-                            :$locked, :$dry, :$no-test, :$no-build,
+                            :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
                             :$no-native-check, :$force, :$allow-test-failure);
 
     # 记录安装时对应的 git 提交号：self-upgrade 的「同版本不同内容」检测靠它
@@ -49,6 +50,7 @@ method normalize-git-url(Str $url --> Str) {
 method install-from-dir(IO::Path $dir,
                         Bool :$locked = False, Bool :$dry = False,
                         Bool :$no-test = False, Bool :$no-build = False,
+                        Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$allow-test-failure = False --> Nil) {
     my $path = $dir.absolute.IO;
@@ -60,7 +62,7 @@ method install-from-dir(IO::Path $dir,
 
     my $dist = RakuPM::Distribution.from-meta-file($meta);
     self!install-local-dist($dist, $path, "   ← 本地目录: {$path}",
-                            :$locked, :$dry, :$no-test, :$no-build,
+                            :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
                             :$no-native-check, :$force, :$allow-test-failure);
 
     # 本地目录若是 git 工作树（开发者 `install .` 自装），记录 HEAD 提交号。
@@ -89,6 +91,7 @@ method !find-meta-file(IO::Path $dir --> IO::Path) {
 method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $tag,
                            Bool :$locked = False, Bool :$dry = False,
                            Bool :$no-test = False, Bool :$no-build = False,
+                           Bool :$no-test-deps = False,
                            Bool :$no-native-check = False, Bool :$force = False,
                            Bool :$allow-test-failure = False --> Nil) {
     # --locked 要求锁文件已存在：没有锁直接报错（git / 本地目录安装同样受保护）。
@@ -119,7 +122,7 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 
     # 目标包的源码目录不在仓库里，用调用方给的这份
     my %override = "{ $dist.name }\0{ $dist.version }" => $source;
-    self!install-chain(@order, %override, :$no-test, :$no-build, :$force,
+    self!install-chain(@order, %override, :$no-test, :$no-build, :$no-test-deps, :$force,
                        :$allow-test-failure);
 
     self.lock.write(@order, :store(self.store));
@@ -226,8 +229,11 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :git-deps($dist.git-deps),
             :resources($dist.resources),
             :build-depends($dist.build-depends),
-            # builder 也要带上（与 Ecosystem.fetch-distribution 同款漏传）：
-            # 漏了它，git 装的包即便 META6 声明了 builder 也不会跑构建阶段。
+            # builder / test-depends 也要带上（与 Ecosystem.fetch-distribution
+            # 同款漏传）：test-depends 决定跑测试前要不要先装测试用的包，
+            # 漏了它，git 装的包即便 META6 声明了 test-depends 也会在测试期
+            # 找不到测试依赖（use Test::META 之类直接崩）。
+            :test-depends($dist.test-depends),
             :builder($dist.builder),
         );
     }
@@ -245,11 +251,16 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
             :git-deps($dist.git-deps),
             :resources($dist.resources),
             :build-depends($dist.build-depends),
+            # builder / test-depends 也要带上（与 Ecosystem.fetch-distribution
+            # 同款漏传）：test-depends 决定跑测试前要不要先装测试用的包，
+            # 漏了它，git 装的包即便 META6 声明了 test-depends 也会在测试期
+            # 找不到测试依赖（use Test::META 之类直接崩）。
+            :test-depends($dist.test-depends),
             # builder 也要带上（与 Ecosystem.fetch-distribution 同款漏传）：
             # 漏了它，git 装的包即便 META6 声明了 builder 也不会跑构建阶段。
             :builder($dist.builder),
         )
-}
+    }
 method !git-short-sha(IO::Path $dir --> Str) {
     my $proc = run('git', '-C', $dir.Str, 'rev-parse', '--short=7', 'HEAD',
                    :out);

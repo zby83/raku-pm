@@ -205,7 +205,11 @@ method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
         # 去找 <CUR>/libresources.so 而崩。360.zef.pm 索引里【120 个】包声明了
         # builder，全都受影响，不只是 GDBM。
         :builder(%row<builder> // ''),
-        :build-depends(RakuPM::Distribution.build-depends-from(%row));
+        :build-depends(RakuPM::Distribution.build-depends-from(%row)),
+        # test-depends 同样不能省（与 build-depends / resources / builder 同类的
+        # 「字段漏传」）：索引里有些包把测试用的包（如 Test::META）写在 test-depends，
+        # 少了它 → 跑测试前不会去装 → 测试用例里 `use Test::META` 找不到而失败。
+        :test-depends(RakuPM::Distribution.test-depends-from(%row));
 }
 
 # 有些索引（比如 REA）顶层没有 auth 字段，而是把身份写在 dist 串里：

@@ -26,16 +26,18 @@ has      @.resources;            # 随包分发的资源文件（%?RESOURCES 取
 has Str  $.builder = '';         # META6 "builder" 字段（Distribution::Builder::* 类名）
                                  # 空串 = 没声明（可能走 Legacy Build.pm 路径）
 has      %!build-depends;        # build-depends：构建阶段才需要的包（如 MakeFromJSON）
+has      %!test-depends;         # test-depends：测试阶段才需要的包（如 Test::META）
 
 # 用构造器把 %depends / @native-libs / @resources 接收进来
 submethod BUILD(:$!name!, :$!version!, :$!auth = 'unknown',
                 :$!description = '', :@provides = [$!name],
                 :%depends = {}, :@!native-libs = (), :@!external-deps = (),
                 :@!git-deps = (), :@!resources = (),
-                :$!builder = '', :%build-depends = {}) {
+                :$!builder = '', :%build-depends = {}, :%test-depends = {}) {
     @!provides    = @provides;
     %!depends     = %depends;
     %!build-depends = %build-depends;
+    %!test-depends  = %test-depends;
     # 注意：@!native-libs 与 @!resources 用 :@!xxx 直接绑到属性上，
     # 所以这里不能再写一遍 `@!resources = @resources` —— 没有 @resources 这个变量。
 }
@@ -45,6 +47,9 @@ method depends(--> Hash) { %!depends.clone }
 
 # 构建依赖的只读视图（shape 与 depends 相同：模块名 => 约束串）
 method build-depends(--> Hash) { %!build-depends.clone }
+
+# 测试依赖的只读视图（shape 与 depends 相同：模块名 => 约束串）
+method test-depends(--> Hash) { %!test-depends.clone }
 
 # 完整身份标识，仿 zef 的 Identity：name:ver:auth
 method identity(--> Str) {
@@ -79,7 +84,8 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :git-deps($git-list),
         :resources(self!normalize-resources(%meta<resources>)),
         :builder(%meta<builder> // ''),
-        :build-depends(self.build-depends-from(%meta));
+        :build-depends(self.build-depends-from(%meta)),
+        :test-depends(self.test-depends-from(%meta));
 }
 
 # auth 在 META6 规范里是字符串，但生态里确实有包把它写成了数组 ——
@@ -143,6 +149,33 @@ method build-depends-from(%meta --> Hash) {
 
     my $v = $src;
     $v = ($src<build><requires> // []) if $src ~~ Hash && $src<build> ~~ Hash;
+    self.normalize-dependencies($v)
+}
+
+# 【公开】从「META 哈希」（生态索引行，或 META6.json 的解析结果）推导 test-depends。
+# 与 build-depends-from 同构，只是这里取的是 test 相而不是 build 相：
+#   1) 顶层 "test-depends": ["Test::META"] 或 {"Test::META" => "0.1+"}
+#   2) META6 分阶段写法 "depends": { "test": { "requires": [...] } }
+#      —— 与 depends.build.requires 同构，只是阶段名换成 test。
+# 只写顶层 test-depends 的话，depends.test 里声明的测试依赖会恒为空 →
+# 跑测试前不会去装它们 → 测试用例里 `use Test::META` 之类会找不到而失败。
+# 索引行也可能把 test-depends 显式写成【空数组】，所以「定义了但为空」也
+# 要继续回退到 depends.test，不能就此收手（同 build-depends 的处理）。
+# 统一在这里归一，避免 Ecosystem / Git / from-meta-file 各写一遍各漏一半。
+method test-depends-from(%meta --> Hash) {
+    my $src = %meta<test-depends>;
+    my $empty = !$src.defined
+             || ($src ~~ Positional && !$src.elems)
+             || ($src ~~ Hash       && !$src.elems);
+    # depends 也可能是【数组】（"depends": ["Foo","Bar"] 这种平铺写法很常见），
+    # 直接 %meta<depends><test> 会对 Array 做关联索引 → "Type Array does not
+    # support associative indexing"。所以先确认它是 Hash 再取 <test>。
+    my $dep = %meta<depends>;
+    $src = $dep if $empty && ($dep ~~ Hash) && ($dep<test> ~~ Hash);
+    return {} unless $src.defined;
+
+    my $v = $src;
+    $v = ($src<test><requires> // []) if $src ~~ Hash && $src<test> ~~ Hash;
     self.normalize-dependencies($v)
 }
 

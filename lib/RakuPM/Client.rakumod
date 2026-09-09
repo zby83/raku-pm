@@ -200,11 +200,13 @@ method !ensure-configurable(--> Nil) {
 # :dry       只解析不落地
 # :no-test           跳过测试阶段（默认会跑 t/ 下的测试，失败则中止）
 # :no-build          跳过构建阶段（Build.pm / META6 builder）
+# :no-test-deps      跳过「测试依赖（test-depends）」的安装（仅跑测试期生效）
 # :no-native-check   跳过本地库（:from<native>）探测（CI 里可能不想看到系统级告警）
 # :force             强制重装：已安装的照常重走构建/测试/安装，不跳过
 method install(Str $module, Str $constraint = '',
                Str :$version, Str :$auth, Bool :$locked = False, Bool :$dry = False,
                Bool :$no-test = False, Bool :$no-build = False,
+               Bool :$no-test-deps = False,
                Bool :$no-native-check = False, Bool :$force = False,
                Bool :$allow-test-failure = False --> Nil) {
 
@@ -248,7 +250,7 @@ method install(Str $module, Str $constraint = '',
     }
 
     # 逐包：构建 → 入 store → 跑测试 → 激活到 site
-    self!install-chain(@order, {}, :$no-test, :$no-build, :$force, :$allow-test-failure);
+    self!install-chain(@order, {}, :$no-test, :$no-build, :$no-test-deps, :$force, :$allow-test-failure);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
@@ -282,6 +284,7 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 #   3. store 里有该版本但是老格式（缺标准 META6.json）→ 自动重新入库。
 method !install-chain(@order, %source-override, %build-guard = %(),
                       Bool :$no-test = False, Bool :$no-build = False,
+                      Bool :$no-test-deps = False,
                       Bool :$force = False,
                       Bool :$allow-test-failure = False,
                       Bool :$mark-explicit = True) {
@@ -293,7 +296,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
     my $failure;
     {
         self!install-chain-inner(@order, %source-override, %build-guard,
-                                 :$no-test, :$no-build, :$force, :$allow-test-failure);
+                                 :$no-test, :$no-build, :$no-test-deps, :$force, :$allow-test-failure);
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
@@ -313,6 +316,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
 
 method !install-chain-inner(@order, %source-override, %build-guard = %(),
                       Bool :$no-test = False, Bool :$no-build = False,
+                      Bool :$no-test-deps = False,
                       Bool :$force = False,
                       Bool :$allow-test-failure = False) {
     for @order -> $dist {
@@ -424,7 +428,14 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
             }
 
             # 测试：在源码目录上跑 t/，但本包优先从暂存 CUR 加载（见 Tester @inc 顺序）
-            self!run-tests($dist, $source, :$allow-test-failure, :$stage-spec) unless $no-test;
+            unless $no-test {
+                # 测试依赖（test-depends）必须在跑测试前可用：典型如 Test::META，
+                # 只在测试期被 use，装完即可回收。与 build-depends 同思路——自底向上，
+                # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
+                # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
+                self!ensure-test-deps($dist, %build-guard, :$no-test-deps, :$no-test, :$no-build, :$force);
+                self!run-tests($dist, $source, :$allow-test-failure, :$stage-spec);
+            }
         }
 
         # 激活：交给 CUR::Installation 装进 target/site。
@@ -525,6 +536,42 @@ method !ensure-build-deps(RakuPM::Distribution $dist, %build-guard,
 
     say "  · 先装构建依赖：{@order.map(*.name).join(', ')}";
     # :!mark-explicit —— 构建依赖不是用户点名要的，保持 dependency，
+    # 这样卸掉依赖它的包之后，它们能被 autoremove 回收。
+    self!install-chain(@order, %(), %build-guard,
+                       :$no-test, :$no-build, :$force, :!mark-explicit);
+}
+
+# 测试依赖（test-depends）先行安装。
+# 典型场景：META6 写 "test-depends": ["Test::META"] 的包，Test::META 本身是
+# 生态里的一个包，只在跑测试时才被 use（装完即可回收，不是运行时依赖）。
+# 与 !ensure-build-deps 同一思路：$!build-guard 记已装项防重复，
+# :!mark-explicit 让它们保持 dependency，卸掉目标包后能被 autoremove 回收。
+# 仅在「真要跑测试」时由调用方发起；--no-test 整体不跑测试自然也不会进这里，
+# --no-test-deps 则显式跳过安装（用户自担测试可能因缺依赖而挂的风险）。
+method !ensure-test-deps(RakuPM::Distribution $dist, %build-guard,
+                         Bool :$no-test-deps, Bool :$no-test, Bool :$no-build,
+                         Bool :$force --> Nil) {
+    return if $no-test-deps;       # 用户显式要求跳过测试依赖的安装
+    my %td = $dist.test-depends;
+    return unless %td.elems;
+
+    my @specs;
+    for %td.kv -> $module, $constraint {
+        # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
+        next if $dist.provides-module($module);
+        @specs.push(%( module => $module, constraint => $constraint ));
+    }
+    return unless @specs;
+
+    my $resolver = RakuPM::Resolver.new(:repos(@!repos));
+    my @order = $resolver.resolve-all(@specs);
+    self!report-cycles($resolver.cycles);
+    # 已被主链处理过（或正在处理）的跳过，防重复
+    @order = @order.grep({ !%build-guard{"{.name}\0{.version}"} });
+    return unless @order.elems;
+
+    say "  · 先装测试依赖：{@order.map(*.name).join(', ')}";
+    # :!mark-explicit —— 测试依赖不是用户点名要的，保持 dependency，
     # 这样卸掉依赖它的包之后，它们能被 autoremove 回收。
     self!install-chain(@order, %(), %build-guard,
                        :$no-test, :$no-build, :$force, :!mark-explicit);

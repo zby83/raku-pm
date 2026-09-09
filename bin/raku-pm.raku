@@ -2,9 +2,9 @@
 # raku-pm — 一个教学用 Raku 包管理器
 #
 # 命令：
-#   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry]
+#   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry]
 #                                                               安装模块及依赖
-#   install <git-url> [--locked] [--no-test] [--no-build] [--dry]  从 git 仓库安装（含依赖）
+#   install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry]  从 git 仓库安装（含依赖）
 #   version                                                      显示版本号
 #   version <模块>                                        查该模块已装/激活版本
 #   native <本地库>…                                             检查系统本地库是否可用
@@ -109,10 +109,10 @@ sub help-text() {
 命令：
   version                                              显示 raku-pm 版本号
   version <模块>                                       查该模块已装版本与激活版本（可带：version 'Foo:ver<1.0>'）
-  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-native-check] [--dry] [--allow-test-failure]
+  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry] [--allow-test-failure]
                                                         安装模块及依赖
-  install <git-url> [--locked] [--no-test] [--no-build] [--dry] [--allow-test-failure]   从 git 仓库安装（含依赖）
-  install <路径>    [--locked] [--no-test] [--no-build] [--dry] [--allow-test-failure]   从本地目录安装，如 install .
+  install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从 git 仓库安装（含依赖）
+  install <路径>    [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从本地目录安装，如 install .
   native <本地库>…                                      检查系统本地库是否可用
   native --installed                                    扫描已装发行版声明的本地库
   fetch <模块> [--version=X] [--to=<目录>]                取源码到指定目录（不安装），用来搭本地仓库
@@ -215,8 +215,8 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   多个索引的候选会合并，取满足约束的最高版本。
   已安装过的包（raku-pm 或 zef 装的，版本完全一致）自动跳过；已在 store 的
   包跳过构建与测试。--force 强制全部重跑。
-  依赖解析失败、构建失败或测试不通过会中止（--no-build / --no-test 可分别跳过；
-                            --allow-test-failure 允许测试失败但继续安装，详见 Tester.rakumod 注释）。
+  依赖解析失败、构建失败或测试不通过会中止（--no-build / --no-test / --no-test-deps
+                            可分别跳过；--allow-test-failure 允许测试失败但继续安装，详见 Tester.rakumod 注释）。
   构建阶段：包里有 Build.pm（约定 class Build 的 build 方法）或 META6 写了
   "builder" 字段（如 Distribution::Builder::MakeFromJSON）时会先执行构建，
   native 包常用它编译 C 源生成 resources/libraries/*.so。
@@ -366,8 +366,9 @@ sub MAIN(*@args) {
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
-                    :no-native-check(?%opts<no-native-check>),
                     :no-build(?%opts<no-build>),
+                    :no-test-deps(?%opts<no-test-deps>),
+                    :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                 );
@@ -381,8 +382,9 @@ sub MAIN(*@args) {
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
-                    :no-native-check(?%opts<no-native-check>),
                     :no-build(?%opts<no-build>),
+                    :no-test-deps(?%opts<no-test-deps>),
+                    :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                 );
@@ -408,8 +410,9 @@ sub MAIN(*@args) {
                     :locked(?%opts<locked>),
                     :dry(?%opts<dry>),
                     :no-test(?%opts<no-test>),
-                    :no-native-check(?%opts<no-native-check>),
                     :no-build(?%opts<no-build>),
+                    :no-test-deps(?%opts<no-test-deps>),
+                    :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                 );
