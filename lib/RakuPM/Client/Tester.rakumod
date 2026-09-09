@@ -105,7 +105,50 @@ method !run-one-test(IO::Path $test, @inc, IO::Path $source --> Bool) {
     # 装不了」的主因之一（zef 是在发行版根目录跑测试的）。
     my $proc = run(|@cmd, :cwd($source.Str), :out, :err);
     return True if $proc.exitcode == 0;
-    note $proc.out.slurp(:close) if $proc.out;
-    note $proc.err.slurp(:close) if $proc.err;
+    my $out = $proc.out ?? $proc.out.slurp(:close) !! '';
+    my $err = $proc.err ?? $proc.err.slurp(:close) !! '';
+    note $out if $out.chars;
+    note $err if $err.chars;
+    self!hint-missing-tool($out ~ "\n" ~ $err);
     False
+}
+
+# 测试失败如果是因为【缺命令/编译器】，说清楚 —— 否则很容易被当成 raku-pm 的锅。
+#
+# 典型现场：Windows 上 NativeLibs 的 t/20-compile.rakutest 要调 MSVC 的 cl 编 C。
+# 普通 PowerShell 里没有 cl，报错只有一行
+#     'cl' is not recognized as an internal or external command
+# 而同样的包在 VS 的 Developer Command Prompt 下就装得过（用户实测确认）。
+# 这类失败与环境有关、与包无关，值得单独指出来。
+method !hint-missing-tool(Str $output --> Nil) {
+    my @missing;
+    for $output.lines -> $l {
+        # Windows："'cl' is not recognized as an internal or external command"
+        if $l.contains('is not recognized as an internal or external command') {
+            my $a = $l.index("'");
+            if $a.defined {
+                my $b = $l.index("'", $a + 1);
+                @missing.push($l.substr($a + 1, $b - $a - 1)) if $b.defined && $b > $a + 1;
+            }
+        }
+        # Unix："sh: 1: cc: not found" / "cc: command not found"
+        elsif $l.contains('command not found') || $l ~~ / ': not found' $ / {
+            my @parts = $l.split(':').map(*.trim).grep(*.chars);
+            @missing.push(@parts[*-1]) if @parts.elems;
+        }
+    }
+    @missing = @missing.grep({ .chars && !.contains(' ') }).unique;
+    return unless @missing.elems;
+
+    note "";
+    note "  💡 这个用例失败的原因是【缺命令】，不是包本身有问题：{@missing.join(', ')}";
+    if $*DISTRO.is-win {
+        note "     Windows 上若缺 cl（MSVC）：改用 VS 的 Developer Command Prompt，";
+        note "     或 winget install Microsoft.VisualStudio.2022.BuildTools 装构建工具。";
+    }
+    else {
+        note "     请先用系统包管理器装好对应工具（如 Debian/Ubuntu 的 build-essential）。";
+    }
+    note "     不想配置环境的话，用 --no-test 或 --allow-test-failure 跳过测试即可装上。";
+    note "";
 }
