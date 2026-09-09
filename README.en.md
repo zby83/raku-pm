@@ -155,7 +155,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.31.9>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.32.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -247,10 +247,69 @@ resolve → fetch → build → store → test → install → lock
    to precompile into a flat `lib/` is gone (slower *and* it carried no version
    metadata).
 7. **lock**: write exact versions + digests.
+8. **generation (atomic install)**: steps 3–7 above are wrapped in a single
+   **transaction** — if any package fails, the target is restored to exactly what
+   it was before the run; only if everything succeeds is a **generation** recorded,
+   which you can return to with `raku-pm rollback`. See *Atomic install and
+   generation rollback* below.
 
 **A git install runs the same pipeline.** Only steps 1 and 2 differ for the target
 package: `resolve` treats the `META6.json` `depends` as **a set of roots** (see
 below), and `fetch` skips downloading in favour of the clone directory.
+
+## Atomic install and generation rollback
+
+An `install` either takes effect **completely** or **not at all** — never a
+half-installed target:
+
+```
+raku-pm install A          # A depends on B → order [B, A]
+  B installed into the CUR ✓
+  A's tests fail ✗
+  → rollback: B is removed too; the target is back to its previous state
+```
+
+```bash
+raku-pm generations     # list all generations
+raku-pm rollback        # go back one generation
+raku-pm rollback 000003 # go back to a specific generation
+```
+
+**Why generations are cheap**: `CompUnit::Repository::Installation` supports
+multiple coexisting versions, so installing a new version never erases an older
+one. "Rolling back" therefore means removing the versions this run installed from
+the CUR and restoring `installed.json` to its pre-transaction snapshot — the older
+versions were never gone. A generation is thus a few KB of JSON, **not a copy of a
+hundreds-of-MB `site/`**.
+
+Layout:
+
+```
+target/
+├── site/                    the live CUR::Installation
+├── installed.json           current ledger (a generation's manifest is its snapshot)
+└── generations/
+    ├── current              current generation id
+    ├── 000001/
+    │   ├── before.json      ledger snapshot before the transaction (rollback truth)
+    │   ├── manifest.json    ledger after commit (what this generation looks like)
+    │   └── meta.json        timestamp, what was installed
+    └── 000002/…
+```
+
+The 10 most recent generations are kept; the current one is never pruned.
+
+**Limits (stated honestly)**:
+
+- `build` / `test` run against the source directory and never touch the target, so
+  they are already atomic. The transaction protects the "activate into the target
+  CUR + write the ledger + place bins" part.
+- Rolling back to a generation whose sources have since been removed from the store
+  by `raku-pm clean` warns and skips (it cannot be reinstalled). Don't gc
+  aggressively if you might need to roll back.
+- When a same-version `--force` reinstall is rolled back, the copy in the CUR is
+  removed; if the store still has that version it is reinstalled automatically, so
+  you never end up with "the ledger says it's installed but it can't be loaded".
 
 ## Repositories: a configurable array
 

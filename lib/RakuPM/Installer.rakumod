@@ -35,6 +35,14 @@ has Bool $.promote-bin = False;          # 装完把 wrapper 复制进 rakudo si
                                          # 只有 CLI（bin/raku-pm.raku）显式开启。
 has $!cur;                               # CompUnit::Repository::Installation（惰性创建）
 
+# ---- P6：原子安装 + 世代回滚 ----
+# 事务是可嵌套的：install-chain 里装 git 依赖时会递归回到 install-chain，
+# 只有最外层那一次真正开世代 / 提交 / 回滚。
+has Int  $!tx-depth = 0;     # 嵌套深度（>1 表示内层复用外层事务）
+has      %!tx;               # 当前事务：{ id, dir, label, before(账本快照) }
+has      @!tx-installed;     # 本次事务装进 CUR 的 { name, version }
+has      @!tx-bins;          # 本次事务新建的 bin 文件（回滚时删掉）
+
 # ============ 对外接口 ============
 
 # Raku 侧的仓库目录，也是用户要加进 RAKULIB 的那个路径
@@ -90,7 +98,23 @@ method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     # 整个安装失败。跳过安装期预编译，让模块在用户首次 `use` 时（那时 core
     # 在 $*REPO 链上）再懒预编译 —— 与 zef 装 native 包同源机理（zef 把目标
     # CUR 注册进仓库链，所以它能预编译；这里退一步用懒预编译，效果等价）。
+    # 同版本重装前先摘掉 CUR 里的旧条目。
+    # 理由（zby 的 GDBM 现场）：上一次安装可能留下「sources/<hash> 还在、
+    # dist/<id> 却没了」的半截条目。这时 use 会解析到那份旧源码，而
+    # %?RESOURCES 指向已不存在的 site/dist/<id> → 报 "Failed to open file
+    # .../site/dist/<id>"。install(:force) 并不总能覆盖干净这种残缺状态，
+    # 所以显式先摘后装，保证这一版是干净写进去的（同版本，不影响多版本共存）。
+    for self!repo.installed.grep({
+            (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
+    }) -> $old {
+        try self!repo.uninstall($old);
+    }
+
     self!repo.install($d6, :force, :precompile(False));
+
+    # P6：事务开着就把这次装进去的 (name, version) 记下来 —— 回滚时按这张清单
+    # 从 CUR 摘掉。CUR 支持多版本并存，所以摘掉新版本不会动到旧版本。
+    @!tx-installed.push(%( name => $dist.name, version => $dist.version )) if $!tx-depth;
 
     # bin 字段（CUR::Installation 不处理它，zef 也是另起一个 ExtractBin 服务）
     self!install-bin($dir);
@@ -112,6 +136,13 @@ method stage(RakuPM::Distribution $dist --> Str) {
     return '' unless $meta.e;
 
     my $stage-prefix = $!target.add('stage').add("{$dist.name}-{$dist.version}");
+    # 【每次都从空目录重建】上一轮可能留下半截的 CUR（cleanup-stage 没删干净、
+    # 或上次进程被中断）。CUR::Installation 在残缺目录上 new + install 会抛，
+    # 抛了就被下面的 try 吞掉、返回空串 → 调用方退回 -I lib → native 包的资源
+    # 又取不到，甚至解析到 site 里那份老的、坏的副本上去（GDBM 在 zby 的
+    # 0.31.9 现场就是这样：明明 stage 上一版还好用，这一版却加载了
+    # site/sources/… 并报 site/dist/<id> 不存在）。先清空可让结果可复现。
+    try self!rm-tree($stage-prefix);
     try {
         $stage-prefix.mkdir;
         my $cur = CompUnit::Repository::Installation.new(prefix => $stage-prefix.absolute);
@@ -121,7 +152,12 @@ method stage(RakuPM::Distribution $dist --> Str) {
         $cur.install($d6, :force, :precompile(False));
         return 'inst#' ~ $stage-prefix.absolute;
     }
-    return '';   # 暂存失败（极少数平台 CUR 构造异常）：best-effort 退回旧行为
+    # 暂存失败：best-effort 退回 -I lib 旧行为。但【必须】说出来 —— 静默失败
+    # 会让 native 包的报错指向完全不相干的地方（比如 site 里那份旧副本），
+    # 排查成本极高。
+    note "  ⚠ 无法为 {$dist.name} 建立暂存 CUR，测试将退回 -I lib"
+       ~ "（声明了 resources/native-libs 的包可能取不到资源）";
+    return '';
 }
 
 # 删掉某包的暂存 CUR（测试跑完、最终也装好了之后清理，避免 target/stage 累积）。
@@ -140,6 +176,224 @@ method !rm-tree(IO::Path $p --> Nil) {
     else {
         try $p.unlink;
     }
+}
+
+# ============ P6：原子安装 + 世代回滚 ============
+#
+# 借鉴 Nix 的「原子世代」：一次 install 要么完全生效、要么完全不生效；
+# 每次成功落地都留一个世代（installed.json 的快照 + 本次装了什么），
+# 随时可以 `raku-pm rollback` 退回上一世代。
+#
+# 【为什么用「账本快照」而不是拷贝整个 site】
+# CUR::Installation 天然支持多版本并存：装新版本不会抹掉旧版本。所以
+# 「回滚」= 把本次装进去的版本从 CUR 摘掉 + 把账本恢复成事务前那份 ——
+# 旧版本本来就还在 CUR 里，不需要从别处搬回来。世代因此只是一份几 KB 的
+# JSON，不用复制几百 MB 的 site/。这是 Raku 的 CUR 设计送的便宜。
+#
+# 【边界（诚实声明）】
+#   · build / test 阶段发生在源码目录，不碰 target，本来就是原子的；
+#     本事务保护的是「激活进 target CUR + 写账本 + 放 bin」这一段。
+#   · 同版本 --force 重装被回滚时，CUR 里那份会被摘掉，此时若 store 里还有
+#     该版本会重新装回（见 rollback-transaction 末尾的补齐）。
+
+method generations-dir(--> IO::Path) { $!target.add('generations') }
+
+# 开事务（可嵌套）。返回事务哈希。
+method begin-transaction(Str :$label = 'install' --> Hash) {
+    $!tx-depth++;
+    return %!tx if $!tx-depth > 1;      # 内层：复用外层事务
+
+    @!tx-installed = ();
+    @!tx-bins      = ();
+    my $dir = self.generations-dir;
+    $dir.mkdir;
+    my $id  = self!next-generation-id($dir);
+    my $ledger = $!target.add('installed.json');
+    %!tx = (
+        id      => $id,
+        dir     => $dir.add($id),
+        label   => $label,
+        started => DateTime.now.Str,
+        # 事务前的账本快照 —— 回滚的真值来源（没有账本就视作空安装）
+        before  => $ledger.e ?? $ledger.slurp !! '[]',
+    );
+    %!tx<dir>.mkdir;
+    %!tx<dir>.add('before.json').spurt(%!tx<before>);
+    %!tx
+}
+
+# 提交：把「提交后」的账本存成这个世代的 manifest，设为当前世代，裁剪老的。
+method commit-transaction(--> Nil) {
+    return unless $!tx-depth;
+    $!tx-depth--;
+    return if $!tx-depth > 0;           # 内层：等最外层一起提交
+
+    my %tx = %!tx;
+    return unless %tx<id>.defined;
+
+    # 本次其实没装任何东西（全是「已安装，跳过」）→ 不留世代，
+    # 否则 `raku-pm install` 反复敲会刷出一堆内容相同的空世代。
+    if @!tx-installed.elems == 0 {
+        try self!rm-tree(%tx<dir>);
+        %!tx = (); @!tx-installed = (); @!tx-bins = ();
+        return;
+    }
+
+    %tx<dir>.add('meta.json').spurt(to-json({
+        id         => %tx<id>,
+        label      => %tx<label>,
+        created-at => DateTime.now.Str,
+        started-at => (%tx<started> // ''),
+        installed  => @!tx-installed.map({ "{.<name>} {.<version>}" }).List,
+    }, :sorted-keys));
+
+    my $ledger = $!target.add('installed.json');
+    %tx<dir>.add('manifest.json').spurt($ledger.e ?? $ledger.slurp !! '[]');
+
+    self!set-current-generation(%tx<id>);
+    self!prune-generations();
+
+    %!tx = (); @!tx-installed = (); @!tx-bins = ();
+}
+
+# 回滚：把 target 恢复成事务开始前的样子。
+method rollback-transaction(--> Nil) {
+    return unless $!tx-depth;
+    $!tx-depth = 0;                     # 一旦回滚就是整条链作废
+    my %tx = %!tx;
+    return unless %tx<id>.defined;
+
+    note "⚠ 安装未全部成功，正在回滚到本次操作前的状态…";
+
+    # 1) 删掉本次新建的 bin
+    for @!tx-bins -> $p { try $p.IO.unlink if $p.IO.e }
+    # 2) 从 CUR 摘掉本次装进去的版本（旧版本仍在 CUR 里，不受影响）
+    for @!tx-installed.reverse -> %d {
+        try self.uninstall(%d<name>, :version(%d<version>));
+    }
+    # 3) 恢复账本（放最后：uninstall 会改账本，最终态必须与快照一致）
+    $!target.add('installed.json').spurt(%tx<before>);
+    # 4) 补齐：快照里有、但 CUR 里已经没了的版本（同版本 --force 重装的回滚）
+    #    从 store 装回，避免「账本说装了、实际加载不到」。
+    self!restore-missing-from-store(%tx<before>);
+    # 5) 丢弃这个半成品世代
+    try self!rm-tree(%tx<dir>);
+
+    %!tx = (); @!tx-installed = (); @!tx-bins = ();
+}
+
+# 账本里有、但 CUR 里没有的版本 → 从 store 装回（best-effort）。
+method !restore-missing-from-store(Str $ledger-json --> Nil) {
+    my @entries = (try from-json($ledger-json)) // ();
+    for @entries -> %e {
+        my $name = %e<name> // next;
+        for (|@(%e<versions> // []), (%e<version> // '')).grep({ .defined && .chars }).unique -> $v {
+            next if self!cur-has($name, $v);
+            next unless $!store.has($name, $v);
+            my $meta = $!store.path-for($name, $v).add('META6.json');
+            next unless $meta.e;
+            try self.install(RakuPM::Distribution.from-meta-file($meta));
+        }
+    }
+}
+
+# CUR 里是否已装了某个包的某个版本
+method !cur-has(Str $name, Str $version --> Bool) {
+    so self!repo.installed.first({
+        (.meta<name> // '') eq $name && (.meta<version> // '') eq $version
+    })
+}
+
+# ---- 世代的读写 ----
+
+method !next-generation-id(IO::Path $dir --> Str) {
+    my @ids = $dir.dir.grep(*.d).map(*.basename).grep(/^ \d+ $/).sort;
+    (@ids ?? @ids[*-1].Int + 1 !! 1).fmt('%06d')
+}
+
+method !set-current-generation(Str $id --> Nil) {
+    self.generations-dir.mkdir;
+    self.generations-dir.add('current').spurt($id);
+}
+
+# 当前世代 id（没有世代则空串）
+method current-generation(--> Str) {
+    my $f = self.generations-dir.add('current');
+    $f.e ?? $f.slurp.trim !! ''
+}
+
+# 所有世代（按 id 升序），每条含 id / created-at / label / installed 列表
+method list-generations(--> List) {
+    my $dir = self.generations-dir;
+    return () unless $dir.d;
+    my $cur = self.current-generation;
+    $dir.dir.grep(*.d).map(*.basename).grep(/^ \d+ $/).sort.map(-> $id {
+        my $mf = $dir.add($id).add('meta.json');
+        my %m  = $mf.e ?? ((try from-json($mf.slurp)) // {}) !! {};
+        %(
+            id         => $id,
+            current    => ($id eq $cur),
+            created-at => (%m<created-at> // ''),
+            label      => (%m<label> // ''),
+            installed  => (%m<installed> // []),
+        )
+    }).List
+}
+
+# 只保留最近 $keep 个世代（当前世代永不删）
+method !prune-generations(Int $keep = 10 --> Nil) {
+    my @g = self.list-generations;
+    return if @g.elems <= $keep;
+    for @g[0 ..^ (@g.elems - $keep)] -> %g {
+        next if %g<current>;
+        try self!rm-tree(self.generations-dir.add(%g<id>));
+    }
+}
+
+# 退回到某个世代：让 target 与该世代的 manifest 一致。
+#   · 现在有、目标世代没有的版本 → 卸载
+#   · 目标世代有、现在没有的版本 → 从 store 装回
+# 装不回（store 里已被 gc 掉）会警告，不中断 —— 直接把世代切成当前。
+method rollback-to(Str $id --> Nil) {
+    my $dir = self.generations-dir.add($id);
+    die "没有世代「$id」（用 `raku-pm generations` 看看有哪些）" unless $dir.d;
+    my $mf = $dir.add('manifest.json');
+    die "世代「$id」缺少 manifest.json（可能是不完整的旧世代）" unless $mf.e;
+
+    my @want = (try from-json($mf.slurp)) // ();
+    my @now  = self.list-installed;
+
+    # 1) 多余的版本 → 卸载
+    for @now -> %e {
+        my $name = %e<name> // next;
+        my %w  = @want.first({ (.<name> // '') eq $name }) // %();
+        my @wv = self!versions-of(%w);
+        for self!versions-of(%e) -> $v {
+            next if $v (elem) @wv;
+            self.uninstall($name, :version($v));
+        }
+    }
+    # 2) 缺失的版本 → 从 store 装回
+    for @want -> %w {
+        my $name = %w<name> // next;
+        for self!versions-of(%w) -> $v {
+            next if self!cur-has($name, $v);
+            unless $!store.has($name, $v) {
+                note "  ⚠ store 里没有 {$name} {$v}，无法装回（跳过）";
+                next;
+            }
+            my $meta = $!store.path-for($name, $v).add('META6.json');
+            next unless $meta.e;
+            self.install(RakuPM::Distribution.from-meta-file($meta));
+        }
+    }
+    self!set-current-generation($id);
+}
+
+# 一条账本/清单条目里的全部版本（兼容只有 version 字段的老格式）
+method !versions-of(%e --> List) {
+    (|@(%e<versions> // []), (%e<version> // ''))
+        .grep({ .defined && .chars }).unique.sort.List
 }
 
 # 把 META6.json bin 字段里的脚本放到 $!target/bin/ 下，去掉 .raku/.rakumod 后缀。
@@ -210,6 +464,13 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
         # Windows cmd/PowerShell 不执行无后缀 bash 脚本，额外生成 .bat 也 promote
         my $bat = $bin-dir.add($base ~ '.bat');
         self.promote-to-site-bin($bat) if $!promote-bin && $bat.e;
+        # P6：事务开着就记下本次新建的 bin，回滚时一并删掉
+        if $!tx-depth {
+            @!tx-bins.push($dst.absolute);
+            @!tx-bins.push($bat.absolute)      if $bat.e;
+            my $ps1 = $bin-dir.add($base ~ '.ps1');
+            @!tx-bins.push($ps1.absolute)      if $ps1.e;
+        }
     }
 }
 

@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.31.9>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.32.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -205,10 +205,61 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
    它默认 `:precompile`，预编译由 Rakudo 自己管 —— 早期那套「跑 `raku -M<mod>`
    把模块预编译进平铺 lib/」的做法已删除（既慢又缺版本元数据）。
 7. **lock**：写入精确版本 + 指纹。
+8. **世代（原子安装）**：上面第 3~7 步整体包在一个**事务**里 —— 任何一个包失败，
+   target 会被恢复成本次操作前的样子；全部成功才落一个**世代**，可随时
+   `raku-pm rollback` 退回。详见下面《原子安装与世代回滚》。
 
 **git 安装走同一条流水线**，只是第 1、2 步的「目标包」换成 git clone 出来的目录：
 `resolve` 时用 `META6.json` 里的 `depends` 当**一组根**递归解析（见下节），
 `fetch` 时目标包跳过下载、直接用 clone 目录，其余步骤逐字相同。
+
+## 原子安装与世代回滚
+
+一次 `install` 要么**完全生效**、要么**完全不生效**，不留「装了一半」的坏状态：
+
+```
+raku-pm install A          # A 依赖 B → 顺序 [B, A]
+  B 装进 CUR ✓
+  A 测试失败 ✗
+  → 回滚：把 B 也摘掉，target 回到执行前
+```
+
+```bash
+raku-pm generations     # 列出所有世代
+raku-pm rollback        # 退回上一世代
+raku-pm rollback 000003 # 退回指定世代
+```
+
+**为什么世代这么便宜**：`CompUnit::Repository::Installation` 天然支持多版本并存，
+装新版本不会抹掉旧版本。所以「回滚」= 把本次装进去的版本从 CUR 摘掉 + 把
+账本 `installed.json` 恢复成事务前那份，旧版本本来就还在 CUR 里 —— 世代因此
+只是一份几 KB 的 JSON，**不需要复制几百 MB 的 `site/`**。
+
+布局：
+
+```
+target/
+├── site/                    当前生效的 CUR::Installation
+├── installed.json           当前账本（世代的 manifest 就是它的快照）
+└── generations/
+    ├── current              当前世代 id
+    ├── 000001/
+    │   ├── before.json      事务前的账本快照（回滚的真值来源）
+    │   ├── manifest.json    提交后的账本（= 这个世代长什么样）
+    │   └── meta.json        时间、本次装了什么
+    └── 000002/…
+```
+
+保留最近 10 个世代，当前世代永不裁剪。
+
+**边界（诚实声明）**：
+
+- `build` / `test` 发生在源码目录，不碰 target，本来就是原子的；事务保护的是
+  「激活进 target CUR + 写账本 + 放 bin」这一段。
+- 回滚到某个世代时，若对应版本的源码已被 `raku-pm clean` 从 store 清掉，
+  会警告并跳过（装不回来）。所以别在需要回滚前激进 gc。
+- 同版本 `--force` 重装被回滚时，CUR 里那份会被摘掉，此时若 store 里还有该
+  版本会自动装回，不会出现「账本说装了、实际加载不到」。
 
 ## 仓库：可配置的数组
 

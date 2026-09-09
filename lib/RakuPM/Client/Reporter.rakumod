@@ -536,6 +536,60 @@ method !installed-matching(Str $q --> Hash) {
 method show-lock(--> Nil) {
     print self.lock.describe;
 }
+
+# ============ P6：世代（原子安装留下的可回滚快照） ============
+
+# 列出所有世代。每个世代是「那次成功安装之后 installed.json 的样子」，
+# 因此回滚 = 让 target 与某个世代的清单一致。
+method list-generations(--> Nil) {
+    my @gens = self.installer.list-generations;
+    unless @gens.elems {
+        say "还没有任何世代（成功安装一次后就会出现）";
+        return;
+    }
+    say "共 {@gens.elems} 个世代（当前：{self.installer.current-generation || '—'}）：";
+    say "";
+    for @gens.reverse -> %g {
+        my $mark = %g<current> ?? '*' !! ' ';
+        my @ins  = @(%g<installed> // []);
+        say "  {$mark} 世代 {%g<id>}  {%g<created-at>}";
+        if @ins.elems {
+            say "      本次装入：{@ins.join('、')}";
+        }
+        else {
+            say "      本次装入：（无记录）";
+        }
+    }
+    say "";
+    say "  退回上一世代：raku-pm rollback";
+    say "  退回指定世代：raku-pm rollback <世代号>";
+}
+
+# 回滚。:to 为空 → 退到「上一个」世代（不是当前这个）；否则退到指定世代。
+method rollback(Str $to = '' --> Nil) {
+    my @gens = self.installer.list-generations;
+    unless @gens.elems {
+        note "还没有任何世代，无法回滚";
+        return;
+    }
+    my $target-id = $to.trim;
+    if $target-id eq '' {
+        # 上一个世代 = 当前世代往前一个；没有 current 就取最后一个
+        my $cur = self.installer.current-generation;
+        my $idx = $cur.chars
+            ?? @gens.first({ .<id> eq $cur }, :k)
+            !! (@gens.elems - 1);
+        $idx = @gens.elems - 1 unless $idx.defined;
+        if $idx <= 0 {
+            note "已经在最早的世代（{@gens[0]<id>}），没有更早的可退";
+            return;
+        }
+        $target-id = @gens[$idx - 1]<id>;
+    }
+    say "==> 退回到世代 {$target-id}…";
+    self.installer.rollback-to($target-id);
+    say "✓ 已退回到世代 {$target-id}（当前世代：{self.installer.current-generation}）";
+}
 # 校验所有已安装包的内容完整性
 method verify-all(--> Nil) {
     my @list = self.installer.list-installed;

@@ -27,6 +27,8 @@
 #   store [模块名]                                                查看本地存储（可只看一个，附完整路径）
 #   lock                                                         查看锁文件
 #   verify                                                       校验已装包完整性
+#   generations                                                  列出安装世代（原子安装留下的可回滚快照）
+#   rollback [世代号]                                             退回上一世代（不给 = 上一个，给 = 指定那个）
 #
 # 目录布局：
 #   $RAKUPM_TARGET/
@@ -130,6 +132,8 @@ sub help-text() {
                                                         模块名可带版本：store 'Foo@1.0'
                                                           --verify 才重算内容指纹（默认不校验：很慢）
   lock                                                  查看锁文件
+  generations                                            列出安装世代（每次成功安装留一个，可回滚）
+  rollback [世代号]                                       退回上一世代（不给世代号 = 上一个；给 = 指定那个）
   verify                                                校验已装包完整性
   clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
   gc                                                    clean 的别名
@@ -575,6 +579,12 @@ sub MAIN(*@args) {
         }
         when 'lock'      { $client.show-lock; }
         when 'verify'    { $client.verify-all; }
+        when 'generations' | 'gens' { $client.list-generations; }
+        when 'rollback' {
+            # 写命令：包进跨进程文件锁（会改 CUR 与账本）
+            my $to = @positional.elems ?? @positional[0] !! '';
+            guarded("rollback", { $client.rollback($to) });
+        }
         default          { die "未知命令 '$cmd'（试试 `raku-pm help`）"; }
     }
 }

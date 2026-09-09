@@ -284,6 +284,28 @@ method !install-chain(@order, %source-override, %build-guard = %(),
                       Bool :$no-test = False, Bool :$no-build = False,
                       Bool :$force = False,
                       Bool :$allow-test-failure = False) {
+    # ---- P6 原子安装：整条链当一个事务 ----
+    # 任何一个包失败（构建/测试/激活/写账本），都把 target 恢复成本次操作前的
+    # 样子，而不是留下「装了一半」的坏状态。成功则落一个世代，可 `raku-pm rollback`
+    # 退回。事务可嵌套：链上装 git 依赖时会递归回到这里，只有最外层那次真正开世代。
+    $!installer.begin-transaction();
+    my $failure;
+    {
+        self!install-chain-inner(@order, %source-override, %build-guard,
+                                 :$no-test, :$no-build, :$force, :$allow-test-failure);
+        CATCH { default { $failure = $_ } }
+    }
+    if $failure.defined {
+        $!installer.rollback-transaction();
+        $failure.rethrow;
+    }
+    $!installer.commit-transaction();
+}
+
+method !install-chain-inner(@order, %source-override, %build-guard = %(),
+                      Bool :$no-test = False, Bool :$no-build = False,
+                      Bool :$force = False,
+                      Bool :$allow-test-failure = False) {
     for @order -> $dist {
         my $key = "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
