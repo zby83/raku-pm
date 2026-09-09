@@ -602,12 +602,115 @@ method verify-all(--> Nil) {
     say $bad == 0 ?? "✓ 全部 {@list.elems} 个包校验通过" !! "✗ {$bad} 个包校验失败";
 }
 # :$version 为空 → 整包卸载（所有版本）；指定 → 只卸那一个版本，其余保留。
-method uninstall(Str $name, Str :$version = '' --> Nil) {
+# :$force     明知道还有包依赖它也照卸（会留下坏掉的依赖，自己负责）。
+# :$recursive 把依赖它的包也一并卸掉。
+method uninstall(Str $name, Str :$version = '', Bool :$force = False,
+                  Bool :$recursive = False --> Nil) {
     my $ver = $version.trim;
+
+    # ---- 卸载前：反向依赖检查 ----
+    # 只在【整包卸载】时检查：只卸某个版本的话，别的版本还在，未必会弄坏谁。
+    unless $ver.chars {
+        my @rdeps = self.installer.reverse-dependencies($name);
+        if @rdeps.elems {
+            my @names = @rdeps.map(*<name>).unique.sort;
+            if $recursive {
+                say "==> 以下包依赖 {$name}，一并卸载：{@names.join('、')}";
+                for @names -> $n { self.uninstall($n, :$force) }
+            }
+            elsif !$force {
+                note "✗ 没有卸载 {$name}：还有 {@names.elems} 个已装包依赖它：";
+                for @rdeps -> %r {
+                    note "    · {%r<name>} {%r<version>} 依赖 {%r<module>}"
+                       ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! '');
+                }
+                note "  先卸掉上面这些，或 --recursive 一并卸载，"
+                   ~ "或 --force 强行卸载（会留下坏掉的依赖）。";
+                return;
+            }
+            else {
+                note "⚠ 强行卸载 {$name}：以下包会因此坏掉 —— {@names.join('、')}";
+            }
+        }
+    }
+
     self.installer.uninstall($name, :$ver);
     # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
     self.lock.remove($name) unless $ver.chars;
     say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";
+
+    # ---- 卸载后：提示「不再被依赖」的包（依赖回收） ----
+    self!report-orphans;
+}
+
+# 报告（只提示、不删）已经没人依赖、且当初是作为依赖装进来的包。
+method !report-orphans(--> Nil) {
+    my @orphans = self.installer.orphaned-dependencies;
+    return unless @orphans.elems;
+    say "";
+    say "以下 {@orphans.elems} 个包不再被任何已装包依赖（当初是作为依赖装进来的）：";
+    for @orphans -> %o {
+        say "  · {%o<name>} {self.installer.installed-version(%o<name>)}";
+    }
+    say "  raku-pm autoremove        可以把它们一起清掉";
+    say "  raku-pm autoremove --dry  只看不动";
+}
+
+# 回收孤儿依赖。卸一个可能带出新的孤儿（A 只被 B 依赖，B 卸了 A 也变孤儿），
+# 所以循环到收敛。
+method autoremove(Bool :$dry = False --> Nil) {
+    my @first = self.installer.orphaned-dependencies;
+    unless @first.elems {
+        say "没有可回收的依赖（都还有人依赖，或者是你自己点名装的）";
+        return;
+    }
+    say $dry ?? "--dry：以下 {@first.elems} 个包可被回收（未实际删除）"
+             !! "将回收 {@first.elems} 个不再被依赖的包：";
+    for @first -> %o {
+        say "  · {%o<name>} {self.installer.installed-version(%o<name>)}";
+    }
+    return if $dry;
+
+    say "";
+    my %done;
+    loop {
+        my @next = self.installer.orphaned-dependencies.grep({ !%done{.<name>} });
+        last unless @next.elems;
+        for @next -> %o {
+            %done{%o<name>} = True;
+            self.installer.uninstall(%o<name>);
+            self.lock.remove(%o<name>);
+            say "  已回收 {%o<name>}";
+        }
+    }
+    say "✓ 回收完成，共 {%done.elems} 个";
+}
+
+# 反查谁依赖了我（既接受发行版名，也接受它提供的模块名）。
+method show-rdepends(Str $spec = '' --> Nil) {
+    unless $spec.chars {
+        note "请指定要反查的包（或模块）名，例如：raku-pm rdepends GDBM";
+        return;
+    }
+    my @installed = self.installer.list-installed;
+    my $dist = @installed.first({ (.<name> // '') eq $spec })
+            // @installed.first({ $spec (elem) @(.<provides> // []) });
+    unless $dist.defined {
+        note "没有已安装的包叫「{$spec}」（也不是任何已装包提供的模块）";
+        return;
+    }
+    my $name = $dist<name>;
+    my $v    = self.installer.installed-version($name);
+    my @rdeps = self.installer.reverse-dependencies($name);
+    if @rdeps.elems == 0 {
+        say "没有已安装的包依赖 {$name} {$v}（它在依赖图里是顶端）";
+        return;
+    }
+    say "依赖 {$name} {$v} 的已装包（{@rdeps.elems} 条）：";
+    for @rdeps -> %r {
+        say "  · {%r<name>} {%r<version>}  依赖 {%r<module>}"
+           ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! '');
+    }
 }
 # 查某个模块的已装版本与激活版本（raku-pm version <模块名>）。
 # :$constraint 版本约束（CLI 由规格串解析填入：`raku-pm version 'Foo:ver<1.0>'`）。

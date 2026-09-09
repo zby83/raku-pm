@@ -155,7 +155,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.32.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.33.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -310,6 +310,45 @@ The 10 most recent generations are kept; the current one is never pruned.
 - When a same-version `--force` reinstall is rolled back, the copy in the CUR is
   removed; if the store still has that version it is reinstalled automatically, so
   you never end up with "the ledger says it's installed but it can't be loaded".
+
+## Reverse dependencies and reclamation
+
+Dependencies are declared as **module** names (`"depends": { "Foo::Bar" => "1.0" }`)
+while the ledger keys on **distribution** names; `provides` bridges the two, giving a
+dependency graph. A reverse dependency is just its reversed edge.
+
+```bash
+raku-pm rdepends Foo          # who depends on Foo (a module name works too)
+raku-pm uninstall Foo         # refuses while something still depends on it
+raku-pm uninstall Foo --recursive   # remove its dependents too
+raku-pm uninstall Foo --force       # force (leaves broken dependencies; your call)
+raku-pm autoremove            # reclaim packages nothing depends on any more
+raku-pm autoremove --dry      # list only, change nothing
+```
+
+After `uninstall`, packages that nothing depends on any more are reported, e.g. after
+removing `Top`:
+
+```
+以下 1 个包不再被任何已装包依赖（当初是作为依赖装进来的）：
+  · Mid 1.0
+  raku-pm autoremove        可以把它们一起清掉
+```
+
+**Why it never deletes blindly**: every ledger entry carries a `reason` —
+
+| reason | meaning | reclaimed by `autoremove`? |
+|---|---|---|
+| `explicit` | the user asked for it (last entry of `@order`, i.e. the target) | **never** |
+| `dependency` | pulled in as a dependency | yes, once nothing depends on it |
+
+Entries from older ledgers without `reason` are treated as `explicit` — **better to
+reclaim nothing than to silently delete something the user installed**. This is the
+same idea as apt's auto/manual marker: without it, "auto reclamation" is just
+"deleting things".
+
+`autoremove` loops until it converges: removing `Mid` can turn `Leaf` (only depended on
+by `Mid`) into a new orphan, which is then handled too.
 
 ## Repositories: a configurable array
 
@@ -1347,9 +1386,8 @@ keyword).
 
 **Not implemented** (real zef still does these):
 
-1. **Dependency reclamation on uninstall**: zef points out packages that nothing
-   depends on any more; here only the named package is removed.
-2. **Dependency-tree visualisation**: an `rdepends` reverse lookup.
+1. ~~**Dependency reclamation on uninstall**~~ — implemented, see below.
+2. ~~**Dependency-tree visualisation**: an `rdepends` reverse lookup.~~ — implemented, see below.
 3. **Incremental index updates**: the whole index is cached; no
    ETag / If-Modified-Since.
 4. **Uninstalling a single version**: `uninstall` drops every version of a

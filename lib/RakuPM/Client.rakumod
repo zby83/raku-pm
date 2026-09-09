@@ -299,6 +299,10 @@ method !install-chain(@order, %source-override, %build-guard = %(),
         $!installer.rollback-transaction();
         $failure.rethrow;
     }
+    # 自底向上的顺序里最后一个就是本次的【目标包】（依赖都在它前面）。
+    # 把它标成 explicit —— 用户点名要的；其余保持 dependency（依赖拉进来的）。
+    # 卸载时的依赖回收靠这个区分：只回收 dependency 且已无人依赖的孤儿。
+    $!installer.mark-explicit(@order[*-1].name) if @order.elems;
     $!installer.commit-transaction();
 }
 

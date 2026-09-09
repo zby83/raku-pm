@@ -78,7 +78,8 @@ method site-bin-dir(:$chain = $*REPO.repo-chain --> IO::Path) {
 # 从 store 激活某个包到 CUR::Installation。
 # :source 记录包的来源目录（本地目录/git clone 的那份）—— 账本里带上它，
 # `raku-pm installed` 才能告诉用户「这个包的源码在哪」，重装/修改有迹可循。
-method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
+method install(RakuPM::Distribution $dist, Str :$source = '',
+               Str :$reason = 'dependency' --> Nil) {
     # 校验 store 中确有该版本且内容完整
     die "store 中没有 {$dist.name} {$dist.version}" unless $!store.has($dist.name, $dist.version);
     unless $!store.verify($dist.name, $dist.version) {
@@ -119,7 +120,21 @@ method install(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     # bin 字段（CUR::Installation 不处理它，zef 也是另起一个 ExtractBin 服务）
     self!install-bin($dir);
 
-    self!record($dist, :$source);
+    self!record($dist, :$source, :$reason);
+}
+
+# 把某个包标记为「用户点名要的」（explicit）。依赖回收永远不会动它。
+# 自底向上的安装顺序里，@order 最后一个就是本次的目标包（依赖在前），
+# 所以 Client 在链跑完后拿它来标 explicit。
+method mark-explicit(Str $name --> Nil) {
+    my $installed = $!target.add('installed.json');
+    return unless $installed.e;
+    my @list = from-json($installed.slurp);
+    my $idx = @list.first({ ($_<name> // '') eq $name }, :k);
+    return unless $idx.defined;
+    return if (@list[$idx]<reason> // '') eq 'explicit';
+    @list[$idx]<reason> = 'explicit';
+    $installed.spurt(to-json(@list, :sorted-keys));
 }
 
 # 测试用「暂存安装」：把包装进一个【临时 CUR】（target/stage/<name>-<ver>），
@@ -718,6 +733,96 @@ method list-installed(--> List) {
     from-json($installed.slurp).List
 }
 
+# ============ 反向依赖 / 依赖回收 ============
+#
+# 依赖声明写的是【模块名】（"depends": { "Foo::Bar" => "1.0" }），而账本记的是
+# 【发行版名】。两者必须靠 provides 打通：
+#   A 的 depends 里有模块 M → 找哪个已装发行版 provides 了 M → 得到「A 依赖 B」。
+# 反向依赖就是这张图的反向边。
+
+# 某个已装版本的运行时依赖（模块名 => 约束串）
+method !depends-of(Str $name, Str $version --> Hash) {
+    # 优先用 store 里的 META6.json（完整，与安装时一致）
+    if $!store.has($name, $version) {
+        my $mf = $!store.path-for($name, $version).add('META6.json');
+        if $mf.e {
+            my $d = try RakuPM::Distribution.from-meta-file($mf);
+            return $d.defined ?? $d.depends !! {};
+        }
+    }
+    # 退回 CUR 里的发行版元数据（store 被 clean 掉时）
+    for self!repo.installed -> $dist {
+        next unless ($dist.meta<name> // '')    eq $name
+                 && ($dist.meta<version> // '') eq $version;
+        return RakuPM::Distribution.normalize-dependencies($dist.meta<depends> // {});
+    }
+    {}
+}
+
+# 哪些已装发行版提供了某个模块（用账本里记的 provides）
+method !dists-providing(Str $module, @installed --> List) {
+    @installed.grep({ $module (elem) @(.<provides> // []) })
+              .map({ .<name> }).unique.List
+}
+
+# 该发行版当前激活（最高）版本 —— 用它来读依赖
+method !active-version-of(%e --> Str) {
+    my @v = self!versions-of(%e);
+    @v ?? @v[*-1] !! (%e<version> // '')
+}
+
+# 【反向依赖】哪些已装的包依赖了 $name。
+# 返回 [{ name, version, module, constraint }, ...]；module 是它依赖的那个模块名
+#（可能与发行版名不同 —— 一个 dist 可以提供很多模块）。
+method reverse-dependencies(Str $name, Str :$version = '' --> List) {
+    my @installed = self.list-installed;
+    my @out;
+    my %seen;
+    for @installed -> %e {
+        my $dn = %e<name> // next;
+        next if $dn eq $name;                    # 自己不算（自依赖会被误判成环）
+        my %dep = self!depends-of($dn, self!active-version-of(%e));
+        for %dep.kv -> $module, $constraint {
+            for self!dists-providing($module, @installed) -> $provider {
+                next unless $provider eq $name;
+                my $key = "$dn\0$module";
+                next if %seen{$key};
+                %seen{$key} = True;
+                @out.push(%( name       => $dn,
+                             version    => self!active-version-of(%e),
+                             module     => $module,
+                             constraint => $constraint ));
+            }
+        }
+    }
+    @out.List
+}
+
+# 【可回收的孤儿】当初是作为依赖装进来、且现在已经没有任何已装包依赖它的那些。
+#
+# 只回收 reason='dependency' 的。用户点名装过的（explicit）永远不动 —— 就算暂时
+# 没人依赖它，那也是用户自己要的（命令行工具、想留着的库）。这正是 apt 的
+# auto/manual 标记的用意：没有这个区分，「自动回收」就变成「乱删」。
+method orphaned-dependencies(--> List) {
+    my @installed = self.list-installed;
+    my %depended;                                # 被别人依赖的发行版集合
+    for @installed -> %e {
+        my $dn = %e<name> // next;
+        my %dep = self!depends-of($dn, self!active-version-of(%e));
+        for %dep.keys -> $module {
+            for self!dists-providing($module, @installed) -> $p {
+                %depended{$p} = True unless $p eq $dn;   # 自依赖不算「被依赖」
+            }
+        }
+    }
+    @installed.grep({
+        my $n = .<name> // '';
+        $n.chars
+            && !%depended{$n}
+            && ((.<reason> // 'explicit') eq 'dependency')
+    }).List
+}
+
 # 查某个包当前激活的版本（装过多个版本时取最高的那个）
 method installed-version(Str $name --> Str) {
     my @v = self.installed-versions($name);
@@ -780,7 +885,7 @@ method !repo {
 
 # 记录安装信息。同一包的多版本合并成一条：version 记最新，
 # versions 数组记全部——多版本共存后单看 version 是不够的。
-method !record(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
+method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '' --> Nil) {
     my $installed = $!target.add('installed.json');
     my @list = $installed.e ?? from-json($installed.slurp) !! ();
 
@@ -795,6 +900,18 @@ method !record(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     %entry<digest> = (try { $!store.digest-of($dist.name, $dist.version) }) // '';
     %entry<installed-at> = DateTime.now.Str;
     %entry<source> = $source if $source.chars;
+
+    # reason：为什么装这个包 —— 'explicit'（用户点名要的）/'dependency'
+    #（作为依赖被拉进来的）。卸载时的依赖回收【只回收】'dependency' 且已经没人
+    # 再依赖它的那些，绝不碰 'explicit'。老账本没有这个字段时按 explicit 处理：
+    # 宁可不回收，也不能把用户自己装的东西悄悄删掉。
+    if $reason.chars {
+        my $cur = %entry<reason>;
+        # 只有「已明确标记为 explicit」时，才不被一次依赖安装降级成 dependency
+        %entry<reason> = ($cur.defined && $cur eq 'explicit' && $reason ne 'explicit')
+            ?? 'explicit' !! $reason;
+    }
+
     my @vs = |@(%entry<versions> // []), $dist.version;
     # 同样按 semver 升序存（与 installed-versions 同规则）。虽然读取时会重新
     # 按 semver 排序，但让盘上的顺序也正确，免得以后有人直接取 [*-1] 踩坑。

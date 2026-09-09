@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.32.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.33.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -260,6 +260,41 @@ target/
   会警告并跳过（装不回来）。所以别在需要回滚前激进 gc。
 - 同版本 `--force` 重装被回滚时，CUR 里那份会被摘掉，此时若 store 里还有该
   版本会自动装回，不会出现「账本说装了、实际加载不到」。
+
+## 反向依赖与依赖回收
+
+依赖声明写的是**模块名**（`"depends": { "Foo::Bar" => "1.0" }`），而账本记的是
+**发行版名**，两者靠 `provides` 打通，于是得到一张依赖图；反向依赖就是它的反向边。
+
+```bash
+raku-pm rdepends Foo          # 反查谁依赖了 Foo（也可写它提供的模块名）
+raku-pm uninstall Foo         # 还有包依赖它时【拒绝】卸载
+raku-pm uninstall Foo --recursive   # 把依赖它的包也一并卸掉
+raku-pm uninstall Foo --force       # 强卸（会留下坏掉的依赖，自己负责）
+raku-pm autoremove            # 回收不再被依赖的包
+raku-pm autoremove --dry      # 只看不动
+```
+
+`uninstall` 之后会顺带提示「以下包不再被任何已装包依赖」，例如卸掉 `Top` 之后：
+
+```
+以下 1 个包不再被任何已装包依赖（当初是作为依赖装进来的）：
+  · Mid 1.0
+  raku-pm autoremove        可以把它们一起清掉
+```
+
+**为什么不会乱删**：账本给每个包记了 `reason` ——
+
+| reason | 含义 | 会被 autoremove 回收吗 |
+|---|---|---|
+| `explicit` | 用户点名装的（`@order` 里最后一个，即本次目标包） | **永远不回收** |
+| `dependency` | 作为依赖被拉进来的 | 没人再依赖它时回收 |
+
+老账本没有 `reason` 字段时按 `explicit` 处理——**宁可不回收，也不能把用户自己装的东西
+悄悄删掉**。这是 apt 的 auto/manual 标记同款用意：没有这个区分，「自动回收」就变成「乱删」。
+
+`autoremove` 会循环到收敛：卸掉 `Mid` 可能让只被 `Mid` 依赖的 `Leaf` 变成新孤儿，
+一并處理。
 
 ## 仓库：可配置的数组
 
@@ -1198,8 +1233,8 @@ site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**�
 
 **待实现**（真实 zef 还有的能力）：
 
-1. **卸载时的依赖回收**：zef 会提示「不再被依赖的包」，这里只卸载指定包。
-2. **依赖树可视化**：`rdepends` 反查谁依赖了我。
+1. ~~**卸载时的依赖回收**~~ ✅ 已实现，见下节。
+2. ~~**依赖树可视化**：`rdepends` 反查谁依赖了我。~~ ✅ 已实现，见下节。
 3. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。
 4. **降级后自动切换激活版本**：见上面「降级的坑」——Raku 的 `use`（无约束）永远
    取最高版本，所以只能靠 `--only` 卸掉更高的版本来实现，或者引入 raku-pm 自己的

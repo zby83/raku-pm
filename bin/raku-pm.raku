@@ -11,6 +11,9 @@
 #   upgrade [--dry]                                       升级所有已装包（不加名 = 全部）
 #   upgrade <模块名> [--version=X] [--only] [--dry]         升级/降级；不给 --version 就取最新
 #   uninstall <模块名> [--version=X]                       卸载；不给 --version 就卸所有版本
+#                                                         （还有包依赖它时会拒绝；--recursive 一并卸、--force 强卸）
+#   rdepends <包或模块名>                                  反查谁依赖了它
+#   autoremove                                            回收不再被依赖的包
 #   self-upgrade [--from=<git-url>] [--dry]               升级 raku-pm 自身（默认 gitee 上游）
 #   self-remove [--dry]                                   卸载 raku-pm 自身（含快照与 wrapper）
 #
@@ -122,6 +125,9 @@ sub help-text() {
   upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
   uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
+                                                        还有包依赖它时会拒绝，--recursive 一并卸、--force 强卸
+  rdepends <包或模块名>                                   反查谁依赖了它（反向依赖）
+  autoremove [--dry]                                      回收不再被依赖的包（当初作为依赖装进来的那些）
   self-upgrade [--from=<git-url>] [--dry] [--force]       升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库；--force 强制重装）
   self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
   list                                                  列出仓库可安装的包
@@ -460,7 +466,19 @@ sub MAIN(*@args) {
               unless @positional;
             guarded("uninstall @positional[0]", {
             $client.uninstall(@positional[0],
-                              :version(%opts<version> ~~ Str ?? %opts<version> !! ''));
+                              :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
+                              :force(?%opts<force>),
+                              :recursive(?%opts<recursive>));
+            });
+        }
+        when 'rdepends' | 'rdeps' {
+            die "请指定要反查的包（或模块）名，例如：raku-pm rdepends GDBM"
+              unless @positional;
+            $client.show-rdepends(@positional[0]);
+        }
+        when 'autoremove' {
+            guarded("autoremove", {
+                $client.autoremove(:dry(?%opts<dry>));
             });
         }
         when 'self-upgrade' {
