@@ -15,7 +15,7 @@
 # 配置来源优先级（高 → 低）：
 #   1. $RAKUPM_TARGET/repositories.json   （repos add/remove 命令维护，持久化）
 #   2. $RAKUPM_ECOSYSTEM 环境变量          （支持逗号/分号分隔多个 URL）
-#   3. 默认：zef 索引 + 本地 $RAKUPM_REPO 目录
+#   3. 默认：zef + cpan + rea 三个索引 + 本地 $RAKUPM_REPO 目录
 
 use JSON::Fast;
 use RakuPM::Repository::Local;
@@ -95,8 +95,16 @@ method !entries-from-env(--> List) {
         }
     }
     else {
-        @out.push(%( name => 'zef', type => 'ecosystem',
-                    url => %INDEX-ALIASES<zef> ));
+        # 默认挂三个索引：zef（主）+ cpan + rea。单个索引装不全所有包
+        # （实测 Terminal::Spinners 只在 cpan/REA 里有，zef 里查不到 →
+        # 「在所有已配置的仓库里都找不到模块」）。多索引候选在 Resolver 里
+        # 合并、挑满足约束的最高版本，首次会多下两个索引（cpan ~2.6M、
+        # rea ~18M），但一次性的，之后有 TTL 缓存。用户可用
+        # `raku-pm repos remove cpan|rea` 精简，或用 RAKUPM_ECOSYSTEM 覆盖。
+        for 'zef', 'cpan', 'rea' -> $alias {
+            @out.push(%( name => $alias, type => 'ecosystem',
+                        url => %INDEX-ALIASES{$alias} ));
+        }
     }
     @out.push(%( name => 'local', type => 'local', path => $!repo-root ));
     @out
