@@ -1,0 +1,182 @@
+# CODEBUDDY.md
+
+This file provides guidance to CodeBuddy Code when working with code in this repository.
+
+## 仓库是什么
+
+`RakuPM`（META6.json 里的 `name`，当前 `0.36.21`）——仿 Raku 官方包管理器 zef 分层架构的**教学用**包管理器。约 7900 行 Raku，24 个 `provides` 模块 + 1 个 CLI。远端 `gitee.com/skyter10086/raku-pm`（master，公开仓库）。
+
+不是玩具壳子：依赖解析、内容寻址存储、事务/世代回滚、`:from<native>` 跨系统探测、多索引合并都是真跑通的实现。README.md（中文）/ README.en.md（英文）是主要设计文档，架构、目录布局、设计取舍都写在里面，动手前先读对应章节。
+
+## 常用命令
+
+跑源码（**推荐**，比 `zef install .` 稳：预编译落在项目本地 `lib/.precomp`，与当前 raku 自洽，多 raku 版本环境不会指纹不匹配）：
+
+```bash
+raku -Ilib bin/raku-pm.raku <command> [args]     # 如 list / installed / search Foo / install .
+raku -Ilib bin/raku-pm.raku help
+```
+
+装成命令：`zef install .`（Windows 下得到 `raku-pm.exe`）。依赖：`zef install --deps-only .`（JSON::Fast / HTTP::Tiny / URI）。
+
+测试：
+
+```bash
+raku -Ilib t/version.t        # 单个测试（唯一可信的成败信号：进程退出码）
+prove6 t/                     # 全量单测（默认带 -Ilib）
+prove6 xt/                    # 集成测试，zef install 不会跑这一批
+```
+
+**`prove6` 的退出码不可信** —— 它会把「Subtest N doesn't have a plan」这类无害解析告警判成失败（exit=1），真实失败数为 0 也照样红。CI/脚本判成败用逐个 `raku <file>.t` 的退出码，或扫输出里的 `not ok` / `Failed: [1-9]`。
+
+## 架构
+
+```
+bin/raku-pm.raku    CLI：解析命令行 + 分发（延迟 require Client，version/help 不拖起模块图）
+     │
+RakuPM::Client      编排器，本身 does 四个 role：SelfManager / Tester / Git / Reporter
+     │              （拆分只为避免上帝类，对外行为不变）
+     ├─ Repositories      仓库【列表】：repositories.json 持久化、别名、环境变量
+     ├─ Resolver          递归解析 + 冲突检测 + 拓扑排序 → 自底向上安装顺序
+     │    ├─ Repository (role)  ── Local（本地目录，目录即索引）/ Ecosystem（远程 JSON 索引）
+     │    ├─ Version            语义化版本与约束匹配
+     │    └─ Spec               规格串解析（Foo:ver<1.2.3> / Foo@1.2.3），零依赖，install 与查询共用
+     ├─ Store        包存储（多版本共存 + MD5 内容指纹）
+     ├─ Installer    store → CompUnit::Repository::Installation（target/site）+ 事务/世代 + bin wrapper
+     ├─ NativeLib    :from<native> 系统库探测（逻辑名 → 各系统文件名/搜索路径/安装命令）
+     ├─ FileLock     跨进程 flock，写命令串行化（可重入、超时报错、进程被杀自动释放）
+     ├─ Cleaner      clean/gc，默认只试算，--yes 才删
+     └─ Lock         锁文件（精确版本 + 指纹 + native-libs）
+```
+
+安装流水线（`Client.!install-chain`）：resolve → fetch → build → store → test → install → lock。其中 build/store/test/install/lock 整体包在一个**事务**里，任一包失败就回滚 target，全成功才落一个世代。
+
+git 安装走同一条流水线，唯一差别是「目标包源码从哪来」——`!install-chain` 接一个 `%source-override`（键 `"<name>\0<version>"`）指向 clone 目录，其余逐字相同。
+
+## 磁盘布局
+
+`$RAKUPM_TARGET/`（默认 `~/.raku-pm`）：`cache/`（索引 + 下载 tar 与解压目录，`dist/<发行版>/<版本>/`）、`store/<发行版>/<版本>/`（META.json + META6.json + lib/ + .digest）、`site/`（★CUR::Installation，唯一模块搜索路径）、`git-cache/`、`installed.json`（账本，记 `reason: explicit|dependency`）、`raku-pm.lock`、`generations/`（回滚世代）。
+
+`store/` 是缓存，`site/` 是运行环境（仿 cargo 的 registry/cache + src）。包在 `site/` 里，要让 raku 找得到必须设 `RAKULIB="inst#$RAKUPM_TARGET/site"`（`raku-pm env` 生成；`inst#` 前缀不能省）。
+
+## 环境变量
+
+| 变量 | 作用 | 默认 |
+|---|---|---|
+| `RAKUPM_TARGET` | 安装根（store/site/git-cache/锁文件） | `~/.raku-pm` |
+| `RAKUPM_REPO` | 本地仓库根（**调用级**，显式指定会覆盖配置里存的 local 路径） | `.` |
+| `RAKUPM_ECOSYSTEM` | 生态索引兜底（逗号/分号分隔多个，URL 或别名） | zef |
+| `RAKUPM_REPOS_FILE` / `RAKUPM_INDEX_TTL` / `RAKUPM_HTTP_BACKEND` | 仓库配置文件 / 索引缓存 TTL / HTTP 后端顺序（默认 `tinyish,httptiny`） | — |
+| `RAKUPM_NO_LOCK` / `RAKUPM_LOCK_FILE` / `RAKUPM_LOCK_TIMEOUT` | 写锁相关 | — |
+| `RAKUPM_RAKU` / `RAKUPM_TAR` / `RAKUPM_NO_GIT` / `RAKUPM_DEBUG` | 子进程与外部命令覆盖 | — |
+| `RAKUPM_CI_XT` | CI 里设 `0` 可跳过 xt/ | 1 |
+
+仓库配置优先级：`$RAKUPM_TARGET/repositories.json` > `RAKUPM_ECOSYSTEM` > 默认（0.36.8 起默认挂 **zef + cpan + rea** 三个索引 + `local`）。
+
+## 扩展点
+
+- `RakuPM::Repository`（role，`lib/RakuPM/Repository.rakumod`）：实现 `find-providers` / `all-distributions` / `available-versions` / `fetch-distribution` / `source-dir-for` / `id`；`versions-providing` 有基于 `available-versions` 的默认实现。`t/resolve-provides.t` 对「扫索引快路径」和「role 通用兜底」跑同一组断言，新增实现要过这两套。
+- `RakuPM::HTTP::Backend`（role）：`get-text` / `download` / `get-text-conditional`（`ConditionalResponse` 也在这个文件里）。`RakuPM::HTTP` 是门面，维护 `%REGISTRY`（0.36.16 起注册 `tinyish`（HTTP::Tinyish，底层 curl）与 `httptiny`（纯 Raku），默认顺序 tinyish 优先；0.36.14 曾删掉自管的 curl 子进程后端），按 `@.order` 依次尝试 + 指数退避重试（±25% 抖动），**某个后端加载不了会回落到下一个**。**请求头（如 `If-None-Match`）必须传给 `.get()`，不能塞进 `.new()`** —— 见《踩坑清单》。
+
+## 测试约定
+
+- `t/`（39 个 `.t`，另有 `t/file-lock-helper.raku` 助手）是 `zef install` 会跑的那批，必须**安静**：任何往外喷 `⚠` / `[RakuPM]` 生产级警告的测试都要移到 `xt/`，否则安装日志看着像崩溃。`.workflow/master-pipeline.yml` 有洁净度守卫钉死这条。
+- `xt/`（20 个）放重/网络/故意失败的集成测试，只判成败不判噪音。
+- 新增依赖类字段时**六处要同步**：`Distribution`、Ecosystem.fetch-distribution、Git 两分支、`Client.!ensure-*-deps`、CLI 开关。
+
+## 踩坑清单
+
+按类别整理，都是实际现场换来的（`.workbuddy/memory/2026-09-*.md` 有原始记录，代码里也有对应注释）。动手前扫一遍相关类别；踩到新坑请补进这里。
+
+### Raku 语言级
+
+- **`/` 是全局保留字符**：`$s.subst('/', X, :g)` 报 "Unrecognized regex metacharacter /"；`m{^/ (<[a..z]>) /}` 报 "Couldn't find terminator }"。正则里要写 `'/'` 或 `<[\/]>`。
+- **正则补遗**：没有 `(?:...)` 非捕获组（`s/ \. raku (?: mod )? $//` 报 "Quantifier quantifies nothing"，拆成两条 `s///`）；`/.../` 里的 `"..."` 是**插值语法不是字面量**，要字面匹配用单引号 `'...'`；量词 `?` 必须写在引号外 —— `'https?://'` 才是「s 可选」，`'https?'` 里的 `?` 是字面问号，永远匹配不上。
+- **数组里的 Hash 会被展平（踩过三次）**：`[%(a=>1,b=>2)]`、`[%rec]`、`@rows = ( %(a=>1) )` 全部摊成一堆单键 Hash / 独立 Pair，`%s<module>` 拿到 Nil。可靠写法只有**尾逗号单元素** `(%rec,)` 或 `.push(%(...))`。
+- **单元素字面量退化**：`(<Adopted>)` 是 Str 不是 Positional（`Distribution.new(:provides(<Adopted>))` 报 expected Positional but got Str）→ 写 `['Adopted',]`；`:provides<Foo>` 同理退化成 Str → `:provides(['Foo'])`。同理 `{...}` 在 `[ { name => ... } ]` 里被解析成 **Pair 不是 Hash**，造索引数据要用 `from-json` 或 `%(...)`，否则 `$x ~~ Hash` 为 False 会误判「解析还有 bug」。
+- **`my %h = <返回 Hash 类型对象的方法>` 在赋值语句本身就抛** "Odd number of elements found where hash initializer expected"，后面的 `unless %h` 根本执行不到；带 `--> Hash` 的方法里 `return Nil` 会被强转成 Hash 类型对象。找不到时返回空 Hash `{}`。
+- **类型对象在 `//` / `without` 下算「未定义」**：查注册表要写 `%REGISTRY{$name}:exists`（`%REGISTRY{$name} // ...` 会漏掉注册的类型对象），区分类型/实例用 `~~ Mu:D`。**类型对象不能当「未找到」哨兵** —— `IO::Path` 类型对象调 `.e` 抛「Invocant must be an object instance」，要返回确定实例如 `IO::Path.new('___not-found___')`。
+- **本 Rakudo 里 `try` 失败返回的是【Nil】而不是 Failure（守卫写成 `~~ Failure` 就是死代码）**：`my $r = try { die "x"; 'ok' }` → `$r` 是未定义的 Any，`$r ~~ Failure` 为 **False**、`.defined` 为 False、`// ` 兜底才生效。项目里曾有 `return Nil if $class ~~ Failure;` 这种守卫，结果「后端加载失败不回落、直接崩」（0.36.20 修）。判 try 结果一律用 `.defined` / `//` / `.so`；要区分「加载成功」与「失败」，让 try 块显式返回一个 True（`my $ok = try { require ::($v); True }`），因为类型对象也是未定义的。
+- **Nil 在方法链上被静默吞噬**：`try { run('cygpath',...).out.slurp(:close).trim } // $cand` —— cygpath 不存在时 run 返回 Failure、`.out` 得 Nil、`.slurp` 得 `""`、`try` 只捕 Exception 不捕 Nil/空值，而 `""` 是 defined 所以 `//` 兜底不触发，最后 `$w.IO` 报 "Must specify a non-empty string as a path"。修法：显式查退出码 + `.chars` 判空。
+- **IO 四连**：`.d` 对不存在的路径会抛 `X::IO::DoesNotExist`（只有 `.e` 安全返回 False），判断「目录不存在」一律用 `.e`；Windows 上 `$p.IO.absolute` 有返回 Str 而非 IO::Path 的情况（触发条件未明），跨分支统一 `IO::Path.new(...)` 显式构造；这版 Rakudo **没有 `IO::Path.relative-to`**，只有 `relative($base)`；**Raku 的 `/tmp` 解析成 `C:/tmp`**，与 bash（cygwin 映射 `$TMPDIR`）不是同一个目录，测试要用 `$*TMPDIR` + `cygpath -u`。
+- **字符串插值陷阱（生成代码/脚本时高发）**：双引号里 `"use $name:ver<$target>"` 会把 `:ver<>` 当成 `$name` 的 adverb、整串被解析成一个变量名；双引号里 `%*ENV<RAKULIB>` 被 hash 插值成空、未声明的 `$v` 直接编译报错、`"...HKCU\Environment..."` 里的 `\E` 报 "Unrecognized backslash sequence"。**生成 wrapper / 模块源码 / heredoc 一律用单引号 `q:to/.../`**。
+- **签名与声明**：可选/必需位置参数不能排在命名参数之后（`method m(Bool :$x, %h)` 编译错）；`Hash %out` 是 `Associative[Hash]`（值也必须 Hash）不是普通哈希参数；`unit class` 文件里裸 `sub` 会变成 method；`unit role X;` 后直接接 body 不是 `{...}`，同文件还要放 class 时必须写在 `unit role` **之前**且 role 改用 block 形式（否则报「unit 太晚」/「类型未声明」）；**单行 class 里写两个 method 报 `Strange text after block`**，method 必须各占一行；`require` 是语句前缀不能放在赋值右侧，`my $x = require Foo` 报 "Undeclared routine" → 写 `(require Foo)`；三元是 `?? ... !!`；`<1.0>` 是 Rat 不是 Str，传进 `--> Str` 的位置拿到类型对象。
+- **其它杂项**：`<1.0 >1.0>` 这种带 `>` 的词引用会被第一个 `>` 提前闭合 → 用显式引号列表；`fmt('%02s')` 是**空格**填充且 `.base(16)` 大写 → hex 用 `.fmt('%02x')`；**带连字符的 named 简写 `:$site-abs` 在 6.d 不被识别，接收端拿到 undef，必须写全 `site-abs => $site-abs`**；`|@(...), (...)` 展开成多参数报 "Too many positionals"（外层再套一层括号）；`@attr = List-return` 不展平，`| $r` 长度 1 时返回单值会违反 `--> List`（用 `$r.List`）；Pair 赋给 `($a,$b)` 不解构（用 `.key`/`.value` 或 `.kv`）；`!build-index` 遍历写 `-> $row { my %row = $row }`，写 `-> %row` 会把 Hash 解构成单 pair（内层 key 变空串）；`is export` 的子例程在 `Pri::EXPORT` 里，use 之后要用**词法** `who()` 调用，`Pri::who()` 报 Could not find symbol。
+
+### Windows / 跨平台
+
+- **`Distro` 只有 `is-win`**（内省确认方法表里没有 `is-macosx`/`is-linux`/`is-unix`）。`if $*DISTRO.is-win {...} elsif $*DISTRO.is-macosx {...}` 在非 Win 上直接炸；macOS 判 `$*DISTRO.name` 含 `macos|darwin|osx`。测非 Win 分支用 `my $*DISTRO = Distro.new(:name('linux'))` 词法遮蔽并**断言遮蔽生效**（参考 `t/md5.t`）。
+- **规格串在 cmd 下会被重定向解析**：`:ver<>` / `:auth<>` 不安全，用 `Foo@1.2.0`、`Foo@1.2.3#zef:x` 简写（`t/spec.t` 覆盖）。
+- **cmd 的 `&&` 和 `||` 是绑定的**：`A && B || C` 实际是 `(A && B) || C`，不是 `if A then B else C` —— A 失败时 C 也不执行，wrapper 直接退 A 的退出码、fallback 永远不触发。要真 if/else 用 `if errorlevel N (...)` 块结构。**`where.exe` 不认 Git Bash 风格 POSIX 路径**（`/c/Users/...`），找不到就非 0，别用它做探测。
+- **wrapper 生成**：`.ps1` 模板里裸 `\r\n` 写在双引号字面量中会 Confused（词法器吃 `{\r\n}` 挂掉）→ 先 LF-only 拼、最后再换 CRLF（PS 本身不挑换行符，CRLF 只为与 .bat 对齐）；PS 传参用 `'entry' @args` 安全；要跑 `.ps1` 需 `PATHEXT` 含 `.PS1`（`reg query HKCU\Environment` 用单引号）。**.bat 与 .ps1 都要写**。
+- **wrapper 必须自包含**：子进程（尤其 zef 安装流程里的 bash）不继承 raku 所在目录的 PATH，`exec raku` 直接 exit 127。所以 wrapper 里保留 `RAKUPM_RAKU` 硬编码兜底，别指望用户自己配 PATH。
+- **Windows 本地库**：库名一般**不加 `lib` 前缀**；搜索路径第一条是**可执行文件所在目录**（rakudo/bin），已放在 `NativeLib.search-paths` 最前；路径去重必须同时处理 `/` 与 `\`。
+- **`git commit` 超长中文 `-m` 会被 SIGTERM 打断**（文件已 stage 但提交没生效）→ 用 `git commit -F <消息文件>`。
+
+### 子进程 / 管道 / 锁
+
+- **`run(:out, :err)` 后必须 `slurp(:close)` 关闭管道**，无论成败、即使 exitcode==0 也不能提前返回。Windows 上句柄泄漏会导致后续 `run()` 或父进程永久挂死（Prompt::Hidden 现场）。注意：**「卡死/网络请求错误」不都是这个原因** —— 0.36.14 那批 `external-deps.t / fetch.t / repos update / search` 的挂起，真凶是下面两条（且 WSL 同样复现）。
+- **别用 exitcode 一刀切扔 stdout**：`return () unless exitcode == 0` 会丢掉命令非 0 退出但仍有效的输出（cygpath/which 场景）。要么不看 exitcode，要么「stdout 有内容就用 + exitcode 只告警」。
+- **锁持有时段的 env 污染（平台无关，很隐蔽）**：写命令在 `with-write-lock` 期间设 `RAKUPM_NO_LOCK=1` 广播给子进程（避免嵌套 raku-pm 自锁等 600s）。装 raku-pm 自己时会跑它自带的 `t/` → 子进程继承 `RAKUPM_NO_LOCK=1` → `t/client-write-lock.t` 每次都走 no-lock 快路径，真锁从未持起，三个断言全挂（看似平台 bug，实则不然）。**该文件开头 `%*ENV<RAKUPM_NO_LOCK>:delete;`**。教训：涉及锁/环境变量的测试，除洁净环境外还要在**模拟污染环境**下再跑一遍（`RAKUPM_NO_LOCK=1 raku -Ilib t/client-write-lock.t` 本地即可复现）。
+- **Tester 子测试失败输出要加 `  | ` 缩进前缀**再转发，否则 CI 的 `2>&1` 会被原始 TAP 里的 `not ok` 误导（原始输出仍要传给 `!hint-missing-tool`）。
+
+### 仓库 / 索引 / 解析
+
+- **读内存索引的公共方法必须带自加载守卫**（`self.refresh unless $!loaded`）。0.36.12 根因：`search-rows` / `find-providers` 直接读 `%!by-nv` / `%!provides` 却没守卫，在上游没先 refresh 的调用方（如 `Reporter.search`、`search` 子命令）下索引永远空、静默返回空；install/解析链因为 `Repositories` 开头统一 refresh 过才没暴露。新增任何读内存索引的公共方法都要加同款守卫。
+- **默认索引覆盖不足 ≠ 解析代码回归**（0.36.8）：默认挂 **zef + cpan + rea** + local；`Terminal::Spinners` 只在 cpan/REA 有，zef 里查不到。首次多下 cpan(~2.6M)/rea(~18M) 是**一次性**的，但慢机器上可能撞上 `max-time=120s` 超时（看着像失败，实际只是慢）。用户可 `repos remove cpan|rea` 精简或用 `RAKUPM_ECOSYSTEM` 覆盖。
+- **索引字段差异**：tar 地址优先用 `source-url`（zef 给的是相对 `path` 要拼主机）；REA 有些记录顶层无 `auth`，身份写在 `dist` 串里（`ADT:ver<0.5>:auth<github:timo>`），`!auth-of` 要回退解析。**索引缓存与解压目录按仓库名隔离**（rea/cpan 同在 `raw.githubusercontent.com`，按 host 命名会互相覆盖）。
+- **本地索引走 URI**：`file://` 用 URI 模块解析 scheme → 本地转 `IO::Path`、网络走 HTTP；**单字母 scheme 是 Windows 盘符误判**，要当本地处理；Windows 上要剥掉 URI 路径开头的 `/` 得到 `C:/...`。**路径拼接一律用 IO::Path 方法，不手拼字符串**（规避 `/` 与 `\` 不一致）。HTTP 层彻底不管 `file://`。
+- **`Test` 是核心模块，不在任何生态索引里**：`test-depends:["Test"]` 被 Resolver 当可安装包去找 → die → 整轮升级回滚。`Resolver.!is-core-module`（`CORE-MODULES=set<Test>`）与 `!is-compiler` 同构跳过。**bootstrap 陷阱**：只改源码救不了卡在旧版的进程（下载的源码仍由带 bug 的旧进程解析依赖），逃生法是 `raku-pm install <git-url> --no-test` 或 `self-upgrade --no-test`（跳过 test 相关的 `ensure-phase-deps` 即不解析 Test）。
+- **挑版本的三个真实坑**：① `provides` 会随版本漂移，必须**按版本校验**该版本是否真的提供此模块；② 不同发行版的版本号没有可比性（跨发行版别比版本）；③ `pick-best` 必须返回仓库里的**原始版本串**（"0.2"），返回规范化的 "0.2.0" 会与 `available-versions` 对不上而「找不到模块」。
+- **`RakuPM::Version` 只实现了 `cmp`，没有 Numeric/Real**：用 `>` 比较报 "Cannot resolve caller Real(...)" → 一律 `.cmp(...) == More`。`Version.from-string` 必须**容忍脏版本串**（生态里有 `v0.2`、`2rc1`，而 pick-best 会对所有候选调用它，一个坏串拖垮整个解析）：去 v 前缀 + 每段只取开头数字，取不到当 0。
+- **Distribution 字段漏传（同一类错误犯过三次）**：新增「依赖类字段」要**六处同步**（`Distribution`、Ecosystem.fetch-distribution、Git 两分支、`Client.!ensure-*-deps`、CLI 开关）；能 `from-meta-file` 就别手工 `Distribution.new(...)` 挑字段（漏 `builder` / `build-depends` 会让构建阶段被整个跳过，且症状表现为 GDBM 那种「资源找不到」，极难联想）；`depends` 可能是 Array 或 Hash，取嵌套键前先 `~~ Hash`；`Git.!distribution-from-git` 重建 Distribution 时曾把 git-deps / native-libs / resources / build-depends 全丢了。
+- **Local 仓库 `!index` 只扫 `$!root.dir.grep(*.d)`**：不能拿 `RAKUPM_REPO=<发行版根目录>` 当代餐（发行版的 META6.json 就在自己根目录，扫不到）。要装当前目录用 `install .`。
+- **`repos add` 传目录必须识别成 `local` 并存绝对路径**：旧版存成 `{type:'ecosystem', url:'./repo'}` 不报错，但之后当 JSON 索引去 HTTP 拉，必失败 —— 静默坑。`local:.` 的相对路径是刻意跟随 cwd 的，用户 add 的不该漂移。
+- **HTTP 现状**：默认注册 `tinyish`（HTTP::Tinyish，底层 curl，0.36.16 起为首选）+ `httptiny`（纯 Raku 兜底）。沙箱里 `HTTPS_PROXY` 会让 HTTP::Tiny 报 `status=599` / `sslv3 alert handshake failure`（它不做 HTTPS-over-proxy 的 CONNECT 隧道）—— **这是环境产物不是代码 bug**，真机直连正常。
+- **请求头塞进 `.new()` 会被静默丢弃（条件 GET 曾因此完全失效）**：`HTTP::Tiny.new(headers => {...}).get($url)` 发出的请求里**没有** `If-None-Match`；HTTP::Tiny 的构造选项叫 `default-headers`，请求头要传给 `request/get`：`HTTP::Tiny.new(...).get($url, headers => {...})`。`HTTP::Tinyish` 完全同款（实测一样丢）。本地起 socket 服务器抓请求头即可复现 —— 后果是 ETag/304 增量更新形同虚设，TTL 一过就全量重下 zef 9.8MB + cpan 2.6MB + rea 18MB。
+- **HTTP::Tinyish 的超时选项叫 `timeout`，不是 `max-time`**：内省 `HTTP::Tinyish::Curl` 属性为 `$!async $!curl $!timeout $!max-redirect $!agent %!default-headers $!verify-ssl`。实测（本地 accept 但不应答的假服务器）：`new(max-time => 3)` **59s 仍不返回**；`new(timeout => 3)` 3.1s 返回 `status=599`。给它传 `max-time` 等于没设超时。
+- **HTTP::Tiny 0.2.6 自己没有超时，靠 `HTTPTiny.!with-timeout` 在调用侧兜（0.36.21 起）**：它的 `timeout` 只在内部 `my class Handle` 里声明（`has Int $!timeout is built = 180`）且**全文零读取**，也不是 `.new` 的公开选项 —— 连接一停流就会无限等（实测 >400s）。现在每个请求都丢进线程 + 轮询等待，超 `max-time` 抛错让门面重试/回落（`max-time <= 0` = 不限）。**代价：被放弃的线程杀不掉**（卡在 socket 读上，Raku 无线程取消），会挂到进程退出；实测不妨碍正常进程退出，但**会挂住测试进程**，所以 `t/http-wire.t` 用「响应很慢」的假服务器而不是「永不响应」，结尾还会关掉挂起的连接。
+- **HTTP 层的测试盲区**：`t/eco-conditional-get.t` / `xt/http.t` 用**鸭型假 HTTP 直接注入 Ecosystem**（只实现 `get-text` / `get-text-conditional`），只验 Ecosystem 侧逻辑，**从不经过 `HTTPTiny` / `Tinyish` 后端**；`xt/http.t` 对后端的断言只看 `backend-names`（注册表键）与 `order`（配置），**不验后端能否 `require` 成功**。所以「请求头没发出去」「超时没生效」「机器没装 HTTP::Tinyish 时静默回落到 httptiny」这三类问题套件全绿也抓不到。新增 HTTP 行为要补「真走后端 + 本地假服务器」的用例：抓请求头断言 `If-None-Match` 真的发出、用挂起服务器断言超时真的生效。
+
+### 安装 / 资源 / 世代
+
+- **`%?RESOURCES` 只在 CUR 加载（或源码目录已预编译）时才填充**，`-I lib` 平铺首次加载时为 Nil → native 包 `use NativeCall` 拿不到资源。测试前必须 `Installer.stage($dist)` 进临时 CUR，并把 `inst#<stage>` 放到 `@inc` 最前（让 `use <本包>` 优先从 CUR 解析）。**门控**：只对声明了 resources/native-libs 的包生效，暂存失败静默退回 `-I lib` 旧行为 —— 不让 native 的坑连累普通包。报错时看 traceback 路径定位：stage/ 正常、site/ = 暂存未生效（多半是 site 里上一轮留下的半截包被 `use` 命中）、cache/dist/ = `-I lib` 平铺、`libresources.so` = 资源键不存在回退成 resources 目录。
+- **CUR::Installation 预编译缺 core 链**：装 native 包报 `Could not find NativeCall`（清空 site/store/precomp 仍现，是真 bug）→ 用 `install($d6, :force, :precompile(False))` 跳过。它是**内置类型不能 `use`**（写了报 "is a builtin type"）。
+- **store 里的 META6.json 要额外写一份标准格式**：CUR::Installation 只认它，且 `provides` 是「模块名 => 相对路径」，而 `RakuPM::Distribution.provides` 只有模块名（路径在解析生态索引时就丢了）→ 入库时**扫 lib/ 反推路径**（Foo::Bar → lib/Foo/Bar.rakumod，兼容 .pm6/.rakudoc），**统一正斜杠**（Windows 的 `\` 会让 Distribution::Path 拼错），文件不存在的模块跳过。**必须在算 `.digest` 之前写**（指纹覆盖目录下所有文件）。
+- **`.precomp` 必须从指纹里排除**：`!copy-tree` 收进 store 时跳过 `.precomp`，但 `!fingerprint` 没跳过 → 包被加载后 Rakudo 在 store 目录重新生成 `.precomp` → 指纹变了 → 复用同名版本时 `verify` 报「内容已被修改」（只在 WSL 复现，Windows 没暴露，`t/store-verify.t` 锁死）。
+- **库资源声明无扩展名**：META6 里声明逻辑名 `libraries/<name>`（不带 lib 前缀、不带扩展名），Rakudo 安装时按平台找实际文件（Windows `<name>.dll`、Linux `lib<name>.so`、macOS `lib<name>.dylib`），所以**声明名本身在磁盘上不存在，直接 `.e` 会把它漏掉**。`Store.!resource-exists` 只对 `libraries/` 子树做平台形状匹配，其余目录保持严格 `.e`。**lib 前缀必须加在叶子名上**：`"lib$name.so"` 会拼出 `libraries/liblibraries/mydemo.so`（WSL 上踩过），要先按 `/` 拆成目录部分与叶子名。
+- **世代回滚只回滚账本** `installed.json`（旧版本本来就在 CUR 里并存，世代因此只是几 KB 的 JSON）；`!restore-missing-from-store` **只补激活版本**，不能按 `versions[]` 逐版本补 —— `versions[]` 是历史不是「当前装着什么」，逐版本补会让 raku-pm 自己每次 self-upgrade 的老版本被反复重装。
+- **`adopt-from-cur` 默认用【自己这个 CUR】，不能用 `$*REPO.repo-chain`**（会把 zef 的 site/home/vendor 全收养进来）；只有显式传 `:$chain` 时才按前缀只认自家 site。
+- **`install .`（install-from-dir）不记录 git 提交号**（只有 install-from-git 记）→ 账本里 RakuPM 的 git-shas 为空，导致「已是最新版却仍提示重装」。
+- **测试文件 `.t` 与 `.rakutest` 都要收**（zef 生态新包主流是 `.rakutest`，只认 `.t` 会导致测试静默不跑）。
+- **`stage()` 签名踩过类型不符**：写了 `Str :$source = ''` 而调用方传 `IO::Path` → 类型检查失败挂掉两个测试；既然参数根本没用，正确做法是**删掉参数并改调用点**，而不是改类型。
+
+### 测试基建
+
+- **`prove6` 的退出码不可信**（会把无害的 subtest-plan 解析告警当失败）；判成败用 `raku -Ilib <file>.t` 的退出码。
+- **`t/` 必须安静**：喷 `⚠` / `[RakuPM]` 生产级警告的测试一律移到 `xt/`。审计方法：逐个 `raku t/<x>.t 2>&1` 后 grep `HTTP 请求失败|你正在自装 raku-pm 自身|另一个 raku-pm 正在写入|安装未全部成功，正在回滚|索引拉取失败|⚠|\[RakuPM\]`，命中的移走；移完用 `prove6 t/` 复查。
+- **`t/` 个别文件没有 `use lib` 是良性的**（如 `t/resolver-core-modules.t`）：`prove6` 默认带 `-Ilib` 能编译，裸 `raku t/<x>.t` 会误判为回归。一律用 `raku -Ilib t/<x>.t` 判。
+- **造 fixture 的注意点**：`spurt` 造含 `::` 的模块文件（lib/HTTP/Client.rakumod）前必须 `$file.parent.mkdir`，否则报 No such file or directory；造模块源码用 `q:to`/单引号（双引号会插值未声明变量）；造本地 git 仓库时裸环境（WSL/CI）常没配 `user.email`/`user.name` → commit 报 "Author identity unknown" 退出非 0，要先配好；git 测试传**相对路径** `'repo'`（避免 Windows 上 cache-key 带 `:` 建目录失败），且**不要**给它套 `RAKUPM_NO_GIT=1`（会强制 `!has-git` 返回 False，`install-from-git` 直接 die）。
+- **断言「测试跑了几遍」**用测试文件自己往计数文件追加行（比外部计时可靠）。
+- **私有方法测试**：`X.HOW.find_private_method(X, 'name')` 取出来调用。
+- **上游 Windows 已知失败软通过**：如 Log::Async 0.0.17 的 `t/12-context.rakutest`（它用 `.contains('Log/Async')` 过滤自身调用帧，Windows 路径是 `Log\Async` 匹配不上）。`Tester.is-known-windows-test-failure` 门控要**够窄**：包名 + 测试文件名 + 失败特征 + `$*DISTRO.is-win`。
+
+### 调试纪律与工程流程
+
+- **报错里点名的模块不一定是根因**（`CompUnit::Repository::Staging` 缺失是典型障眼法：同一台 Windows 上它同样「不存在」却跑得好好的）。诊断要**在两边跑同一份诊断脚本对比**，别只盯着报错里那个类。
+- **二分法定位**：隔离复现正常 → 复刻测试流程复现 → 探针 → 查数据（有过「怀疑 CUR 哈希映射错位，实际是测试脚本字符串拼接把文件名写成 `libdemodll` 丢了点号」的教训，先怀疑自己的脚本）。
+- **基线对比用 `cp` 到临时目录**，不用 `git stash`（曾搞崩 `.git/refs/`）；复杂脚本写成临时 `.raku` 文件跑，别用 `raku -e` 套多重引号；少插 DBG `note`，必须插时给文件访问加 `.e` 守卫、用完即删。
+- **必须生效的写入要 assert + 事后校验**，只 `print` 不算（有过版本号脚本 print 了却没写进文件、提交信息却声称已递增）。**同一文件的多处编辑必须串行**，改完读回/grep 验证关键改动仍在（并行编辑会静默丢改动；有过 META6 provides 登记被版本号编辑覆盖丢失、三个断言只生效一处）。
+- **改方法签名必须全链路核对透传**：`self-upgrade --force` 曾只在方法签名与文档里加了，CLI 派发行漏传 `:force` —— 文档说了不等于接线了。
+- **推送后必须核对远端**：本机 `git push ... | tail -3` 曾被沙箱静默拦截（stdout 空、无报错、origin 没动）→ 用 `git ls-remote` 显式比对远端 HEAD 与本地。多条命令用 `&&` 串联时中间失败会让后续验证不执行，容易误判「已推送」。
+- **多 raku 版本环境**：zef 是纯文本脚本，靠**第一行 shebang** 决定用哪个 raku；zef 用的 raku 与运行时 PATH 上的 raku 不一致时，site 预编译指纹不匹配（清缓存没用，重编还是老 raku 的指纹）。这正是「直接跑 `raku bin/raku-pm.raku`」更稳的原因（预编译落在本地 `lib/.precomp`，与当前 raku 自洽）。诊断 `Missing or wrong version of dependency` 类问题先查这条。
+
+## 项目约定
+
+- **每次改动都要递增 `META6.json` 的版本号**（semver：patch=修 bug / minor=新能力 / major=磁盘布局或行为不兼容变更）。改版本号时同步两份 README 里出现的 `RakuPM:ver<x.y.z>` 示例。
+- **文档双语**：`README.md` 与 `README.en.md` 保持同步、顶部互链，改一份要检查另一份。
+- 推送后单独核对 `git rev-parse HEAD` 与 `origin/master` 是否一致。
+
+## CI
+
+`.workflow/master-pipeline.yml`（Gitee Go）：`zef install --deps-only .` → 逐个 `raku` 跑 t/ 与 xt/ → t/ 洁净度守卫。**Gitee Go 没有 Rakudo 托管插件**（只有 Maven/Node/Python/PHP/Go），必须 `shell@agent` 绑自有主机组，且 `hostGroupID` 需手动改成实际主机组 ID；默认生效前 xt/ 靠手动 `prove6 xt/`。

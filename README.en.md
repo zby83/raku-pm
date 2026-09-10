@@ -155,7 +155,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.36.20>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.36.21>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -223,7 +223,7 @@ the `RakuPM::HTTP::Backend` role:
 | Backend | Under the hood | Position | Notes |
 |---|---|---|---|
 | `tinyish` | HTTP::Tinyish (system curl) | tried first | best TLS/proxy support (incl. HTTPS-over-proxy CONNECT); `timeout` becomes curl's `--max-time` |
-| `httptiny` | HTTP::Tiny (pure Raku) | fallback | no external process; **has no working timeout** (its `timeout` option is never read) |
+| `httptiny` | HTTP::Tiny (pure Raku) | fallback | no external process; **the client has no working timeout** (its `timeout` option is never read), so the backend adds its own deadline on the calling side |
 
 Override the order with `RAKUPM_HTTP_BACKEND` (comma-separated), or register your
 own with `RakuPM::HTTP.register-backend('myclient', MyClient)`.
@@ -239,6 +239,12 @@ Two traps already hit in production; avoid them when writing a backend:
 - **The timeout option is `timeout` for Tinyish (not `max-time`).** Getting it wrong
   means no timeout at all: a stalled connection hangs forever (identical on Windows
   and WSL — it is not a platform issue).
+- **HTTP::Tiny has no timeout, so we add one.** `HTTPTiny` runs each request on a
+  thread and polls; past `max-time` it raises so the facade can retry / fall back.
+  The abandoned thread cannot be killed (it blocks on the socket read; Raku has no
+  thread cancellation) and lingers until the process exits — that does *not* stop a
+  normal process from exiting, but it does hang a **test process**, so the test uses a
+  "very slow response" fake server rather than one that never replies.
 
 ## The install pipeline
 

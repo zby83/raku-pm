@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.36.20>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.36.21>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -188,7 +188,7 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
 | 后端 | 底层 | 位置 | 说明 |
 |---|---|---|---|
 | `tinyish` | HTTP::Tinyish（系统 curl） | 默认第一 | TLS / 代理（含 HTTPS 走代理的 CONNECT）最稳，`timeout` 会变成 curl 的 `--max-time` |
-| `httptiny` | HTTP::Tiny（纯 Raku） | 兜底 | 无外部进程；**没有可用超时**（它的 `timeout` 选项从未被读取） |
+| `httptiny` | HTTP::Tiny（纯 Raku） | 兜底 | 无外部进程；**客户端自身没有可用超时**（它的 `timeout` 选项从未被读取），由本后端在调用侧自己加闸 |
 
 顺序可用 `RAKUPM_HTTP_BACKEND`（逗号串）覆盖，也可以
 `RakuPM::HTTP.register-backend('myclient', MyClient)` 注册自己的实现。
@@ -202,6 +202,11 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
   每次都全量重下 10~18MB。
 - **超时选项名**：Tinyish 是 `timeout`（不是 `max-time`）。写错等于没设超时，
   链路一停流就无限挂（Windows 与 WSL 表现一致，与平台无关）。
+- **HTTP::Tiny 没有超时，得自己加闸**：`HTTPTiny` 把每个请求丢进线程、轮询等待，
+  超过 `max-time` 就抛错让门面重试 / 回落。被放弃的那个线程杀不掉（卡在 socket
+  读上，Raku 没有线程取消），会挂到进程退出 —— 实测不影响进程正常退出，但写测试
+  时要注意：留一个永不响应的连接会让**测试进程**在退出时挂住，所以相关用例用的是
+  「响应很慢」而不是「永不响应」的假服务器。
 
 ## 安装流程（五阶段）
 
