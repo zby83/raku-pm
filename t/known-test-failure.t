@@ -5,20 +5,35 @@
 #   · 只认具体「包名 + 测试文件 + 失败特征 + Windows」
 #   · 非 Windows 平台恒为 False（识别函数内部已按 $*DISTRO.is-win 门控）
 #   · 通用失败（语法错误等）永不被识别
+#
+# 关键：失败输出来自上游 is-deeply 的 diag，Raku 测试框架会把反斜杠转义成 \\（双
+# 反斜杠）。识别函数必须先还原再匹配；夹具必须用【真实双反斜杠】形态，否则会像
+# 0.36.16 那样「测试通过但线上漏匹配」，导致该软通过的没软通过、安装被无辜回滚
+# （实测：真实输出是 C:\\Users\\...\\lib\\Log\\Async.rakumod，单反斜杠匹配永远 False）。
 
 use RakuPM::Client::Tester;
 use Test;
 
-# 构造 Log::Async 0.0.17 在 Windows 上 t/12-context.rakutest 的典型失败输出
+# 真实形态：上游测试 is-deeply 的 diag 把反斜杠转义成 \\（双反斜杠）。
+# q:to 是非插值 heredoc，源里的 \\ 即字符串里的两个反斜杠，正好对应线上输出。
 my $la-output = q:to/OUT/;
 # expected: $["file t\12-context.rakutest, line 18, message yàsu"]
-#      got: $["file C:\Users\Admin\.raku-pm\cache\dist\zef\Log-Async\0.0.17\Log-Async-0.0.17\lib\Log\Async.rakumod (Log::Async), line 81, message yàsu"]
+#      got: $["file C:\\Users\\Admin\\.raku-pm\\cache\\dist\\zef\\Log-Async\\0.0.17\\Log-Async-0.0.17\\lib\\Log\\Async.rakumod (Log::Async), line 81, message yàsu"]
 OUT
 
 # 在 Windows 上识别为已知失败；其它平台恒 False（sub 内部已 gate）
 is is-known-windows-test-failure('Log::Async', '12-context.rakutest', $la-output),
    $*DISTRO.is-win,
-   'Log::Async 12-context 的 Windows 失败特征被正确识别（仅 Windows）';
+   'Log::Async 12-context 的 Windows 失败特征被正确识别（真实双反斜杠形态，仅 Windows）';
+
+# 兼容性：理想单反斜杠形态也应识别（防未来有人把夹具改回单反斜杠时漏测）
+my $la-output-single = q:to/OUT/;
+# expected: $["file t\12-context.rakutest, line 18, message yàsu"]
+#      got: $["file C:\Users\Admin\.raku-pm\cache\dist\zef\Log-Async\0.0.17\Log-Async-0.0.17\lib\Log\Async.rakumod (Log::Async), line 81, message yàsu"]
+OUT
+is is-known-windows-test-failure('Log::Async', '12-context.rakutest', $la-output-single),
+   $*DISTRO.is-win,
+   'Log::Async 12-context（理想单反斜杠形态）也能识别';
 
 # 不匹配的测试文件 → 永远 False
 is is-known-windows-test-failure('Log::Async', '99-meta.rakutest', $la-output),

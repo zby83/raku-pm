@@ -17,8 +17,14 @@ sub is-known-windows-test-failure(Str $dist-name, Str $test-basename, Str $outpu
     # lib/Log/Async.rakumod (Log::Async)。纯上游 Windows bug。
     return False unless $dist-name eq 'Log::Async';
     return False unless $test-basename ~~ /^ '12-context' /;
-    # 二次确认失败特征：输出里出现「实际拿到 Log::Async 模块帧」的反斜杠/正斜杠形态
-    return $output.contains('Log\\Async.rakumod') || $output.contains('Log/Async.rakumod');
+    # 二次确认失败特征：输出里出现「实际拿到 Log::Async 模块帧」的反斜杠/正斜杠形态。
+    # 关键陷阱（0.36.17 修复）：失败输出来自上游 is-deeply 的 diag，Raku 测试框架
+    # 会把反斜杠转义渲染成 \\（双反斜杠）；而我们要匹配的是 Windows 实际路径里的
+    # 单反斜杠 Log\Async.rakumod。若不先把双反斜杠还原成单反斜杠，实测会漏匹配 →
+    # 该软通过的没软通过、安装被无辜回滚（t/known-test-failure.t 的夹具已改用真实
+    # 双反斜杠形态，专抓这个回归）。
+    my $norm = $output.subst(:global, '\\\\', '\\');
+    return $norm.contains('Log\Async.rakumod') || $norm.contains('Log/Async.rakumod');
 }
 
 unit role RakuPM::Client::Tester;
