@@ -356,7 +356,13 @@ method find-providers(Str $module --> List) {
     # 的情况下（如单独调用或 search 子命令）会读到空索引、静默返回空，群众误以为
     # 「仓库里没有这个包」。install 能命中是因为 Repositories 在开头统一 refresh 过。
     self.refresh unless $!loaded;
-    my @names = %!provides{$module} // ();
+    # 注意：%!provides{$module} 是「存进哈希的 Array（被 Scalar 包裹）」。直接
+    # `my @names = %!provides{$module}` 会被当成【单个 item】整体塞成单元素数组
+    # （Raku 的列表赋值对 Scalar 包裹的 Array 不做扁平化），于是返回
+    # [["Log::Async"]] 这种嵌套结构，调用方再拿它当 $dist-name 喂给
+    # versions-providing 就触发「expected Str but got Array」。用 .flat 把元素
+    # （以及任何意外嵌套）摊平，保证返回的是扁平的发行名字符串列表。
+    my @names = (%!provides{$module} // ()).flat;
     @names.unique.List
 }
 
