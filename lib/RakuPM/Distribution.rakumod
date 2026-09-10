@@ -66,7 +66,18 @@ method provides-module(Str $mod --> Bool) {
 #   1. 我们的 META.json（provides=Array，depends=平铺 Hash）
 #   2. Raku 标准的 META6.json（provides=Hash{name=>path}，depends={runtime:{requires:[...]}}）
 method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
-    my %meta = from-json($path.slurp);
+    my $parsed = from-json($path.slurp);
+    # 防御：META 文件顶层必须是 JSON 对象（Hash/Map）。某些场景下会传进一个
+    # JSON 数组——典型如本地仓库根目录里有个把整个生态索引 dump 进去的
+    # META.json——直接 my %meta = $parsed 会把数组当 hash initializer，触发
+    # "Odd number of elements found where hash initializer expected" 并刷屏成千上万条
+    # "Use of uninitialized value element of type Any" 警告。这里改成明确的单条报错，
+    # 由调用方（Local 仓库）try 兜住后跳过该文件，而不是拖垮整个安装。
+    $parsed ~~ Associative
+        or die "META 文件 {$path} 不是有效的发行版元数据：顶层应为 JSON 对象，"
+             ~ "却得到 {$parsed.^name}（{$parsed.elems} 个元素）。"
+             ~ "确认它不是把生态索引/别的 JSON 数组误当成了 META6.json。";
+    my %meta = $parsed;
     # 注意：用普通 scalar 中转再赋值给 Hash/Array，不要直接写
     #   my (%dep, @native) = ...
     # Raku 在「同一声明里混合 Hash 和 Array 解构」时遇到 Array 字面量会把它

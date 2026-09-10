@@ -52,7 +52,19 @@ method !index(--> Hash) {
                 next unless $meta.e;
             }
 
-            my $dist = RakuPM::Distribution."$parser"($meta);
+            # 目录仓库要容忍杂散/损坏的 META 文件：某个子目录里的 META.json
+            # 可能不是发行版元数据（比如把生态索引整个 dump 进去的数组），
+            # 解析失败时跳过该目录，别让一个坏文件拖垮整个 install。
+            my $dist;
+            try {
+                $dist = RakuPM::Distribution."$parser"($meta);
+                CATCH {
+                    default {
+                        note "raku-pm: 忽略无法解析的本地 META 文件 {$meta}：{.message}";
+                    }
+                }
+            }
+            next unless $dist.defined;
             my $name = $dist.name;
             %dist-meta{$name}.push($dist);
             %dist-version{$name}.push($dist.version);
@@ -73,7 +85,18 @@ method !index(--> Hash) {
             my $root-meta = $!root.add($fname);
             next unless $root-meta.e;
             my $parser = $fname eq 'META6.json' ?? 'from-meta6-file' !! 'from-meta-file';
-            my $dist   = RakuPM::Distribution."$parser"($root-meta);
+            # 根目录自己的 META 也可能是坏文件（典型：把生态索引数组当成了
+            # META.json）。解析失败就跳过、继续看另一个文件名，别拖垮 install。
+            my $dist;
+            try {
+                $dist = RakuPM::Distribution."$parser"($root-meta);
+                CATCH {
+                    default {
+                        note "raku-pm: 忽略无法解析的本地 META 文件 {$root-meta}：{.message}";
+                    }
+                }
+            }
+            next unless $dist.defined;
             my $name   = $dist.name;
             %dist-meta{$name}.push($dist);
             %dist-version{$name}.push($dist.version);
