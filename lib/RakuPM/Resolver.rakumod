@@ -89,6 +89,17 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester
         return;
     }
 
+    # 核心模块（随 Rakudo 一起发布、不在任何生态索引里，永远可用）。
+    # 典型：Test（单元测试框架）常被写进 test-depends，但它不是可安装的包，
+    # 解析器若拿它去仓库里找会直接 die —— self-upgrade 装 RakuPM 自身时
+    # 就踩到（META6.test-depends 含 Test → 解析失败 → 整个升级回滚）。
+    # 与上面的编译器处理同构：zef 同样是直接跳过。
+    # 注意：只放【确实随编译器发布、确定不在任何生态里】的模块；
+    # 像 Test::More 是第三方包，绝不能放进来（否则会漏装真依赖）。
+    if self!is-core-module($module) {
+        return;
+    }
+
     # 无论是否已选、是否冲突，都把这次请求记下来 —— 冲突时要从这里取完整链路
     %!wanted{$module} //= [];
     %!wanted{$module}.push: { requester => $requester, version => $constraint };
@@ -165,6 +176,17 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester
 # 对编译器版本的要求（REA 索引里确实有 Rakudo 这个条目）。
 method !is-compiler(Str $module --> Bool) {
     $module eq 'Rakudo' || $module eq 'rakudo' || $module eq 'Raku' || $module eq 'raku'
+}
+
+# 随 Rakudo 一起发布的语言内置模块：不在任何生态索引里、永远可用，
+# 不应被当成可安装依赖去解析。典型的就是 Test（单元测试框架），
+# 很多模块的 test-depends 都写它；它不是包，硬去仓库里找会直接 die
+# （自升级 RakuPM 自身时就踩到：test-depends 含 Test → 解析失败回滚）。
+# 注意：只放真正随编译器发布、确定不在任何生态里的模块；
+# 像 Test::More 是第三方包，绝不能放进来（否则会漏装真依赖）。
+my constant CORE-MODULES = set <Test>;
+method !is-core-module(Str $module --> Bool) {
+    $module (elem) CORE-MODULES
 }
 
 # 核对当前运行的 Raku 编译器版本是否满足约束。
