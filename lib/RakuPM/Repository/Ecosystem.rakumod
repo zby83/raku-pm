@@ -55,8 +55,11 @@ method !derive-name(Str $u --> Str) {
     }
     my $host = @seg[0] // $s;
     my @lab = $host.split('.');
-    # 纯数字开头的主机（360.zef.pm）取后一段更可读 → zef
-    return @lab[1].lc if @lab.elems >= 3 && @lab[0] ~~ /^ \d+ $/;
+    # 纯数字开头的主机（360.zef.pm）取后一段更可读 → zef。
+    # 注意：必须「全标签都是数字」才算真 IP，不能只判首标签 —— 否则
+    # 123.foo.example.com 这种首标签是数字、其余不是的普通主机名会被误判成 IP，
+    # 错误返回 @lab[1]="foo" 而非想要的二级域名 @lab[*-2]="example"。
+    return @lab[1].lc if @lab.elems >= 3 && @lab.all ~~ /^ \d+ $/;
     # 一般主机取二级域名（example.com → example）
     return @lab[*-2].lc if @lab.elems >= 2;
     $host.lc

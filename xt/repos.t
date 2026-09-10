@@ -39,6 +39,17 @@ is RakuPM::Repositories.name-for-url(
        'https://raw.githubusercontent.com/Raku/REA/main/META.json'),
    'rea', 'REA 的 URL 反查得到名字 rea';
 
+# 4b 首标签是数字、其余不是的普通主机名不能误判成 IP：
+#   360.zef.pm → zef（取二级域名），而非被当成 IP 返回 "foo"
+is RakuPM::Repositories.name-for-url('https://360.zef.pm'),
+   'zef', '360.zef.pm 不是 IP，应取二级域名 zef';
+
+# 4c 真正会误判的场景：123.foo.example.com 首标签数字、其余非数字（且 URL 不带路径，
+#   才能走到纯主机分支）→ 必须返回 example.com 的二级域名 example。
+#   （旧 bug：只判首标签 @lab[0] ~~ /^ \d+ $/，会把这种主机名当成 IP 返回 @lab[1]="foo"）
+is RakuPM::Repositories.name-for-url('https://123.foo.example.com'),
+   'example', '123.foo.example.com 不被误判成 IP，应取二级域名 example';
+
 # 6-8 add：追加一个新远程索引到「最后一个远程索引之后」（local 之前），保持主索引优先。
 # 默认已是 4 个，这里加一个全新的 URL 索引（名字由文件名推出），不与默认里的 rea 重复。
 $r.add('https://example.com/my-eco.json');

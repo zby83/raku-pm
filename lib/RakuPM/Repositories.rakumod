@@ -127,7 +127,9 @@ method name-for-url(Str $url --> Str) {
     # 纯主机（没有路径）：360.zef.pm → zef，example.com → example
     my $host = @seg[0] // $u;
     my @lab = $host.split('.');
-    return @lab[1].lc if @lab.elems >= 3 && @lab[0] ~~ /^ \d+ $/;
+    # 必须「全标签都是数字」才算真 IP，不能只判首标签（123.foo.example.com 会被误判成 IP，
+    # 错误返回 @lab[1]="foo" 而非二级域名 @lab[*-2]="example"）
+    return @lab[1].lc if @lab.elems >= 3 && @lab.all ~~ /^ \d+ $/;
     return @lab[*-2].lc if @lab.elems >= 2;
     $host.lc
 }
