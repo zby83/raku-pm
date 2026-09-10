@@ -146,9 +146,13 @@ method !run-one-test(IO::Path $test, @inc, IO::Path $source --> List) {
     # 不设 :cwd 会让相对路径与 t/lib 全部错位 —— 那是「zef 能装、raku-pm
     # 装不了」的主因之一（zef 是在发行版根目录跑测试的）。
     my $proc = run(|@cmd, :cwd($source.Str), :out, :err);
-    return (True, '') if $proc.exitcode == 0;
+    # 无论测试成败都要把 stdout/stderr 读完并关闭管道。
+    # Windows 上如果父进程持有子进程的管道句柄不释放，子进程可能无法真正退出，
+    # 句柄泄漏还会导致后续 run() 调用或 raku-pm 自身挂起（Prompt::Hidden
+    # 0.0.2 在 Windows PowerShell 下测试通过后卡死即因此）。
     my $out = $proc.out ?? $proc.out.slurp(:close) !! '';
     my $err = $proc.err ?? $proc.err.slurp(:close) !! '';
+    return (True, '') if $proc.exitcode == 0;
     note $out if $out.chars;
     note $err if $err.chars;
     self!hint-missing-tool($out ~ "\n" ~ $err);
