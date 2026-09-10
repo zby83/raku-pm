@@ -306,6 +306,10 @@ method !row-for(Str $name, Str $version --> Hash) {
 method find-providers(Str $module --> List) {
     # 反向索引 %!provides 已经在构建时把 provides 模块名与发行名本身都登记了，
     # 所以「按模块名」与「按发行名」两种依赖写法都命中，O(1)。
+    # 自加载守卫：本条与 search-rows / !rows 同款。否则在「解析链上游没先 refresh」
+    # 的情况下（如单独调用或 search 子命令）会读到空索引、静默返回空，群众误以为
+    # 「仓库里没有这个包」。install 能命中是因为 Repositories 在开头统一 refresh 过。
+    self.refresh unless $!loaded;
     my @names = %!provides{$module} // ();
     @names.unique.List
 }
@@ -384,6 +388,10 @@ method !auth-of(%row --> Str) {
 
 # search 子命令用：返回匹配关键词的发行版精简记录
 method search-rows(Str $q --> List) {
+    # 自加载守卫：与 !rows / find-providers 同款。search 子命令不会走 install 那条
+    # 先 refresh 的路径，若这里不加载，%!by-nv 永远是空 → 搜什么都是空（即使远程
+    # 索引里明明白白有这个包）。这是 0.36.12 修的「raku-pm search 查不到」根因。
+    self.refresh unless $!loaded;
     my $lc = $q.lc;
     my @all = %!by-nv.values.map(*.values).flat;
     @all.grep({
