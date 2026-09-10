@@ -1,28 +1,26 @@
 use RakuPM::HTTP::Backend;
 
-# RakuPM::HTTP — 网络层门面（插件式 HTTP 客户端 + 重试 + 代理 + TTL 支撑）。
+# RakuPM::HTTP — 网络层门面（HTTP::Tiny 单后端 + 重试 + 代理 + TTL 支撑）。
 #
-# 设计目标（来自对比文档「索引 TTL + 网络重试/代理」与「把 curl/HTTP::Tiny 这层
-# 抽象成插件模式，后续可自行选择客户端」）：
+# 设计目标（来自对比文档「索引 TTL + 网络重试/代理」与「把 HTTP 客户端抽象成一层」）：
 #
-#   1) 可插拔：后端实现 RakuPM::HTTP::Backend 接口，注册进 %REGISTRY 即可被选用。
-#      默认内置 curl（外部进程，TLS 兼容最好，zef 也用 curl/wget 插件）与
-#      HTTP::Tiny（纯 Raku 兜底）。后端按 @.order 顺序尝试，前一个成功就用它。
-#   2) 可自选：环境变量 RAKUPM_HTTP_BACKEND 用逗号列出要尝试的后端顺序，
-#      如 "curl" / "httptiny" / "curl,httptiny"；也可在代码里
-#      RakuPM::HTTP.register-backend('myclient', MyClient) 注册自定义实现。
-#   3) 韧性：每一位后端的调用都被 !with-retry 包裹（指数退避 + 抖动），
+#   1) 单后端：只用纯 Raku 的 HTTP::Tiny 发【网络】请求，不调用任何外部进程
+#      （不再有 curl 子进程、没有 run() 管道句柄泄漏导致的挂死类 bug）。
+#      后端实现 RakuPM::HTTP::Backend 接口，默认注册 httptiny；
+#      RAKUPM_HTTP_BACKEND 仍可覆盖（逗号串列出要尝试的后端顺序，如 "httptiny"），
+#      也可在代码里 RakuPM::HTTP.register-backend('myclient', MyClient) 注册自定义实现。
+#   2) 韧性：每一次调用都被 !with-retry 包裹（指数退避 + 抖动），
 #      全部后端失败才抛错；单次请求超时透传 :max-time。
-#   4) 代理：从环境 HTTPS_PROXY/HTTP_PROXY（及小写变体）读取，或构造时 :proxy
-#      传入，透传给各后端（curl -x / HTTP::Tiny :proxy）。
+#   3) 代理：从环境 HTTPS_PROXY/HTTP_PROXY（及小写变体）读取，或构造时 :proxy
+#      传入，透传给 HTTP::Tiny。
+#   4) 门面只管网络：HTTP/HTTPS 之外的地址（本地索引文件）不进本门面，
+#      由调用方（Ecosystem）直接用 IO::Path 读取，零外部进程依赖。
 #
-# 注：后端类名以 Str 形式登记时是【懒加载】——首次用到才 require，避免无谓拉起
-# HTTP::Tiny 等依赖（选了纯 curl 路径时就能完全不依赖它）。
+# 注：后端类名以 Str 形式登记时是【懒加载】——首次用到才 require，避免无谓拉起依赖。
 unit class RakuPM::HTTP;
 
 # 默认注册表：名字 → 模块名（Str，懒加载）或类型（测试里直接注册）
 my %REGISTRY =
-    curl     => 'RakuPM::HTTP::Curl',
     httptiny => 'RakuPM::HTTP::HTTPTiny';
 
 has Str      @.order;                             # 后端尝试顺序（BUILD 里归一化）
@@ -47,7 +45,7 @@ submethod BUILD(:$order, :$proxy, :$attempts, :$base-delay, :$max-time) {
     $!max-time   = $max-time   // 120;
 }
 
-# 后端顺序可传 List（['curl','httptiny']）或逗号串（'curl,httptiny'）
+# 后端顺序可传 List（['httptiny']）或逗号串（'httptiny'）
 method !coerce-order($o --> List) {
     return self!default-order unless $o.defined;
     return $o.split(',').map(*.trim).grep(*.chars).List if $o ~~ Str;
@@ -59,7 +57,7 @@ method !default-order(--> List) {
     my $e = %*ENV<RAKUPM_HTTP_BACKEND>;
     return $e.defined && $e.chars
         ?? $e.split(',').map(*.trim).grep(*.chars).List
-        !! ('curl', 'httptiny');
+        !! ('httptiny',);
 }
 
 method !proxy-from-env(--> Str) {

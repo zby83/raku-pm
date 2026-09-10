@@ -16,6 +16,7 @@ use RakuPM::Distribution;
 use RakuPM::Repository;
 use RakuPM::HTTP;
 use JSON::Fast;
+use URI;
 
 unit class RakuPM::Repository::Ecosystem does RakuPM::Repository;
 
@@ -187,7 +188,52 @@ method !build-index(@rows --> Nil) {
 # 只刷新 TTL（不重下、不重解析网络内容）；变了回 200 → 正常落盘并记下新 ETag。
 # 上游标准生态源（360.zef.pm / REA）都返回 ETag，所以 TTL 过期后绝大多数情况
 # 是 304，省掉每次重下 9–18MB。自定义/本地源若不带 ETag，则退化为普通 GET。
+# 索引是本地文件（不是网络 URL）？——非 http/https 即按本地路径处理，
+# 直接用 IO::Path 读，不进 HTTP 层。生产里生态索引都是 http(s)，
+# 本地路径仅用于端到端测试夹具。
+# 用 URI 模块解析索引地址的 scheme，决定走网络层还是本地 IO::Path：
+#   · http / https / ftp(s) → 网络层（RakuPM::HTTP）
+#   · file                  → 本地文件，由 URI 解出路径后走 IO::Path
+#   · 无 scheme / 单字母 scheme（Windows 盘符 C:\... 被 URI 误判成 scheme 'c'）
+#     → 直接当作本地文件系统路径走 IO::Path
+method !index-scheme(--> Str) {
+    my $u = try { URI.new($!index-url) };
+    return '' unless $u && $u.scheme.defined && $u.scheme.chars;
+    $u.scheme.lc;
+}
+
+method !is-local-index(--> Bool) {
+    my $s = self!index-scheme;
+    $s eq '' || $s eq 'file' || $s.chars == 1;
+}
+
+# 把本地索引地址解析成 IO::Path（只在 !is-local-index 为真时调用）：
+#   · file:// URL → 用 URI 解出路径，剥掉 Windows 盘符前那一个开头的 '/'
+#     （这是剔除 URL 工件，不是路径拼接；IO::Path 接受正斜杠，跨平台一致）
+#   · 纯文件系统路径（含 Windows C:\...）→ 直接 .IO，不碰字符串
+method !local-index-path(--> IO::Path) {
+    if self!index-scheme eq 'file' {
+        my $uri = URI.new($!index-url);
+        my $p = ($uri.path // '').Str;
+        $p = $p.substr(1) if $p ~~ m{^ '/' <[A..Z a..z]> ':' };
+        return $p.IO;
+    }
+    $!index-url.IO
+}
+
 method !refetch-index(IO::Path $cache --> Nil) {
+    # 本地索引文件（非 http/https，源文件就在磁盘上）：直接读，不进网络层。
+    # 本地地址就是 IO::Path，HTTP 层只管 http(s)，没有 file:// 这种 URL 概念。
+    if self!is-local-index {
+        my $src = self!local-index-path;
+        $src.e or die "本地索引文件不存在：{$!index-url}";
+        my $text = $src.slurp;
+        $!cache-root.mkdir;
+        self!atomic-spurt($cache, $text);
+        self!build-index((try { from-json($text).List }) // ());
+        $!loaded = True;
+        return;
+    }
     say "==> 拉取生态索引 [{$!name}]：{$!index-url}";
     my $etag-file = self!etag-file($cache);
     my $old-etag  = $etag-file.e ?? $etag-file.slurp.trim !! '';
@@ -486,4 +532,5 @@ method !tar-exe(--> Str) {
     'tar'
 }
 
-# 注意：curl 探测已抽到 RakuPM::HTTP::Curl 后端；Ecosystem 不再内联任何 HTTP 细节。
+# 注意：HTTP 细节已全部抽到 RakuPM::HTTP 门面（HTTP::Tiny 单后端）；
+# 本地索引文件由 Ecosystem 直接读 IO::Path，不再内联任何 HTTP / curl 细节。

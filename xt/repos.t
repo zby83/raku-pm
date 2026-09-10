@@ -26,12 +26,12 @@ END { rmrf($tmp) }
 my $cache = $tmp.add('cache');
 my $cfg   = $tmp.add('repositories.json');
 
-# 1-3 默认配置：只有 zef + local
+# 1-3 默认配置：zef + cpan + rea 三个索引 + 本地目录（0.36.8 起默认挂多索引）
 my $r = RakuPM::Repositories.new(:config-file($cfg), :cache-root($cache), :repo-root('.'));
 $r.load;
-is $r.entries.elems, 2, '默认配置 2 个仓库';
+is $r.entries.elems, 4, '默认配置 4 个仓库（zef+cpan+rea+local）';
 is $r.entries[0]<name>, 'zef', '默认第一个是 zef 索引';
-is $r.entries[1]<type>, 'local', '默认最后一个是本地目录';
+is $r.entries[*-1]<type>, 'local', '默认最后一个是本地目录';
 
 # 4-5 内置别名：rea / cpan 能被解析成完整 URL
 ok RakuPM::Repositories.index-aliases<rea>.defined, '内置别名里有 rea';
@@ -39,43 +39,38 @@ is RakuPM::Repositories.name-for-url(
        'https://raw.githubusercontent.com/Raku/REA/main/META.json'),
    'rea', 'REA 的 URL 反查得到名字 rea';
 
-# 6-8 add：追加到最后一个远程索引之后（local 之前），保持主索引优先
-$r.add('rea');
-is $r.entries.elems, 3, 'add 后 3 个仓库';
-is $r.entries[0]<name>, 'zef',  'add 不会把新仓库顶到最前';
-is $r.entries[1]<name>, 'rea',  '新仓库排在最后一个远程索引之后';
-is $r.entries[2]<type>, 'local', 'local 始终在最后';
-
-# 9 add 支持直接给 URL（非别名）；插入位置是「最后一个远程索引之后」
+# 6-8 add：追加一个新远程索引到「最后一个远程索引之后」（local 之前），保持主索引优先。
+# 默认已是 4 个，这里加一个全新的 URL 索引（名字由文件名推出），不与默认里的 rea 重复。
 $r.add('https://example.com/my-eco.json');
-is $r.entries.elems, 4, '再加一个后共 4 个仓库';
-is $r.entries[2]<name>, 'my-eco', 'URL 形式也能加，名字从文件名推出来';
-is $r.entries[3]<type>, 'local', '新仓库插在 local 之前';
+is $r.entries.elems, 5, 'add 后 5 个仓库（4 默认 + 1 新增）';
+is $r.entries[0]<name>, 'zef',  'add 不会把新仓库顶到最前';
+is $r.entries[3]<name>, 'my-eco', '新仓库排在最后一个远程索引之后（rea 之后）';
+is $r.entries[*-1]<type>, 'local', 'local 始终在最后';
 
-# 10 重复添加不产生第二条
+# 9 重复 add 被拒绝（默认里的 rea 也算已存在）
 is $r.add('rea'), "仓库 'rea' 已在列表中", '重复添加被拒绝';
 
-# 11-12 持久化：落盘后能被重新读出来
+# 10-11 持久化：落盘后能被重新读出来
 ok $cfg.e, '配置已写入 repositories.json';
 my $r2 = RakuPM::Repositories.new(:config-file($cfg), :cache-root($cache), :repo-root('.'));
 $r2.load;
-is $r2.entries.elems, 4, '重新载入后仍是 4 个仓库';
+is $r2.entries.elems, 5, '重新载入后仍是 5 个仓库';
 
-# 13 remove
+# 12-13 remove
 is $r2.remove('rea'), "已移除仓库 'rea'", 'remove 返回提示';
-is $r2.entries.elems, 3, 'remove 后剩 3 个';
+is $r2.entries.elems, 4, 'remove 后剩 4 个';
 
 # 14 移除不存在的
 is $r2.remove('nope'), "未找到仓库 'nope'", '移除不存在的仓库有提示';
 
 # 15 build 出真正的仓库对象
 my @repos = $r.build;
-is @repos.elems, 4, 'build 出 4 个仓库对象';
+is @repos.elems, 5, 'build 出 5 个仓库对象（4 默认 + 1 新增）';
 is @repos[0].^name, 'RakuPM::Repository::Ecosystem', '第一个是 Ecosystem';
 is @repos[*-1].^name, 'RakuPM::Repository::Local',   '最后一个是 Local';
 
 # 16 多个索引的 id 互不相同（否则解析时无法区分来源）
-is @repos.map(*.id).unique.elems, 4, '各仓库 id 唯一';
+is @repos.map(*.id).unique.elems, 5, '各仓库 id 唯一';
 
 # 17-18 环境变量：支持逗号分隔多个索引 + 别名混用
 my $c = RakuPM::Client.new(
@@ -147,9 +142,10 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
                   depends => {} ));
     $idx.spurt(to-json(@rows, :sorted-keys));
 
-    # file:// URL（curl 支持；Windows 上盘符是 C:/...，双斜杠+盘符）
-    my $abs = $idx.absolute.subst('\\', '/', :g);
-    my $url = "file:///$abs";
+    # 本地索引：直接传 IO::Path 绝对路径（Windows 上是 C:\...），Ecosystem 识别为非
+    # http(s) 就走本地文件读取；file:// URL 也支持（由 URI 解出路径再走 IO::Path）。
+    # 二者都不经过 HTTP 层。
+    my $url = $idx.absolute;
 
     my $cfg-u  = $dir.add('repositories.json');
     $cfg-u.spurt(to-json(%( version => 1, repos => [
@@ -185,6 +181,27 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
     # 更新不存在的仓库 / 本地目录 → 明确报错
     dies-ok { $ru.update('no-such-eco') }, 'update 不存在的仓库报错';
     dies-ok { $ru.update('local') },       'update 指向本地目录报错';
+}
+
+# ---------- file:// 索引 URL：URI 解出本地路径后走 IO::Path ----------
+# 与「纯路径」分支互为补充：file:// 这种带 scheme 的地址，由 URI 模块解析出
+# 路径（Windows 上剥掉开头的 '/'），再交给 IO::Path 读，不自己拼字符串。
+{
+    my $dir  = $tmp.add('fileurl');
+    $dir.mkdir;
+    my $idx  = $dir.add('fileurl-eco.json');
+    my @rows;
+    @rows.push(%( name => 'File::URL', version => '9.9', auth => 'demo',
+                  provides => { 'File::URL' => 'lib/File/URL.rakumod' },
+                  depends => {} ));
+    $idx.spurt(to-json(@rows, :sorted-keys));
+    # 正确 file:// 形式：file:/// + 绝对路径（正斜杠）
+    my $url = 'file:///' ~ $idx.absolute.subst('\\', '/', :g);
+    my $fe  = RakuPM::Repository::Ecosystem.new(
+        :name('fileurl'), :index-url($url), :cache-root($dir.add('cache')));
+    $fe.refresh;
+    is $fe.available-versions('File::URL').elems, 1,
+       'file:// 索引 URL 被 URI 解码并走 IO::Path 读取';
 }
 
 done-testing;

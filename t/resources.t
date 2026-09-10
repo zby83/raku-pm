@@ -148,7 +148,7 @@ is $inst.list-installed.elems, 0, '卸载后账本为空';
            resources => ['words.csv', 'pets.csv'],
            depends   => {} ),
     ], :sorted-keys));
-    my $url = 'file:///' ~ $idx.absolute.subst('\\', '/', :g);
+    my $url = $idx.absolute;   # 本地索引：直接传 IO::Path 绝对路径，不走网络层
     my $eco = RakuPM::Repository::Ecosystem.new(
         :name('eco-res'), :index-url($url),
         :cache-root($tmp.add('eco-cache').mkdir));

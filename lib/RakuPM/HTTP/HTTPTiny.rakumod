@@ -3,9 +3,9 @@ use HTTP::Tiny;
 
 # RakuPM::HTTP::HTTPTiny — 用纯 Raku 的 HTTP::Tiny 发请求（无外部进程依赖）。
 #
-# 作为 curl 失败时的兜底后端；也适合无法拿到 curl 的受限环境。注意 HTTP::Tiny
-# 对 file:// 支持有限，本地索引测试仍以 curl 为主。失败（success=False）一律 die，
-# 由门面统一重试 / 回退。
+# 这是 raku-pm 唯一的内置 HTTP 后端（默认走它）。失败（success=False）一律 die，
+# 由门面统一重试 / 回退。本地索引文件（非 http(s)）不走这里，由 Ecosystem 直接
+# 用 IO::Path 读取，不进本网络层。
 unit class RakuPM::HTTP::HTTPTiny does RakuPM::HTTP::Backend;
 
 has Str      $.proxy    = '';     # 代理 URL，空串=不代理

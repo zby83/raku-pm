@@ -8,7 +8,7 @@
 # %opts 约定键：:proxy(Str)、:max-time(Numeric 秒)。
 # 约定：失败一律 die，由 RakuPM::HTTP 门面统一做重试/退避与多后端回退。
 #
-# 内置实现见同目录的 Curl.rakumod / HTTPTiny.rakumod；用户也可在代码里
+# 内置实现见同目录的 HTTPTiny.rakumod；用户也可在代码里
 # `RakuPM::HTTP.register-backend('myclient', MyClient)` 注册自己的实现。
 
 # 条件 GET 的返回：status 200=有新内容 / 304=未修改（复用缓存），
