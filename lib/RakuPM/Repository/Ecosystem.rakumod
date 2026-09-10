@@ -81,6 +81,12 @@ method !index-cache-file(--> IO::Path) {
     $!cache-root.add("index-{$tag}.json")
 }
 
+# ETag 副车文件：与 index-<tag>.json 同目录，单独存上游返回的 ETag，
+# 供下次条件 GET 的 If-None-Match。和 JSON 正文分开，避免为读 ETag 而解析 10MB。
+method !etag-file(IO::Path $cache --> IO::Path) {
+    $cache.parent.add($cache.basename.subst(/\.json$/, '') ~ '.etag')
+}
+
 # 拉取并缓存索引（仅在未加载时执行一次）。
 #
 # TTL（解决对比文档点名的「缓存一旦生成便持续使用、不手动 update 就永远看到旧快照
@@ -175,14 +181,37 @@ method !build-index(@rows --> Nil) {
     }
 }
 
-# 真正去拉索引（带旧缓存兜底）
+# 真正去拉索引（带条件 GET + 旧缓存兜底）
+#
+# 增量更新核心：带已存 ETag 发 If-None-Match。远端没变回 304 → 复用磁盘缓存、
+# 只刷新 TTL（不重下、不重解析网络内容）；变了回 200 → 正常落盘并记下新 ETag。
+# 上游标准生态源（360.zef.pm / REA）都返回 ETag，所以 TTL 过期后绝大多数情况
+# 是 304，省掉每次重下 9–18MB。自定义/本地源若不带 ETag，则退化为普通 GET。
 method !refetch-index(IO::Path $cache --> Nil) {
     say "==> 拉取生态索引 [{$!name}]：{$!index-url}";
-    my $text;
-    try { $text = $!http.get-text($!index-url) }
+    my $etag-file = self!etag-file($cache);
+    my $old-etag  = $etag-file.e ?? $etag-file.slurp.trim !! '';
+    # 条件请求（带旧 ETag）或退化普通 GET；整段包 try：网络层抛错（含重试耗尽）
+    # 都算「拉取失败」，落到下面的旧缓存韧性兜底，而非直接 die。
+    my $resp;
+    try {
+        $resp = $!http.can('get-text-conditional')
+            ?? $!http.get-text-conditional($!index-url, :if-none-match($old-etag))
+            !! RakuPM::HTTP::ConditionalResponse.new(:status(200), :body($!http.get-text($!index-url)));
+    }
+    if $resp && $resp.not-modified {
+        # 304：远端未变，复用磁盘缓存文本，仅刷新 TTL（避免重下 / 重解析网络内容）。
+        self!refresh-cache-ttl($cache);
+        self!build-index(self!load-rows($cache));
+        $!loaded = True;
+        note "  · 索引未变更（ETag 命中 304），复用本地缓存，跳过下载" if %*ENV<RAKUPM_DEBUG>;
+        return;
+    }
+    my $text = $resp ?? $resp.body !! '';
     if $text.defined && $text.chars {
         $!cache-root.mkdir;
         self!atomic-spurt($cache, $text);
+        $etag-file.spurt($resp.etag) if $resp.etag.chars;   # 记下 ETag 供下次条件请求
         # 远端直给 raw array；写入本地时再 wrap。
         self!build-index((try { from-json($text).List }) // ());
         $!loaded = True;
@@ -199,6 +228,14 @@ method !refetch-index(IO::Path $cache --> Nil) {
         }
     }
     die "生态索引拉取失败且本地无缓存（{$!index-url}）";
+}
+
+# 304 命中后只刷新 _rakupm_t 时间戳，不改动 rows（避免重下 / 重解析网络内容）。
+# 代价是重解析一次本地 JSON（低频：304 仅在 TTL 过期且远端未变时发生）。
+method !refresh-cache-ttl(IO::Path $cache --> Nil) {
+    my @rows = self!load-rows($cache);
+    return unless @rows;
+    self!atomic-spurt($cache, to-json(@rows));
 }
 
 # 原子写：先写同目录的临时文件，再 rename 覆盖目标。

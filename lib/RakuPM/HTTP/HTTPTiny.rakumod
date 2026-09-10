@@ -28,6 +28,29 @@ method download(Str $url, IO::Path $dest --> Nil) {
     }
 }
 
+# 条件 GET：带 If-None-Match 请求。HTTP::Tiny 对 304 的 success=False，
+# 所以这里直接按 status 判断（200=新内容 / 304=未修改），其它状态抛错触发重试。
+method get-text-conditional(Str $url, Str :$if-none-match = ''
+                            --> RakuPM::HTTP::ConditionalResponse) {
+    my %opt = timeout => $!max-time;
+    %opt<proxy> = $!proxy if $!proxy.chars;
+    %opt<headers> = { 'If-None-Match' => $if-none-match } if $if-none-match.chars;
+    my $res = HTTP::Tiny.new(|%opt).get($url);
+    my $status = ($res<status> // 0).Int;
+    unless $status == 200 || $status == 304 {
+        die "HTTP::Tiny 条件获取 $url 失败：status=$status";
+    }
+    my $body = $res<content> // '';
+    $body = $body ~~ Blob ?? $body.decode('utf-8') !! $body.Str;
+    my Str $etag = '';
+    if $res<headers> ~~ Associative {
+        for $res<headers>.kv -> $k, $v {
+            $etag = $v.Str.trim if $k.lc eq 'etag';
+        }
+    }
+    RakuPM::HTTP::ConditionalResponse.new(:$status, :$body, :$etag)
+}
+
 method !attrs(--> Hash) {
     my %a = timeout => $!max-time;
     %a<proxy> = $!proxy if $!proxy.chars;     # 代理

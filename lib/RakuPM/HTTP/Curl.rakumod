@@ -24,6 +24,32 @@ method download(Str $url, IO::Path $dest --> Nil) {
         or die "curl 下载 $url 失败（exit={$proc.exitcode}）：{$proc.err.slurp(:close)}";
 }
 
+# 条件 GET：带 If-None-Match 请求，远端未变回 304（body 空），变了回 200 + 正文。
+# 用 -D 把响应头落临时文件解析 status / ETag；-f 让 4xx/5xx 以非零退出触发重试。
+method get-text-conditional(Str $url, Str :$if-none-match = ''
+                            --> RakuPM::HTTP::ConditionalResponse) {
+    my $hdr = ($*TMPDIR // '.'.IO).add("rakupm-hdr-{$*PID}-{now.Int}");
+    my @a = '-sSL', '-f', '--max-time', ~$!max-time, '-D', $hdr.Str;
+    @a.push: '-H', "If-None-Match: $if-none-match" if $if-none-match.chars;
+    @a.push: '-x', $!proxy if $!proxy.chars;
+    my $proc = run(self!curl-exe, |@a, $url, :out, :err);
+    my $err = $proc.err.slurp(:close);
+    unless $proc.exitcode == 0 {
+        $hdr.unlink if $hdr.e;
+        die "curl 条件获取 $url 失败（exit={$proc.exitcode}）：{$err}";
+    }
+    my $body = ($proc.out.slurp(:close) // '').Str;
+    my Int $status = 200;
+    my Str $etag   = '';
+    if $hdr.e {
+        my $h = $hdr.slurp(:close);
+        $status = +$0 if $h ~~ / 'HTTP/' \S+ \s+ (\d+) \s+ /;
+        $etag   = ~$0.trim if $h ~~ / :i 'etag:' \s* (<-[\r\n]>+) /;
+        $hdr.unlink;
+    }
+    RakuPM::HTTP::ConditionalResponse.new(:$status, :$body, :$etag)
+}
+
 method !curl-base-args(--> List) {
     my @a = '-sSL', '--max-time', ~$!max-time;
     @a.push: '-x', $!proxy if $!proxy.chars;     # 代理

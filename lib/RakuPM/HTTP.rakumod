@@ -105,6 +105,22 @@ method download(Str $url, IO::Path $dest --> Nil) {
     die "所有 HTTP 后端都失败，无法下载：$url";
 }
 
+# 条件 GET：带 If-None-Match 去拉索引，远端未变回 304（调用方复用缓存、跳过下载）。
+# 后端若未实现 get-text-conditional（自定义/测试桩），退化为普通 GET（200 + 正文）。
+method get-text-conditional(Str $url, Str :$if-none-match = ''
+                            --> RakuPM::HTTP::ConditionalResponse) {
+    for @!order -> $name {
+        my $be = self!instance($name) // next;
+        my $resp = self!with-retry({
+            $be.can('get-text-conditional')
+                ?? $be.get-text-conditional($url, :if-none-match($if-none-match))
+                !! RakuPM::HTTP::ConditionalResponse.new(:status(200), :body($be.get-text($url)))
+        });
+        return $resp;
+    }
+    die "所有 HTTP 后端都失败，无法条件获取：$url";
+}
+
 # 指数退避重试：第 i 次失败后等 base*2**i 秒（带 ±25% 抖动，避免多进程同步重试），
 # 最多 attempts 次；最后一次失败把原异常抛出。
 method !with-retry(&op) {
