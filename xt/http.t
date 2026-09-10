@@ -29,9 +29,12 @@ class FakeBackend does RakuPM::HTTP::Backend {
     method fail-times(Int $n --> Nil) { $FAIL = $n; }
 }
 
-# 1) 默认注册表仅含 httptiny（curl 后端已删除，全部走 HTTP::Tiny 纯 Raku 实现）
-ok (RakuPM::HTTP.backend-names ⊇ ('httptiny',)),
-   '默认后端仅 httptiny 已注册（无 curl 外部进程）';
+# 1) 默认注册表含 tinyish(走 curl) + httptiny，且 tinyish 排在前面（curl 优先，
+#    httptiny 兜底）。curl 由成熟依赖 HTTP::Tinyish 自己子进程，不是旧的自管子进程。
+ok (RakuPM::HTTP.backend-names ⊇ ('tinyish', 'httptiny')),
+   '默认后端已注册 tinyish + httptiny';
+is RakuPM::HTTP.new.order.join(','), 'tinyish,httptiny',
+   '默认顺序 tinyish 优先、httptiny 兜底';
 
 # 2) 注册自定义后端并选中，get-text 返回文本
 RakuPM::HTTP.register-backend('fake1', FakeBackend);

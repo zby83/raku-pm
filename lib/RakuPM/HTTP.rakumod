@@ -1,18 +1,24 @@
 use RakuPM::HTTP::Backend;
 
-# RakuPM::HTTP — 网络层门面（HTTP::Tiny 单后端 + 重试 + 代理 + TTL 支撑）。
+# RakuPM::HTTP — 网络层门面（双后端：HTTP::Tinyish 优先 + HTTP::Tiny 兜底 + 重试 + 代理 + TTL）。
 #
 # 设计目标（来自对比文档「索引 TTL + 网络重试/代理」与「把 HTTP 客户端抽象成一层」）：
 #
-#   1) 单后端：只用纯 Raku 的 HTTP::Tiny 发【网络】请求，不调用任何外部进程
-#      （不再有 curl 子进程、没有 run() 管道句柄泄漏导致的挂死类 bug）。
-#      后端实现 RakuPM::HTTP::Backend 接口，默认注册 httptiny；
-#      RAKUPM_HTTP_BACKEND 仍可覆盖（逗号串列出要尝试的后端顺序，如 "httptiny"），
+#   1) 双后端（顺序可配）：
+#      · tinyish  —— 首选。HTTP::Tinyish 底层走系统 curl，TLS / 代理（含 HTTPS 走
+#        代理的 CONNECT 隧道）最稳，能拉通纯 Raku 的 HTTP::Tiny 在「代理拦截 TLS」
+#        环境下会报 status=599 / sslv3 alert handshake failure 的源。
+#      · httptiny —— 兜底。纯 Raku 的 HTTP::Tiny，无外部进程依赖；tinyish 不可用时
+#        （比如机器上没装 curl）仍能发请求。
+#      两者都实现 RakuPM::HTTP::Backend 接口，默认顺序 ('tinyish','httptiny')；
+#      RAKUPM_HTTP_BACKEND 可覆盖（逗号串，如 "tinyish" 或 "httptiny"），
 #      也可在代码里 RakuPM::HTTP.register-backend('myclient', MyClient) 注册自定义实现。
+#      注意：与已删除的自管 curl 子进程（旧 Curl.rakumod，曾因 run() 管道句柄泄漏
+#      挂死）不同，本方案整个网络由成熟依赖 HTTP::Tinyish 自己管子进程，不会重蹈覆辙。
 #   2) 韧性：每一次调用都被 !with-retry 包裹（指数退避 + 抖动），
 #      全部后端失败才抛错；单次请求超时透传 :max-time。
 #   3) 代理：从环境 HTTPS_PROXY/HTTP_PROXY（及小写变体）读取，或构造时 :proxy
-#      传入，透传给 HTTP::Tiny。
+#      传入，透传给后端（HTTP::Tinyish 还会自己读环境代理）。
 #   4) 门面只管网络：HTTP/HTTPS 之外的地址（本地索引文件）不进本门面，
 #      由调用方（Ecosystem）直接用 IO::Path 读取，零外部进程依赖。
 #
@@ -21,6 +27,7 @@ unit class RakuPM::HTTP;
 
 # 默认注册表：名字 → 模块名（Str，懒加载）或类型（测试里直接注册）
 my %REGISTRY =
+    tinyish  => 'RakuPM::HTTP::Tinyish',
     httptiny => 'RakuPM::HTTP::HTTPTiny';
 
 has Str      @.order;                             # 后端尝试顺序（BUILD 里归一化）
@@ -57,7 +64,7 @@ method !default-order(--> List) {
     my $e = %*ENV<RAKUPM_HTTP_BACKEND>;
     return $e.defined && $e.chars
         ?? $e.split(',').map(*.trim).grep(*.chars).List
-        !! ('httptiny',);
+        !! ('tinyish', 'httptiny');
 }
 
 method !proxy-from-env(--> Str) {
