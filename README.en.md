@@ -155,13 +155,13 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.36.19>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.36.20>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
-- `depends.runtime` → `JSON::Fast`, `HTTP::Tiny` (the MD5 fingerprint comes from the
-  bundled pure-Raku `RakuPM::MD5` — no ecosystem dependency); zef installs
-  these first
+- `depends.runtime` → `JSON::Fast`, `HTTP::Tinyish` (system curl), `HTTP::Tiny`
+  (pure-Raku fallback), `URI` (the MD5 fingerprint comes from the bundled
+  pure-Raku `RakuPM::MD5` — no ecosystem dependency); zef installs these first
 - `bin` → `bin/raku-pm.raku`, which after install becomes a self-contained bash
   wrapper. It is placed into `<target>/bin/raku-pm` **and also copied into the
   rakudo `site/bin/` on your PATH** (zef-style: the command works immediately
@@ -214,6 +214,31 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
 > (`SelfManager` / `Tester` / `Git` / `Reporter`) mixed in via `does`,
 > so the orchestrator doesn't grow into a thousand-line god class.
 > External behavior is unchanged.
+
+## HTTP layer: two backends (curl first, pure Raku as fallback)
+
+All network traffic goes through the `RakuPM::HTTP` facade; a backend implements
+the `RakuPM::HTTP::Backend` role:
+
+| Backend | Under the hood | Position | Notes |
+|---|---|---|---|
+| `tinyish` | HTTP::Tinyish (system curl) | tried first | best TLS/proxy support (incl. HTTPS-over-proxy CONNECT); `timeout` becomes curl's `--max-time` |
+| `httptiny` | HTTP::Tiny (pure Raku) | fallback | no external process; **has no working timeout** (its `timeout` option is never read) |
+
+Override the order with `RAKUPM_HTTP_BACKEND` (comma-separated), or register your
+own with `RakuPM::HTTP.register-backend('myclient', MyClient)`.
+**If a backend fails to load, the facade falls through to the next one** — this is
+what saves you when running from source on a machine without HTTP::Tinyish.
+
+Two traps already hit in production; avoid them when writing a backend:
+
+- **Pass request headers to `.get()`, not to `.new()`.** Both clients spell the
+  constructor option `default-headers`; `.new(headers => …)` is silently dropped.
+  This once meant `If-None-Match` was never actually sent, so the ETag/304
+  conditional refresh did nothing and every TTL expiry re-downloaded 10–18 MB.
+- **The timeout option is `timeout` for Tinyish (not `max-time`).** Getting it wrong
+  means no timeout at all: a stalled connection hangs forever (identical on Windows
+  and WSL — it is not a platform issue).
 
 ## The install pipeline
 

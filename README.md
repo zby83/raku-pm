@@ -131,9 +131,9 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.36.19>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.36.20>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
-- `depends.runtime` → `JSON::Fast`、`HTTP::Tiny`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
+- `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
 - `test-depends` → `Test`，所以 `zef install` 会先跑 `t/` 下的测试，挂了就不装
 
@@ -180,6 +180,28 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
 > `RakuPM::Client` 本身再按职责拆成 4 个 role（`SelfManager` / `Tester` / `Git` /
 > `Reporter`），通过 `does` 混入同一个类，避免「编排器」膨胀成上千行的上帝类；
 > 拆分后对外行为完全不变。
+
+## HTTP 层：双后端（curl 优先 + 纯 Raku 兜底）
+
+网络请求全部走 `RakuPM::HTTP` 门面，后端实现 `RakuPM::HTTP::Backend` 这个 role：
+
+| 后端 | 底层 | 位置 | 说明 |
+|---|---|---|---|
+| `tinyish` | HTTP::Tinyish（系统 curl） | 默认第一 | TLS / 代理（含 HTTPS 走代理的 CONNECT）最稳，`timeout` 会变成 curl 的 `--max-time` |
+| `httptiny` | HTTP::Tiny（纯 Raku） | 兜底 | 无外部进程；**没有可用超时**（它的 `timeout` 选项从未被读取） |
+
+顺序可用 `RAKUPM_HTTP_BACKEND`（逗号串）覆盖，也可以
+`RakuPM::HTTP.register-backend('myclient', MyClient)` 注册自己的实现。
+**某个后端加载不了会自动回落到下一个** —— 源码直跑而机器上没装 HTTP::Tinyish 时靠这条兜住。
+
+写新后端时两个已经踩过的坑，务必避开：
+
+- **请求头要传给 `.get()`，不能塞进 `.new()`**。两个客户端的构造选项都叫
+  `default-headers`，`.new(headers => …)` 会被静默丢弃 —— 曾经因此 `If-None-Match`
+  从未真正发出，索引的 ETag / 304 增量更新（TTL 过期后的条件 GET）完全空转，
+  每次都全量重下 10~18MB。
+- **超时选项名**：Tinyish 是 `timeout`（不是 `max-time`）。写错等于没设超时，
+  链路一停流就无限挂（Windows 与 WSL 表现一致，与平台无关）。
 
 ## 安装流程（五阶段）
 

@@ -83,14 +83,26 @@ method !instance(Str $name) {
     # $v 三种形态：Str(模块名,懒加载) / 类型(生产里注册,new 一个带配置实例) /
     # 实例(测试里直接注册,复用)。类型对象在 Raku 里是「未定义」的，用 ~~ Mu:D 区分。
     my $class = $v ~~ Str ?? do {
-        my $r = try { require ::($v); ::($v) };
-        # try 失败时 $r 是 Failure（defined），但不是 Mu:D 也不是 type object；
-        # 加载成功时是类型对象,  defined 且 Mu:U。要再 new 一个带配置的实例。
-        $r;
+        # 【关键陷阱（0.36.20 修复）】本 Rakudo 里 `try { … }` 失败时返回的是
+        # 【Nil】而不是 Failure（实测：`my $r = try { die "x" }` → $r 是未定义的
+        # Any，`$r ~~ Failure` 为 False）。所以下面那条 `~~ Failure` 守卫根本不
+        # 命中，加载失败时会走到 `Nil.new(...)` 直接抛错 —— 表现是「首选后端
+        # 加载不了时不回落到下一个后端，而是整个请求崩」。例如机器上没装
+        # HTTP::Tinyish 时（源码直跑场景很常见），默认顺序 tinyish,httptiny
+        # 本该回落到 HTTP::Tiny，实际却直接失败。
+        # 让 try 块显式返回 True，用「有没有定义」来区分加载成功 / 失败。
+        my $ok = try { require ::($v); True };
+        return Nil unless $ok.defined;
+        ::($v);
     } !! $v;
-    return Nil if $class ~~ Failure;       # 加载失败
+    return Nil if $class ~~ Failure;       # 兜底：某些 Rakudo 上确实会返回 Failure
+    return Nil unless $class.defined || $class ~~ Mu:U;   # 既不是实例也不是类型对象
     return $class if $class ~~ Mu:D;       # 已注册的是实例 → 直接复用
-    $class.new(:proxy($!proxy), :max-time($!max-time))   # 注册的是类型对象 → new 实例
+    # 注册的是类型对象 → new 一个带配置的实例。new 失败也当「该后端不可用」，
+    # 让门面回落到下一个，而不是把异常抛给调用方。
+    my $inst = try { $class.new(:proxy($!proxy), :max-time($!max-time)) };
+    return Nil unless $inst.defined;
+    $inst
 }
 
 method get-text(Str $url --> Str) {

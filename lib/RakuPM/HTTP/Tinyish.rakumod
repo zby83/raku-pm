@@ -14,10 +14,14 @@ use HTTP::Tinyish;
 unit class RakuPM::HTTP::Tinyish does RakuPM::HTTP::Backend;
 
 has Str      $.proxy    = '';     # 代理 URL，空串=不代理（HTTP::Tinyish 也会读环境代理）
-has Numeric  $.max-time = 120;    # 单次请求超时（秒），透传给 HTTP::Tinyish / curl --max-time
+has Numeric  $.max-time = 120;    # 单次请求超时（秒）→ 以 timeout 传给后端（curl --max-time）
 
 method !attrs(--> Hash) {
-    my %a = max-time => $!max-time;
+    # 【关键陷阱（0.36.20 修复）】选项名是 timeout，不是 max-time。
+    # HTTP::Tinyish::Curl 的属性是 $!timeout（内省确认），写 max-time 会被静默丢弃
+    # —— 实测：max-time=3 时 59s 仍不返回，timeout=3 时 3.1s 就返回 status=599。
+    # 超时没生效 = 链路一停流就无限挂，而且与平台无关（Windows / WSL 都一样）。
+    my %a = timeout => $!max-time;
     %a<proxy> = $!proxy if $!proxy.chars;     # 代理
     %a
 }
@@ -47,13 +51,19 @@ method download(Str $url, IO::Path $dest --> Nil) {
     }
 }
 
-# 条件 GET：带 If-None-Match 请求。HTTP::Tinyish 对 304 的 success=False，
-# 所以这里直接按 status 判断（200=新内容 / 304=未修改），其它状态抛错触发重试。
+# 条件 GET：带 If-None-Match 请求。直接按 status 判断（200=新内容 / 304=未修改），
+# 其它状态抛错触发重试（实测 HTTP::Tinyish 对 304 的 success 是 True，不能看 success）。
+#
+# 【关键陷阱（0.36.20 修复）】请求头必须传给 .get()，不能塞进 .new()：
+# HTTP::Tinyish 的构造选项叫 default-headers，`.new(headers => …)` 会被静默丢弃，
+# 请求里根本没有 If-None-Match —— 条件 GET 形同虚设，每次都全量重下整个索引。
 method get-text-conditional(Str $url, Str :$if-none-match = ''
                             --> RakuPM::HTTP::ConditionalResponse) {
     my %opt = self!attrs;
-    %opt<headers> = { 'If-None-Match' => $if-none-match } if $if-none-match.chars;
-    my %r = HTTP::Tinyish.new(|%opt).get($url);
+    my $client = HTTP::Tinyish.new(|%opt);
+    my %r = $if-none-match.chars
+        ?? $client.get($url, headers => %( 'If-None-Match' => $if-none-match ))
+        !! $client.get($url);
     my $status = (%r<status> // 0).Int;
     unless $status == 200 || $status == 304 {
         die "HTTP::Tinyish 条件获取 $url 失败：status=$status";
