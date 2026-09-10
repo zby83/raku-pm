@@ -1,0 +1,105 @@
+# ==============================================================================
+# raku-pm 流水线（Gitee Go）
+#
+# 【运行前提 —— 这部分只能由仓库主手动完成】
+#   1. 仓库右上角「流水线」开通 Gitee Go（免费额度够用）
+#   2. 头像 → 设置 → 流水线 Gitee Go → 主机管理：把一台阿里云 ECS 加进主机组
+#   3. 在这台 ECS 上装好 Rakudo + zef（官方推荐 rakubrew / rakudo-star）
+#      · Gitee Go 的托管构建只有 Maven/Node/Python/PHP/Go，没有 Rakudo，
+#        所以必须走 shell@agent 在自有主机上跑。
+#   4. 把下面 step 的 hostGroupID 改成你自己的主机组 ID
+#
+# 【为什么逐个 raku <file>.t 跑，而不用 prove6】
+#   prove6 会把「Subtest N doesn't have a plan」这类无害解析告警当成失败
+#   （exit=1），CI 会常年假红。逐个跑 raku 的退出码才是真实成败信号。
+# ==============================================================================
+version: '1.0'
+name: master-pipeline
+displayName: raku-pm 测试流水线
+
+triggers:
+  push:
+    branches:
+      precise:
+        - master
+
+stages:
+  - stage:
+      name: test
+      displayName: 测试
+      steps:
+        - step: shell@agent
+          name: run_tests
+          displayName: 运行 t/ 与 xt/
+          # ↓↓↓ 改成你自己的主机组 ID（Gitee Go → 主机管理）↓↓↓
+          hostGroupID: gitee-go
+          script: |
+            set -u
+            REPO_URL="https://gitee.com/skyter10086/raku-pm.git"
+            BRANCH="${BRANCH:-master}"
+            RUN_XT="${RAKUPM_CI_XT:-1}"
+
+            echo "========== 环境 =========="
+            command -v raku || { echo "!! 未找到 raku：请先在主机上安装 Rakudo"; exit 1; }
+            command -v zef  || { echo "!! 未找到 zef：请先在主机上安装 zef"; exit 1; }
+            raku -v
+
+            WORK="/tmp/rakupm-ci-$$"
+            rm -rf "$WORK"; mkdir -p "$WORK"
+            git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$WORK/raku-pm" \
+              || { echo "!! 克隆失败（仓库是公开的，检查主机能否访问 gitee）"; exit 1; }
+            cd "$WORK/raku-pm"
+
+            echo "========== 安装依赖 =========="
+            if ! zef install --deps-only . > /tmp/zef-deps.log 2>&1; then
+              echo "!! zef install --deps-only 失败，测试可能因缺依赖报错："
+              tail -20 /tmp/zef-deps.log
+            fi
+
+            fail=0
+            run_suite () {
+              dir="$1"; label="$2"
+              echo ""
+              echo "========== $label ($dir) =========="
+              for f in "$dir"/*.t; do
+                out=$(raku "$f" 2>&1)
+                if [ $? -eq 0 ]; then
+                  printf 'ok    %s\n' "$f"
+                else
+                  printf 'FAIL  %s\n' "$f"
+                  echo "$out" | tail -25
+                  fail=1
+                fi
+              done
+            }
+
+            run_suite t "安静单测（zef install 的测试阶段就跑这一批）"
+
+            if [ "$RUN_XT" = "1" ]; then
+              run_suite xt "集成测试（重 / 网络 / 故意失败）"
+            else
+              echo ""
+              echo "========== 跳过 xt/（RAKUPM_CI_XT=0）=========="
+            fi
+
+            echo ""
+            echo "========== 安装日志洁净度守卫（防 0.36.9 回归）=========="
+            # zef install 会把包的 t/ 当测试阶段跑。raku-pm 自己的集成测试若混进
+            # t/，其生产级 ⚠/[RakuPM] 警告会糊满安装日志、看着像崩溃。
+            # 这条守卫钉死：t/ 不许往外喷任何生产级警告。
+            for f in t/*.t; do
+              out=$(raku "$f" 2>&1)
+              if echo "$out" | grep -qE "⚠|\[RakuPM\]"; then
+                printf 'NOISE %s  <- t/ 喷了生产级警告，会搞乱 zef install 日志\n' "$f"
+                echo "$out" | grep -E "⚠|\[RakuPM\]" | head -5
+                fail=1
+              fi
+            done
+            echo "洁净度守卫检查完毕"
+
+            rm -rf "$WORK"
+            if [ "$fail" -ne 0 ]; then
+              echo "!! CI 失败"
+              exit 1
+            fi
+            echo "== CI 通过 =="
