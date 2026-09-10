@@ -28,7 +28,9 @@ has Str      $.proxy      = '';                   # 代理 URL（空串=不代�
 has          $.http;                               # HTTP 客户端门面（类型不锁定以便注入测试桩；
                                                   # 默认 Nil，BUILD 里再按 proxy 自建）
 
-has @!rows;                                       # 缓存的索引数组
+has @!rows;               # 全行视图（供 search 等模糊遍历，从 HASH 展开）
+has %!by-nv;              # name => version => row   （O(1) 按「名+版本」定位）
+has %!provides;           # module => [dist-names]   （O(1) 反向查 provides）
 has Bool $!loaded;
 
 submethod BUILD(:$!index-url!, :$!cache-root!, :$!name = '', :$!refresh = False,
@@ -99,9 +101,7 @@ method refresh(--> Nil) {
     return if $!loaded;
     my $cache = self!index-cache-file;
     if self!cache-valid($cache) {
-        # 注意：直接 @a = List-返回值 不会展平（List 被当成单个元素塞进 @a），
-        # 之前是 1 element 而不是 2；要用 |$r 显式展平。
-        @!rows = |self!load-rows($cache);
+        self!build-index(self!load-rows($cache));
         $!loaded = True;
         return;
     }
@@ -146,6 +146,35 @@ method !load-rows(IO::Path $cache --> List) {
     ()
 }
 
+# 把加载来的索引行（List of Hash）建成本地 O(1) 内存索引：
+#   %!by-nv    —— name => version => row，供 !row-for / available-versions /
+#                 versions-providing 直接定位，不再线性扫全表；
+#   %!provides —— module => [dist-names]，反向索引，供 find-providers O(1)
+#                 命中。构建时把【发行名本身】也登记进去，于是「按发行名
+#                 声明依赖」的写法（fez / App::Mi6 依赖 fez:ver<38+>）自动涵盖，
+#                 无需在查询时再单独判 %row<name> eq $module。
+# @!rows 仍保留为【全行视图】，供 search-rows 这类模糊遍历使用。
+method !build-index(@rows --> Nil) {
+    @!rows = @rows;
+    %!by-nv    = Hash.new;
+    %!provides = Hash.new;
+    for @rows -> $row {
+        my %row = $row;
+        my $n = %row<name>;
+        next unless $n.defined && $n.chars;
+        %!by-nv{$n} //= Hash.new;
+        %!by-nv{$n}{%row<version>} = %row;
+        # 反向索引：provides 的每个模块名 + 发行名本身（去重）
+        my @mods = self!norm-provides(%row<provides>).list;
+        @mods.push($n) unless $n (elem) @mods;
+        for @mods -> $m {
+            next unless $m.chars;
+            %!provides{$m} //= Array.new;
+            %!provides{$m}.push($n) unless $n (elem) %!provides{$m};
+        }
+    }
+}
+
 # 真正去拉索引（带旧缓存兜底）
 method !refetch-index(IO::Path $cache --> Nil) {
     say "==> 拉取生态索引 [{$!name}]：{$!index-url}";
@@ -154,15 +183,16 @@ method !refetch-index(IO::Path $cache --> Nil) {
     if $text.defined && $text.chars {
         $!cache-root.mkdir;
         self!atomic-spurt($cache, $text);
-        # 远端直给 raw array；写入本地时再 wrap。同样要展平
-        @!rows = |((try { from-json($text).List }) // ());
+        # 远端直给 raw array；写入本地时再 wrap。
+        self!build-index((try { from-json($text).List }) // ());
         $!loaded = True;
         return;
     }
     # 拉取失败但本地有旧缓存 → 韧性兜底
     if $cache.e {
-        @!rows = |self!load-rows($cache);
-        if @!rows {
+        my @r = self!load-rows($cache);
+        if @r {
+            self!build-index(@r);
             note "⚠ 索引拉取失败，暂用本地旧缓存（{$!name}）：可能已过期，跑 `raku-pm repos update` 可强制刷新";
             $!loaded = True;
             return;
@@ -209,7 +239,7 @@ method id(--> Str) { "eco:{$!name}:{$!index-url}" }
 # provides 可能是 Hash（模块=>路径）或数组（模块名列表），统一取模块名列表
 method !norm-provides($p --> List) {
     return () unless $p.defined;
-    return $p.keys.List if $p ~~ Hash;
+    return $p.keys.List if $p ~~ Associative;
     return @$p.List    if $p ~~ Positional;
     ()
 }
@@ -219,7 +249,7 @@ method !norm-provides($p --> List) {
 # 见 fetch-distribution 里的注释。
 method !norm-resources($r --> List) {
     return () unless $r.defined;
-    return $r.keys.List if $r ~~ Hash;
+    return $r.keys.List if $r ~~ Associative;
     return @$r.List    if $r ~~ Positional;
     ()
 }
@@ -231,39 +261,35 @@ method !norm-resources($r --> List) {
 #     后面的 `unless %row` 判空根本执行不到；
 #   - 返回 {} 则是安全的空 Hash，布尔上下文中为 False。
 method !row-for(Str $name, Str $version --> Hash) {
-    for self!rows -> %row {
-        return %row if %row<name> eq $name && %row<version> eq $version;
-    }
-    {}
+    return {} unless %!by-nv{$name}:exists;
+    my %v := %!by-nv{$name};
+    return %v{$version}:exists ?? %v{$version} !! {};
 }
 
 method find-providers(Str $module --> List) {
-    my @names;
-    for self!rows -> %row {
-        # 依赖名既按 provides 匹配，也按【发行版名】匹配 —— 生态里存在
-        # 「按发行版名声明依赖」的写法（如 App::Mi6 依赖 fez:ver<38+>，
-        # 而 fez 发行版的 provides 里只有大写的 Fez，没有 fez 这个模块）。
-        @names.push(%row<name>)
-            if $module (elem) self!norm-provides(%row<provides>)
-            || %row<name> eq $module;
-    }
+    # 反向索引 %!provides 已经在构建时把 provides 模块名与发行名本身都登记了，
+    # 所以「按模块名」与「按发行名」两种依赖写法都命中，O(1)。
+    my @names = %!provides{$module} // ();
     @names.unique.List
 }
 
 method all-distributions(--> List) {
-    self!rows.map(*<name>).unique.List
+    %!by-nv.keys.List
 }
 
 method available-versions(Str $name --> List) {
-    self!rows.grep(*<name> eq $name).map(*<version>).unique.List
+    return () unless %!by-nv{$name}:exists;
+    %!by-nv{$name}.keys.unique.List
 }
 
-# 直接扫索引行即可，不必（像角色兜底那样）把每个版本都物化一遍
+# 直接扫该发行的所有版本即可，不必（像角色兜底那样）把每个版本都物化一遍
 method versions-providing(Str $module, Str $dist-name --> List) {
-    self!rows.grep({
-        .<name> eq $dist-name
-            && ($module (elem) self!norm-provides(.<provides>) || .<name> eq $module)
-    }).map(*<version>).unique.List
+    return () unless %!by-nv{$dist-name}:exists;
+    my %v = %!by-nv{$dist-name};
+    %v.keys.grep({
+        my %row = %v{$_};
+        $module (elem) self!norm-provides(%row<provides>) || %row<name> eq $module
+    }).unique.List
 }
 
 method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
@@ -322,7 +348,8 @@ method !auth-of(%row --> Str) {
 # search 子命令用：返回匹配关键词的发行版精简记录
 method search-rows(Str $q --> List) {
     my $lc = $q.lc;
-    self!rows.grep({
+    my @all = %!by-nv.values.map(*.values).flat;
+    @all.grep({
         .<name>.lc.contains($lc) || (.<description> // '').lc.contains($lc)
     }).map({
         %( name => .<name>, version => .<version>,
