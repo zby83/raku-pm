@@ -32,7 +32,7 @@ method !curl-base-args(--> List) {
 
 # 找一个可用的 curl（Windows 上优先用 Git 自带的 curl，TLS 证书最全）
 method !curl-exe(--> Str) {
-    return 'curl' if %*ENV<RAKUPM_CURL>.defined;   # 允许用户显式指定
+    return %*ENV<RAKUPM_CURL> if %*ENV<RAKUPM_CURL>.defined;   # 允许用户显式指定（非标准路径/别名）
     for 'curl',
         'C:/Program Files/Git/usr/bin/curl.exe',
         'C:/Program Files (x86)/Git/usr/bin/curl.exe' -> $c {

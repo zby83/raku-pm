@@ -153,8 +153,12 @@ method !run-one-test(IO::Path $test, @inc, IO::Path $source --> List) {
     my $out = $proc.out ?? $proc.out.slurp(:close) !! '';
     my $err = $proc.err ?? $proc.err.slurp(:close) !! '';
     return (True, '') if $proc.exitcode == 0;
-    note $out if $out.chars;
-    note $err if $err.chars;
+    # 子测试的完整 TAP（含 not ok）直接透传到 stderr，会干扰 CI 的 2>&1 日志
+    # 解析、也易让用户误以为 raku-pm 本身失败。给每行加缩进前缀，与正式 TAP
+    # 流区分开（实测：grep '^not ok' 不再误匹配）。原始输出仍传给
+    # !hint-missing-tool 供「缺编译工具」识别，不受影响。
+    if $out.chars { note "  | $_" for $out.lines }
+    if $err.chars { note "  | $_" for $err.lines }
     self!hint-missing-tool($out ~ "\n" ~ $err);
     (False, $out ~ "\n" ~ $err)
 }
