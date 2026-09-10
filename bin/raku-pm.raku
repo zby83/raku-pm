@@ -128,7 +128,7 @@ sub help-text() {
                                                         还有包依赖它时会拒绝，--recursive 一并卸、--force 强卸
   rdepends <包或模块名>                                   反查谁依赖了它（反向依赖）
   autoremove [--dry]                                      回收不再被依赖的包（当初作为依赖装进来的那些）
-  self-upgrade [--from=<git-url>] [--dry] [--force]       升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库；--force 强制重装）
+  self-upgrade [--from=<git-url>] [--dry] [--force] [--no-test]  升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库；--force 强制重装；--no-test 升级时不跑测试相）
   self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
@@ -495,7 +495,7 @@ sub MAIN(*@args) {
             guarded('self-upgrade', {
             $client.self-upgrade(:current(raku-pm-version()),
                                  :dry(?%opts<dry>), :$src, :$from,
-                                 :force(?%opts<force>));
+                                 :force(?%opts<force>), :no-test(?%opts<no-test>));
             });
         }
         when 'self-remove' {

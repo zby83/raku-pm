@@ -27,19 +27,19 @@ my constant DEFAULT-UPSTREAM = 'https://gitee.com/skyter10086/raku-pm.git';
 # （git HEAD 即权威版本，不与已装版本号做比较）。
 method self-upgrade(Str :$current = '', Bool :$dry = False,
                     Str :$source = '', Str :$from = '',
-                    Bool :$force = False --> Nil) {
+                    Bool :$force = False, Bool :$no-test = False --> Nil) {
     # 1) 显式 --from：从指定 git 远端升级（最高优先级，覆盖一切）
     if $from.trim.chars {
-        self!upgrade-from-remote($from.trim, :$dry, :$force);
+        self!upgrade-from-remote($from.trim, :$dry, :$force, :$no-test);
         return;
     }
     # 2) 当前这份来自 git 仓库（开发者模式）：直接 pull 该仓库 + 本地重装
     if $source.trim.chars && self!in-git-repo($source.trim) {
-        self!upgrade-from-git($source.trim, :$dry);
+        self!upgrade-from-git($source.trim, :$dry, :$no-test);
         return;
     }
     # 3) 默认：从上游 git 远端（gitee）拉取升级
-    self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry, :$force);
+    self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry, :$force, :$no-test);
 }
 # 判断某目录是否位于某个 git 仓库内（向上查找 .git）。
 # 用于 self-upgrade 识别「当前这份 raku-pm 是从源码仓库跑的」。
@@ -182,7 +182,8 @@ method !collect-content(IO::Path $dir, Str $prefix, %out --> Nil) {
 #
 # 先做升级检查（版本 + 提交号内容比对），已是最新就不下载不安装 ——
 # git-cache 的 pull 是增量的，检查本身代价很小。
-method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False --> Nil) {
+method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
+                          Bool :$no-test = False --> Nil) {
     die "升级 raku-pm 需要 git，请先安装 Git 并加入 PATH"
         unless self!has-git;
     say "==> 从 git 远端升级 raku-pm：{$url}";
@@ -206,7 +207,7 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False -
     # :force($force || $need) —— 「版本相同但内容已变」这个场景必须 force，
     # 否则 install-chain 的「已安装跳过」会把这次重装拦掉；用户显式 --force 同理。
     self.install-from-git($url, :$dry, :force($force || $need),
-                          :preserve-version);
+                          :preserve-version, :$no-test);
     say "";
     say "✓ raku-pm 已从 git 远端升级（{$url}）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
@@ -214,7 +215,7 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False -
 }
 # 从当前这份所在的 git 仓库升级 raku-pm 自己：git pull 最新 + 从本地源码重装。
 # 这是开发者自装/自跑 raku-pm 时 self-upgrade 的优化路径（省一次 clone）。
-method !upgrade-from-git(Str $repo-dir, Bool :$dry = False --> Nil) {
+method !upgrade-from-git(Str $repo-dir, Bool :$dry = False, Bool :$no-test = False --> Nil) {
     # 1) 拉取最新（仅当装了 git、且非 --dry）。
     #    --ff-only：不会把本地提交和远端合并，避免误吞本地改动；
     #    若有未提交改动或分叉导致 pull 失败，降级为「用当前本地源码重装」并提示。
@@ -238,7 +239,7 @@ method !upgrade-from-git(Str $repo-dir, Bool :$dry = False --> Nil) {
     }
 
     # 2) 从本地源码重装（:force 保证覆盖，即便版本号未变也同步最新代码）。
-    self.install-from-dir($repo-dir.IO, :$dry, :force);
+    self.install-from-dir($repo-dir.IO, :$dry, :force, :$no-test);
     say "";
     say "✓ raku-pm 已从本地仓库升级（{ $did-pull ?? '已 git pull 最新' !! '使用当前本地源码' }）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
