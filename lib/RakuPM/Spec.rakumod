@@ -59,7 +59,7 @@ method parse(Str $spec --> Hash) {
             if $word.chars && $p < $s.chars && $s.substr($p, 1) eq '<' {
                 %out<module> = $s.substr(0, $i) unless $seen-phaser;
                 $seen-phaser = True;
-                my $e = $s.index('>', $p + 1);
+                my $e = self.close-bracket-index($s, $p);
                 my $val = $e.defined ?? $s.substr($p + 1, $e - $p - 1) !! '';
                 %out{$word} = $val if $word eq 'ver' | 'auth' | 'api';
                 $i = $e.defined ?? $e + 1 !! $s.chars;
@@ -70,6 +70,45 @@ method parse(Str $spec --> Hash) {
     }
     %out<module> .= trim;
     %out
+}
+
+# 找 phaser 值的闭合括号下标（$open-at 是开括号 `<` / `(` 的下标）。找不到返回 Nil。
+#
+# 【为什么不能裸 index($close)】请求串用 `<>` 当外壳，而「大于」运算符 `>=` / `>`
+# 自带一个 `>`，且它可能紧跟开括号、也可能出现在区间里：
+#     Foo:ver<>=0.1.0>          → 值是 `>=0.1.0`
+#     Foo:ver<>0.1.0>           → 值是 `>0.1.0`
+#     Foo:ver<>=1.0, <2.0>      → 值是 `>=1.0, <2.0>`（内部还有个 `<2.0>` 的 `>`）
+# 裸 index('>') 会在第一个 `>` 处就闭合 → 值被截成空串/半截 —— 约束静默退化成
+# 「任意版本 `*`」或丢右界（"装错版本"级别的静默 bug，不报错）。
+#
+# 【也不能直接 rindex('>')】多 phaser 串 `Foo:ver<>=1.0>:auth<zef:x>` 里，
+# 全局最后一个 `>` 属于 `:auth<>`，会把两个 phaser 的值连在一起。
+#
+# 【做法】先求【本次 phaser 值的右边界】：从开括号往后找下一个 phaser 起点
+# （`:word<` / `:word(`），找不到就到串尾。版本约束与 auth 值里都不含 `:`（auth
+# 里的 `:` 如 `zef:x` 后面不跟 `<`，不会被误判），所以这个边界是可靠的。
+# 再在边界内 rindex 取最后一个 $close。
+method close-bracket-index(Str $s, Int $open-at, Str $close = '>' --> Int) {
+    my $limit = $s.chars;
+    my $j = $open-at + 1;
+    while $j < $s.chars {
+        if $s.substr($j, 1) eq ':' {
+            my $k = $j + 1;
+            my $w = '';
+            while $k < $s.chars && $s.substr($k, 1) ~~ /<alnum>/ {
+                $w ~= $s.substr($k, 1);
+                $k++;
+            }
+            my $nc = $k < $s.chars ?? $s.substr($k, 1) !! '';
+            if $w.chars && ($nc eq '<' || $nc eq '(') { $limit = $j; last }
+        }
+        $j++;
+    }
+    my $seg = $s.substr($open-at + 1, $limit - $open-at - 1);
+    my $idx = $seg.rindex($close);
+    return Nil unless $idx.defined;
+    $open-at + 1 + $idx
 }
 
 # 约束字符串是否合法（search 这类查询命令用它决定「ver 部分当约束还是当关键词」）。

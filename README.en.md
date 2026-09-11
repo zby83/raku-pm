@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.4>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.5>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1064,6 +1064,12 @@ repository.
   dependents.
 - **Constraint semantics**: `>=`/`>`/`<=`/`<` are ranges; `=` and `==` are
   **exact matches**; comma-joined constraints are AND; `*` or empty means any.
+- **How to write them in a request string** (same for `install` / `search` /
+  `installed` / `store`): `Foo:ver<>=1.0>` (≥), `Foo:ver<>1.0>` (>),
+  `Foo:ver<<=1.0>` (≤), `Foo:ver<<1.0>` (<), `Foo:ver<>=1.0, <2.0>` (range).
+  `>=` also has the equivalent suffix form `Foo:ver<1.0+>` (at-least).
+  Note the trailing `>` is the phaser's **closing bracket**, not part of the
+  constraint itself.
 
 ### 4. Installing a scripting language = handing sources to Raku's repo machinery
 

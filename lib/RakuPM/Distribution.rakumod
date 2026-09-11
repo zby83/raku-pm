@@ -457,7 +457,10 @@ method !parse-req-str(Str $s --> List) {
                 $name-set = True;
                 my $open  = $s.substr($p, 1);
                 my $close = $open eq '<' ?? '>' !! ')';
-                my $e = $s.index($close, $p + 1);
+                # 闭合括号定位统一走 RakuPM::Spec.close-bracket-index：裸 index('>')
+                # 会把「大于」运算符 `>=` / `>` 自带的 `>` 当闭合，把约束截成空串
+                # （`Foo:ver<>=1.0>` 静默退化成"任意版本"）。查询侧 Spec.parse 同一份。
+                my $e = RakuPM::Spec.close-bracket-index($s, $p, $close);
                 # 闭合括号缺失 → 依赖串畸形，无法继续解析，到此收尾
                 last unless $e.defined;
                 my $val = $s.substr($p + 1, $e - $p - 1);

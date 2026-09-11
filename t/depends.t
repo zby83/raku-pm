@@ -4,7 +4,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
 use RakuPM::Version;
 
-plan 23;
+plan 28;
 
 # ===== 数组形式 depends（真实生态里大量存在，曾因只处理 runtime.requires 而丢失）=====
 my %d-array = RakuPM::Distribution.normalize-dependencies(
@@ -104,6 +104,22 @@ ok $nA2.grep('Bar'), 'Bar:from<native>:ver<2.0> → 仍进 native 列表';
 # 普通 raku 依赖（只 :ver）约束保留
 my ($rA3,) = RakuPM::Distribution.normalize-dependencies-and-native-libs('Baz:ver<3.0>');
 is $rA3<Baz>, '3.0', 'Baz:ver<3.0> → raku 依赖表，约束 3.0';
+
+# ===== >= / > 解析修复（0.37.5）：运算符自带的 > 不能被当闭合括号 =====
+# 裸 index('>') 会把 `Foo:ver<>=0.1.0>` 截成空约束 —— 静默退化成「任意版本」，
+# 依赖约束 `>=` 完全失效（是"装错版本"级别的静默 bug，不是报错）。
+my ($rG,) = RakuPM::Distribution.normalize-dependencies-and-native-libs('Foo:ver<>=0.1.0>');
+is $rG<Foo>, '>=0.1.0', 'Foo:ver<>=0.1.0> → 约束 >=0.1.0（不再被截成空串）';
+my ($rG2,) = RakuPM::Distribution.normalize-dependencies-and-native-libs('Foo:ver<>0.1.0>');
+is $rG2<Foo>, '>0.1.0', 'Foo:ver<>0.1.0> → 约束 >0.1.0';
+my ($rG3,) = RakuPM::Distribution.normalize-dependencies-and-native-libs('Foo:ver<>=1.0, <2.0>');
+# 值本身是 `>=1.0, <2.0`（串尾 `>` 是 phaser 闭合括号；右界 `<` 是运算符）
+is $rG3<Foo>, '>=1.0, <2.0', 'Foo:ver<>=1.0, <2.0> → 区间左界 >= 正确、右界不丢';
+# 多 phaser：ver 值里带 > 时闭合括号定位不能串到后面的 :from
+my ($rG4, $nG4) = RakuPM::Distribution.normalize-dependencies-and-native-libs(
+    'Foo:ver<>=0.1.0>:from<native>');
+is $rG4.elems, 0, 'ver<>=0.1.0> + from<native>：不进 raku 依赖表';
+is $nG4.join(','), 'Foo', 'ver<>=0.1.0> + from<native>：仍归入 native-libs';
 
 # ===== D 硬化（0.37.1）：损坏 JSON 的 META 文件抛出清晰报错（含文件名）=====
 # 不再把底层 "Malformed JSON" 栈甩给用户；由调用方（Local 仓库）的 try 兜住后跳过。

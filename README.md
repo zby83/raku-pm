@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.4>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.5>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -931,6 +931,11 @@ method source-dir-for(Str $name, Str $version)  # 源码目录（本地仓库才
 - **拓扑排序**（Kahn 算法）：保证依赖先于被依赖者安装。
 - **约束语义**：`>=`/`>`/`<=`/`<` 是范围；`=` 与 `==` 是**精确匹配**；
   多个约束用逗号连接是 AND 关系；`*` 或空表示任意。
+- **请求串里怎么写**（`install` / `search` / `installed` / `store` 同款）：
+  `Foo:ver<>=1.0>`（≥）、`Foo:ver<>1.0>`（>）、`Foo:ver<<=1.0>`（≤）、
+  `Foo:ver<<1.0>`（<）、`Foo:ver<>=1.0, <2.0>`（区间）。
+  `>=` 还有等价的后缀写法 `Foo:ver<1.0+>`（at-least）。
+  注意串尾那个 `>` 是 phaser 的**闭合括号**，不属于约束本身。
 
 ### 4. 脚本语言安装 = 把源码交给 Raku 的仓库机制
 
