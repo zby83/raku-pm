@@ -15,6 +15,7 @@
 
 use RakuPM::Distribution;
 use RakuPM::Store;
+use RakuPM::Version;
 use JSON::Fast;
 
 unit class RakuPM::Lock;
@@ -117,7 +118,10 @@ method check-against(@dists --> List) {
     for @dists -> $dist {
         if %locked{$dist.name}:exists {
             my $lv = %locked{$dist.name}<version>;
-            if $lv ne $dist.version {
+            # 版本比较走 semver，不能用字符串 ne：
+            # "1.0.0" ne "1.0" 会被误判成版本漂移，乱报冲突。
+            if RakuPM::Version.from-string($lv)
+               .cmp(RakuPM::Version.from-string($dist.version)) != Same {
                 @conflicts.push({
                     name     => $dist.name,
                     locked   => $lv,

@@ -841,7 +841,11 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
 
     # CUR 侧
     for self!repo.installed.grep({ (.meta<name> // '') eq $name }) -> $d {
-        next if $ver.chars && ($d.meta<version> // '') ne $ver;
+        # 版本比较走 semver（E 修复）：用户写 `:ver<1.0>` 应匹配已装的 1.0.0，
+        # 字符串 ne 会漏掉（"1.0" ne "1.0.0" → 整包被卸载）。
+        next if $ver.chars
+            && RakuPM::Version.from-string($d.meta<version> // '')
+               .cmp(RakuPM::Version.from-string($ver)) != Same;
         self!repo.uninstall($d);
     }
 
@@ -861,7 +865,10 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
         next unless $ver.chars;             # 目标包 + 整包卸载 → 这条直接丢弃
         # 目标包 + 按版本卸载 → 只去掉那一个版本；全没了就整条移除
         my @vs = (|@(%e<versions> // []), (%e<version> // ''))
-                   .grep({ .chars && $_ ne $ver })
+                   # 版本比较走 semver（E 修复）：去掉的是与 $ver 语义相等的那个版本，
+                   # 不是字符串不相等的那一堆。
+                   .grep({ .chars && RakuPM::Version.from-string($_)
+                                     .cmp(RakuPM::Version.from-string($ver)) != Same })
                    .unique
                    # 按 semver 排，别用字符串字典序（0.9.2 与 0.13.0 的坑）
                    .sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) });

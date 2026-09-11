@@ -16,7 +16,7 @@ sub rm-tree(IO::Path $d) {
     $d.rmdir;
 }
 
-plan 14;
+plan 16;
 
 my $store = RakuPM::Store.new(:root("$tmp/store".IO));
 my $inst  = RakuPM::Installer.new(:target($tmp.IO), :store($store));
@@ -67,5 +67,15 @@ $lock.ensure-entry($newpkg, :store($store));
 is $lock.locked-version("NewPkg"), "1.0", 'ensure-entry 补记新条目';
 $lock.ensure-entry(json-dist("2.0.0"), :store($store));
 is $lock.locked-version("JSON"), "1.0.0", 'ensure-entry 不覆盖已有条目';
+
+# --- Lock：E 修复（0.37.2）— 版本比较走 semver，不是字符串 ne ---
+# 锁里 1.0.0、本次解析 1.0 是同一版本，不应报冲突；
+# 旧代码 `ne` 把 "1.0.0" ne "1.0" 当成版本漂移，误报冲突。
+my $lock-e = RakuPM::Lock.new(:path("$tmp/raku-pm-e.lock".IO));
+$lock-e.write((json-dist("1.0.0"),), :store($store));
+is $lock-e.check-against((json-dist("1.0"),)).elems, 0,
+   'E: 锁 1.0.0 与解析 1.0 视为同一版本（不误报冲突）';
+is $lock-e.check-against((json-dist("1.5.0"),)).elems, 1,
+   'E: 锁 1.0.0 与解析 1.5.0 仍报冲突';
 
 done-testing;
