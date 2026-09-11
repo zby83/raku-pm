@@ -173,7 +173,9 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? 
         version   => $dist.version,
         auth      => $dist.auth,
         api       => '1',
-        provides  => self!provides-with-paths($root.add('lib'), $dist.provides),
+        # 「模块名 → lib/ 相对路径」已上移到 RakuPM::Distribution（消费侧与生产侧
+        # 共用的单一实现处），这里只调用，不再自带一份私有实现。
+        provides  => RakuPM::Distribution.provides-with-paths($root, $dist.provides),
         depends   => $dist.depends.keys.sort.List,
         # 只声明「磁盘上真实存在」的资源：声明了却找不到会让 CUR::Installation
         # 装不上，宁可少声明也别瞎声明（文件缺失属于包本身的问题，另说）。
@@ -260,27 +262,10 @@ method !resource-exists(IO::Path $res-dir, Str $name --> Bool) {
     False
 }
 
-# 模块名 -> lib/ 下的相对路径，如 Foo::Bar → lib/Foo/Bar.rakumod。
-# 两种扩展名都认（.rakumod 与 .pm6；老包用 .pm6）。找不到的模块直接跳过——
-# provides 里写了但文件不存在，写进 META6.json 只会让 CUR::Installation 装不上。
-#
-# 注意：.rakudoc 是 RakuDoc 文档文件，不是可加载模块，绝不能算进 provides——
-# 否则 Rakudo 的模块加载器会去"加载"一个文档文件而失败。所以扩展名列表里没有它。
-method !provides-with-paths(IO::Path $lib, @modules --> Hash) {
-    my %h;
-    for @modules.unique -> $mod {
-        my @parts = $mod.split('::');
-        for '.rakumod', '.pm6' -> $ext {
-            my @seg  = 'lib', |@parts[0..*-2], @parts[*-1] ~ $ext;
-            my $rel  = @seg.join('/');           # 统一正斜杠：Windows 的 \ 会让 Distribution::Path 拼错路径
-            if $lib.add(@seg[1..*].join('/')).e {
-                %h{$mod} = $rel;
-                last;
-            }
-        }
-    }
-    %h
-}
+# 原 !provides-with-paths（模块名 → lib/ 相对路径）已上移到
+# RakuPM::Distribution.provides-with-paths —— 那里是「发行版 ↔ 磁盘文件」的
+# 归属地，消费侧（本类入库写 META6.json）与生产侧（refresh / check / dist）
+# 共用一份。反方向 RakuPM::Distribution.scan-provides（扫 lib/ 反推模块名）也在那儿。
 
 # 从 store 读出一个 Distribution
 method get(Str $name, Str $version --> RakuPM::Distribution) {

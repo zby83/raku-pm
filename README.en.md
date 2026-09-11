@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.5>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.6>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -834,6 +834,13 @@ module, so it is excluded), using forward
 slashes throughout (Windows backslashes make `Distribution::Path` build bogus
 paths). Modules declared in `provides` with no file behind them are skipped —
 including them would just make the install fail.
+
+> Both directions now live in `RakuPM::Distribution`:
+> `provides-with-paths` (module name → path) and `scan-provides`
+> (scan `lib/` → module names). They used to be a private `Store` method
+> (and only the first direction existed). After the move, the consumer side
+> (admission writing `META6.json`) and the future producer side
+> (`refresh` / `check` / `dist`) share one implementation.
 
 ### Coexisting with zef: two versions of the same module
 

@@ -511,3 +511,75 @@ method to-meta-json(--> Str) {
         depends     => %!depends,
     }, :sorted-keys);
 }
+
+# ============ 「发行版 ↔ 磁盘上的 lib/」两个方向 ============
+#
+# 为什么放在 Distribution 而不是 Store：这是「发行版 ↔ 文件」的知识，与
+# from-meta-file / from-meta6-file（读盘）和 to-meta-json（写盘）同类——
+# Distribution 本来就不是纯数据模型。而且它有两个消费方：
+#   · 消费侧：Store 入库时写标准 META6.json 要用（provides 要「模块名=>路径」）
+#   · 生产侧：将来的 refresh / check / dist 要用（重生成 META6.json）
+# 单一实现处，避免两边各抄一份再漂移（同 Repository::Matching 的理由）。
+
+# 模块名 -> META6 provides 需要的「发行版根相对路径」，如 Foo::Bar → lib/Foo/Bar.rakumod。
+# 两种扩展名都认（.rakumod 与 .pm6；老包用 .pm6）。找不到的模块直接跳过——
+# provides 里写了但文件不存在，写进 META6.json 只会让 CUR::Installation 装不上。
+#
+# 注意：.rakudoc 是 RakuDoc 文档文件，不是可加载模块，绝不能算进 provides——
+# 否则 Rakudo 的模块加载器会去"加载"一个文档文件而失败。所以扩展名列表里没有它。
+method provides-with-paths(IO::Path $root, @modules --> Hash) {
+    my $lib = $root.add('lib');
+    my %h;
+    for @modules.unique -> $mod {
+        my @parts = $mod.split('::');
+        for '.rakumod', '.pm6' -> $ext {
+            my @seg  = 'lib', |@parts[0..*-2], @parts[*-1] ~ $ext;
+            my $rel  = @seg.join('/');           # 统一正斜杠：Windows 的 \ 会让 Distribution::Path 拼错路径
+            if $lib.add(@seg[1..*].join('/')).e {
+                %h{$mod} = $rel;
+                last;
+            }
+        }
+    }
+    %h
+}
+
+# 反方向：扫 root/lib 下的模块源文件 —— 反推模块名列表（provides 的候选全集）。
+#
+# 与 provides-with-paths 互为反向：那边是「给模块名找路径」，这边是「看磁盘上有什么」。
+# 作者侧 refresh / new / check 需要它（等价于 mi6 的 AutoScanPackages）：
+# 把 lib/ 当真相，重生成 META6.json 的 provides。
+#
+# 只看 .rakumod / .pm6（.rakudoc 是文档不是模块）；跳过任何以 `.` 开头的路径段
+# （典型 .precomp —— 那是 Rakudo 加载时生成的派生字节码，不是源码）。
+method scan-provides(IO::Path $root --> List) {
+    my $lib = $root.add('lib');
+    return () unless $lib.d;
+    my %seen;
+    for self!walk-source-files($lib) -> $f {
+        my @seg = $f.relative($lib).Str.subst('\\', '/', :g).split('/').grep(*.chars);
+        next unless @seg.elems;
+        my $leaf = @seg.pop;
+        $leaf = $leaf.subst(/'.' \w+ $/, '');    # 去掉扩展名（/'.'/ 是字面点号）
+        next unless $leaf.chars;
+        @seg.push($leaf);
+        %seen{@seg.join('::')} = True;
+    }
+    %seen.keys.sort.List
+}
+
+# 递归收集目录下的模块源文件，跳过以 `.` 开头的路径段。
+method !walk-source-files(IO::Path $dir --> List) {
+    my @out;
+    for $dir.dir.sort({ .basename }) -> $e {
+        next if $e.basename.starts-with('.');
+        if $e.d {
+            @out.append(self!walk-source-files($e));
+        }
+        else {
+            my $b = $e.basename.lc;
+            @out.push($e) if $b.ends-with('.rakumod') || $b.ends-with('.pm6');
+        }
+    }
+    @out.List
+}

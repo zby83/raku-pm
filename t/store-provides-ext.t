@@ -3,10 +3,15 @@ use JSON::Fast;
 use RakuPM::Distribution;
 use RakuPM::Store;
 
-# 回归（0.37.3 / 复查报告 C）：provides 路径反推（!provides-with-paths）时，
+# 回归（0.37.3 / 复查报告 C）：provides 路径反推
+# （0.37.6 起在 RakuPM::Distribution.provides-with-paths，原 Store 私有方法）时，
 # .rakudoc 是 RakuDoc 文档，不是可加载模块，绝不能算进 META6.json 的 provides。
 # 否则 Rakudo 的模块加载器会去"加载"一个文档文件而失败。同时确认 .rakumod 与
 # .pm6 仍被正确识别。
+#
+# 本文件测的是【行为结果】（入库后写出的 META6.json），所以实现上移到
+# Distribution 后它应继续通过 —— 正好当这次迁移的回归守护。
+# 两个方向的直接单测在 t/provides-scan.t。
 #
 # 注意：C 修复发生在「路径反推」那一层（写进 META6.json 的 provides=Hash{名=>路径}），
 # 不是 raku-pm 自己的 META.json（那里只存模块名清单，保留 Foo::Baz 是合法的）。
