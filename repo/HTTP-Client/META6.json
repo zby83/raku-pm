@@ -3,6 +3,8 @@
   "version": "1.2.0",
   "auth": "demo:raku",
   "description": "HTTP 客户端，依赖 JSON 做序列化",
-  "provides": ["HTTP::Client"],
+  "provides": {
+    "HTTP::Client": "lib/HTTP/Client.rakumod"
+  },
   "depends": { "JSON": ">= 1.0.0" }
 }

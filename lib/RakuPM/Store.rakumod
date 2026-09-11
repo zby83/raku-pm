@@ -182,7 +182,6 @@ method !declared-resources($dist, IO::Path $source? --> List) {
     my @out = |@($dist.resources // ());
     if $source.defined {
         my $m6 = $source.add('META6.json');
-        $m6 = $source.add('META.json') unless $m6.e;
         if $m6.e {
             my %meta = (try { from-json($m6.slurp) }) // %();
             my $r = %meta<resources>;

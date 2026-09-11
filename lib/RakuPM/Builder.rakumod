@@ -81,8 +81,7 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
         # 元数据用 Distribution::Path 从源码目录现读（builder 类可能要用
         # META6 里的非标准字段，比如 MakeFromJSON 的 "build" 哈希）。
         my $meta-file = $source.add('META6.json');
-        $meta-file = $source.add('META.json') unless $meta-file.e;
-        die "{$dist.name}：META6 声明了 builder '$bn' 但找不到 META6.json/META.json"
+        die "{$dist.name}：META6 声明了 builder '$bn' 但找不到 META6.json"
             unless $meta-file.e;
 
         my $esc-src  = self!quote($source.absolute);

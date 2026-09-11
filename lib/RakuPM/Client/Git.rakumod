@@ -57,7 +57,7 @@ method install-from-dir(IO::Path $dir,
     die "目录不存在：{$path}" unless $path.d;
 
     my $meta = self!find-meta-file($path);
-    die "{$path} 里找不到 META6.json / META.json，无法识别为一个发行版"
+    die "{$path} 里找不到 META6.json，无法识别为一个发行版"
         unless $meta.defined;
 
     my $dist = RakuPM::Distribution.from-meta-file($meta);
@@ -77,12 +77,12 @@ method install-from-dir(IO::Path $dir,
         }
     }
 }
-# 在一个目录里找元数据文件，优先 Raku 标准的 META6.json
+# 在一个目录里找元数据文件：只认 Raku 标准的 META6.json
+# （0.37.0 起不再回退 META.json：第三方包永远只有 META6.json，
+# 回退读一个本不该存在的 META.json 只会误把杂散文件当发行版）
 method !find-meta-file(IO::Path $dir --> IO::Path) {
-    for 'META6.json', 'META.json' -> $name {
-        my $f = $dir.add($name);
-        return $f if $f.e;
-    }
+    my $f = $dir.add('META6.json');
+    return $f if $f.e;
     IO::Path
 }
 # git / 本地目录两条安装路径的公共部分。

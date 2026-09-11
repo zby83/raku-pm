@@ -63,7 +63,7 @@ chmod +x ~/.local/bin/raku-pm
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
-| `RAKUPM_REPO` | 本地仓库根（扫描其下 `META6.json` 或 `META.json`） | 当前目录 `.` |
+| `RAKUPM_REPO` | 本地仓库根（扫描其下 `META6.json`） | 当前目录 `.` |
 | `RAKUPM_TARGET` | 安装目标根（store / site / git-cache / 锁文件） | `~/.raku-pm` |
 
 ### 从 git URL 安装
@@ -117,7 +117,7 @@ clone 目录这一项。
 
 - 仓库会被 `git clone --depth 1` 到 `$RAKUPM_TARGET/git-cache/<host>/<repo>.git/`，**下次装同一仓库走 `git pull --ff-only`**，不重新下载。
 - 版本号固定用 `0.0.0-<git-sha7>`，auth 用 `git:<host>`——因为我们不解析 git tag 当版本，纯粹拿 HEAD。
-- 解析 `META6.json`（Raku 标准格式）而非我们自己的 `META.json`。两种格式 `Distribution.from-meta-file` 都认。
+- 解析 `META6.json`（Raku 标准格式）；0.37.0 起只认 `META6.json`，不再回退我们自己的简化版 `META.json`（store 内部仍保留 `META.json` 作反向还原用）。
 - 依赖同样受 `--dry` / `--no-test` / `--locked` / `--no-native-check` 控制，锁文件记录整条链。
 - 仓库必须带 `META6.json` 才认；缺这个文件会报错。
 - **`depends` 里写裸 git URL 也认**（zef 同款非标准写法）。Draku 的 META6.json 就依赖
@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.36.21>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -884,9 +884,9 @@ raku-pm clean --name=RakuPM   # 只看某一个发行版
 
 ## 核心设计思想
 
-### 1. 发行版 = 元数据文件（META.json）
+### 1. 发行版 = 元数据文件（META6.json）
 
-每个包是一个目录，根下有个 `META.json` 描述它：
+每个包是一个目录，根下有个 `META6.json` 描述它：
 
 ```json
 {
@@ -962,9 +962,9 @@ raku-pm install ./some-dist            # 装指定子目录
 raku-pm install /abs/path/to/dist      # 绝对路径也行
 ```
 
-它读目录里的 `META6.json`（或 `META.json`）认出发行版，然后
+它读目录里的 `META6.json` 认出发行版，然后
 **递归解析依赖 → 自底向上装依赖 → 最后装这个包**。目录里没有
-`META6.json` / `META.json` 会直接报错。
+`META6.json` 会直接报错。
 
 > **别用 `RAKUPM_REPO=<发行版根目录>` 来替代。** Local 仓库的布局是
 > 「一个仓库目录下挂多个发行版子目录」（`repo/DistA/META6.json`），它**只扫子目录**；
@@ -1172,7 +1172,7 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 ```bash
 raku -Ilib t/version.t        # 版本解析与约束匹配（15 项）
 raku -Ilib t/store-lock.t     # 存储、版本切换、锁文件（11 项）
-raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（11 项）
+raku -Ilib t/meta6-local.t    # META6.json 解析与本地仓库（14 项）
 raku -Ilib t/depends.t        # depends 的多种写法归一化，含 :from<native>（18 项）
 raku -Ilib t/by-distro-depends.t  # 平台条件依赖 by-distro.name：按当前平台取舍，不再把 Hash 当模块名（13 项）
 raku -Ilib t/external-deps.t  # :from<bin>/:from<Perl5> 外部命令与 {"any":...} 多选一（17 项）

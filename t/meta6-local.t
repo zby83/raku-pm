@@ -53,7 +53,7 @@ my @names = $repo.all-distributions;
 is @names.elems, 1, 'Local repo 识别 META6.json';
 is @names[0], 'File::Temp', '发行版名字取自 META6';
 
-# ===== 旧版 META.json 仍能工作（回归） =====
+# ===== 0.37.0 起：不再回退 META.json，旧版 META.json 不再被当发行版识别 =====
 mkdir "$tmp/JSON-legacy";
 "$tmp/JSON-legacy/META.json".IO.spurt(to-json({
     name    => 'JSON',
@@ -65,8 +65,8 @@ mkdir "$tmp/JSON-legacy";
 
 $repo = RakuPM::Repository::Local.new(:root($tmp.IO));
 my @names2 = $repo.all-distributions.sort;
-is @names2.join(','), 'File::Temp,JSON',
-   '同一目录下 META6.json 与 META.json 同时被识别';
+is @names2.join(','), 'File::Temp',
+   '0.37.0 起 META.json 不再被当发行版识别（只有 META6.json 算数）';
 
 # ===== auth 写成数组的老包：不能崩，要归一成字符串 =====
 # 用户实测（装 KittyTorrents::Archive 0.1.1）：它的 META6.json 里

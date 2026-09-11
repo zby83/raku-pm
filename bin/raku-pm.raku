@@ -256,9 +256,9 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   raku-pm install ./some-dist            装指定子目录
   raku-pm install /abs/path/to/dist      绝对路径也行
 
-  它会读目录里的 META6.json（或 META.json）认出发行版，然后
+  它会读目录里的 META6.json 认出发行版，然后
   【递归解析依赖】→ 自底向上装依赖 → 最后装这个包。
-  目录里没有 META6.json / META.json 会直接报错。
+  目录里没有 META6.json 会直接报错。
 
   ※ 不能用 `RAKUPM_REPO=<发行版根目录>` 来替代：Local 仓库的布局是
     「一个仓库目录下挂多个发行版子目录」（repo/DistA/META6.json），
@@ -278,8 +278,7 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
 
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
-  RAKUPM_REPO        本地仓库根（扫描其下 META6.json    默认: 当前目录
-                     或 META.json）
+  RAKUPM_REPO        本地仓库根（扫描其下 META6.json）    默认: 当前目录
                      ※ 调用级设置，会覆盖 repositories.json 里存的本地路径
   RAKUPM_TARGET      安装目标根                         默认: ~/.raku-pm
                      （store/ + site/ + git-cache/ + 锁文件）

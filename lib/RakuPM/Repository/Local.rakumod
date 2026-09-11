@@ -1,6 +1,6 @@
 # RakuPM::Repository::Local — 本地目录仓库
 #
-# 一个目录下每个子目录是一个「发行版」，里面带 META.json。
+# 一个目录下每个子目录是一个「发行版」，里面带 META6.json（0.37.0 起只认 META6.json）。
 # 用于安装本地开发中的包（zef install . 那种场景）。
 
 use RakuPM::Distribution;
@@ -31,7 +31,7 @@ method refresh(--> Nil) {
 }
 
 # 扫描 root 下所有含 META*.json 的子目录，构建索引。
-# 优先 META6.json（Raku 标准），回退 META.json（我们的简化版）。
+# 只认 Raku 标准 META6.json（0.37.0 起不再回退 META.json：第三方包永远只有 META6.json）。
 # 注意：目录名不重要，身份由 meta 文件里的 name+version 决定。
 # 这样同一个发行版的多个版本可以放在任意目录（如 JSON/ 与 JSON2/）。
 method !index(--> Hash) {
@@ -43,16 +43,14 @@ method !index(--> Hash) {
 
     if $!root.d {
         for $!root.dir.grep(*.d) -> $dir {
-            # 优先 Raku 标准 META6.json
+            # 只认 Raku 标准 META6.json（0.37.0 起：不再把 META.json 当同义文件，
+            # 第三方包永远只有 META6.json；回退读一个本不该存在的 META.json 只会
+            # 误把杂散 / 无关文件当发行版）。
             my $meta = $dir.add('META6.json');
             my $parser = 'from-meta6-file';
-            unless $meta.e {
-                $meta = $dir.add('META.json');
-                $parser = 'from-meta-file';
-                next unless $meta.e;
-            }
+            next unless $meta.e;
 
-            # 目录仓库要容忍杂散/损坏的 META 文件：某个子目录里的 META.json
+            # 目录仓库要容忍杂散/损坏的 META6 文件：某个子目录里的 META6.json
             # 可能不是发行版元数据（比如把生态索引整个 dump 进去的数组），
             # 解析失败时跳过该目录，别让一个坏文件拖垮整个 install。
             my $dist;
@@ -81,30 +79,28 @@ method !index(--> Hash) {
         # RakuPM 没发布到任何生态索引，local:. 又看不见根上的 META6.json。
         # 现在两种布局都认：容器目录（repo/DistA/META6.json）与单包目录
         # （my-pkg/META6.json）。根上没有 META 文件时行为与以前完全一致。
-        for <META6.json META.json> -> $fname {
-            my $root-meta = $!root.add($fname);
-            next unless $root-meta.e;
-            my $parser = $fname eq 'META6.json' ?? 'from-meta6-file' !! 'from-meta-file';
-            # 根目录自己的 META 也可能是坏文件（典型：把生态索引数组当成了
-            # META.json）。解析失败就跳过、继续看另一个文件名，别拖垮 install。
+        my $root-meta = $!root.add('META6.json');
+        if $root-meta.e {
+            # 根目录自己的 META6.json 也可能是坏文件（典型：把生态索引数组当成了
+            # META6.json）。解析失败就跳过、别拖垮 install。
             my $dist;
             try {
-                $dist = RakuPM::Distribution."$parser"($root-meta);
+                $dist = RakuPM::Distribution.from-meta6-file($root-meta);
                 CATCH {
                     default {
                         note "raku-pm: 忽略无法解析的本地 META 文件 {$root-meta}：{.message}";
                     }
                 }
             }
-            next unless $dist.defined;
-            my $name   = $dist.name;
-            %dist-meta{$name}.push($dist);
-            %dist-version{$name}.push($dist.version);
-            %source-dir{"$name\0{$dist.version}"} = $!root;
-            for @(($dist.provides) // []) -> $mod {
-                %providers{$mod}.push($name);
+            if $dist.defined {
+                my $name   = $dist.name;
+                %dist-meta{$name}.push($dist);
+                %dist-version{$name}.push($dist.version);
+                %source-dir{"$name\0{$dist.version}"} = $!root;
+                for @(($dist.provides) // []) -> $mod {
+                    %providers{$mod}.push($name);
+                }
             }
-            last;   # META6.json 优先，有它就不再看 META.json
         }
     }
     %!idx-cache = %(providers => %providers, versions => %dist-version,

@@ -1,7 +1,8 @@
 # RakuPM::Distribution — 一个「发行版」的数据模型
 #
 # 对应 zef 里的 META6.json 概念：一个发行版 = 名字 + 版本 + 作者 + 提供的模块 + 依赖。
-# 我们用一个 JSON 文件 (META.json) 来描述它，任何包都要带这个文件。
+# 第三方包永远只带 Raku 标准的 META6.json（0.37.0 起不再回退 META.json）；
+# raku-pm 自己在 store 内部另写一份 META.json 仅用于反查，两者格式都靠 from-meta-file 解析。
 
 use JSON::Fast;
 use RakuPM::Spec;

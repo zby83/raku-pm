@@ -71,7 +71,7 @@ Two environment variables control the paths; both have defaults:
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `RAKUPM_REPO` | local repo root (scans for `META6.json` / `META.json`) | cwd `.` |
+| `RAKUPM_REPO` | local repo root (scans for `META6.json`) | cwd `.` |
 | `RAKUPM_TARGET` | install root (store / site / lockfile / git-cache) | `~/.raku-pm` |
 
 ### Installing from a git URL
@@ -133,8 +133,9 @@ Also:
   reinstalling the same repo does a `git pull --ff-only` instead of a fresh clone.
 - The version is always `0.0.0-<git-sha7>` and the auth is `git:<host>` — we don't
   parse git tags into versions, we just take HEAD.
-- `META6.json` (the Raku standard) is parsed, not our own `META.json`.
-  `Distribution.from-meta-file` handles both.
+- `META6.json` (the Raku standard) is parsed. As of 0.37.0 we no longer fall
+  back to our own `META.json` — third-party packages always ship `META6.json` only
+  (the store still keeps its own `META.json` for reverse-restore).
 - Dependencies obey `--dry` / `--no-test` / `--locked` / `--no-native-check`, and
   the lockfile records the whole chain.
 - A repo without `META6.json` is rejected with an error.
@@ -155,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.36.21>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1009,7 +1010,7 @@ failures are summarized at the end.
 
 ### 1. A distribution *is* a metadata file
 
-Every package is a directory with a `META.json` at its root:
+Every package is a directory with a `META6.json` at its root:
 
 ```json
 {
@@ -1096,9 +1097,9 @@ raku-pm install ./some-dist            # a subdirectory
 raku-pm install /abs/path/to/dist      # an absolute path
 ```
 
-It reads `META6.json` (or `META.json`) out of the directory to identify the
+It reads `META6.json` out of the directory to identify the
 distribution, then **resolves dependencies recursively → installs them
-bottom-up → installs this package last**. No `META6.json` / `META.json` in the
+bottom-up → installs this package last**. No `META6.json` in the
 directory is a hard error.
 
 > **Don't substitute `RAKUPM_REPO=<dist root>` for this.** The Local repository
@@ -1318,7 +1319,7 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 ```bash
 raku -Ilib t/version.t           # version parsing & constraint matching (15)
 raku -Ilib t/store-lock.t        # store, version switching, lockfile (11)
-raku -Ilib t/meta6-local.t       # META6.json parsing & local repo (11)
+raku -Ilib t/meta6-local.t       # META6.json parsing & local repo (14)
 raku -Ilib t/depends.t           # normalising the many shapes of depends, incl. :from<native> (18)
 raku -Ilib t/by-distro-depends.t # by-distro.name platform-conditional deps (13)
 raku -Ilib t/external-deps.t     # :from<bin>/:from<Perl5> external commands & {"any":...} alternatives (17)

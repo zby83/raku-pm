@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "auth": "demo:raku",
   "description": "极简 JSON 编解码库",
-  "provides": ["JSON"],
+  "provides": {
+    "JSON": "lib/JSON.rakumod"
+  },
   "depends": {}
 }
