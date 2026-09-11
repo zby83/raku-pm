@@ -42,6 +42,19 @@ has RakuPM::Lock      $.lock;
 # 装完把 bin wrapper 也复制进 rakudo site/bin（zef 同款：装完即用）。
 # 默认 False（库调用方/测试不该动系统目录）；CLI（bin/raku-pm.raku）显式开。
 has Bool $.promote-bin = False;
+# 测试并发度（0 = auto = min(核数, 文件数, 8)）；CLI --test-jobs / 环境变量
+# RAKUPM_TEST_JOBS 可覆盖。测试是进程隔离的，并发只加速、不改变单文件结果。
+has Int $.test-jobs = 0;
+# 单测试超时（秒，默认 300）；CLI --test-timeout / 环境变量 RAKUPM_TEST_TIMEOUT 可覆盖。
+# 超时即 kill 子进程并判该文件失败（含复验）。
+has Int $.test-timeout = 0;
+# 运行时覆盖并发度 / 超时（供 install* 各入口、含 role 方法使用）。
+# 注意：不能直接调 $.test-jobs(...) / $.test-timeout(...) 设值 —— 生成的 public
+# accessor 带 is rw 形参，在 role 里用同名局部变量调用会变成「传了 2 个参数」，
+# 报 "Too many positionals passed; expected 1 argument but got 2"（已实测复现）。
+# 用显式 setter 绕过这个 Rakudo 怪癖。
+method set-test-jobs(Int $n --> Nil)    { $!test-jobs    = $n }
+method set-test-timeout(Int $n --> Nil) { $!test-timeout = $n }
 # 自装 raku-pm 时的 RAKULIB 遮蔽警告：每个进程只提示一次，避免重复刷屏
 # 同时让测试可以断言「确实出了警告」而不是 grep stderr。
 # 标记、提示方法都是 public，便于测试访问；项目本身只在自己内部调用。
@@ -78,6 +91,11 @@ submethod TWEAK(:$repo-root) {
     # 修正 Git Bash / MSYS 路径
     $!target = normalize-path($!target.Str);
     my $rr     = normalize-path(($repo-root // '.').Str);
+
+    # 测试并发 / 超时：先吃环境变量；CLI 的 --test-jobs / --test-timeout
+    # 会在 install* 入口里覆盖（install / install-from-git / install-from-dir）。
+    $!test-jobs   = (try (%*ENV<RAKUPM_TEST_JOBS> // 'auto').Int) // 0;
+    $!test-timeout = (try (%*ENV<RAKUPM_TEST_TIMEOUT> // 300).Int) // 300;
 
     # 仓库是【数组】：可同时挂多个生态索引（zef / rea / cpan…）+ 本地目录。
     # 来源优先级：repositories.json > RAKUPM_ECOSYSTEM（可逗号分隔多个）> 默认 zef。
@@ -208,7 +226,12 @@ method install(Str $module, Str $constraint = '',
                Bool :$no-test = False, Bool :$no-build = False,
                Bool :$no-test-deps = False,
                Bool :$no-native-check = False, Bool :$force = False,
-               Bool :$allow-test-failure = False --> Nil) {
+               Bool :$allow-test-failure = False,
+               Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+
+    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值（0 = 用默认 / 用环境变量）
+    $!test-jobs    = $test-jobs    if $test-jobs    > 0;
+    $!test-timeout = $test-timeout if $test-timeout > 0;
 
     # --locked 要求锁文件已存在（对齐 Cargo 语义）：没有锁直接报错，而不是静默放行。
     self!assert-lock-exists($locked);

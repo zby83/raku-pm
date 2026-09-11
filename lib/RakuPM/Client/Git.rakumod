@@ -14,8 +14,13 @@ method install-from-git(Str $url,
                         Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$preserve-version = False,
-                        Bool :$allow-test-failure = False --> Nil) {
+                        Bool :$allow-test-failure = False,
+                        Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
+
+    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值
+    self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
+    self.set-test-timeout($test-timeout) if $test-timeout > 0;
 
     # clone（或复用已有 clone）并读出 META6.json
     my $cache-dir = self!ensure-git-clone($url);
@@ -52,9 +57,14 @@ method install-from-dir(IO::Path $dir,
                         Bool :$no-test = False, Bool :$no-build = False,
                         Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
-                        Bool :$allow-test-failure = False --> Nil) {
+                        Bool :$allow-test-failure = False,
+                        Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
     my $path = $dir.absolute.IO;
     die "目录不存在：{$path}" unless $path.d;
+
+    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值
+    self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
+    self.set-test-timeout($test-timeout) if $test-timeout > 0;
 
     my $meta = self!find-meta-file($path);
     die "{$path} 里找不到 META6.json，无法识别为一个发行版"

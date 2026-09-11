@@ -40,7 +40,16 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
                       .sort;
     return unless @tests.elems;
 
-    say "  · 运行测试：{$dist.name} {$dist.version}";
+    # 并发度：0 = auto = min(核数, 文件数, 8)。测试是【进程隔离】的（每文件一个
+    # raku 子进程），并发只加速、不改变单个测试的结果；但同一发行版的多个测试
+    # 文件共享源码目录与 t/lib，极少数包会因「并发写临时文件 / 端口争用」偶发
+    # 失败 —— 下面的「串行复验」就是为这种假失败兜底。
+    my $cores = (try $*KERNEL.cpu-cores) // 4;
+    my $jobs = self.test-jobs > 0 ?? self.test-jobs
+             !! min($cores, @tests.elems, 8);
+    $jobs max= 1;
+
+    say "  · 运行测试：{$dist.name} {$dist.version}（{@tests.elems} 个文件，并发 $jobs）";
     my $lib       = $source.add('lib');
     # 依赖从 CUR::Installation 里加载（inst# 前缀不可省，否则读不到多版本元数据）
     my $repo-spec = self.installer.raku-lib-spec;
@@ -57,64 +66,115 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     @inc.push('-I', $source.add('t/lib').Str) if $source.add('t/lib').d;
     @inc.push('-I', $repo-spec);
 
-    my @fails;        # 收集「重试也挂」的用例文件名（--allow-test-failure 时不中断）
-    my @fail-outputs; # 对应的完整输出，用于识别「已知平台 bug」
-    my $fail = 0;
-    for @tests -> $test {
-        my ($ok, $text) = self!run-one-test($test, @inc, $source);
-        if $ok {
-            say "    ✓ {$test.basename}";
-            next;
-        }
+    # 日志目录：<target>/log/<dist-name>/<version>/<test-basename>.log
+    # 每个测试文件的完整输出都落盘（重装覆盖），前台只显示成败与失败首行。
+    my $log-dir = self.target.add('log').add($dist.name).add($dist.version);
 
-        # 失败了 —— 但先别急着判死：并发/时序敏感的测试会【偶发】失败
-        # （典型如 stress.rakutest）。实测 Concurrent::Stack 1.3 的
-        # stress.rakutest 连跑 10 次要挂 3 次，那是上游的竞态（push 丢数据
-        # 导致 pop 空栈），不是 raku-pm 的问题 —— 可也不该让用户为一个概率
-        # 装不上包。所以重试一次：只重跑这一个文件，重试再挂才算真失败。
-        note "    ✗ {$test.basename}";
-        say "    ↻ {$test.basename} 失败，重试一次（并发/时序敏感的用例会偶发失败）";
-        my ($ok2, $text2) = self!run-one-test($test, @inc, $source);
-        if $ok2 {
-            say "    ✓ {$test.basename}（重试通过 —— 这个用例本身不稳定）";
+    # 并发跑所有测试文件（每文件一个独立子进程，进程隔离但非沙箱）
+    my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs);
+
+    # ---- 前台汇总：通过打 ✓；失败只印第一行（其余进日志）----
+    my @fails;        # 收集「复验也挂」的用例文件名
+    my @fail-outputs; # 对应的完整输出，用于识别「已知平台 bug」
+    for @results -> %r {
+        if %r<ok> {
+            say "    ✓ {%r<test>.basename}";
         }
         else {
-            note "    ✗ {$test.basename}（重试仍失败）";
-            $fail++;
-            @fails.push($test.basename);
-            @fail-outputs.push($text2);
+            note "    ✗ {%r<test>.basename}";
+            if %r<output>.chars {
+                my $first = %r<output>.lines.first(*.chars) // '';
+                note "    | $first" if $first.chars;
+            }
+            @fails.push(%r<test>.basename);
+            @fail-outputs.push(%r<output>);
         }
     }
-    if $fail {
-        if $allow-test-failure {
-            # 软通过：把失败用例列在 warning 里给用户看，不中断 install。
-            # 用例场景：Log::Async 0.0.17 的 t/12-context.rakutest 在 Windows 上
-            # 必挂（Log::Async::Context.generate 用 .contains('Log/Async') 过滤
-            # 自己的帧，Windows 路径是 Log\Async，正斜杠子串匹配不上 → 把模块
-            # 自己的帧当 caller 返回 —— 这是 Log::Async 上游 bug，不是 raku-pm 的）。
-            note "⚠ 测试失败：{$dist.name} 有 $fail 个用例未通过（--allow-test-failure 软通过）：";
-            for @fails -> $n { note "    · $n" }
-            note "  这通常意味着上游包有平台特定的已知 bug。";
-            note "  取消 --allow-test-failure 重新跑可看到完整报错。";
-            return;
+
+    # ---- 并发失败必须串行复验一次，确认不是假失败 ----
+    # 并发/时序敏感的用例（如 Concurrent::Stack 的 stress.rakutest）会偶发失败，
+    # 复验通过即视为 flake，不让一次概率性失败阻断安装；复验仍挂才算真失败。
+    if @fails.elems {
+        say "    ↻ 串行复验 {@fails.elems} 个失败用例一次（并发/时序敏感的用例会偶发失败）";
+        my @still-fail;
+        my @still-outputs;
+        for @fails -> $name {
+            my %orig = @results.first({ .<test>.basename eq $name });
+            # :serial —— 复验这轮不再重复打印「缺命令」提示
+            my %r2 = self!run-one-test-async(%orig<test>, @inc, $source, $log-dir, :serial);
+            if %r2<ok> {
+                say "    ✓ $name（复验通过 —— 这个用例本身不稳定）";
+            }
+            else {
+                @still-fail.push($name);
+                @still-outputs.push(%r2<output>);
+            }
         }
-        # 全部失败都能识别为「Windows 平台上的已知上游 bug」→ 自动软通过，
-        # 不让一个与 raku-pm 无关的上游 bug 阻断 Windows 上的安装。判定够窄
-        # （具体包 + 测试文件 + 失败特征），真 bug 不会被掩盖。Linux/macOS 上
-        # 这些用例本就通过，不会走到这里。
-        my $combined = @fail-outputs.join("\n");
-        if @fails.map(-> $fn { is-known-windows-test-failure($dist.name, $fn, $combined) }).all {
-            note "⚠ 测试失败：{$dist.name} 有 $fail 个用例未通过，但被识别为";
-            note "  Windows 平台上的已知上游 bug（不影响包的实际使用），已自动软通过：";
-            for @fails -> $n { note "    · $n" }
-            note "  （例：Log::Async 的 t/12-context.rakutest 用 .contains('Log/Async')";
-            note "   过滤调用帧，Windows 反斜杠路径匹配不上 → 把模块自己的帧当 caller 返回）";
-            note "  想看完整报错可加 --allow-test-failure 重跑，或用 --no-test 跳过测试。";
-            return;
-        }
-        die "测试失败：{$dist.name} 有 $fail 个用例未通过（已自动重试过一次；"
-          ~ "仍要用 --no-test 跳过，或用 --allow-test-failure 软通过）";
+        @fails = @still-fail;
+        @fail-outputs = @still-outputs;
     }
+
+    if @fails.elems == 0 {
+        return;  # 全过（含复验翻盘的 flake）
+    }
+
+    if $allow-test-failure {
+        # 软通过：把失败用例列在 warning 里给用户看，不中断 install。
+        # 用例场景：Log::Async 0.0.17 的 t/12-context.rakutest 在 Windows 上
+        # 必挂（Log::Async::Context.generate 用 .contains('Log/Async') 过滤
+        # 自己的帧，Windows 路径是 Log\Async，正斜杠子串匹配不上 → 把模块
+        # 自己的帧当 caller 返回 —— 这是 Log::Async 上游 bug，不是 raku-pm 的）。
+        note "⚠ 测试失败：{$dist.name} 有 {@fails.elems} 个用例未通过（--allow-test-failure 软通过）：";
+        for @fails -> $n { note "    · $n" }
+        note "  这通常意味着上游包有平台特定的已知 bug。";
+        note "  完整日志在：$log-dir";
+        return;
+    }
+    # 全部失败都能识别为「Windows 平台上的已知上游 bug」→ 自动软通过，
+    # 不让一个与 raku-pm 无关的上游 bug 阻断 Windows 上的安装。判定够窄
+    # （具体包 + 测试文件 + 失败特征），真 bug 不会被掩盖。Linux/macOS 上
+    # 这些用例本就通过，不会走到这里。
+    my $combined = @fail-outputs.join("\n");
+    if @fails.map(-> $fn { is-known-windows-test-failure($dist.name, $fn, $combined) }).all {
+        note "⚠ 测试失败：{$dist.name} 有 {@fails.elems} 个用例未通过，但被识别为";
+        note "  Windows 平台上的已知上游 bug（不影响包的实际使用），已自动软通过：";
+        for @fails -> $n { note "    · $n" }
+        note "  （例：Log::Async 的 t/12-context.rakutest 用 .contains('Log/Async')";
+        note "   过滤调用帧，Windows 反斜杠路径匹配不上 → 把模块自己的帧当 caller 返回）";
+        note "  完整日志在：$log-dir";
+        return;
+    }
+    self!hint-missing-tool($combined);
+    die "测试失败：{$dist.name} 有 {@fails.elems} 个用例未通过（已自动重试过一次；"
+      ~ "完整日志在 $log-dir；仍要用 --no-test 跳过，或用 --allow-test-failure 软通过）";
+}
+
+# 并发跑多个测试文件：用 Channel 当信号量限制同时跑的子进程数（上限 $jobs）。
+# 每个文件交给 !run-one-test-async（异步、进程隔离、带超时）；返回结果列表。
+# $jobs <= 1 时退化为纯串行（与旧版行为一致，便于对照/调试）。
+method !run-tests-concurrent(@tests, @inc, IO::Path $source, IO::Path $log-dir,
+                             Int $jobs --> Array) {
+    return @tests.map(-> $test {
+        self!run-one-test-async($test, @inc, $source, $log-dir)
+    }).Array if $jobs <= 1;
+
+    # worker 池：先放 $jobs 个空闲槽，派发时取一个、子进程跑完释放一个，
+    # 从而把并发数稳定压在 $jobs 以内（不会因为 @tests 多就一次性全开）。
+    # 注意：$slots.receive 是【同步阻塞】的（返回取到的槽，不是 Promise），
+    # 不能 await 它；主线程在此阻塞等待空闲槽，worker 在别的线程跑。
+    my $slots = Channel.new;
+    $slots.send(True) for ^$jobs;
+    my @promises;
+    for @tests -> $test {
+        $slots.receive;     # 阻塞等一个空闲槽
+        @promises.push: start {
+            LEAVE $slots.send(True);  # 跑完释放槽
+            self!run-one-test-async($test, @inc, $source, $log-dir);
+        }
+    }
+    my @results = await @promises;
+    $slots.close;
+    @results;
 }
 # 计算测试文件的【调用路径】（相对发行版根目录，zef 语义）。
 # 公开方法（无 !）：让回归测试能直接钉死这个契约，不依赖真去跑一个子进程
@@ -125,19 +185,11 @@ method test-invocation-rel-path(IO::Path $test, IO::Path $source --> Str) {
     # absolute+relative 是为了不依赖 $test/$source 原本是不是相对形式。
     $test.absolute.IO.relative($source.absolute.IO).Str
 }
-# 跑单个测试文件，返回是否通过。失败时把 stdout/stderr 打出来便于排查。
-#
-# 【暂无超时】试过做，但本版 Rakudo（v2026.08）下做不到「超时且干净」：
-#   · run(:cwd) 有 cwd 但同步阻塞，拿不到 pid，超时也杀不掉；
-#   · Proc::Async 有 kill 但【没有 cwd 属性】，而 :cwd 正是 0.27.1 修
-#     「$?FILE 相对性」的关键（不少检查 $?FILE 的用例依赖它），不能让；
-#     Log::Async 12-context 在 Windows 上的失败另有上游原因（见 !run-tests 的
-#     已知平台失败识别），不是 :cwd 能解决的。
-#   · 折中成「超时后放弃等待」实测更糟 —— 外层的 run 会一直等子进程
-#     及其后代持有的 stdout 管道关闭，孙子进程（sleep 300）不死就永远不返回。
-# 要真正落地得走 shell wrapper（sh -c / cmd /c + cd + 路径转义）并杀进程树，
-# 那会引入命令注入面，收益（防坏包挂死）配不上这个风险，暂不做。
-method !run-one-test(IO::Path $test, @inc, IO::Path $source --> List) {
+# 跑单个测试文件（异步、进程隔离、带超时）。
+# 返回 %( test => IO::Path, ok => Bool, output => Str, timed-out => Bool )。
+# 完整输出写入 $log-dir/<basename>.log，前台只显示成败（失败详情见 !run-tests 汇总）。
+method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log-dir,
+                           Bool :$serial = False --> Hash) {
     # 【关键一】用【相对路径】调用测试文件（zef 语义）。zef 是在发行版根目录下
     # 跑 `raku t/foo.rakutest` 的，不少上游测试会把 $?FILE / callframe 的 file
     # 写进断言 —— 传绝对路径的话编译器记录的就是绝对路径，这类用例【必然】失败，
@@ -148,25 +200,76 @@ method !run-one-test(IO::Path $test, @inc, IO::Path $source --> List) {
     # 不是这里能修的。
     my $rel  = self.test-invocation-rel-path($test, $source);
     my @cmd  = 'raku', |@inc, $rel;
-    # 【关键二】必须把工作目录切到包自己的源码目录。理由见调用处的注释，
+
+    # Proc::Async：子进程对象，提供 stdout/stderr 两个 Supply + start 返回的
+    # Proc（含 .kill）。用 :!merge 让 stdout/stderr 各走一个 Supply，分别累加。
+    my $proc = Proc::Async.new(|@cmd, :!merge);
+    my $out  = '';
+    my $err  = '';
+    $proc.stdout.tap: -> $chunk { $out ~= $chunk };
+    $proc.stderr.tap: -> $chunk { $err ~= $chunk };
+
+    # 【关键二】必须把工作目录切到包自己的源码目录。理由见 !run-tests 注释，
     # 不设 :cwd 会让相对路径与 t/lib 全部错位 —— 那是「zef 能装、raku-pm
     # 装不了」的主因之一（zef 是在发行版根目录跑测试的）。
-    my $proc = run(|@cmd, :cwd($source.Str), :out, :err);
-    # 无论测试成败都要把 stdout/stderr 读完并关闭管道。
-    # Windows 上如果父进程持有子进程的管道句柄不释放，子进程可能无法真正退出，
-    # 句柄泄漏还会导致后续 run() 调用或 raku-pm 自身挂起（Prompt::Hidden
-    # 0.0.2 在 Windows PowerShell 下测试通过后卡死即因此）。
-    my $out = $proc.out ?? $proc.out.slurp(:close) !! '';
-    my $err = $proc.err ?? $proc.err.slurp(:close) !! '';
-    return (True, '') if $proc.exitcode == 0;
-    # 子测试的完整 TAP（含 not ok）直接透传到 stderr，会干扰 CI 的 2>&1 日志
-    # 解析、也易让用户误以为 raku-pm 本身失败。给每行加缩进前缀，与正式 TAP
-    # 流区分开（实测：grep '^not ok' 不再误匹配）。原始输出仍传给
-    # !hint-missing-tool 供「缺编译工具」识别，不受影响。
-    if $out.chars { note "  | $_" for $out.lines }
-    if $err.chars { note "  | $_" for $err.lines }
-    self!hint-missing-tool($out ~ "\n" ~ $err);
-    (False, $out ~ "\n" ~ $err)
+    # 关键更正（实测）：Proc::Async.new(:cwd) 被静默吞掉（签名是
+    # (Proc::Async $:: |)），但 start(:cwd) 生效（签名才带 :$cwd）。这版
+    # Rakudo 下只有 start 能传 :cwd，zef 也正是用 start(:cwd)。
+    my $timed-out = False;
+    my $exit;
+    my $p;
+    my $finished = False;
+    try {
+        $p = $proc.start(:cwd($source.Str));
+        # 取真实 PID：Proc::Async.start 返回的是 Promise，pid 本身也是个 Promise，
+        # 必须 await 一下才能拿到整数 PID（供 Windows 的 taskkill 用）。
+        my $pid = await $proc.pid;
+        # 超时看门狗：到点强制杀掉子进程。
+        # 关键（实测）：Windows 上 Proc::Async.kill 对任意信号都无效（子进程照跑
+        # 满 30s），必须走系统 taskkill /PID <pid> /F /T 才能真杀；Unix 上
+        # $p.kill(9)（SIGKILL）有效。用 $finished 守卫：进程已正常退出就不再杀，
+        # 否则一个很快通过的测试也会被误判超时。
+        my $timer = Promise.in(self.test-timeout).then: {
+            return if $finished;
+            $timed-out = True;
+            if $*DISTRO.is-win {
+                try {
+                    my $tk = run('taskkill', '/PID', ~$pid, '/F', '/T', :out, :err);
+                    $tk.out.slurp(:close) if $tk.out;
+                    $tk.err.slurp(:close) if $tk.err;
+                }
+            }
+            else {
+                try $p.kill(9);
+            }
+        };
+        $exit = await $p;
+        $finished = True;
+        CATCH { default {
+            $finished = True;
+            # 正常测试失败（exit ≠ 0）也会让 Proc::Async.start 的 Promise 破裂，
+            # 这【不是】启动失败：异常带 .proc（X::Proc::Unsuccessful），保留它用
+            # exitcode 判成败即可；只有真正起不来的情况才记「启动失败」。
+            $exit = (.can('proc') && .proc ?? .proc !! Nil);
+            if !$exit.defined {
+                $err ~= "启动/等待测试子进程失败：{.Str}\n";
+            }
+        } }
+    }
+    my $full = $out ~ $err;
+    my $ok   = $exit.defined && !$timed-out && $exit.exitcode == 0;
+
+    # 落日志：每个测试文件一份，重装覆盖（天然按「每发行版每版本每文件」隔离）。
+    try {
+        $log-dir.mkdir(:p) unless $log-dir.d;
+        my $header = $timed-out ?? "# 超时（>{self.test-timeout}s）已被终止\n" !! '';
+        $log-dir.add($test.basename ~ '.log').spurt($header ~ $full);
+    }
+
+    # 缺命令/编译器识别（仅首次打印，复验那轮 :serial 不重复刷）
+    self!hint-missing-tool($full) unless $ok || $serial;
+
+    %( test => $test, ok => $ok, output => $full, timed-out => $timed-out );
 }
 
 # 测试失败如果是因为【缺命令/编译器】，说清楚 —— 否则很容易被当成 raku-pm 的锅。

@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.7>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -840,6 +840,36 @@ $ raku-pm install Foo          # 另一个终端同时装别的包
 两个进程同时刷新会交错写出半份 JSON，而受害者是**下一次**命令（现场已消失，极难排查）。
 现在改成写临时文件 + `rename` 覆盖（同一分区上 rename 是原子的），读者只会看到
 旧文件或新文件。
+
+## 测试并发（0.38.0）
+
+安装时跑 `t/` 下的测试，**默认并发**执行：每个测试文件一个独立的 `raku` 子进程
+（进程隔离，但不是沙箱），并发度 `auto = min(CPU 核数, 测试文件数, 8)`。并发只加速、
+不改变单个测试的结果。
+
+```
+$ raku-pm install Foo
+  · 运行测试：Foo 0.1.0（3 个文件，并发 3）
+    ✓ 01-basic.rakutest
+    ✗ 02-race.rakutest
+    | Failed test 'concurrent push' at …/02-race.rakutest line 12
+    ↻ 串行复验 1 个失败用例一次（并发/时序敏感的用例会偶发失败）
+    ✓ 02-race.rakutest（复验通过 —— 这个用例本身不稳定）
+```
+
+几个要点：
+
+- **前台只印失败首行**，完整输出落 `<目标>/log/<包名>/<版本>/<测试文件>.log`
+  （`<目标>` 默认 `~/.raku-pm`），方便事后排查、不刷屏。
+- **并发失败自动串行复验一次**：时序敏感用例（如 `stress.rakutest`）会偶发失败，
+  复验通过即视为 flake，不让一次概率性失败阻断安装。
+- **超时**：`--test-timeout=N`（秒，默认 300）给每个测试文件设上限，超时即 `kill`
+  子进程并判该文件失败（仍会走上面的串行复验）。环境变量 `RAKUPM_TEST_TIMEOUT` 同效。
+- **并发度**：`--test-jobs=N` 指定并发数（`1` = 纯串行，与旧版一致）；环境变量
+  `RAKUPM_TEST_JOBS` 同效。极少数包会因「并发写临时文件 / 端口争用」偶发失败，
+  降到 `--test-jobs=1` 即可规避。
+- **已知平台 bug 软通过**（`Log::Async` 在 Windows 上的 `t/12-context.rakutest` 等）
+  与「缺编译工具」提示逻辑保持不变，照常生效。
 
 ## 缓存回收：`raku-pm clean`
 
