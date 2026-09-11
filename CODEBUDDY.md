@@ -4,7 +4,7 @@ This file provides guidance to CodeBuddy Code when working with code in this rep
 
 ## 仓库是什么
 
-`RakuPM`（META6.json 里的 `name`，当前 `0.36.21`）——仿 Raku 官方包管理器 zef 分层架构的**教学用**包管理器。约 7900 行 Raku，24 个 `provides` 模块 + 1 个 CLI。远端 `gitee.com/skyter10086/raku-pm`（master，公开仓库）。
+`RakuPM`（`META6.json` 里的 `name`；**版本号以 `META6.json` 为唯一事实来源，别在本文里硬编码**）——仿 Raku 官方包管理器 zef 分层架构的**教学用**包管理器。分两半：**消费侧**（找包/解析/下载/构建/测试/安装/升级/卸载/回收）与**生产侧**（作者侧，面向一个发行版目录，目前只有 `refresh`）。约 8500 行 Raku，27 个 `provides` 模块 + 1 个 CLI。远端 `gitee.com/skyter10086/raku-pm`（master，公开仓库）。
 
 不是玩具壳子：依赖解析、内容寻址存储、事务/世代回滚、`:from<native>` 跨系统探测、多索引合并都是真跑通的实现。README.md（中文）/ README.en.md（英文）是主要设计文档，架构、目录布局、设计取舍都写在里面，动手前先读对应章节。
 
@@ -39,6 +39,8 @@ RakuPM::Client      编排器，本身 does 四个 role：SelfManager / Tester /
      ├─ Repositories      仓库【列表】：repositories.json 持久化、别名、环境变量
      ├─ Resolver          递归解析 + 冲突检测 + 拓扑排序 → 自底向上安装顺序
      │    ├─ Repository (role)  ── Local（本地目录，目录即索引）/ Ecosystem（远程 JSON 索引）
+     │    │                      + Matching（「关键词↔发行版」匹配的唯一实现处；
+     │    │                        search/store/installed 共用，纯函数、可离线单测）
      │    ├─ Version            语义化版本与约束匹配
      │    └─ Spec               规格串解析（Foo:ver<1.2.3> / Foo@1.2.3），零依赖，install 与查询共用
      ├─ Store        包存储（多版本共存 + MD5 内容指纹）
@@ -47,6 +49,10 @@ RakuPM::Client      编排器，本身 does 四个 role：SelfManager / Tester /
      ├─ FileLock     跨进程 flock，写命令串行化（可重入、超时报错、进程被杀自动释放）
      ├─ Cleaner      clean/gc，默认只试算，--yes 才删
      └─ Lock         锁文件（精确版本 + 指纹 + native-libs）
+
+RakuPM::Author      生产侧（作者侧）：面向【一个发行版目录】。CLI 在构造 Client
+                    **之前**直接分发它 —— 不进 Client 树、不碰 target、不进写锁
+     └─ refresh     以磁盘为准重建 META6.json 的 provides（等价 mi6 的 AutoScanPackages）
 ```
 
 安装流水线（`Client.!install-chain`）：resolve → fetch → build → store → test → install → lock。其中 build/store/test/install/lock 整体包在一个**事务**里，任一包失败就回滚 target，全成功才落一个世代。
@@ -80,7 +86,7 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ## 测试约定
 
-- `t/`（39 个 `.t`，另有 `t/file-lock-helper.raku` 助手）是 `zef install` 会跑的那批，必须**安静**：任何往外喷 `⚠` / `[RakuPM]` 生产级警告的测试都要移到 `xt/`，否则安装日志看着像崩溃。`.workflow/master-pipeline.yml` 有洁净度守卫钉死这条。
+- `t/`（44 个 `.t`，另有 `t/file-lock-helper.raku` 助手）是 `zef install` 会跑的那批，必须**安静**：任何往外喷 `⚠` / `[RakuPM]` 生产级警告的测试都要移到 `xt/`，否则安装日志看着像崩溃。`.workflow/master-pipeline.yml` 有洁净度守卫钉死这条。
 - `xt/`（20 个）放重/网络/故意失败的集成测试，只判成败不判噪音。
 - 新增依赖类字段时**六处要同步**：`Distribution`、Ecosystem.fetch-distribution、Git 两分支、`Client.!ensure-*-deps`、CLI 开关。
 
@@ -102,6 +108,10 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **字符串插值陷阱（生成代码/脚本时高发）**：双引号里 `"use $name:ver<$target>"` 会把 `:ver<>` 当成 `$name` 的 adverb、整串被解析成一个变量名；双引号里 `%*ENV<RAKULIB>` 被 hash 插值成空、未声明的 `$v` 直接编译报错、`"...HKCU\Environment..."` 里的 `\E` 报 "Unrecognized backslash sequence"。**生成 wrapper / 模块源码 / heredoc 一律用单引号 `q:to/.../`**。
 - **签名与声明**：可选/必需位置参数不能排在命名参数之后（`method m(Bool :$x, %h)` 编译错）；`Hash %out` 是 `Associative[Hash]`（值也必须 Hash）不是普通哈希参数；`unit class` 文件里裸 `sub` 会变成 method；`unit role X;` 后直接接 body 不是 `{...}`，同文件还要放 class 时必须写在 `unit role` **之前**且 role 改用 block 形式（否则报「unit 太晚」/「类型未声明」）；**单行 class 里写两个 method 报 `Strange text after block`**，method 必须各占一行；`require` 是语句前缀不能放在赋值右侧，`my $x = require Foo` 报 "Undeclared routine" → 写 `(require Foo)`；三元是 `?? ... !!`；`<1.0>` 是 Rat 不是 Str，传进 `--> Str` 的位置拿到类型对象。
 - **其它杂项**：`<1.0 >1.0>` 这种带 `>` 的词引用会被第一个 `>` 提前闭合 → 用显式引号列表；`fmt('%02s')` 是**空格**填充且 `.base(16)` 大写 → hex 用 `.fmt('%02x')`；**带连字符的 named 简写 `:$site-abs` 在 6.d 不被识别，接收端拿到 undef，必须写全 `site-abs => $site-abs`**；`|@(...), (...)` 展开成多参数报 "Too many positionals"（外层再套一层括号）；`@attr = List-return` 不展平，`| $r` 长度 1 时返回单值会违反 `--> List`（用 `$r.List`）；Pair 赋给 `($a,$b)` 不解构（用 `.key`/`.value` 或 `.kv`）；`!build-index` 遍历写 `-> $row { my %row = $row }`，写 `-> %row` 会把 Hash 解构成单 pair（内层 key 变空串）；`is export` 的子例程在 `Pri::EXPORT` 里，use 之后要用**词法** `who()` 调用，`Pri::who()` 报 Could not find symbol。
+
+- **`for $标量变量` 对容器值只迭代【1 次】**（0.37.7 踩到）：`my $l = ('a','b','c').List; for $l -> $x {...}` 只跑**一轮**、`$x` 是**整个 List** —— 本该三行的输出会挤成一行（字符串插值把 List 拼成空格分隔）。`Array` / `Seq` / 列表字面量放进标量同样如此；只有 `@` 数组变量（`for @a`）才逐元素。方法调用结果**不受影响**（`for $out.lines` 正常，因为外面没有 Scalar 容器）。**解法：`for $x.list -> ...`（或 `.map`）**。顺带：`my @a = $l` **也不会**展平 —— `@a` 会变成「单元素 = 那个 List」。
+- **`is-deeply` 按容器类型严格比较**（0.37.6 踩到）：`my @got = <返回 List 的方法>` 会把结果装成 `Array`，`is-deeply @got, ('a','b')` 因 `Array eqv List` 为 False 而**假失败**（内容明明一样）。接 List 用标量（`my $got = ...`）。
+- **`/<[0-9]>/` 报 `Unsupported use of - as character range`**：Raku 字符类里的范围用 `..` 不是 `-` → 写 `/<[0..9]>/`（项目里既有写法如 `<[A..Za..z0..9._-]>`，注意那里的 `-` 在末尾才是字面量）。
 
 ### Windows / 跨平台
 

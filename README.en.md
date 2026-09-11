@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.6>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.7>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -213,6 +213,11 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
         │
         └── RakuPM::Lock            lockfile (exact versions + digests + native-libs,
                                     guarantees reproducibility)
+
+(this one is NOT in the Client tree — the CLI calls it directly, and it has
+ nothing to do with the install target)
+RakuPM::Author            producer side (authoring): works on a distribution directory
+        └── refresh               rebuild META6.json's provides from disk
 ```
 
 > `RakuPM::Client` itself is split by responsibility into four roles
@@ -1352,6 +1357,54 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 ✓ 完成。
 ```
 
+## Producer side (authoring)
+
+Every section above is the **consumer side** — "install what, and where". The
+other half of the lifecycle is the **producer side**: acting on **the
+distribution directory you are working on**, maintaining its metadata. Only
+`refresh` exists so far; the rest (scaffolding / build & package / publish) is
+not implemented yet and is covered today by `mi6` and `fez`.
+
+`refresh` solves a frequent and nasty problem: after you add a new module under
+`lib/`, or rename one, the `provides` in `META6.json` no longer matches disk.
+Keeping it by hand is easy to get wrong — and when `provides` is wrong, **other
+people's installs cannot `use` the module** (while everything looks fine
+locally).
+
+```bash
+raku-pm refresh              # rebuild provides for the current directory from disk
+raku-pm refresh ./some-dist  # target a specific directory
+raku-pm refresh --dry        # preview the changes only; write nothing
+```
+
+Example output:
+
+```
+==> 重建 META6.json 的 provides：/path/to/Web-App
+    磁盘 lib/ 下扫到 3 个模块
+  · 加入（磁盘上有、声明里没有）：
+      + Web-App
+      + Web::Legacy
+      + Web::Router
+  · 剔除（声明里有、磁盘上没有，写了也装不上）：
+      - Web::Ghost
+  ✓ 已更新 /path/to/Web-App/META6.json
+```
+
+Deliberately conservative scope — **only what disk can uniquely determine**:
+
+| Field | What `refresh` does |
+| --- | --- |
+| `provides` | **Fully rebuilt**: scan `lib/` → module names → relative paths (`.rakumod`/`.pm6` both recognised; `.rakudoc` is not a module) |
+| `resources` / `bin` | **Untouched.** Resources are managed by explicit declaration (mi6 likewise leaves them to `fez resource`); `bin` is a path array that disk cannot uniquely determine |
+| Everything else | Preserved verbatim (`name` / `version` / `auth` / `depends` / `tags` / `source-url` …) |
+| When nothing changed | **No file write** (no gratuitous mtime churn) |
+
+It is not in the `RakuPM::Client` tree, and it **takes no write lock and never
+touches the install target** — it only reads the directory you point it at.
+That is why the CLI dispatches it *before* constructing `Client`: changing one
+`META6.json` should not drag in the target / store / index cache.
+
 ## Tests
 
 ```bash
@@ -1486,10 +1539,35 @@ keyword).
 
 1. ~~**Dependency reclamation on uninstall**~~ — implemented, see below.
 2. ~~**Dependency-tree visualisation**: an `rdepends` reverse lookup.~~ — implemented, see below.
-3. **Incremental index updates**: the whole index is cached; no
-   ETag / If-Modified-Since.
-4. **Uninstalling a single version**: `uninstall` drops every version of a
-   distribution; there's no `uninstall Foo:ver<1.1.0>`.
+3. ~~**Incremental index updates**: the whole index is cached; no
+   ETag / If-Modified-Since.~~ ✅ **Implemented** (since 0.36.x): the `HTTP`
+   facade and both backends support conditional GET (`If-None-Match` → 304
+   reuses the cache), with the ETag kept in a sibling `<cache>.etag` file.
+   `RAKUPM_INDEX_TTL` controls the reuse window; once it expires we still ask
+   the server once (we just very likely get a 304).
+4. **Switching the active version after a downgrade**: see "the downgrade trap"
+   above — Raku's `use` (unconstrained) always picks the highest version, so
+   today the only way is to remove the higher ones with `--only`, or to
+   introduce raku-pm's own pinning (which would have to affect Rakudo's module
+   loading — expensive, deliberately not done).
+
+**Producer side (authoring)** — the other half of the lifecycle, alongside the
+consumer side above:
+
+| Capability | Status | Who does it today |
+| --- | --- | --- |
+| Rebuild `provides` in META6.json | ✅ `raku-pm refresh` (0.37.7) | mi6's `mi6 build` |
+| Scaffold a new distribution | ⬜ not yet | `mi6 new` / `fez init` |
+| Build & package (sdist) | ⬜ not yet | `mi6 build` + `dist.ini` plugins |
+| Version & changelog orchestration | ⬜ not yet | `mi6 release` |
+| Pre-flight check before publishing | ⬜ not yet | `fez review` |
+| Publish to the ecosystem | ⬜ not yet | `fez upload` |
+
+> Design stance: publishing will talk to the ecosystem API **directly over the
+> same protocol** (not wrap `fez`), so packages published by raku-pm remain
+> visible to, and manageable by, `fez`/`zef`. `publish` will insist on dry-run
+> first plus a second confirmation, because the ecosystem forbids re-uploading
+> a version (`auth` must match the uploader, `version=*` is rejected).
 
 ## Versioning
 

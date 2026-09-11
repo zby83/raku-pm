@@ -93,7 +93,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
         :version(%meta<version>),
         :auth(self!normalize-auth(%meta<auth>)),
         :description(%meta<description> // ''),
-        :provides(self!normalize-provides(%meta<provides>)),
+        :provides(self.normalize-provides(%meta<provides>)),
         :depends($dep-hash),
         :native-libs($native-list),
         :external-deps($external-list),
@@ -192,8 +192,12 @@ method !normalize-build-depends($d --> Hash) {
     self!normalize-depends($v)[0]
 }
 
-# provides 在两种格式里分别是 Array 与 Hash{name=>path}
-method !normalize-provides($p --> List) {
+# provides 在两种格式里分别是 Array 与 Hash{name=>path}。
+#
+# 【公开】与 normalize-dependencies 同性质：给「原始 META6 的 provides 字段」，
+# 归一化成模块名清单。from-meta-file 用它；生产侧（RakuPM::Author.refresh）
+# 也要用它来对比「声明里有什么 vs 磁盘上有什么」，所以不能再是 private。
+method normalize-provides($p --> List) {
     return () unless $p.defined;
     return $p.keys.List if $p ~~ Hash;
     return @$p.List    if $p ~~ Positional;

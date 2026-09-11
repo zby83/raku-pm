@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.6>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.7>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -178,6 +178,10 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │
         └── RakuPM::Lock            锁文件（精确版本 + 指纹 + native-libs，
                                     保证可复现）
+
+（下面这个不在 Client 树里 —— CLI 直接调用它，与安装目标无关）
+RakuPM::Author            生产侧（作者侧）：面向【一个发行版目录】
+        └── refresh               以磁盘为准重建 META6.json 的 provides
 ```
 
 > `RakuPM::Client` 本身再按职责拆成 4 个 role（`SelfManager` / `Tester` / `Git` /
@@ -1197,6 +1201,49 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 ✓ 完成。
 ```
 
+## 生产侧（作者侧）
+
+前面各节都是**消费侧**——「装什么、装到哪」。还有一半生命周期是**生产侧**：
+面向**你自己那个发行版目录**，维护它的元数据。这一半目前只有 `refresh`，
+其余环节（创建骨架 / 构建打包 / 发布）尚未实现，眼下分别由 `mi6` 与 `fez` 承担。
+
+`refresh` 解决一个高频且很坑的问题：往 `lib/` 里加了新模块、或改了模块文件名之后，
+`META6.json` 里的 `provides` 就与磁盘不一致了。手工维护极易漏，而 `provides` 一旦
+不对，**别人装出来的包就 `use` 不到**（你自己本地却看着没事）。
+
+```bash
+raku-pm refresh              # 以磁盘为准重建当前目录的 provides
+raku-pm refresh ./some-dist  # 指定目录
+raku-pm refresh --dry        # 只预览将要发生的改动，不写文件
+```
+
+输出示例：
+
+```
+==> 重建 META6.json 的 provides：/path/to/Web-App
+    磁盘 lib/ 下扫到 3 个模块
+  · 加入（磁盘上有、声明里没有）：
+      + Web-App
+      + Web::Legacy
+      + Web::Router
+  · 剔除（声明里有、磁盘上没有，写了也装不上）：
+      - Web::Ghost
+  ✓ 已更新 /path/to/Web-App/META6.json
+```
+
+语义边界（刻意保守，**只做能由磁盘唯一推导的事**）：
+
+| 字段 | refresh 怎么处理 |
+| --- | --- |
+| `provides` | **完全重建**：扫 `lib/` → 模块名 → 相对路径（`.rakumod`/`.pm6` 都认，`.rakudoc` 不算模块） |
+| `resources` / `bin` | **不动**。资源靠显式声明管理（mi6 也是单用 `fez resource`）；`bin` 是路径数组，无法从磁盘唯一确定 |
+| 其余字段 | 原样保留（`name` / `version` / `auth` / `depends` / `tags` / `source-url` …） |
+| 内容没变时 | **不写文件**（不去白改 mtime） |
+
+它不在 `RakuPM::Client` 树里，也**不进写锁、不碰安装目标**——只读你给的那个目录，
+所以 CLI 在构造 Client **之前**就把它分发出去了（不该为了改一个 META6.json 去初始化
+target / store / 索引缓存）。
+
 ## 测试
 
 ```bash
@@ -1324,7 +1371,25 @@ site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**�
 
 1. ~~**卸载时的依赖回收**~~ ✅ 已实现，见下节。
 2. ~~**依赖树可视化**：`rdepends` 反查谁依赖了我。~~ ✅ 已实现，见下节。
-3. **索引增量更新**：目前是整份索引缓存，没做 ETag / If-Modified-Since。
+3. ~~**索引增量更新**：整份索引缓存，没做 ETag / If-Modified-Since。~~
+   ✅ **已实现**（0.36.x 起）：`HTTP` 门面与两个后端都支持条件 GET
+   （`If-None-Match` → 304 复用缓存），ETag 单独存 `<cache>.etag`。
+   注意 `RAKUPM_INDEX_TTL` 控制复用窗口，TTL 一过仍会去问一次（只是大概率拿 304）。
 4. **降级后自动切换激活版本**：见上面「降级的坑」——Raku 的 `use`（无约束）永远
    取最高版本，所以只能靠 `--only` 卸掉更高的版本来实现，或者引入 raku-pm 自己的
    pin 机制（需影响 Rakudo 的加载，成本高，暂不做）。
+
+**生产侧（作者侧）**——与上面「消费侧」并列的另一半生命周期：
+
+| 能力 | 状态 | 眼下谁在做 |
+| --- | --- | --- |
+| 重建 META6.json 的 `provides` | ✅ `raku-pm refresh`（0.37.7） | mi6 的 `mi6 build` |
+| 创建发行版骨架 | ⬜ 待实现 | `mi6 new` / `fez init` |
+| 构建与打包（sdist） | ⬜ 待实现 | `mi6 build` + `dist.ini` 插件 |
+| 版本与变更编排（bump / `Changes`） | ⬜ 待实现 | `mi6 release` |
+| 上架前预检 | ⬜ 待实现 | `fez review` |
+| 发布到生态 | ⬜ 待实现 | `fez upload` |
+
+> 设计取向：发布走**同协议直连生态 API**（不 wrap `fez`），保证 raku-pm 发的包
+> `fez`/`zef` 都能看到、都能管；`publish` 会坚持 dry-run 优先 + 二次确认，
+> 因为生态侧规定同一版本不可重传（`auth` 必须与上传者匹配、拒绝 `version=*`）。

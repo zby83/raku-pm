@@ -276,6 +276,15 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   native sqlite3 --os=linux --distro=ubuntu
                               不切机器也能查「另一台机器该装什么」
 
+生产侧（作者侧）——直接作用于【当前这个发行版目录】，与安装目标无关：
+  refresh [路径]       以磁盘为准重建 META6.json 的 provides（默认当前目录）
+                       lib/ 下新增/改名的模块会加入；声明里有、磁盘上没有的
+                       会剔除（写了也装不上）；其余字段原样保留
+  refresh --dry        只预览将要发生的改动，不写文件
+
+  等价于 mi6 的 `mi6 build` 里「重生成 META6.json provides」那部分能力。
+  创建骨架 / 构建打包 / 发布（生产侧的其余环节）尚未实现。
+
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
   RAKUPM_REPO        本地仓库根（扫描其下 META6.json）    默认: 当前目录
@@ -321,6 +330,16 @@ sub MAIN(*@args) {
         else {
             @positional.push($a);
         }
+    }
+
+    # ---- 生产侧（作者侧）命令：与安装目标无关，不构造 Client、不进写锁 ----
+    # 刻意放在 Client 构造【之前】：它们只操作【当前这个发行版目录】，
+    # 不该为了改一个 META6.json 去初始化整条消费侧模块图
+    # （target / store / installer / 生态索引缓存）。
+    if $cmd eq 'refresh' {
+        my $path = (@positional[0] // '.').IO;
+        (require RakuPM::Author).refresh($path, :dry(?%opts<dry>));
+        exit 0;
     }
 
     # 安装目标根：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm
