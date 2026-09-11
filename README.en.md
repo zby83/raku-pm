@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.38.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.38.1>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -570,7 +570,8 @@ ship system libraries, so it:
 
 - strips such entries out of the Raku dependency table, never querying a repository
   for them;
-- probes the machine at install time and only warns about the ones **actually missing**.
+- probes the machine at install time and **aborts the install if any is missing** (lists which,
+  with install commands); `--no-native-check` skips the check but the library will still fail to load at runtime.
 
 The crux is that **one logical name maps to different files per OS**:
 
@@ -613,14 +614,16 @@ $ raku-pm install DB::SQLite
     → 全部就绪。
 ```
 
-When something is missing (Linux example):
+When something is missing (Linux example) the install **aborts immediately** instead of
+only warning (otherwise it would blow up later at the test/load stage with a long internal backtrace):
 
 ```
 本地库依赖检查（Linux/Unix，raku-pm 不打包系统库）：
     ✗ sqlite3  未找到 —— 本系统需要 libsqlite3.so / libsqlite3.so.0
                   安装：apt install libsqlite3-dev
-⚠  Linux/Unix 上缺少 1 个本地库：sqlite3
-   Raku 代码照常会装好，但运行时加载这些库会失败，请先按上面的命令装好。
+⚠  Linux/Unix 上缺少 1 个本地库，放弃安装：sqlite3
+   请先按上面的命令装好本地库，再重试安装。
+   （`raku-pm native <名字>` 可单独查询；如确需跳过本检查可加 --no-native-check，但运行时加载这些库仍会失败）
 ```
 
 Implemented in `RakuPM::NativeLib`, also queryable on its own:

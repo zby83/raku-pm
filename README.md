@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -494,7 +494,8 @@ role 里还有一份通用兜底（逐个版本物化后检查 provides）。
 （要的是 libsqlite3，不是 Raku 包）。raku-pm 不打包系统库，处理方式是：
 
 - 解析时把这类依赖从 Raku 依赖表里摘出来，绝不拿它去查仓库；
-- 安装时探测本机有没有，**只提示确实缺的那些**。
+- 安装时探测本机有没有，**缺任何一个就直接放弃安装**（提示缺哪些、给安装命令；
+  `--no-native-check` 可强行跳过，但运行时加载这些库仍会失败）。
 
 关键在于**同一个逻辑名在不同系统上是不同的文件**：
 
@@ -541,14 +542,16 @@ $ raku-pm install DB::SQLite
     → 全部就绪。
 ```
 
-缺失时（以 Linux 为例）：
+缺失时（以 Linux 为例）会**直接放弃安装**，不再只警告了事（否则要跑到测试 /
+加载阶段才炸，还附一大段内部调用栈）：
 
 ```
 本地库依赖检查（Linux/Unix，raku-pm 不打包系统库）：
     ✗ sqlite3  未找到 —— 本系统需要 libsqlite3.so / libsqlite3.so.0
                   安装：apt install libsqlite3-dev
-⚠  Linux/Unix 上缺少 1 个本地库：sqlite3
-   Raku 代码照常会装好，但运行时加载这些库会失败，请先按上面的命令装好。
+⚠  Linux/Unix 上缺少 1 个本地库，放弃安装：sqlite3
+   请先按上面的命令装好本地库，再重试安装。
+   （`raku-pm native <名字>` 可单独查询；如确需跳过本检查可加 --no-native-check，但运行时加载这些库仍会失败）
 ```
 
 实现在 `RakuPM::NativeLib`，也可以单独查：

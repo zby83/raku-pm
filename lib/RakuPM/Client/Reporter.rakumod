@@ -83,14 +83,16 @@ method !check-native-libs(@order --> Nil) {
 
     my @missing = @got.grep({ !$_<found> }).map(*<name>);
     if @missing {
-        note "";
-        note "⚠  {$nl.os-label} 上缺少 {@missing.elems} 个本地库：{@missing.join(', ')}";
-        note "   Raku 代码照常会装好，但运行时加载这些库会失败，请先按上面的命令装好。";
-        note "   （`raku-pm native <名字>` 可单独查询；--no-native-check 可跳过本检查）";
+        # 缺失即放弃安装：继续往下走也只会在「加载库」阶段才炸（如 Ductie 缺
+        # libduckdb.so 时 18 个测试失败），还附一大段内部调用栈，不如现在就明说。
+        # --no-native-check 由调用方在更外层跳过本方法，故这里不用再判那个开关。
+        die "⚠  {$nl.os-label} 上缺少 {@missing.elems} 个本地库，放弃安装："
+          ~ "{@missing.join(', ')}\n"
+          ~ "   请先按上面的命令装好本地库，再重试安装。\n"
+          ~ "   （`raku-pm native <名字>` 可单独查询；如确需跳过本检查，"
+          ~ "可加 --no-native-check，但运行时加载这些库仍会失败）";
     }
-    else {
-        say "    → 全部就绪。";
-    }
+    say "    → 全部就绪。";
 }
 # 展示 store 中缓存了哪些包。
 # :$name 可选 —— 给模块名时只看那一个（展示它的全部缓存版本与各自的完整路径）；

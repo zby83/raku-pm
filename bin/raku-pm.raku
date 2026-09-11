@@ -641,4 +641,19 @@ sub MAIN(*@args) {
         }
         default          { die "未知命令 '$cmd'（试试 `raku-pm help`）"; }
     }
+
+    # 顶层兜底：业务失败（测试未过 / 本地库缺失 / 用法错误等）只印干净消息，
+    # 不打印内部调用栈——否则用户会看到一大段 "in method … at … line …" 的崩溃信息。
+    # 要排查真正的内部 bug，设 RAKUPM_DEBUG=1 重跑即可看到完整栈。
+    CATCH {
+        default {
+            note .message;
+            if %*ENV<RAKUPM_DEBUG> {
+                note "";
+                note "--- 调试栈（RAKUPM_DEBUG 开启）---";
+                note .backtrace.Str;
+            }
+            exit 1;
+        }
+    }
 }
