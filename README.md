@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -728,7 +728,7 @@ $env:RAKULIB = "inst#C:\Users\...\.raku-pm\site"
 `provides` 是「模块名 => 相对路径」，比我们自己的 META.json 多一样东西。
 麻烦在于 `RakuPM::Distribution.provides` 只保存了模块名列表 —— 路径在解析生态
 索引时就被丢掉了 —— 所以入库时要**扫一遍 `lib/` 把路径反推回来**
-（`Foo::Bar` → `lib/Foo/Bar.rakumod`，`.pm6` / `.rakudoc` 也认），
+（`Foo::Bar` → `lib/Foo/Bar.rakumod`，`.pm6` 也认；注意 `.rakudoc` 是文档不是模块，不计），
 并且统一用正斜杠（Windows 的反斜杠会让 `Distribution::Path` 拼错路径）。
 provides 里写了但文件不存在的模块会被跳过 —— 写进去只会让安装失败。
 
