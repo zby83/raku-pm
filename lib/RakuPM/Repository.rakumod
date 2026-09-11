@@ -5,10 +5,19 @@
 # 这就是 zef 里 Zef::Repository::Ecosystems / LocalCache 的简化版。
 
 use RakuPM::Distribution;
+use RakuPM::Repository::Matching;
 
-unit role RakuPM::Repository;
+# 所有仓库共用「关键词 → 是否/多相关地匹配一个发行版」的判定：
+# match-score / match-exact / match-any 由这个 role 提供（唯一实现处，
+# 见 lib/RakuPM/Repository/Matching.rakumod）。search / store / installed /
+# install 的匹配语义因此收敛到一份。
+unit role RakuPM::Repository does RakuPM::Repository::Matching;
 
-# 核心接口：给定模块名，返回「能提供这个模块」的所有发行版（名字列表）
+# 核心接口：给定模块名，返回「能提供这个模块」的所有发行版（名字列表）。
+#
+# 这是 install 那条路的模块匹配：**精确**模块名反查（索引化 O(1)）。
+# 与 RakuPM::Repository::Matching.match-exact 的「模块名精确」档
+# （score 3）语义一致——查询命令与安装解析因此不会各有一套「匹配」定义。
 method find-providers(Str $module --> List) { ... }
 
 # 列出这个仓库里的全部发行版名字

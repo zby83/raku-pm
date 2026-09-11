@@ -447,15 +447,21 @@ method search-rows(Str $q --> List) {
     # 先 refresh 的路径，若这里不加载，%!by-nv 永远是空 → 搜什么都是空（即使远程
     # 索引里明明白白有这个包）。这是 0.36.12 修的「raku-pm search 查不到」根因。
     self.refresh unless $!loaded;
-    my $lc = $q.lc;
     my @all = %!by-nv.values.map(*.values).flat;
-    @all.grep({
-        .<name>.lc.contains($lc) || (.<description> // '').lc.contains($lc)
-    }).map({
-        %( name => .<name>, version => .<version>,
-           auth => self!auth-of($_), description => .<description> // '',
-           repo => $!name )
-    }).List
+    @all.map(-> $row {
+        # 匹配与相关度分级统一走 RakuPM::Repository::Matching（本类经基 role
+        # 组合而来）——不再在本类里维护一份评分逻辑。等级：0 名精确 / 1 名前缀 /
+        # 2 名子串 / 3 模块名精确 / 4 模块名前缀 / 5 模块名子串；只按模块名匹配，
+        # 不扫 description（扫描述会把「method xxx」这类方法名误当成匹配项）。
+        my $score = self.match-score(($row<name> // ''),
+                                     self!norm-provides($row<provides>).list, $q);
+        $score.defined
+            ?? %( name => $row<name>, version => $row<version>,
+                  auth => self!auth-of($row),
+                  description => $row<description> // '',
+                  repo => $!name, _score => $score )
+            !! Nil
+    }).grep(*.defined).List
 }
 
 # 下载 tar 包并解压，返回含 META6.json / lib 的源码目录。

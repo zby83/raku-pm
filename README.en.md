@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.3>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.37.4>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -189,6 +189,10 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
         │       │                  filters by "does this version really provide the module?", then ranks
         │       │
         │       ├── RakuPM::Repository (role)   repository abstraction (pluggable)
+        │       │       │                    └ mixes in Repository::Matching:
+        │       │       │                      the single implementation of
+        │       │       │                      "keyword ↔ distribution" matching
+        │       │       │                      (shared by search/store/installed/install)
         │       │       ├── Repository::Local        local directory repo
         │       │       └── Repository::Ecosystem    remote JSON ecosystem (zef/rea/cpan…)
         │       │
@@ -1225,9 +1229,11 @@ raku -Ilib bin/raku-pm.raku search 'JSON::Fast:ver<1.0+>'  # queries accept inst
 raku -Ilib bin/raku-pm.raku repos          # list configured repos
 raku -Ilib bin/raku-pm.raku installed      # installed packages and versions
 raku -Ilib bin/raku-pm.raku installed Foo  # just Foo's versions (* = active)
+raku -Ilib bin/raku-pm.raku installed Web::App  # module name accepted (exact): finds the Web-App dist
 raku -Ilib bin/raku-pm.raku installed 'Foo:ver<1.0>'  # only versions matching the constraint; :auth<> too
 raku -Ilib bin/raku-pm.raku store          # local store (* active; each version + full cache path)
 raku -Ilib bin/raku-pm.raku store Foo      # just Foo's cached versions and their full paths
+raku -Ilib bin/raku-pm.raku store Web::App # module name accepted (exact), same as installed
 raku -Ilib bin/raku-pm.raku store 'Foo@1.0'   # @ shorthand likewise; filter cached versions
 raku -Ilib bin/raku-pm.raku version 'Foo:ver<1.0>'  # filter installed versions by the constraint
 raku -Ilib bin/raku-pm.raku lock           # lockfile contents
@@ -1235,6 +1241,24 @@ raku -Ilib bin/raku-pm.raku verify         # check installed packages for tamper
 raku -Ilib bin/raku-pm.raku native sqlite3 # is a system library present?
 raku -Ilib bin/raku-pm.raku env            # how to set RAKULIB
 ```
+
+> **One matching rule, shared by search / store / installed / install**
+> (`RakuPM::Repository::Matching`, a repository-layer role; both
+> `RakuPM::Repository` and `RakuPM::Client::Reporter` `does` it, so one edit
+> keeps all four in sync). A keyword matches only the **dist name + provided
+> module names** — description is *not* scanned, because descriptions often say
+> "provides method xxx", which would drag method names into the results
+> (that is why `search method` used to return a pile of packages).
+> - `search`: fuzzy match + relevance ranking (name exact < name prefix <
+>   name substring < module exact < module prefix < module substring);
+> - `store` / `installed`: **exact** match (exact dist name or exact module
+>   name, so `installed Web::App` finds the dist `Web-App`, while
+>   `installed Web` does not over-match);
+> - `install`: indexed exact module-name lookup (`find-providers`, i.e. the
+>   "module exact" tier above).
+>
+> The rule is a pure function (it only takes name / module names / keyword),
+> so `t/match.t` tests it **with no repo and no HTTP stub**.
 
 ### Repository management
 

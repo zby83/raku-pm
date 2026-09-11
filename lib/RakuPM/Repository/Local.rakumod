@@ -136,24 +136,27 @@ method all-distributions(--> List) {
 # `raku-pm list` 看得到（它走 all-distributions），`raku-pm search` 却搜不到，
 # 两个命令对同一批包给出不一致的答案。
 #
-# 匹配范围比 Ecosystem 多一项 provides：本地发行版的目录名常与模块名不同
+# 匹配范围含【发行名 + provided 模块名】：本地发行版的目录名常与模块名不同
 # （目录 Web-App/ 提供模块 Web::App），只按发行版名搜会漏掉用户真正记得的名字。
+# 判定逻辑（等级 + 不扫 description）由 RakuPM::Repository::Matching 统一提供，
+# 与 Ecosystem.search-rows 完全同源 —— 改一处两边同步。
 method search-rows(Str $q --> List) {
-    my $lc = $q.lc;
     my %idx = self!index;
     my @out;
     for %idx<metas>.kv -> $name, @metas {
         for @metas -> $d {
-            my $desc = $d.description // '';
-            my @prov = @($d.provides // []);
-            next unless $name.lc.contains($lc)
-                     || $desc.lc.contains($lc)
-                     || @prov.first({ .lc.contains($lc) }).defined;
+            # 匹配与相关度分级统一走 RakuPM::Repository::Matching（基 role 组合而来），
+            # 与 Ecosystem.search-rows 是同一份实现 —— 不再是本类内联的一套。
+            # 只按【发行名 + provided 模块名】匹配，不扫 description（描述常写
+            # 「method xxx」，扫它会把方法名误当成匹配项、结果过宽）。
+            my $score = self.match-score($name, @($d.provides // []), $q);
+            next unless $score.defined;
             @out.push(%( name        => $name,
                          version     => $d.version,
                          auth        => $d.auth // '',
-                         description => $desc,
-                         repo        => $!name ));
+                         description => $d.description // '',
+                         repo        => $!name,
+                         _score      => $score ));
         }
     }
     @out.List

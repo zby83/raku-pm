@@ -74,10 +74,10 @@ my @r2 = $repo.search-rows('Web::App');
 ok @r2.elems >= 1 && @r2.first({ .<name> eq 'Web-App' }).defined,
    '按 provides 的模块名也能搜到（目录名 Web-App / 模块 Web::App）';
 
-# 按描述搜
-my @r3 = $repo.search-rows('Web 应用');
-ok @r3.elems >= 1 && @r3.first({ .<name> eq 'Web-App' }).defined,
-   '按描述也能搜到';
+# 按描述搜 → 现在应【搜不到】：search 只按模块/发行名匹配，不扫 description
+# （'依赖' 只出现在 Web-App 的描述里，名字与提供的模块都不含，故返回空）
+my @r3 = $repo.search-rows('依赖');
+is @r3.elems, 0, 'search 不按 description 命中（方法名被误匹配的问题已修）';
 
 # 大小写不敏感
 ok $repo.search-rows('http-client').elems >= 1, '搜索大小写不敏感';
@@ -87,8 +87,8 @@ is $repo.search-rows('绝对不存在的包名ZZZ').elems, 0, '搜不到时返�
 
 # 契约：Client.search 会读这 5 个键，缺一个就会显示成空/undefined
 my %row = $repo.search-rows('HTTP-Client').first({ .<name> eq 'HTTP-Client' });
-is %row.keys.sort.join(','), 'auth,description,name,repo,version',
-   '返回的记录含 Client.search 需要的全部字段（与 Ecosystem 同契约）';
+is %row.keys.sort.join(','), '_score,auth,description,name,repo,version',
+   '返回的记录含 Client.search 需要的全部字段（含相关度 _score）';
 
 # —— 仓库根上自己是发行版（单包布局）也应被收录 ——
 # 场景：站在某个包的源码仓库根目录里，local:. 指向这里。

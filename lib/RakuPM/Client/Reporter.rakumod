@@ -4,8 +4,13 @@ use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::Spec;
 use RakuPM::NativeLib;
+use RakuPM::Repository::Matching;
 
-unit role RakuPM::Client::Reporter;
+# does RakuPM::Repository::Matching：查询命令（search / store / installed）
+# 的「关键词怎么算匹配一个发行版」与仓库层共用同一份实现。search 用
+# match-score（模糊 + 相关度分级），store / installed 用 match-exact
+# （精确名或精确模块名）。见 lib/RakuPM/Repository/Matching.rakumod。
+unit role RakuPM::Client::Reporter does RakuPM::Repository::Matching;
 # 汇总一批发行版声明的本地库，逐个探测（返回详细信息供 CLI 展示）
 method check-native-libs(@dists --> List) {
     my @libs = @dists.map(*.native-libs).flat.unique;
@@ -98,7 +103,13 @@ method !check-native-libs(@order --> Nil) {
 # （每份含 lib + bin）光哈希就要几十秒，看起来像卡死。
 # 真要校验内容完整性请用 --verify，或用专门的 `raku-pm verify`。
 method show-store(Str $name = '', Str :$constraint = '', Bool :$verify = False --> Nil) {
-    my @names = $name.chars ?? self.store.all-names.grep(* eq $name) !! self.store.all-names;
+    # 名字匹配走共用的 match-exact：精确发行名 或 精确 provided 模块名
+    # （store 目录叫 Web-App，`store Web::App` 也能找到）。
+    my @names = $name.chars
+        ?? self.store.all-names.grep({
+               self.match-exact($_, self.store.provides-of($_), $name)
+           })
+        !! self.store.all-names;
 
     if @names.elems == 0 {
         say $name.chars
@@ -193,7 +204,10 @@ method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --
 
     # 数据源 1：raku-pm 账本
     my @list = self.installer.list-installed;
-    @list = @list.grep({ $_<name> eq $name }) if $name.chars;
+    # 名字匹配走共用的 match-exact：精确发行名 或 精确 provided 模块名
+    # （`installed Web::App` 也能命中目录名是 Web-App 的包）。子串留给 search。
+    @list = @list.grep({ self.match-exact($_<name>, @($_<provides> // []), $name) })
+        if $name.chars;
     # auth 规格（`installed 'Foo:auth<zef:x>'`）：账本条目的 auth 是最后
     # 安装版本的 auth，同名多 auth 的极端情况按条目粒度取舍
     @list = @list.grep({ ($_<auth> // '') eq $auth }) if $auth.chars;
@@ -215,7 +229,12 @@ method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --
             my $n = $d.meta<name> // '';
             next if %own{$n};
             next if !$n.chars;
-            next if $name.chars && $n ne $name;
+            # 与账本侧同一判定：精确发行名 或 精确 provided 模块名
+            if $name.chars {
+                my %prov = $d.meta<provides> // %%;
+                my @pn = %prov ~~ Hash ?? %prov.keys !! @(%prov);
+                next unless self.match-exact($n, @pn, $name);
+            }
             next if $auth.chars && (($d.meta<auth> // '').Str ne $auth);
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v.chars;
@@ -456,7 +475,11 @@ method search(Str $q --> Nil) {
     $filters ~= "，版本约束 {$constraint}" if $constraint.chars;
     $filters ~= "，auth {$auth}"           if $auth.chars;
     say "匹配到 {%best.elems + @only-installed.elems} 个发行版{$filters}：";
-    for %best.values.sort(*<name>) -> %r {
+    # 按相关度排序：_score 越小越相关（0 精确名 / 1 前缀 / 2 子串 / 3 模块名命中），
+    # 同分时按名字升序。同名已去重取最高版本，这里只决定展示顺序。
+    for %best.values.sort(-> %r {
+        (%r<_score> // 9) ~ "\x00" ~ %r<name>
+    }) -> %r {
         # 注意：字符串里 `$tag{...}` 会被 Raku 当成对 $tag 的关联下标访问
         # （"Type Str does not support associative indexing"），
         # 所以这里必须用 `{$tag}` 显式插值块。
@@ -498,16 +521,17 @@ method !split-query-spec(Str $q --> List) {
 # 收集本地已安装、且匹配关键词的包：name => 版本列表。
 # 数据源两路：raku-pm 账本（含 self-upgrade 装的 RakuPM 自己）+
 # 仓库链上 zef 装的（跳过自己的 site/，那份已在账本里）。
-# 匹配范围：发行版名 + provides（装了的包常只记得模块名）。
+# 匹配范围：发行版名 + provides（装了的包常只记得模块名）——用与仓库侧
+# search-rows 同一个 match-score（模糊），这样「仓库里搜到的包」与
+# 「本地已装的包」两边的命中口径一致，已装标记才不会错位。
 method !installed-matching(Str $q --> Hash) {
-    my $lc = $q.lc;
     my %out;
 
     for self.installer.list-installed -> $e {
         my $n = $e<name> // '';
         next unless $n.chars;
         my @prov = @($e<provides> // []);
-        next unless $n.lc.contains($lc) || @prov.first({ .lc.contains($lc) }).defined;
+        next unless self.match-any($n, @prov, $q);
         # 外层括号必须加：slurpy 展开会让 sort-versions 收到多个独立参数而报错
         my @v = RakuPM::Version.new.sort-versions(
             (|@($e<versions> // []), ($e<version> // '')));
@@ -523,7 +547,7 @@ method !installed-matching(Str $q --> Hash) {
             next unless $n.chars;
             my %prov = $d.meta<provides> // %%;
             my @names = %prov ~~ Hash ?? %prov.keys !! @(%prov);
-            next unless $n.lc.contains($lc) || @names.first({ .lc.contains($lc) }).defined;
+            next unless self.match-any($n, @names, $q);
             my $v = ($d.meta<version> // $d.meta<ver> // '').Str;
             next unless $v.chars;
             %out{$n} = [] unless %out{$n}:exists;

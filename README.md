@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.37.4>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -152,6 +152,9 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │       │                  先按「该版本是否真的提供此模块」筛，再择优
         │       │
         │       ├── RakuPM::Repository (role)   仓库抽象（可插拔）
+        │       │       │                    └ 混合 Repository::Matching：
+        │       │       │                      「关键词↔发行版」匹配的唯一实现处
+        │       │       │                      （search/store/installed/install 共用）
         │       │       ├── Repository::Local        本地目录仓库
         │       │       └── Repository::Ecosystem    远程 JSON 生态（zef/rea/cpan…）
         │       │
@@ -1079,14 +1082,31 @@ raku -Ilib bin/raku-pm.raku search 'JSON::Fast:ver<1.0+>'  # 查询词也认安�
 raku -Ilib bin/raku-pm.raku repos       # 列出已配置的仓库
 raku -Ilib bin/raku-pm.raku installed            # 已安装及其版本
 raku -Ilib bin/raku-pm.raku installed Foo        # 只看 Foo 这个模块的所有版本（* 为激活）
+raku -Ilib bin/raku-pm.raku installed Web::App   # 模块名也认（精确）：发行版叫 Web-App 也能找到
 raku -Ilib bin/raku-pm.raku installed 'Foo:ver<1.0>'   # 只看满足约束的版本；:auth<> 同理
 raku -Ilib bin/raku-pm.raku store                # 本地存储（* 为激活版本，附各版本完整路径）
 raku -Ilib bin/raku-pm.raku store Foo            # 只看 Foo 的缓存版本与各自完整路径
+raku -Ilib bin/raku-pm.raku store Web::App       # 模块名也认（精确），同 installed
 raku -Ilib bin/raku-pm.raku store 'Foo@1.0'      # @ 简写同款，按约束筛缓存版本
 raku -Ilib bin/raku-pm.raku version 'Foo:ver<1.0>'  # 查已装版本时按约束筛
 raku -Ilib bin/raku-pm.raku lock        # 锁文件内容
 raku -Ilib bin/raku-pm.raku verify      # 校验已装包是否被篡改
 ```
+
+> **匹配口径：search / store / installed / install 共用一份实现**
+> （`RakuPM::Repository::Matching`，仓库层 role；`RakuPM::Repository` 与
+> `RakuPM::Client::Reporter` 都 `does` 它，改一处四处同步）。
+> 关键词只匹配【发行版名 + provided 模块名】，**不扫 description** ——
+> 描述里常写 "provides method xxx"，扫它会把方法名也当成匹配项
+> （早先 `search method` 能搜到一堆包就是这个原因）。
+> - `search`：模糊匹配 + 相关度排序（名精确 < 名前缀 < 名子串 <
+>   模块名精确 < 模块名前缀 < 模块名子串）；
+> - `store` / `installed`：**精确**匹配（精确发行名 或 精确模块名，
+>   所以 `installed Web::App` 能找到发行版 `Web-App`，但 `installed Web` 不会误列）；
+> - `install`：索引化的精确模块名反查（`find-providers`，等价上面的「模块名精确」档）。
+>
+> 这段判定是纯函数（只吃 名字 / 模块名 / 关键词），所以单测 `t/match.t`
+> **不需要构造仓库、不需要 HTTP 桩**。
 
 ### 仓库管理
 

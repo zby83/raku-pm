@@ -89,6 +89,25 @@ method all-names(--> List) {
     %seen.keys.List
 }
 
+# 某发行版（其全部已缓存版本并集）提供的模块名。
+# 供 show-store 用「模块名」也能找到发行版：store 目录名是发行版名
+# （Web-App），用户常只记得模块名（Web::App）。本方法只返回数据，
+# 匹配判定由 RakuPM::Repository::Matching 统一负责。
+method provides-of(Str $name --> List) {
+    my $dir = $!root.add(self!safe-name($name));
+    return () unless $dir.d;
+    my %seen;
+    for $dir.dir.grep(*.d) -> $sub {
+        my $meta = $sub.add('META.json');
+        next unless $meta.e;
+        my $dist = try RakuPM::Distribution.from-meta-file($meta);
+        next unless $dist.defined;
+        next unless $dist.name eq $name;
+        for @($dist.provides // []) -> $m { %seen{$m} = True }
+    }
+    %seen.keys.List
+}
+
 # 物化：把一个源码目录收进 store（相当于"下载并解包"后的落盘）
 # 返回内容指纹
 method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {

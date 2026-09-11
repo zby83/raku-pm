@@ -40,7 +40,7 @@ my $eco = RakuPM::Repository::Ecosystem.new(
     :http(FakeHTTP.new(:body($idx))),
 );
 
-plan 4;
+plan 5;
 
 # 1) 按发行名命中（第一调用会触发自加载）
 my @found = $eco.search-rows('Terminal::Spinners');
@@ -51,12 +51,17 @@ ok @found.elems == 1 && @found[0]<name> eq 'Terminal::Spinners',
 my @lc = $eco.search-rows('terminal::spinners');
 ok @lc.elems == 1, 'search-rows 大小写不敏感';
 
-# 3) 描述关键词命中另一个包，且【不误伤】Terminal::Spinners
+# 3) 按【发行名子串】命中（'json' 出现在 'JSON::Fast' 名字里），不误伤其它包
 my @desc = $eco.search-rows('json');
 ok @desc.elems == 1 && @desc[0]<name> eq 'JSON::Fast',
-   'search-rows 按描述命中 JSON::Fast，不误伤 Terminal::Spinners';
+   'search-rows 按发行名子串命中 JSON::Fast';
 
-# 4) find-providers 同样自加载（按「发行名」写法依赖也能解析）
+# 4) 描述专属关键词不再命中 —— search 只按模块/发行名匹配，不扫 description
+#    （两个包的描述都含 'raku'，但名字都不含，故应返回空，避免方法名被误匹配）
+my @desc-only = $eco.search-rows('raku');
+is @desc-only.elems, 0, 'search-rows 不按 description 命中（太广问题已修）';
+
+# 5) find-providers 同样自加载（按「发行名」写法依赖也能解析）
 my @prov = $eco.find-providers('Terminal::Spinners');
 ok @prov.elems == 1 && @prov[0] eq 'Terminal::Spinners',
    'find-providers 自加载索引后按发行名反向命中';
