@@ -29,7 +29,11 @@ method exists(--> Bool) { $!path.e }
 # 读取全部条目（name => 条目哈希）
 method entries(--> Hash) {
     return {} unless self.exists;
-    my $data = from-json($!path.slurp);
+    my $data = try from-json($!path.slurp);
+    # from-json 在损坏输入上返回未定义的 Any（而非抛异常），两种都算解析失败
+    ($data ~~ Failure || ! $data.defined)
+        and die "锁文件 {$!path} 解析失败（可能已损坏）：{$!.message}。"
+            ~ "删除该文件后重试即可重新解析依赖。";
     my %out;
     for @($data<entries> // []) -> $e {
         %out{$e<name>} = $e;

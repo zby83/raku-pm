@@ -66,8 +66,8 @@ use JSON::Fast;
 sub raku-pm-version(--> Str) {
     my $meta = $*PROGRAM.parent(2).add('META6.json');
     if $meta.e {
-        my %m = from-json($meta.slurp);
-        return %m<version>.Str if %m<version>;
+        my $m = try from-json($meta.slurp);
+        return $m<version>.Str if $m ~~ Associative && $m<version>;
     }
     for $*REPO.repo-chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;

@@ -129,7 +129,9 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
 method mark-explicit(Str $name --> Nil) {
     my $installed = $!target.add('installed.json');
     return unless $installed.e;
-    my @list = from-json($installed.slurp);
+    my $j = try from-json($installed.slurp);
+    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
+    my @list = $j.List;
     my $idx = @list.first({ ($_<name> // '') eq $name }, :k);
     return unless $idx.defined;
     return if (@list[$idx]<reason> // '') eq 'explicit';
@@ -590,7 +592,9 @@ method !versions-of(%e --> List) {
 method !install-bin(IO::Path $dist-dir --> Nil) {
     my $meta-file = $dist-dir.add('META6.json');
     return unless $meta-file.e;
-    my %meta = from-json($meta-file.slurp);
+    my $j = try from-json($meta-file.slurp);
+    return if $j ~~ Failure || ! $j.defined;     # META6 损坏 → 当没有 bin 字段（方法返回 Nil）
+    my %meta = $j;
     my @bin = (%meta<bin> // ()).flat;
     return unless @bin.elems;
 
@@ -844,7 +848,9 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
     # 账本侧
     my $installed = $!target.add('installed.json');
     return unless $installed.e;
-    my @list = from-json($installed.slurp);
+    my $j = try from-json($installed.slurp);
+    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
+    my @list = $j.List;
 
     my @remaining;
     for @list -> %e {
@@ -874,7 +880,9 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
 method list-installed(--> List) {
     my $installed = $!target.add('installed.json');
     return () unless $installed.e;
-    from-json($installed.slurp).List
+    my $j = try from-json($installed.slurp);
+    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
+    $j.List
 }
 
 # ============ 反向依赖 / 依赖回收 ============
@@ -984,7 +992,9 @@ method installed-version(Str $name --> Str) {
 method set-git-sha(Str $name, Str $version, Str $sha --> Nil) {
     my $installed = $!target.add('installed.json');
     return unless $installed.e;
-    my @list = from-json($installed.slurp);
+    my $j = try from-json($installed.slurp);
+    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
+    my @list = $j.List;
     my $idx = @list.first({ $_<name> eq $name }, :k);
     return unless $idx.defined;
     my %shas = @list[$idx]<git-shas> ?? %(@list[$idx]<git-shas>) !! %();
@@ -1031,7 +1041,9 @@ method !repo {
 # versions 数组记全部——多版本共存后单看 version 是不够的。
 method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '' --> Nil) {
     my $installed = $!target.add('installed.json');
-    my @list = $installed.e ?? from-json($installed.slurp) !! ();
+    my $j = $installed.e ?? (try from-json($installed.slurp)) !! ();
+    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
+    my @list = $j.List;
 
     my $idx = @list.first({ $_<name> eq $dist.name }, :k);
     my %entry = $idx.defined ?? @list[$idx] !! %();

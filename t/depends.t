@@ -4,7 +4,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
 use RakuPM::Version;
 
-plan 18;
+plan 23;
 
 # ===== 数组形式 depends（真实生态里大量存在，曾因只处理 runtime.requires 而丢失）=====
 my %d-array = RakuPM::Distribution.normalize-dependencies(
@@ -85,6 +85,34 @@ is $dist.native-libs.sort.join(','), 'sqlite3', '发行版对象可读出 native
 my $has-raku = $dist.depends<DB>.defined && $dist.depends<BitEnum>.defined;
 ok $has-raku, 'raku 依赖仍正确解析';
 nok $dist.depends<sqlite3>.defined, 'sqlite3 不在 raku 依赖里';
+
+# ===== A 修复（0.37.1）：依赖串多个 phaser 不能只解析第一个就 last =====
+# 字符串依赖 'Foo:ver<1.0>:from<native>' 曾因第一个 phaser 后 last，把 :from<native>
+# 丢掉 → 本地库依赖被误判成 raku 模块，去仓库找一个不存在的包，装错/装崩。
+my ($rA, $nA) = RakuPM::Distribution.normalize-dependencies-and-native-libs(
+    'Foo:ver<1.0>:from<native>'
+);
+ok $nA.grep('Foo'), 'Foo:ver<1.0>:from<native> → 进 native 列表（不被误判为 raku）';
+nok $rA<Foo>:exists, 'Foo 不应出现在 raku 依赖表';
+
+# :from 在前、:ver 在后 也要正确（两个顺序都得扫到）
+my ($rA2, $nA2) = RakuPM::Distribution.normalize-dependencies-and-native-libs(
+    'Bar:from<native>:ver<2.0>'
+);
+ok $nA2.grep('Bar'), 'Bar:from<native>:ver<2.0> → 仍进 native 列表';
+
+# 普通 raku 依赖（只 :ver）约束保留
+my ($rA3,) = RakuPM::Distribution.normalize-dependencies-and-native-libs('Baz:ver<3.0>');
+is $rA3<Baz>, '3.0', 'Baz:ver<3.0> → raku 依赖表，约束 3.0';
+
+# ===== D 硬化（0.37.1）：损坏 JSON 的 META 文件抛出清晰报错（含文件名）=====
+# 不再把底层 "Malformed JSON" 栈甩给用户；由调用方（Local 仓库）的 try 兜住后跳过。
+my $bad = $tmpd.add('BAD-META.json');
+$bad.spurt('{ this is not valid json,,, ');
+throws-like { RakuPM::Distribution.from-meta-file($bad) },
+    Exception, message => /'META 文件'/,
+    '损坏 JSON：from-meta-file 报错含文件名，而非底层 Malformed JSON 栈';
+LEAVE { try { $bad.unlink if $bad.e } }
 
 # 用 LEAVE 块清理临时目录，异常路径也能跑。
 # 顺序必须是「先删文件，再删目录」—— Windows 上 .rmdir 在非空目录上静默失败，

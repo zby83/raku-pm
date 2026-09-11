@@ -67,7 +67,11 @@ method provides-module(Str $mod --> Bool) {
 #   1. 我们的 META.json（provides=Array，depends=平铺 Hash）
 #   2. Raku 标准的 META6.json（provides=Hash{name=>path}，depends={runtime:{requires:[...]}}）
 method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
-    my $parsed = from-json($path.slurp);
+    my $parsed = try from-json($path.slurp);
+    # from-json 在损坏输入上返回未定义的 Any（而非抛异常），两种都算解析失败；
+    # 兜住并给出清晰报错（含文件名），而不是把底层 "Malformed JSON" 栈甩给用户。
+    ($parsed ~~ Failure || ! $parsed.defined)
+        and die "META 文件 {$path} 不是有效的 JSON（顶层应为对象，却得到 {$parsed.^name}）";
     # 防御：META 文件顶层必须是 JSON 对象（Hash/Map）。某些场景下会传进一个
     # JSON 数组——典型如本地仓库根目录里有个把整个生态索引 dump 进去的
     # META.json——直接 my %meta = $parsed 会把数组当 hash initializer，触发
@@ -434,6 +438,7 @@ method !parse-req-str(Str $s --> List) {
     my $ver  = '*';
     my $name = $s;
     my $kind = 'raku';
+    my $name-set = False;   # 名字只在第一个「真正 phaser」冒号处取一次（:: 双冒号不算）
     my $i = 0;
     while $i < $s.chars {
         if $s.substr($i, 1) eq ':' {
@@ -445,25 +450,31 @@ method !parse-req-str(Str $s --> List) {
             }
             if $word.chars && $p < $s.chars
                && ($s.substr($p, 1) eq '<' || $s.substr($p, 1) eq '(') {
-                $name = $s.substr(0, $i);
+                # 名字取「第一个真正 phaser 冒号之前」的部分，且只取一次：
+                # 模块名里的 :: 双冒号不是 phaser 起符，不能在这里被截断；
+                # 多 phaser 串（Foo:ver<1.0>:from<native>）后续冒号也不能覆盖名字。
+                $name = $s.substr(0, $i) unless $name-set;
+                $name-set = True;
+                my $open  = $s.substr($p, 1);
+                my $close = $open eq '<' ?? '>' !! ')';
+                my $e = $s.index($close, $p + 1);
+                # 闭合括号缺失 → 依赖串畸形，无法继续解析，到此收尾
+                last unless $e.defined;
+                my $val = $s.substr($p + 1, $e - $p - 1);
                 if $word eq 'ver' {
-                    my $open  = $s.substr($p, 1);
-                    my $close = $open eq '<' ?? '>' !! ')';
-                    my $e = $s.index($close, $p + 1);
-                    $ver = $s.substr($p + 1, $e - $p - 1) if $e.defined;
+                    $ver = $val;
                 }
                 elsif $word eq 'from' {
-                    # 读取 from<...> 里的内容：native / bin / Perl5 都不是 Raku 包
-                    my $open  = $s.substr($p, 1);
-                    my $close = $open eq '<' ?? '>' !! ')';
-                    my $e = $s.index($close, $p + 1);
-                    if $e.defined {
-                        my $val = $s.substr($p + 1, $e - $p - 1);
-                        $kind = self!dep-kind($val) if $val.chars;
-                    }
+                    # 读 from<...>：native / bin / Perl5 都不是 Raku 包，
+                    # 决定这条依赖的类型，必须在扫描后续 phaser 前设好。
+                    $kind = self!dep-kind($val) if $val.chars;
                 }
-                # 其他 phaser（auth/api/build/test/repo）只用于信息展示，忽略
-                last;
+                # 关键：不能 last！否则 :ver<...>:from<native> 后续的 :from
+                # 会被丢掉，把本地库依赖误判成 Raku 模块（去仓库找一个不存在的
+                # 包，装错/装崩）。auth/api/build/test/repo 只用于身份/展示，
+                # 提取后跳到闭合括号之后继续往下扫下一个 phaser。
+                $i = $e + 1;
+                next;
             }
         }
         $i++;

@@ -50,7 +50,10 @@ method needs-readmit(Str $name, Str $version, RakuPM::Distribution :$dist --> Bo
     my $dir = self.path-for($name, $version);
     return True unless $dir.add('META6.json').e;
     if $dist.defined && $dist.resources.elems {
-        my %m6 = from-json($dir.add('META6.json').slurp);
+        my $j = try from-json($dir.add('META6.json').slurp);
+        # 元数据损坏读不出（from-json 返回未定义的 Any）→ 当作需要重新入库（安全侧）
+        return True if $j ~~ Failure || ! $j.defined;
+        my %m6 = $j;
         my @stored = @(%m6<resources> // []);
         return True unless @stored.elems;
     }
@@ -198,7 +201,9 @@ method !declared-resources($dist, IO::Path $source? --> List) {
 method !bin-from-source(IO::Path $source --> List) {
     my $m6 = $source.add('META6.json');
     return () unless $m6.e;
-    my %meta = from-json($m6.slurp);
+    my $j = try from-json($m6.slurp);
+    return () if $j ~~ Failure || ! $j.defined;     # META6 损坏 → 当没有 bin 字段处理
+    my %meta = $j;
     (%meta<bin> // ()).flat.List
 }
 
