@@ -219,11 +219,13 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   依赖解析失败、构建失败或测试不通过会中止（--no-build / --no-test / --no-test-deps
                             可分别跳过；--allow-test-failure 允许测试失败但继续安装，详见 Tester.rakumod 注释）。
   测试默认并发执行（每文件一个独立 raku 子进程，进程隔离；并发度 auto =
-  min(CPU 核数, 测试文件数, 8)），失败详情只在前台印首行，完整输出落
-  <目标>/log/<包名>/<版本>/<测试文件>.log。--test-jobs=N 指定并发数（1=串行），
-  --test-timeout=N 设单测试超时秒数（默认 300，超时杀子进程并判失败）。两参数也
-  可用环境变量 RAKUPM_TEST_JOBS / RAKUPM_TEST_TIMEOUT 设置。并发失败会自动串行
-  复验一次，确认不是偶发假失败（时序敏感用例常偶发）。
+  min(CPU 核数, 测试文件数, 8)，上限 8 防止把机器打满），失败详情只在前台印
+  首行，完整输出落 <目标>/log/<包名>/<版本>/<测试文件>.log（重装覆盖，无保留
+  份数）。--test-jobs=N 指定并发数（1=串行），--test-timeout=N 设单测试超时秒数
+  （默认 300，超时杀子进程并判失败）。两参数也可用环境变量 RAKUPM_TEST_JOBS /
+  RAKUPM_TEST_TIMEOUT 设置；日志根目录默认随安装目标，设 RAKUPM_TEST_LOG_DIR
+  可改到全局位置（如 ~/.raku-pm）集中查看。并发失败会自动串行复验一次，确认
+  不是偶发假失败（时序敏感用例常偶发）。
   构建阶段：包里有 Build.pm（约定 class Build 的 build 方法）或 META6 写了
   "builder" 字段（如 Distribution::Builder::MakeFromJSON）时会先执行构建，
   native 包常用它编译 C 源生成 resources/libraries/*.so。

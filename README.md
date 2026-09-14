@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -868,17 +868,20 @@ $ raku-pm install Foo
     ✓ 02-race.rakutest（复验通过 —— 这个用例本身不稳定）
 ```
 
-几个要点：
+几个要点（0.38.3 起作为【定型默认值】， intentional defaults）：
 
-- **前台只印失败首行**，完整输出落 `<目标>/log/<包名>/<版本>/<测试文件>.log`
-  （`<目标>` 默认 `~/.raku-pm`），方便事后排查、不刷屏。
+- **① 并发度默认 `auto`**：`auto = min(CPU 核数, 测试文件数, 8)`，上限 8 防止把
+  机器打满；`--test-jobs=N`（`1`=纯串行）或 `RAKUPM_TEST_JOBS` 可显式指定。
+- **② 日志位置默认随安装目标**：完整输出落
+  `<目标>/log/<包名>/<版本>/<测试文件>.log`（`<目标>` 默认 `~/.raku-pm`），
+  **重装覆盖、无保留份数**（按「每发行版每版本每文件」天然隔离）。设
+  `RAKUPM_TEST_LOG_DIR=<某目录>` 可把日志根改到全局位置（如 `~/.raku-pm`），
+  便于跨 target 集中查看。
+- **③ 前台只印失败首行**：完整输出落上面的日志文件，前台不刷屏、方便事后排查。
+- **④ 超时默认 300s**：`--test-timeout=N` 或 `RAKUPM_TEST_TIMEOUT` 给每个测试文件
+  设上限，超时即 `kill` 子进程并判该文件失败（仍走下面的串行复验）。
 - **并发失败自动串行复验一次**：时序敏感用例（如 `stress.rakutest`）会偶发失败，
   复验通过即视为 flake，不让一次概率性失败阻断安装。
-- **超时**：`--test-timeout=N`（秒，默认 300）给每个测试文件设上限，超时即 `kill`
-  子进程并判该文件失败（仍会走上面的串行复验）。环境变量 `RAKUPM_TEST_TIMEOUT` 同效。
-- **并发度**：`--test-jobs=N` 指定并发数（`1` = 纯串行，与旧版一致）；环境变量
-  `RAKUPM_TEST_JOBS` 同效。极少数包会因「并发写临时文件 / 端口争用」偶发失败，
-  降到 `--test-jobs=1` 即可规避。
 - **已知平台 bug 软通过**（`Log::Async` 在 Windows 上的 `t/12-context.rakutest` 等）
   与「缺编译工具」提示逻辑保持不变，照常生效。
 

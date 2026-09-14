@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.38.2>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.38.3>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -995,17 +995,24 @@ $ raku-pm install Foo
     ✓ 02-race.rakutest (passed re-verify — this case is just flaky)
 ```
 
-Key points:
+Key points (locked-in defaults as of 0.38.3):
 
-- **Only the first failure line prints to the terminal**; the full output goes to
+- **① Concurrency defaults to `auto`**: `auto = min(CPU cores, number of test files, 8)`
+  (the cap of 8 prevents saturating the machine); `--test-jobs=N` (`1` = fully serial)
+  or `RAKUPM_TEST_JOBS` override it.
+- **② Log location defaults to the install target**: full output goes to
   `<target>/log/<dist-name>/<version>/<test-file>.log` (`<target>` defaults to
-  `~/.raku-pm`) for later inspection, without flooding the screen.
+  `~/.raku-pm`); **reinstall overwrites, no retention** (naturally isolated per
+  dist/version/file). Set `RAKUPM_TEST_LOG_DIR=<dir>` to relocate the log root to a
+  global spot (e.g. `~/.raku-pm`) for cross-target inspection.
+- **③ Only the first failure line prints to the terminal**; full output stays in the
+  log file above, keeping the terminal clean for later inspection.
+- **④ Timeout defaults to 300s**: `--test-timeout=N` or `RAKUPM_TEST_TIMEOUT` caps each
+  test file; on timeout the subprocess is `kill`ed and the file counts as failed (still
+  goes through the serial re-verify below).
 - **Concurrent failures are auto re-verified serially once**: timing-sensitive cases
   (e.g. `stress.rakutest`) fail intermittently; a re-verify pass means it's a flake
   and won't abort the install on a one-off probability.
-- **Timeout**: `--test-timeout=N` (seconds, default 300) caps each test file; on
-  timeout the subprocess is `kill`ed and the file counts as failed (still goes through
-  the serial re-verify above). Env var `RAKUPM_TEST_TIMEOUT` works the same.
 - **Concurrency**: `--test-jobs=N` sets the parallelism (`1` = fully serial, same as
   old behaviour); env var `RAKUPM_TEST_JOBS` works the same. A handful of dists fail
   intermittently from "concurrent temp-file / port contention" — drop to

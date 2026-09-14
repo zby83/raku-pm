@@ -66,9 +66,15 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     @inc.push('-I', $source.add('t/lib').Str) if $source.add('t/lib').d;
     @inc.push('-I', $repo-spec);
 
-    # 日志目录：<target>/log/<dist-name>/<version>/<test-basename>.log
-    # 每个测试文件的完整输出都落盘（重装覆盖），前台只显示成败与失败首行。
-    my $log-dir = self.target.add('log').add($dist.name).add($dist.version);
+    # 日志目录：<日志根>/log/<dist-name>/<version>/<test-basename>.log
+    # 默认日志根 = 安装目标目录（即 <target>/log/...，随安装目标走，重装隔离）；
+    # 设 RAKUPM_TEST_LOG_DIR 可把日志根改到全局位置（如 ~/.raku-pm），便于跨
+    # target 集中查看测试日志。每个测试文件的完整输出都落盘（重装覆盖），
+    # 前台只显示成败与失败首行。
+    my $log-root = (%*ENV<RAKUPM_TEST_LOG_DIR> // '').chars
+        ?? %*ENV<RAKUPM_TEST_LOG_DIR>.IO
+        !! self.target;
+    my $log-dir = $log-root.add('log').add($dist.name).add($dist.version);
 
     # 并发跑所有测试文件（每文件一个独立子进程，进程隔离但非沙箱）
     my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs);
