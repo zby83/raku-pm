@@ -9,7 +9,11 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # 覆盖两件事：
 #   1. 测试失败：前台只印「测试失败：…」友好消息，stderr 无
 #      "in method/block …" / "at … line N" 的栈行（即用户看到的「崩溃信息」）；
-#   2. 本地库缺失：在事务之外就放弃安装，stderr 含「放弃安装」且同样无栈行。
+#   2. 本地库缺失（:from<native> 静态声明）：在事务之外就放弃安装，stderr 含
+#      「放弃安装」且同样无栈行；
+#   3. 运行时 native 缺失（源码里 is native('...')，META6 不写 :from<native>，
+#      典型如 Duckie 的 libduckdb）：在取到源码后、跑测试前挖出来查，同样
+#      放弃安装 + 无栈行。这正是对 0.38.0「Duckie 装不上」行为的正确提前拦截。
 #
 # 之所以必须走真实 CLI 子进程：去栈的 CATCH 写在 bin/raku-pm.raku 的 sub MAIN 里，
 # 进程内直接调 Client 方法绕过了它，测不到。
@@ -32,10 +36,11 @@ my $tmp = $*TMPDIR.add('rakupm-cleanfail-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 LEAVE { rmrf($tmp) }
 
-sub mk-dist(Str $name, :$depends, :@tests) {
+sub mk-dist(Str $name, :$depends, :$module-body, :@tests) {
     my $src = $tmp.add($name).mkdir;
     $src.add('lib').mkdir;
-    $src.add('lib').add($name ~ '.rakumod').spurt("unit module $name;");
+    my $body = $module-body.defined ?? $module-body !! "unit module $name;";
+    $src.add('lib').add($name ~ '.rakumod').spurt($body);
     $src.add('META6.json').spurt(to-json({
         name => $name, version => '0.1.0', auth => 'demo',
         provides => { $name => "lib/$name.rakumod" },
@@ -59,7 +64,7 @@ sub run-cli(IO::Path $target, IO::Path $src, *@extra --> List) {
     ($p.exitcode, $p.err.slurp(:close))
 }
 
-plan 8;
+plan 11;
 
 # ---------- 场景 1：测试失败 → 干净消息 + 无栈 ----------
 my $srcFail = mk-dist('CleanFail',
@@ -84,3 +89,20 @@ ok $err2 !~~ / ^ \s* 'in ' \w+ /,
    '场景2：stderr 无 "in method/block …" 栈行';
 ok $err2 !~~ / 'at ' .+ ' line ' \d+ /,
    '场景2：stderr 无 "at … line N" 栈行';
+
+# ---------- 场景 3：运行时 native 缺失（is native('...')，无 :from<native>）----------
+# 模拟 Duckie 的真实失败模式：模块在源码里 is native('zzz-rakupm-absent-lib')，
+# META6 不写 :from<native>。静态检查看不到，必须靠源码扫描在跑测试前挖出来并
+# 放弃安装。验证「0.38.0 装不上」的直觉在 0.38.1+ 也成立（且更早、更干净）。
+my $srcRt = mk-dist('CleanRuntime',
+    module-body => q:to/EOF/,
+use NativeCall;
+my sub duck_version(Str --> int64) is native('zzz-rakupm-absent-lib') { * }
+sub duck-version is export { duck_version('x') }
+EOF
+    tests => [ '01.rakutest' => "use Test; use CleanRuntime; plan 1; ok 1;\n" ]);
+my ($ec3, $err3) = run-cli($tmp.add('tRt'), $srcRt);
+isnt $ec3, 0, '场景3：运行时 native 缺失以非零退出';
+ok $err3.contains('放弃安装'), '场景3：运行时 native 缺失也含「放弃安装」';
+ok $err3 !~~ / 'at ' .+ ' line ' \d+ /,
+   '场景3：stderr 无 "at … line N" 栈行';

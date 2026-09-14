@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.38.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.38.2>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -572,6 +572,15 @@ ship system libraries, so it:
   for them;
 - probes the machine at install time and **aborts the install if any is missing** (lists which,
   with install commands); `--no-native-check` skips the check but the library will still fail to load at runtime.
+
+**Libraries loaded at runtime via `NativeCall` are also checked** (not just `:from<native>`).
+Many packages (e.g. **Duckie**'s `libduckdb`) load the library at runtime with
+`is native('duckdb')` in source and **do not** declare `:from<native>` in META6, so a
+static dependency check cannot see them — the failure would only surface when tests
+load the library (with a stack trace). `raku-pm` scans `lib/`/`bin/` for `is native('...')`
+**after fetching the source and before running tests**, and aborts the install if any is
+missing. Libraries bundled in `resources/libraries/` are resolved by Rakudo via
+`%?RESOURCES` and are not treated as system-missing (so packages like GDBM are not falsely rejected).
 
 The crux is that **one logical name maps to different files per OS**:
 

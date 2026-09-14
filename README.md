@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -496,6 +496,14 @@ role 里还有一份通用兜底（逐个版本物化后检查 provides）。
 - 解析时把这类依赖从 Raku 依赖表里摘出来，绝不拿它去查仓库；
 - 安装时探测本机有没有，**缺任何一个就直接放弃安装**（提示缺哪些、给安装命令；
   `--no-native-check` 可强行跳过，但运行时加载这些库仍会失败）。
+
+**运行时通过 `NativeCall` 直接加载的库也查**（不只 `:from<native>`）。很多包
+（典型如 **Duckie** 的 `libduckdb`）是源码里 `is native('duckdb')` 运行时加载的，
+META6 里**不写** `:from<native>`，静态依赖检查看不到它，只能等测试阶段加载库失败
+才暴露（还附一大段调用栈）。raku-pm 在**取到源码后、跑测试前**扫描 `lib/`/`bin/`
+里的 `is native('...')`，把这些库名也纳入缺失检查，缺了同样**直接放弃安装**。
+随包打进 `resources/libraries/` 的库由 Rakudo 经 `%?RESOURCES` 解析，不算系统缺失，
+不会被误杀。
 
 关键在于**同一个逻辑名在不同系统上是不同的文件**：
 

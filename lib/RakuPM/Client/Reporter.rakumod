@@ -67,10 +67,40 @@ method !check-native-libs(@order --> Nil) {
     return unless @order;
     my @got = self.check-native-libs(@order);
     return unless @got;
+    self!report-native(@got);
+}
 
+# 运行时 native 库（`is native('...')`，源码里直接 NativeCall，META6 不声明
+# `:from<native>`）的缺失检查。与 !check-native-libs 互补：Duckie 的 libduckdb
+# 就是这种，静态依赖检查看不到，这里在「取到源码后、跑测试前」补上。
+# 在事务内调用，缺失即 die → 由 !install-chain 的 CATCH 回滚（不会误触发回滚
+# 之外的动作）。随包分发的 resources/libraries/<x> 由 Rakudo 经 %?RESOURCES 解析，
+# 不算系统缺失，跳过（避免误杀 GDBM 这类把库打进 resources 的包）。
+method !check-runtime-native-libs(RakuPM::Distribution $dist, IO::Path $source --> Nil) {
+    return unless $source.defined && $source.d;
+    my @rt = RakuPM::NativeLib.new.runtime-native-libs($source);
+    return unless @rt;
+
+    # 已纳入 :from<native> 覆盖的不再重复；随包 resources/libraries/ 分发的跳过
+    my @known  = $dist.native-libs.list;
+    my @bundle = $dist.resources.grep(*.starts-with('libraries/'))
+                           .map(*.substr(10))          # 去 'libraries/' 前缀
+                           .map(*.subst(/\..*$/, '')); # 去扩展名，留逻辑名
+    my @check  = @rt.grep({ $_ !~~ @known && $_ !~~ @bundle });
+    return unless @check;
+
+    my @got = RakuPM::NativeLib.new.check(@check);
+    return unless @got;
+    self!report-native(@got, :note("（含运行时 `is native(...)` 加载的库）"));
+}
+
+# 统一的「打印探测结果 + 缺失即放弃安装」逻辑，供上面两个检查共用。
+# :$note 可选，附在标题后说明这批库的来源（静态 / 运行时）。
+method !report-native(@got, Str :$note = '' --> Nil) {
+    return unless @got;
     my $nl = RakuPM::NativeLib.new;
     say "";
-    say "本地库依赖检查（{$nl.os-label}，raku-pm 不打包系统库）：";
+    say "本地库依赖检查（{$nl.os-label}，raku-pm 不打包系统库）{$note}";
     for @got -> $r {
         if $r<found> {
             say "    ✓ {$r<name>}  已在 {$r<path>}";
@@ -83,7 +113,7 @@ method !check-native-libs(@order --> Nil) {
 
     my @missing = @got.grep({ !$_<found> }).map(*<name>);
     if @missing {
-        # 缺失即放弃安装：继续往下走也只会在「加载库」阶段才炸（如 Ductie 缺
+        # 缺失即放弃安装：继续往下走也只会在「加载库」阶段才炸（如 Duckie 缺
         # libduckdb.so 时 18 个测试失败），还附一大段内部调用栈，不如现在就明说。
         # --no-native-check 由调用方在更外层跳过本方法，故这里不用再判那个开关。
         die "⚠  {$nl.os-label} 上缺少 {@missing.elems} 个本地库，放弃安装："

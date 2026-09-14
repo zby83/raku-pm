@@ -442,3 +442,50 @@ method check(@libs --> List) {
 
 # 已知库表里的全部逻辑名（供文档/自测用）
 method known-libs(--> List) { %LIBS.keys.sort.List }
+
+# 扫描包的源码目录，找出【运行时】通过 NativeCall 直接加载的本地库逻辑名
+# （`is native('foo')` / `is native("foo")`）。
+#
+# 为什么需要这个：META6 的 `:from<native>` 只覆盖「显式声明」的本地库依赖；
+# 但很多包（典型如 Duckie 的 libduckdb）是**运行时**用 `is native('duckdb')`
+# 加载的，META6 里【不写】`:from<native>`，上面那种静态检查完全看不到它，
+# 只能等测试阶段加载库失败才暴露（还附一大段调用栈）。这里在安装前（取到
+# 源码后、跑测试前）把名字挖出来，交给 check 探测，缺失即 abort。
+#
+# 收哪些、不收哪些：
+#   · `is native('foo')` / `is native("foo")` → 收 'foo'（静态可确定的名字）
+#   · `is native`        （无参，默认用模块名）→ 不收（名字在编译期才定）
+#   · `is native($var)`  （变量，如 `constant $L = 'foo'; is native($L)`）→ 不收
+#     （动态，静态扫不出来；这类极少，漏掉也只退回「测试阶段才暴露」的旧行为）
+# 只看生产代码（lib/、bin/），不扫 t/（测试辅助库不该阻断安装）。
+method runtime-native-libs(IO::Path $source --> List) {
+    return () unless $source.defined && $source.d;
+    # 显式递归收集文件：本机 Rakudo 的 .dir(:recurse) 不下降进子目录，
+    # 只回顶层条目，会漏掉 lib/ 下的模块。
+    my @files;
+    sub walk(IO::Path $d) {
+        try {
+            for $d.dir -> $e {
+                if $e.d { walk($e) }
+                else    { @files.push($e) }
+            }
+        }
+    }
+    walk($source);
+
+    my @names;
+    for @files -> $f {
+        next unless $f.f
+                 && $f.extension.lc eq 'rakumod' | 'pm6' | 'pm';
+        # 逐行读：避免一次性把大文件吃进内存
+        for $f.lines -> $line {
+            for $line.match(
+                / 'is' \s+ 'native' \s* '(' \s* <["']>
+                  $<lib>=[ <-["'()\s]>+ ]
+                  <["']> \s* ')' /, :g) -> $m {
+                @names.push(~$m<lib>);
+            }
+        }
+    }
+    @names.unique.List
+}

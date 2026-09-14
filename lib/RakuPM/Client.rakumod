@@ -273,7 +273,8 @@ method install(Str $module, Str $constraint = '',
     }
 
     # 逐包：构建 → 入 store → 跑测试 → 激活到 site
-    self!install-chain(@order, {}, :$no-test, :$no-build, :$no-test-deps, :$force, :$allow-test-failure);
+    self!install-chain(@order, {}, :$no-test, :$no-build, :$no-test-deps, :$force,
+                        :$allow-test-failure, :$no-native-check);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
@@ -310,6 +311,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
                       Bool :$no-test-deps = False,
                       Bool :$force = False,
                       Bool :$allow-test-failure = False,
+                      Bool :$no-native-check = False,
                       Bool :$mark-explicit = True) {
     # ---- P6 原子安装：整条链当一个事务 ----
     # 任何一个包失败（构建/测试/激活/写账本），都把 target 恢复成本次操作前的
@@ -319,7 +321,8 @@ method !install-chain(@order, %source-override, %build-guard = %(),
     my $failure;
     {
         self!install-chain-inner(@order, %source-override, %build-guard,
-                                 :$no-test, :$no-build, :$no-test-deps, :$force, :$allow-test-failure);
+                                 :$no-test, :$no-build, :$no-test-deps, :$force,
+                                 :$allow-test-failure, :$no-native-check);
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
@@ -341,7 +344,8 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
                       Bool :$no-test = False, Bool :$no-build = False,
                       Bool :$no-test-deps = False,
                       Bool :$force = False,
-                      Bool :$allow-test-failure = False) {
+                      Bool :$allow-test-failure = False,
+                      Bool :$no-native-check = False) {
     for @order -> $dist {
         my $key = "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
@@ -434,6 +438,13 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
 
             my $digest = $!store.put($dist, $source);
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
+
+            # 运行时 native 库（`is native('...')`）缺失即放弃安装：这些库名
+            # 不在 META6 的 :from<native> 里，静态检查看不到，只能等测试阶段
+            # 加载库失败才暴露。这里取到源码后、跑测试/激活前就挖出来查，缺了
+            # 直接 die（由外层 CATCH 回滚）。--no-native-check 可整体跳过（与
+            # :from<native> 检查同一开关）。
+            self!check-runtime-native-libs($dist, $source) unless $no-native-check;
 
             # 测试前把包暂存进一个【临时 CUR】：native 包靠 %?RESOURCES 找动态库，
             # 而 %?RESOURCES 只在模块从 CUR 加载时才被填充（平铺 -I lib 加载时
