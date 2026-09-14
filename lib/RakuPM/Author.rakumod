@@ -9,7 +9,7 @@
 # 两者生命周期不同，分开更清楚（见 README「已实现 vs 待实现」的生产侧一节）。
 #
 # 为什么用类方法而不是实例：这些操作没有状态可持有，入参就是那个目录。
-# 后续 new / check / build / dist / bump / publish 都会落在本类。
+# new 已实现；后续 check / build / dist / bump / publish 都会落在本类。
 use RakuPM::Distribution;
 use JSON::Fast;
 
@@ -41,8 +41,8 @@ method refresh(IO::Path $root, Bool :$dry = False --> Nil) {
     }
     unless $meta-file.e {
         die "{$dir} 里没有 META6.json —— refresh 是【重建已有发行版】的元数据，"
-          ~ "不负责创建发行版。新建发行版的功能（raku-pm new）尚未实现，"
-          ~ "目前可以先用 fez init 或 mi6 new 起骨架。";
+          ~ "不负责创建发行版。要新建发行版请用 `raku-pm new <模块名>`，"
+          ~ "它会生成 META6.json + lib/ + t/ + Changes 等骨架。";
     }
 
     my $parsed = try from-json($meta-file.slurp);
@@ -92,4 +92,114 @@ method refresh(IO::Path $root, Bool :$dry = False --> Nil) {
     %meta<provides> = %new-provides;
     $meta-file.spurt(to-json(%meta, :sorted-keys));
     say "  ✓ 已更新 {$meta-file}";
+}
+
+# raku-pm new <模块名> [--into=目录] [--auth=...] [--version=X] [--with-readme]
+#              [--bin=<可执行名>] [--force] [--dry]
+#   —— 作者侧起点：在当前位置创建一个【全新】发行版骨架。与安装目标无关，
+#   不构造 Client、不进写锁（跟 refresh 一个待遇）。
+#
+# 生成物：
+#   <dist-dir>/META6.json           name/version/auth/api/provides/depends/test-depends/bin
+#   <dist-dir>/lib/<...>.rakumod    主模块占位（unit module + 一个 our sub 冒烟）
+#   <dist-dir>/t/01-basic.rakutest  use-ok 冒烟测试
+#   <dist-dir>/Changes              初始版本头
+#   <dist-dir>/.gitignore           忽略 .precomp
+#   <dist-dir>/README.md            占位（仅 --with-readme）
+#   <dist-dir>/bin/<x>.raku         可执行（仅 --bin=<x>），META6 的 bin 同步含之
+#
+# 目录名默认 = 模块名里 :: → -（mi6 惯例）；--into=<路径> 显式指定（. = 当前目录）。
+# 目标目录若存在且非空、又没 --force，直接报错，绝不静默覆盖用户已有文件
+# （--force 只覆盖我们生成的这些同名脚手架文件，不删用户其他文件）。
+method scaffold(Str $name,
+                IO::Path :$into,
+                Str :$auth,
+                Str :$version,
+                Bool :$with-readme = False,
+                Str :$bin,
+                Bool :$force = False,
+                Bool :$dry = False --> Nil) {
+    # 模块名合法性：Foo 或 Foo::Bar::Baz（每段必须以字母/下划线开头）
+    unless $name ~~ /^ <[A..Za..z_]> <[A..Za..z0..9_]>* ( '::' <[A..Za..z_]> <[A..Za..z0..9_]>* )* $/ {
+        die "非法的模块名：$name（应为 Foo 或 Foo::Bar 形式，每段以字母/下划线开头）";
+    }
+
+    # auth 默认顺序：显式 --auth > 环境变量 RAKUPM_AUTHOR_AUTH > 项目作者惯例
+    my $auth-final = ($auth.defined && $auth.trim.chars)
+        ?? $auth.trim
+        !! (%*ENV<RAKUPM_AUTHOR_AUTH> // 'gitee:skyter10086');
+    my $version-final = ($version.defined && $version.trim.chars)
+        ?? $version.trim
+        !! '0.1.0';
+
+    # 目标目录：--into 优先，否则模块名 :: → -
+    my $dist-dir = ($into.defined && $into.Str.trim.chars)
+        ?? $into.IO
+        !! $name.subst('::', '-', :g).IO;
+    $dist-dir = $dist-dir.absolute.IO;
+
+    # 冲突：目录存在且顶层非空，没 --force 就拒（避免覆盖用户已有文件）
+    if $dist-dir.e && $dist-dir.d && !$force {
+        my $has = ?$dist-dir.dir.first(*.defined);   # 顶层有内容即算非空（.dir 默认不含 . / ..）
+        if $has {
+            die "目标目录非空：{$dist-dir}（用 --force 覆盖同名脚手架文件）";
+        }
+    }
+
+    # 主模块相对路径：lib/<段>/<段>.rakumod
+    my $mod-rel = 'lib/' ~ $name.split('::').join('/') ~ '.rakumod';
+
+    # 作者名：从 auth 的 ':' 后取（gitee:skyter10086 → skyter10086）；auth 空则空数组
+    my @authors = $auth-final.chars
+        ?? [ ($auth-final.split(':', 2))[1] // $auth-final ]
+        !! [];
+
+    my %meta = %(
+        name        => $name,
+        version     => $version-final,
+        auth        => $auth-final,
+        api         => '1',
+        description => "TODO: describe {$name}",
+        authors     => @authors,
+        license     => 'Artistic-2.0',
+        raku        => '6.d',
+        provides    => { $name => $mod-rel },
+        depends     => %(
+            runtime => %(
+                requires => [],
+            ),
+        ),
+        test-depends => ['Test'],
+    );
+
+    # 文件计划：相对路径 => 内容
+    my %plan = %(
+        $mod-rel => "unit module {$name};\n\nour sub hello(--> Str) \{\n    \"Hello from {$name}\"\n\}\n",
+        't/01-basic.rakutest' => "use Test;\nuse-ok '{$name}';\ndone-testing;\n",
+        'Changes' => "# Change log for {$name}\n\n## {$version-final}\n\n- Initial release.\n",
+        '.gitignore' => "# Rakudo precompiled bytecode\n.precomp/\n",
+    );
+    if $bin.defined && $bin.trim.chars {
+        my $bn = $bin.trim;
+        %plan{"bin/$bn.raku"} = "#!/usr/bin/env raku\nuse {$name};\nsay \"Hello from {$name}\";\n";
+        %meta<bin> = ["bin/$bn.raku"];
+    }
+    if $with-readme {
+        %plan{'README.md'} = "# {$name}\n\nTODO: write a description.\n\n## Installation\n\n    raku-pm install {$name}\n\n## Usage\n\n    use {$name};\n";
+    }
+    %plan{'META6.json'} = to-json(%meta, :sorted-keys);
+
+    say "==> 创建发行版骨架：{$dist-dir}";
+    for %plan.kv -> $rel, $content {
+        my $f = $dist-dir.add($rel);
+        say "  · {$rel}";
+        next if $dry;
+        $f.parent.mkdir(:parents) unless $f.parent.e;
+        $f.spurt($content);
+    }
+    if $dry {
+        say "  （--dry：仅预览，未写入任何文件）";
+        return;
+    }
+    say "  ✓ 完成。下一步：cd {$dist-dir} && raku-pm refresh && raku-pm install .";
 }

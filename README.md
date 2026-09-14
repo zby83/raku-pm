@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.38.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.39.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -1248,8 +1248,35 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 ## 生产侧（作者侧）
 
 前面各节都是**消费侧**——「装什么、装到哪」。还有一半生命周期是**生产侧**：
-面向**你自己那个发行版目录**，维护它的元数据。这一半目前只有 `refresh`，
-其余环节（创建骨架 / 构建打包 / 发布）尚未实现，眼下分别由 `mi6` 与 `fez` 承担。
+面向**你自己那个发行版目录**，维护它的元数据。raku-pm 自己提供的生产者命令：
+
+- `raku-pm new <模块名>` —— 创建新发行版骨架（见下）
+- `raku-pm refresh` —— 以磁盘为准重建 META6.json 的 provides
+
+构建打包 / 发布（生产侧的其余环节）尚未实现，眼下由 `mi6` 与 `fez` 承担。
+
+### 创建骨架：raku-pm new
+
+`new` 是作者侧起点，在当前位置生成一个【全新】发行版目录。生成物：
+
+- `META6.json` —— name/version/auth/api/provides/depends/test-depends/bin 一应俱全
+  （version 默认 `0.1.0`，auth 默认 `RAKUPM_AUTHOR_AUTH` 或 `gitee:skyter10086`）
+- `lib/<模块>.rakumod` —— 主模块占位（`unit module` + 一个 `our sub hello` 冒烟）
+- `t/01-basic.rakutest` —— `use-ok` 冒烟测试
+- `Changes` —— 初始版本头
+- `.gitignore` —— 忽略 `.precomp`
+- `README.md` —— 占位（仅 `--with-readme`）
+- `bin/<x>.raku` —— 可执行（仅 `--bin=<x>`），META6 的 `bin` 同步含之
+
+目录名默认 = 模块名里 `::` → `-`（mi6 惯例）；`--into=<路径>` 显式指定（`.` = 当前目录）。
+目标目录若存在且非空、又没 `--force`，直接报错，绝不静默覆盖用户文件。
+
+```bash
+raku-pm new Foo::Bar                    # 创建 Foo-Bar/ 骨架
+raku-pm new Foo::Bar --into=MyProj      # 用指定目录名
+raku-pm new Foo::Bar --with-readme --bin=foo --auth=github:me --version=0.2.0
+raku-pm new Foo::Bar --dry              # 只预览将要创建的文件
+```
 
 `refresh` 解决一个高频且很坑的问题：往 `lib/` 里加了新模块、或改了模块文件名之后，
 `META6.json` 里的 `provides` 就与磁盘不一致了。手工维护极易漏，而 `provides` 一旦
@@ -1428,7 +1455,7 @@ site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**�
 | 能力 | 状态 | 眼下谁在做 |
 | --- | --- | --- |
 | 重建 META6.json 的 `provides` | ✅ `raku-pm refresh`（0.37.7） | mi6 的 `mi6 build` |
-| 创建发行版骨架 | ⬜ 待实现 | `mi6 new` / `fez init` |
+| 创建发行版骨架 | ✅ `raku-pm new`（0.39.0） | `mi6 new` / `fez init` |
 | 构建与打包（sdist） | ⬜ 待实现 | `mi6 build` + `dist.ini` 插件 |
 | 版本与变更编排（bump / `Changes`） | ⬜ 待实现 | `mi6 release` |
 | 上架前预检 | ⬜ 待实现 | `fez review` |

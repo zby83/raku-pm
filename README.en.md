@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.38.3>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.39.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1415,9 +1415,40 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 
 Every section above is the **consumer side** — "install what, and where". The
 other half of the lifecycle is the **producer side**: acting on **the
-distribution directory you are working on**, maintaining its metadata. Only
-`refresh` exists so far; the rest (scaffolding / build & package / publish) is
-not implemented yet and is covered today by `mi6` and `fez`.
+distribution directory you are working on**, maintaining its metadata. raku-pm
+ships these producer commands itself:
+
+- `raku-pm new <module>` — scaffold a brand-new distribution (see below)
+- `raku-pm refresh` — rebuild META6.json's `provides` from disk
+
+Build & packaging / publishing (the rest of the producer side) is not implemented
+yet and is covered today by `mi6` and `fez`.
+
+### Scaffold: raku-pm new
+
+`new` is the producer-side starting point: it generates a **brand-new**
+distribution directory at the current location. Output:
+
+- `META6.json` — name/version/auth/api/provides/depends/test-depends/bin, all set
+  (version defaults to `0.1.0`; auth defaults to `RAKUPM_AUTHOR_AUTH` or `gitee:skyter10086`)
+- `lib/<module>.rakumod` — main module stub (`unit module` + an `our sub hello` smoke)
+- `t/01-basic.rakutest` — `use-ok` smoke test
+- `Changes` — initial version header
+- `.gitignore` — ignores `.precomp`
+- `README.md` — stub (only with `--with-readme`)
+- `bin/<x>.raku` — executable (only with `--bin=<x>`); META6's `bin` lists it too
+
+Directory name defaults to the module name with `::` → `-` (mi6 convention);
+`--into=<path>` overrides it (`.` = current directory). If the target exists and
+is non-empty and `--force` is not given, it errors out — never silently clobbers
+your files.
+
+```bash
+raku-pm new Foo::Bar                                   # create Foo-Bar/
+raku-pm new Foo::Bar --into=MyProj                     # custom dir name
+raku-pm new Foo::Bar --with-readme --bin=foo --auth=github:me --version=0.2.0
+raku-pm new Foo::Bar --dry                             # preview only
+```
 
 `refresh` solves a frequent and nasty problem: after you add a new module under
 `lib/`, or rename one, the `provides` in `META6.json` no longer matches disk.
@@ -1611,7 +1642,7 @@ consumer side above:
 | Capability | Status | Who does it today |
 | --- | --- | --- |
 | Rebuild `provides` in META6.json | ✅ `raku-pm refresh` (0.37.7) | mi6's `mi6 build` |
-| Scaffold a new distribution | ⬜ not yet | `mi6 new` / `fez init` |
+| Scaffold a new distribution | ✅ `raku-pm new` (0.39.0) | `mi6 new` / `fez init` |
 | Build & package (sdist) | ⬜ not yet | `mi6 build` + `dist.ini` plugins |
 | Version & changelog orchestration | ⬜ not yet | `mi6 release` |
 | Pre-flight check before publishing | ⬜ not yet | `fez review` |

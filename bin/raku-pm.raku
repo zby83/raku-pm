@@ -286,13 +286,19 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
                               不切机器也能查「另一台机器该装什么」
 
 生产侧（作者侧）——直接作用于【当前这个发行版目录】，与安装目标无关：
+  new <模块名> [--into=目录] [--auth=...] [--version=X] [--with-readme] [--bin=<x>] [--force] [--dry]
+                       创建新发行版骨架（作者侧起点）：生成 META6.json +
+                       lib/<模块>.rakumod + t/01-basic.rakutest + Changes + .gitignore；
+                       --with-readme 再给 README.md、--bin=<x> 给 bin/<x>.raku。
+                       目录名默认 模块名 ::→-（--into= 显式指定；. = 当前目录）。
+                       auth 默认 RAKUPM_AUTHOR_AUTH 或 gitee:skyter10086、version 0.1.0。
   refresh [路径]       以磁盘为准重建 META6.json 的 provides（默认当前目录）
                        lib/ 下新增/改名的模块会加入；声明里有、磁盘上没有的
                        会剔除（写了也装不上）；其余字段原样保留
   refresh --dry        只预览将要发生的改动，不写文件
 
   等价于 mi6 的 `mi6 build` 里「重生成 META6.json provides」那部分能力。
-  创建骨架 / 构建打包 / 发布（生产侧的其余环节）尚未实现。
+  构建打包 / 发布（生产侧的其余环节）尚未实现。
 
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
@@ -348,6 +354,25 @@ sub MAIN(*@args) {
     if $cmd eq 'refresh' {
         my $path = (@positional[0] // '.').IO;
         (require RakuPM::Author).refresh($path, :dry(?%opts<dry>));
+        exit 0;
+    }
+
+    if $cmd eq 'new' {
+        die "请指定要创建的模块名，例如：raku-pm new Foo::Bar"
+            unless @positional;
+        my $name = @positional.shift;
+        # 注意：--into/--auth/--version/--bin 未给时是 Any（非 Str），传类型对象/
+        # 空 Str 让 scaffold 自己取默认值（--into 传 IO::Path 类型对象 = 未指定）。
+        (require RakuPM::Author).scaffold(
+            $name,
+            :into(%opts<into> ~~ Str ?? %opts<into>.IO !! IO::Path),
+            :auth(%opts<auth> ~~ Str ?? %opts<auth> !! Str),
+            :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
+            :with-readme(?%opts<with-readme>),
+            :bin(%opts<bin> ~~ Str ?? %opts<bin> !! Str),
+            :force(?%opts<force>),
+            :dry(?%opts<dry>),
+        );
         exit 0;
     }
 
