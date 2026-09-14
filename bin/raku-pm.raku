@@ -296,6 +296,12 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
                        lib/ 下新增/改名的模块会加入；声明里有、磁盘上没有的
                        会剔除（写了也装不上）；其余字段原样保留
   refresh --dry        只预览将要发生的改动，不写文件
+  check [路径]         发布前预检（上架前安全闸门，默认当前目录）
+                       校验 META6 合法、name 合法模块名、version≠*、auth 与
+                       RAKUPM_AUTHOR_AUTH 一致、provides 与磁盘 lib/ 一致、bin
+                       文件存在、license/description/authors 齐全；任何硬错误都
+                       以非零退出。加 --remote 再联网查同版本是否已发布
+                       （同版本不可重传；离线或查不到只告警、不阻断）
 
   等价于 mi6 的 `mi6 build` 里「重生成 META6.json provides」那部分能力。
   构建打包 / 发布（生产侧的其余环节）尚未实现。
@@ -374,6 +380,12 @@ sub MAIN(*@args) {
             :dry(?%opts<dry>),
         );
         exit 0;
+    }
+
+    if $cmd eq 'check' {
+        my $path = (@positional[0] // '.').IO;
+        my $r = (require RakuPM::Author).check($path, :remote(?%opts<remote>));
+        exit $r<ok> ?? 0 !! 1;
     }
 
     # 安装目标根：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm

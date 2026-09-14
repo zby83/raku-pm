@@ -203,3 +203,240 @@ method scaffold(Str $name,
     }
     say "  ✓ 完成。下一步：cd {$dist-dir} && raku-pm refresh && raku-pm install .";
 }
+
+# raku-pm check [路径] [--remote] [--quiet]
+#   —— 发布前预检（上架前安全闸门）：在真去连服务器发布之前，先把「客户端能确定的
+#   硬错误」全查一遍。等价 fez 发布前 / mi6 release 前的 meta 校验，但覆盖更全：
+#     · META6.json 存在且是合法 JSON 对象
+#     · name 存在且是合法模块名（Foo / Foo::Bar）
+#     · version 存在且 ≠ '*'（'*' 是「任意版本」占位符，不能发布）
+#     · auth 存在，且与 RAKUPM_AUTHOR_AUTH 一致（auth 必须与上传账号相同，
+#       否则服务器会拒；客户端只能预检，不能替代服务器校验）
+#     · provides 与磁盘 lib/ 一致：声明里有、磁盘上没有 → 错误（装不上）；
+#       磁盘上有、声明里没有 → 警告（建议 raku-pm refresh）
+#     · bin 列出的脚本文件都必须存在
+#     · license / description（非 TODO）/ authors 建议填写（警告，不阻断）
+#     · depends / test-depends / build-depends 形态可解析（畸形 → 警告）
+#   --remote：额外联网查已配置仓库，若 name:ver<X> 已存在则报错（同版本不可重传）。
+#     默认不联网、纯本地、秒级；联网失败只告警、不阻断（最终由服务器强制校验）。
+#   返回结构化结果 %{ ok, errors, warnings, name, version, auth } 并打印报告
+#   （--quiet 时不打印，供单测直接调用断言）。
+method check(IO::Path $root, Bool :$remote = False, Bool :$quiet = False,
+             :$version-exists = Nil --> Hash) {
+    my $dir       = ($root // '.').IO.absolute.IO;
+    my $meta-file = $dir.add('META6.json');
+
+    my @errors;
+    my @warnings;
+    my $name    = '';
+    my $version = '';
+    my $auth    = '';
+
+    sub err(Str $msg)  { @errors.push($msg) }
+    sub warn(Str $msg) { @warnings.push($msg) }
+
+    # ---- 目录 / META6 存在且合法 ----
+    unless $dir.e && $dir.d {
+        die "目录不存在：{$dir}";
+    }
+    unless $meta-file.e {
+        die "{$dir} 里没有 META6.json —— check 是针对一个发行版目录的预检，无法检查。";
+    }
+    my %meta;
+    {
+        my $parsed = try from-json($meta-file.slurp);
+        if $parsed ~~ Failure || ! $parsed.defined || !($parsed ~~ Associative) {
+            err("META6.json 不是有效的 JSON 对象：{$meta-file}");
+            self!emit-check-report($dir, @errors, @warnings) unless $quiet;
+            return %(
+                ok => False, errors => @errors, warnings => @warnings,
+                name => '', version => '', auth => '',
+            );
+        }
+        %meta = $parsed;
+    }
+
+    # ---- name ----
+    $name = (%meta<name> // '').Str;
+    if !$name.chars {
+        err("缺少 name 字段（发行版名字，如 Foo::Bar）");
+    }
+    elsif $name !~~ /^ <[A..Za..z_]> <[A..Za..z0..9_]>* ( '::' <[A..Za..z_]> <[A..Za..z0..9_]>* )* $/ {
+        err("name 不是合法的模块名：{$name}（应为 Foo 或 Foo::Bar 形式）");
+    }
+
+    # ---- version ----
+    $version = (%meta<version> // '').Str;
+    if !$version.chars {
+        err("缺少 version 字段（发布必须指定具体版本号，如 0.1.0）");
+    }
+    elsif $version.trim eq '*' {
+        err("version 不能是占位符 '*'（'*' 表示「任意版本」，不能发布；请指定具体版本）");
+    }
+
+    # ---- auth（缺失 / 与上传账号不一致 = 硬错误）----
+    my $auth-raw = %meta<auth>;
+    $auth = do given $auth-raw {
+        when !.defined  { '' }
+        when Str        { $_ }
+        when Positional { (.map(*.Str).first({ .chars }) // '') }
+        when Hash       { (.keys.first({ .chars }) // '') }
+        default         { .Str }
+    };
+    $auth = $auth.trim if $auth.chars;
+    if !$auth.chars || $auth eq 'unknown' {
+        err("缺少 auth 字段（发布必须指定作者身份，如 gitee:yourname 或 github:yourname）");
+    }
+    elsif %*ENV<RAKUPM_AUTHOR_AUTH> ~~ Str && %*ENV<RAKUPM_AUTHOR_AUTH>.trim.chars {
+        my $expect = %*ENV<RAKUPM_AUTHOR_AUTH>.trim;
+        if $auth ne $expect {
+            err("auth '{$auth}' 与 RAKUPM_AUTHOR_AUTH '{$expect}' 不一致——发布会用后者身份上传，"
+              ~ "META6 的 auth 必须改成一致才能发布");
+        }
+    }
+    else {
+        warn("未设置 RAKUPM_AUTHOR_AUTH，无法确认 auth '{$auth}' 是否与你的上传账号一致；"
+          ~ "发布时由服务器强制校验");
+    }
+
+    # ---- provides 与磁盘 lib/ 一致 ----
+    if $name.chars {
+        my $disk = RakuPM::Distribution.scan-provides($dir);          # 磁盘 lib/ 下所有模块
+        my @decl-mods = RakuPM::Distribution.normalize-provides(%meta<provides>);
+        my %decl = RakuPM::Distribution.provides-with-paths($dir, @decl-mods);
+        # 声明里有、磁盘上没有 → 错误（写了也装不上）。
+        # 注意：用 provides-with-paths 反查「该模块名对应的文件是否存在」，
+        # 而不能直接用 %meta<provides> 的路径（provides-with-paths 对不存在的文件
+        # 不返回，正好用来判定缺失）。
+        for @decl-mods -> $m {
+            unless %decl{$m}:exists {
+                err("provides 声明的模块 {$m} 在磁盘上找不到文件（写了也装不上）");
+            }
+        }
+        # 磁盘上有、声明里没有 → 警告（建议 refresh）
+        my @undeclared = $disk.grep(-> $m { !(%decl{$m}:exists) }).sort;
+        if @undeclared.elems {
+            warn("lib/ 下有 {@undeclared.elems} 个模块未声明在 provides 中：{@undeclared.join(', ')}"
+              ~ "（建议先跑 `raku-pm refresh` 重建 provides）");
+        }
+        # 单模块发行版：name 应等于唯一 provides 键（信息性警告）
+        if @decl-mods.elems == 1 && $disk.elems == 1 {
+            my $only = @decl-mods[0];
+            warn("name '{$name}' 与 provides 里的模块名 '{$only}' 不同；"
+              ~ "单模块发行版通常应同名") unless $only eq $name;
+        }
+    }
+
+    # ---- bin 文件存在 ----
+    if %meta<bin> ~~ Positional {
+        for @(%meta<bin>) -> $b {
+            my $bf = $dir.add($b.Str);
+            err("bin 声明的可执行文件不存在：{$b}") unless $bf.e && $bf.f;
+        }
+    }
+
+    # ---- license / description / authors 建议项 ----
+    unless %meta<license>:exists && (%meta<license> // '').Str.chars {
+        warn("缺少 license 字段（建议填写，如 Artistic-2.0）");
+    }
+    my $desc = (%meta<description> // '').Str;
+    if !$desc.chars {
+        warn("缺少 description 字段");
+    }
+    elsif $desc ~~ / 'TODO' / {
+        warn("description 仍是占位 TODO：{$desc}（发布前请改成真实描述）");
+    }
+    given %meta<authors> {
+        when Positional { warn("authors 为空（建议填写作者名）") unless .elems; }
+        when Str        { warn("authors 为空（建议填写作者名）") unless .trim.chars; }
+        default         { warn("缺少 authors 字段（建议填写作者名）"); }
+    }
+
+    # ---- depends / test-depends / build-depends 形态（畸形 → 警告）----
+    for <depends test-depends build-depends> -> $k {
+        next unless %meta{$k}:exists;
+        my $ok = try {
+            RakuPM::Distribution.normalize-dependencies-and-native-libs(%meta{$k});
+            True
+        };
+        warn("依赖字段 {$k} 解析异常：{$!}") unless $ok;
+    }
+
+    # ---- 可选：联网查同版本是否已发布 ----
+    # --remote 走真联网探针；给了 version-exists 缝（测试用）也走它，
+    # 这样单测可在不联网、不开 --remote 的情况下验证「已发布」分支。
+    if ($remote || $version-exists ~~ Callable)
+       && $name.chars && $version.chars && $version ne '*' {
+        my $exists = $version-exists ~~ Callable
+            ?? $version-exists.($name, $version, $auth)
+            !! self!probe-remote($name, $version, $auth);
+        if $exists === True {
+            err("版本已发布：{$name}:ver<{$version}> 在已配置仓库中已存在，无法重传"
+              ~ "（请 bump 版本后用 raku-pm bump）");
+        }
+        elsif $exists ~~ Bool {
+            # False：确认未发布，ok
+        }
+        else {
+            warn("未能联网确认版本是否已发布（离线或索引拉取失败）；发布时由服务器强制校验");
+        }
+    }
+
+    self!emit-check-report($dir, @errors, @warnings) unless $quiet;
+    return %(
+        ok => @errors.elems == 0,
+        errors => @errors, warnings => @warnings,
+        name => $name, version => $version, auth => $auth,
+    );
+}
+
+# 打印预检报告（✗ 错误 / ! 警告）。空结果给一句「就绪」。
+method !emit-check-report(IO::Path $dir, @errors, @warnings --> Nil) {
+    say "==> 预检 {$dir} 的发布资格";
+    for @errors  -> $e { say "  [✗] {$e}" }
+    for @warnings -> $w { say "  [!] {$w}" }
+    my $n-e = @errors.elems;
+    my $n-w = @warnings.elems;
+    if $n-e == 0 && $n-w == 0 {
+        say "  ✓ 一切就绪，可以发布";
+    }
+    else {
+        say "  发现 {$n-e} 个错误、{$n-w} 个警告。";
+        say "  （错误必须修复后才能发布；警告不阻断，但建议处理）" if $n-e == 0;
+    }
+}
+
+# 联网查已配置仓库里 name:ver<X> 是否已存在。
+# 返回 True=已发布 / False=确认未发布 / Nil=无法确认（离线或索引拉取失败）。
+# 仅 --remote 时调用；懒加载 RakuPM::Repositories（重图），默认不拖。
+method !probe-remote(Str $name, Str $version, Str $auth --> Bool) {
+    my $target = do {
+        my $t = %*ENV<RAKUPM_TARGET>.defined && %*ENV<RAKUPM_TARGET>.trim.chars
+            ?? %*ENV<RAKUPM_TARGET>.trim
+            !! '';
+        $t.chars ?? $t.IO !! ($*HOME.add('.raku-pm')).IO;
+    };
+    my $repos = try {
+        (require RakuPM::Repositories).new(
+            :config-file($target.add('repositories.json')),
+            :cache-root($target.add('cache')),
+            :repo-root(%*ENV<RAKUPM_REPO> // '.'),
+        )
+    };
+    return Nil unless $repos.defined;
+    try $repos.load;
+    my @rs = try $repos.build;
+    return Nil unless @rs.elems;
+    my Bool $any-queried = False;
+    for @rs -> $repo {
+        # 只查远程生态索引；本地目录仓库里的「自己」不算已发布
+        next unless $repo.WHAT.^name eq 'RakuPM::Repository::Ecosystem';
+        my $found = try {
+            $repo.refresh;
+            $any-queried = True;
+            $version (elem) $repo.available-versions($name)
+        };
+        return True if $found ~~ Bool && $found;
+    }
+    $any-queried ?? False !! Nil
+}

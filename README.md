@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.39.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.40.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -1252,6 +1252,7 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 
 - `raku-pm new <模块名>` —— 创建新发行版骨架（见下）
 - `raku-pm refresh` —— 以磁盘为准重建 META6.json 的 provides
+- `raku-pm check` —— 发布前预检（上架前安全闸门，见下）
 
 构建打包 / 发布（生产侧的其余环节）尚未实现，眼下由 `mi6` 与 `fez` 承担。
 
@@ -1314,6 +1315,36 @@ raku-pm refresh --dry        # 只预览将要发生的改动，不写文件
 它不在 `RakuPM::Client` 树里，也**不进写锁、不碰安装目标**——只读你给的那个目录，
 所以 CLI 在构造 Client **之前**就把它分发出去了（不该为了改一个 META6.json 去初始化
 target / store / 索引缓存）。
+
+### 发布前预检：raku-pm check
+
+`check` 是**上架前安全闸门**：在真去连服务器发布之前，先把「客户端能确定的硬错误」
+全查一遍——等价于 `fez review` / `mi6 release` 前的 meta 校验，但覆盖更全。默认
+**纯本地、秒级、不联网**；加 `--remote` 才联网查「同版本是否已发布」。
+
+校验项：
+
+- **META6.json 合法**：存在、是合法 JSON 对象
+- **name**：存在且是合法模块名（`Foo` / `Foo::Bar`）
+- **version**：存在且 **≠ `*`**（`*` 是「任意版本」占位符，不能发布）
+- **auth**：存在，且与 `RAKUPM_AUTHOR_AUTH` 一致（auth 必须与上传账号相同，否则
+  服务器会拒；客户端只能预检，不能替代服务器校验。没设 `RAKUPM_AUTHOR_AUTH`
+  时只告警，由发布时服务器强制校验）
+- **provides 与磁盘 `lib/` 一致**：声明里有、磁盘上没有 → **错误**（装不上）；
+  磁盘上有、声明里没有 → **警告**（建议先 `raku-pm refresh`）
+- **bin**：列出的脚本文件都必须存在
+- **license / description（非 TODO）/ authors**：建议项，**警告**不阻断
+- **depends / test-depends / build-depends**：形态可解析（畸形 → 警告）
+
+```bash
+raku-pm check                 # 预检当前目录
+raku-pm check ./some-dist     # 指定目录
+raku-pm check --remote        # 额外联网查同版本是否已发布（同版本不可重传）
+```
+
+报告用 `[✗]` 标错误、`[!]` 标警告；**任何硬错误都以非零退出**，可直接接进
+CI 发布门禁。`--remote` 查不到（离线 / 索引拉取失败）只告警、不阻断——最终的
+「同版本不可重传」由服务器强制。
 
 ## 测试
 
@@ -1458,7 +1489,7 @@ site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**�
 | 创建发行版骨架 | ✅ `raku-pm new`（0.39.0） | `mi6 new` / `fez init` |
 | 构建与打包（sdist） | ⬜ 待实现 | `mi6 build` + `dist.ini` 插件 |
 | 版本与变更编排（bump / `Changes`） | ⬜ 待实现 | `mi6 release` |
-| 上架前预检 | ⬜ 待实现 | `fez review` |
+| 上架前预检 | ✅ `raku-pm check`（0.40.0） | `fez review` |
 | 发布到生态 | ⬜ 待实现 | `fez upload` |
 
 > 设计取向：发布走**同协议直连生态 API**（不 wrap `fez`），保证 raku-pm 发的包

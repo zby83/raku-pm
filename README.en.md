@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.39.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.40.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1420,6 +1420,7 @@ ships these producer commands itself:
 
 - `raku-pm new <module>` — scaffold a brand-new distribution (see below)
 - `raku-pm refresh` — rebuild META6.json's `provides` from disk
+- `raku-pm check` — pre-flight check before publishing (the gate below)
 
 Build & packaging / publishing (the rest of the producer side) is not implemented
 yet and is covered today by `mi6` and `fez`.
@@ -1489,6 +1490,39 @@ It is not in the `RakuPM::Client` tree, and it **takes no write lock and never
 touches the install target** — it only reads the directory you point it at.
 That is why the CLI dispatches it *before* constructing `Client`: changing one
 `META6.json` should not drag in the target / store / index cache.
+
+### Pre-flight check before publishing: raku-pm check
+
+`check` is the **gate before publishing**: before actually connecting to the
+server to upload, it runs every hard error the client can determine — equivalent
+to `fez review` / the meta validation `mi6 release` does, but more thorough. By
+default it is **local-only, instant, and offline**; add `--remote` to also hit the
+network and check "is this version already published".
+
+Checks:
+
+- **META6.json valid**: exists and is a valid JSON object
+- **name**: present and a valid module name (`Foo` / `Foo::Bar`)
+- **version**: present and **≠ `*`** (`*` is the "any version" placeholder; not publishable)
+- **auth**: present and matches `RAKUPM_AUTHOR_AUTH` (auth must equal the uploader
+  account or the server rejects it; the client can only pre-check, not replace the
+  server. With `RAKUPM_AUTHOR_AUTH` unset it only warns; the server enforces it)
+- **provides matches disk `lib/`**: declared-but-missing-on-disk → **error** (won't install);
+  on-disk-but-undeclared → **warning** (run `raku-pm refresh` first)
+- **bin**: every listed script file must exist
+- **license / description (not TODO) / authors**: recommended; **warning**, not blocking
+- **depends / test-depends / build-depends**: parseable (malformed → warning)
+
+```bash
+raku-pm check                 # check the current directory
+raku-pm check ./some-dist     # target a specific directory
+raku-pm check --remote        # also check online whether the version is already published
+```
+
+The report marks errors with `[✗]` and warnings with `[!]`; **any hard error exits
+non-zero**, so it drops straight into a CI publish gate. `--remote` that cannot
+resolve (offline / index fetch failed) only warns, never blocks — the definitive
+"no re-upload of the same version" is enforced by the server.
 
 ## Tests
 
@@ -1645,7 +1679,7 @@ consumer side above:
 | Scaffold a new distribution | ✅ `raku-pm new` (0.39.0) | `mi6 new` / `fez init` |
 | Build & package (sdist) | ⬜ not yet | `mi6 build` + `dist.ini` plugins |
 | Version & changelog orchestration | ⬜ not yet | `mi6 release` |
-| Pre-flight check before publishing | ⬜ not yet | `fez review` |
+| Pre-flight check before publishing | ✅ `raku-pm check` (0.40.0) | `fez review` |
 | Publish to the ecosystem | ⬜ not yet | `fez upload` |
 
 > Design stance: publishing will talk to the ecosystem API **directly over the
