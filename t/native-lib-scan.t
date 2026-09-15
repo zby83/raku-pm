@@ -10,8 +10,15 @@ use RakuPM::NativeLib;
 # 覆盖两种文档形态：
 #   · # 行注释（含行尾注释）
 #   · Raku POD：=begin/=end 定界块 与 =for 缩写块（到空行结束）
+#
+# 【第二组夹具】heredoc / 多行字符串里的 `=` 行首内容：
+# heredoc 的正文是【字符串】，但逐行扫描器看不出 —— 正文里以 `=` 开头的行
+# （内嵌 Markdown / 配置片段很常见）会被误判成 POD 缩写块，而缩写块按 Raku
+# 规则要到【空行】才结束，于是紧随其后的真实 `is native(...)` 声明会被一起
+# 吞掉（漏报真实依赖 → 不报缺库 → 安装照跑 → 运行期才以 Slip(Empty) 崩）。
+# 这组夹具刻意【不留空行】，正是上述漏报的最小复现。
 
-plan 10;
+plan 12;
 
 my $dir = ($*TMPDIR // '/tmp'.IO).add("rakupm-native-scan-{now.to-posix[0].Int}");
 $dir.mkdir;
@@ -70,3 +77,21 @@ nok @got.grep('commented-out'), '行尾注释里的样板被忽略：commented-o
 nok @got.grep('pod-foo'),      'POD =begin 块里的样例被忽略：pod-foo';
 nok @got.grep('pod-duckdb'),   'POD =begin 块里的样例被忽略：pod-duckdb';
 nok @got.grep('pod-bar'),      'POD =for 缩写块里的样例被忽略：pod-bar';
+
+# ---- 第二组：heredoc 正文里的 `=` 行首内容不得污染 POD 状态 ----
+$lib.add('Heredoc.rakumod').spurt(q:to/EOF2/);
+unit module Fake::Native::Heredoc;
+
+# 内嵌一段文档到字符串里（正文含以 = 开头的行），紧随其后【不留空行】写真实声明
+my $doc = q:to/ENDDOC/;
+=head1 Usage
+is native('heredoc-fake')
+ENDDOC
+sub real_after_heredoc(--> int64) is native('heredoc-real') { * }
+EOF2
+
+my @got2 = RakuPM::NativeLib.new.runtime-native-libs($dir);
+ok @got2.grep('heredoc-real'),
+   'heredoc 之后（无空行）的真实声明仍被识别：heredoc-real';
+nok @got2.grep('heredoc-fake'),
+   'heredoc 正文里的 is native(...) 样板被忽略：heredoc-fake';

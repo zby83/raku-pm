@@ -330,15 +330,10 @@ method !norm-provides($p --> List) {
     ()
 }
 
-# 与 provides 同构（META6 里可以是数组也可以是 Hash），但语义不同：
-# 缺失时返回空清单，而**缺失正是 Data::Generators 那次崩溃的根源**——
-# 见 fetch-distribution 里的注释。
-method !norm-resources($r --> List) {
-    return () unless $r.defined;
-    return $r.keys.List if $r ~~ Associative;
-    return @$r.List    if $r ~~ Positional;
-    ()
-}
+# 注：索引行 → Distribution 的字段归一（provides / resources / depends /
+# builder / build-depends / test-depends / auth）已全部上移到
+# RakuPM::Distribution.from-index-row —— fetch-distribution 直接调它，
+# 本类不再保留一份 resources 归一（原 !norm-resources 已随之上移并删除）。
 
 # 注意：找不到时返回【空 Hash】而不是 Nil / Hash 类型对象。
 # 调用方写的是 `my %row = self!row-for(...)`：
@@ -391,54 +386,11 @@ method versions-providing(Str $module, Str $dist-name --> List) {
 method fetch-distribution(Str $name, Str $version --> RakuPM::Distribution) {
     my %row = self!row-for($name, $version);
     die "生态 {self.id} 中找不到 $name 版本 $version" unless %row;
-    my ($dep-hash, $native-libs, $external-deps, $git-deps) =
-        RakuPM::Distribution.normalize-dependencies-and-native-libs(%row<depends> // {});
-    RakuPM::Distribution.new:
-        :name(%row<name>),
-        :version(%row<version>),
-        :auth(self!auth-of(%row)),
-        :description(%row<description> // ''),
-        :provides(self!norm-provides(%row<provides>)),
-        :depends($dep-hash),
-        :native-libs($native-libs),
-        :external-deps($external-deps),
-        :git-deps($git-deps),
-        # resources 不能省：它决定入库时 store 的 META6.json 能不能声明资源。
-        # 少了它，CUR::Installation 就不知道这个包带了资源，%?RESOURCES<key>
-        # 取不到 → 资源对象回退成 resources 目录 → 模块一 .open 就崩。
-        # 实测 Data::Generators 0.1.11：索引里明明有
-        # resources=["dfEnglishWords.csv","dfPetNameCounts.csv"]，
-        # 就因为这一步没传，raku-pm 装必崩而 zef 装正常。
-        :resources(self!norm-resources(%row<resources>)),
-        # builder / build-depends 同样不能省（与 resources 同类的「字段漏传」）：
-        # 索引里 GDBM 写着 "builder": "Distribution::Builder::MakeFromJSON"，
-        # 少了它 → needs-build 为假 → 构建阶段被整个跳过 → native 库
-        # (resources/libraries/libgdbmhelper.so) 根本没被编出来 → 测试期
-        # %?RESOURCES<libraries/gdbmhelper> 回退成 resources 目录，NativeCall
-        # 去找 <CUR>/libresources.so 而崩。360.zef.pm 索引里【120 个】包声明了
-        # builder，全都受影响，不只是 GDBM。
-        :builder(%row<builder> // ''),
-        :build-depends(RakuPM::Distribution.build-depends-from(%row)),
-        # test-depends 同样不能省（与 build-depends / resources / builder 同类的
-        # 「字段漏传」）：索引里有些包把测试用的包（如 Test::META）写在 test-depends，
-        # 少了它 → 跑测试前不会去装 → 测试用例里 `use Test::META` 找不到而失败。
-        :test-depends(RakuPM::Distribution.test-depends-from(%row));
-}
-
-# 有些索引（比如 REA）顶层没有 auth 字段，而是把身份写在 dist 串里：
-#   "dist": "ADT:ver<0.5>:auth<github:timo>"
-# 这里按「顶层 auth 优先，dist 串兜底」的顺序取，取不到才给 unknown。
-method !auth-of(%row --> Str) {
-    my $a = %row<auth>;
-    return $a if $a.defined && $a.chars;
-
-    my $d = %row<dist> // '';
-    my $i = $d.index(':auth<');
-    return 'unknown' unless $i.defined;
-    my $s = $i + 6;                       # ':auth<' 的长度
-    my $e = $d.index('>', $s);
-    return 'unknown' unless $e.defined;
-    $d.substr($s, $e - $s)
+    # 【单一构造入口】字段归一与「挑哪些字段」全部交给 Distribution.from-index-row：
+    # 原先这里是手工挑字段，每加一个新字段就漏一次（resources / builder /
+    # build-depends / test-depends 都漏过，其中漏 builder 会让 120 个包的构建
+    # 阶段被整个跳过）。新增字段只需改 Distribution 那一处。
+    RakuPM::Distribution.from-index-row(%row);
 }
 
 # search 子命令用：返回匹配关键词的发行版精简记录
@@ -457,7 +409,7 @@ method search-rows(Str $q --> List) {
                                      self!norm-provides($row<provides>).list, $q);
         $score.defined
             ?? %( name => $row<name>, version => $row<version>,
-                  auth => self!auth-of($row),
+                  auth => RakuPM::Distribution.auth-of-row($row),
                   description => $row<description> // '',
                   repo => $!name, _score => $score )
             !! Nil

@@ -15,6 +15,73 @@
 # 对应真实世界里 zef 的做法：zef 自己不管本地库，是 NativeLibs 这个发行版
 # （github:raku-community-modules/NativeLibs）在做类似的事。
 
+use RakuPM::Fs;
+
+# ============ heredoc / 多行字符串识别（runtime-native-libs 专用）============
+#
+# 【为什么需要】逐行扫描器看不出「这一行其实在字符串里」。heredoc 的正文若含
+# 以 `=` 开头的行（内嵌 Markdown / 配置片段 / 文档片段都很常见），会被误判成
+# POD 缩写块 —— 而缩写块按 Raku 规则要到【空行】才结束，于是紧随其后的
+# 真实 `is native(...)` 声明会被一起吞掉（实测：漏报真实依赖 → 不报缺库 →
+# 安装照跑 → 运行期才以 Slip(Empty) / Cannot locate native library 崩，
+# 正是这个检查本来要消灭的失败形态）。
+# 所以要把 heredoc 正文整段跳过：识别起始行并取出【结束定界符】。
+#
+# 支持的写法（生态里实际会出现的）：
+#   q:to/END/    qq:to«END»    Q:to[END]    q:to(END)    q:to{END}
+#   :to<END>     :heredoc<END>      裸 to/END/
+# 认不出就返回空串 = 按普通代码行处理（行为与修复前一致，不会更糟）。
+#
+# 已知边界（诚实声明）：一行里若有两个 heredoc（Raku 允许），只跟踪第一个；
+# 定界符直到文件结束都没出现时，剩余内容会被跳过（宁可漏报也不误报 ——
+# 误报会让安装直接中止，正是 0.41.x 那个自锁死循环的成因）。
+
+my %HEREDOC-CLOSE =
+    '<' => '>', '[' => ']', '(' => ')', '{' => '}', '«' => '»',
+    "'" => "'", '"' => '"', '/' => '/', '|' => '|', '!' => '!';
+
+# 从下标 $i 起（跳过空白）读一对定界符，返回其中的【结束定界符】；读不出返回空串。
+my sub delim-after(Str $line, Int $i --> Str) {
+    my $j = $i;
+    while $j < $line.chars && $line.substr($j, 1) ~~ /\s/ { $j++ }
+    return '' if $j >= $line.chars;
+    my $open  = $line.substr($j, 1);
+    my $close = %HEREDOC-CLOSE{$open};
+    return '' unless $close.defined;
+    my $rest = $line.substr($j + 1);
+    my $e    = $rest.index($close);
+    return '' unless $e.defined;
+    $rest.substr(0, $e)
+}
+
+# 这一行是否是 heredoc / 多行字符串的起始？是则返回结束定界符，否则空串。
+my sub heredoc-delim(Str $line --> Str) {
+    # ① 带冒号的写法（q:to / :to / :heredoc）——无歧义，直接找
+    for ':heredoc', ':to' -> $kw {
+        my $at = $line.index($kw);
+        next unless $at.defined;
+        # 前一个字符必须是 q/Q（q:to）或一个「分隔位」（行首 / 空白 / ( = ,），
+        # 借此排除 `say ":to/x/"` 这类「字符串字面量里出现 :to」的误判。
+        my $prev = $at > 0 ?? $line.substr($at - 1, 1) !! '';
+        next unless $prev eq '' || $prev ~~ /^ <[qQ\s(=,]> $/;
+        my $d = delim-after($line, $at + $kw.chars);
+        return $d if $d.chars;
+    }
+    # ② 裸 to/END/ 写法：可能出现在行中任意位置，逐个候选试。
+    #    靠「前一个字符是分隔位」+「后面真的是 开括号…闭括号」两道校验挡住误判。
+    my $from = 0;
+    loop {
+        my $at = $line.index('to', $from);
+        last unless $at.defined;
+        $from = $at + 1;
+        my $prev = $at > 0 ?? $line.substr($at - 1, 1) !! '';
+        next unless $prev eq '' || $prev ~~ /^ <[\s(=,]> $/;
+        my $d = delim-after($line, $at + 2);
+        return $d if $d.chars;
+    }
+    ''
+}
+
 unit class RakuPM::NativeLib;
 
 # ============ 已知库表 ============
@@ -460,59 +527,65 @@ method known-libs(--> List) { %LIBS.keys.sort.List }
 # 只看生产代码（lib/、bin/），不扫 t/（测试辅助库不该阻断安装）。
 method runtime-native-libs(IO::Path $source --> List) {
     return () unless $source.defined && $source.d;
-    # 显式递归收集文件：本机 Rakudo 的 .dir(:recurse) 不下降进子目录，
-    # 只回顶层条目，会漏掉 lib/ 下的模块。
-    my @files;
-    sub walk(IO::Path $d) {
-        try {
-            # 先强制迭代完 $d.dir（急切收集），及时释放目录句柄：
-            # 否则 Windows 上惰性迭代器在整个递归期间一直开着目录句柄，
-            # 函数结束后句柄要等 GC 才关，会导致调用方随后 rmdir 该目录
-            # 因「目录在使用中」失败（测试中 rm-tree 清理因此残留空目录）。
-            my @entries = $d.dir;
-            for @entries -> $e {
-                if $e.d { walk($e) }
-                else    { @files.push($e) }
-            }
-        }
-    }
-    walk($source);
+    # 遍历走 RakuPM::Fs.walk-files：它【急切收集】目录条目（惰性 `for $d.dir`
+    # 会在整个递归期间持住目录句柄，Windows 上调用方随后 rmdir 会因「目录在
+    # 使用中」失败 —— 这里曾因此残留空目录），并按绝对路径稳定排序；
+    # 默认还跳过 .precomp/.git 这类派生目录（预编译产物里不会有真实依赖声明）。
+    my @files = walk-files($source);
 
     my @names;
     for @files -> $f {
         next unless $f.f
                  && $f.extension.lc eq 'rakumod' | 'pm6' | 'pm';
         # 逐行读：避免一次性把大文件吃进内存。
-        # 跳过两类「文档」内容，否则会被当成真实依赖：
-        #   1) # 行注释（剥 # 到行尾）；
-        #   2) Raku POD 文档块：行首（去前导空白后）以 `=` 起头即进入 POD。
-        #      · =begin … =end 定界块：从 =begin 到配对 =end 整段跳过；
-        #      · =head/=item/=for/=comment/=pod/=table 等缩写块：从 `=` 行
-        #        起到【空行】或 =cut 整段跳过（缩写块以空行结束）；
-        #      · =cut 直接回到代码（无续行）；孤立 =end 也是收尾、无续行。
-        # 模块自身的文档注释 / POD 里常有 `is native('foo')` 这样的【样例】，
-        # 它们不是真实依赖；raku-pm 自己就因这种样例被旧扫描器误报缺
-        # duckdb/foo/... 而 self-upgrade 失败 —— 故必须整段跳过。
+        #
+        # 要跳过三类【不是可执行代码】的内容，否则里面的 `is native('...')`
+        # 会被当成真实依赖（raku-pm 自己就因文档里的样例被误报缺
+        # duckdb/foo/... 而 self-upgrade 失败）：
+        #   1) # 行注释 —— 剥 `#` 到行尾；
+        #   2) heredoc / 多行字符串 —— 整段是【字符串内容】。正文里以 `=` 开头的行
+        #      （内嵌 Markdown / 配置片段很常见）不是 POD 指令；识别不出来就会
+        #      被误判成 POD 缩写块，进而把紧随其后的真实声明一起吞掉（漏报）。
+        #   3) Raku POD 文档块 —— 且 **POD 指令必须顶格**（Raku 规定指令是行首
+        #      第一个字符）。顶格要求本身也是一道防线：缩进字符串里的 `=` 行
+        #      不再触发 POD 模式。`=begin`…`=end` 是定界块；`=head/=item/=for`
+        #      等缩写块按 Raku 规则到【空行】为止。
+        my $heredoc-end      = '';      # 非空 = 正处在 heredoc 里
         my $in-delimited-pod = False;   # =begin … =end 定界块
         my $in-abbrev-pod    = False;   # =head/=item/… 缩写块（到空行结束）
         for $f.lines -> $raw {
+            # ① heredoc 内：只找结束行（允许缩进——Raku 的 :to 会按调用处对齐）
+            if $heredoc-end.chars {
+                $heredoc-end = '' if $raw.trim eq $heredoc-end;
+                next;
+            }
+            # ② POD 定界块内：=end（或 =cut）回到代码
             if $in-delimited-pod {
-                $in-delimited-pod = False if $raw ~~ /^ \s* '=end' /;
+                $in-delimited-pod = False if $raw ~~ /^ '=end' | ^ '=cut' /;
                 next;
             }
+            # ③ POD 缩写块内：空行（或 =cut）结束
             if $in-abbrev-pod {
-                if $raw ~~ /^ \s* $ / { $in-abbrev-pod = False }  # 空行结束缩写块
+                $in-abbrev-pod = False if $raw ~~ /^ \s* $ | ^ '=cut' /;
                 next;
             }
-            if $raw ~~ /^ \s* '=' / {
-                if    $raw ~~ /^ \s* '=begin' / { $in-delimited-pod = True }
-                elsif $raw ~~ /^ \s* '=end'   / { }                 # 收尾（无续行）
-                elsif $raw ~~ /^ \s* '=cut'   / { }                 # 回到代码（无续行）
-                else                          { $in-abbrev-pod = True }
+            # ④ 先剥掉行注释再判 heredoc 起始 —— 免得注释里出现 `to/END/`
+            #    这种字样就被当成进了 heredoc（那会把后面整段代码吞掉）。
+            my $code = $raw.subst(/ '#' .* $ /, '');
+            my $hd   = heredoc-delim($code);
+            if $hd.chars {
+                $heredoc-end = $hd;
                 next;
             }
-            my $line = $raw.subst(/ '#' .* $ /, '');
-            for $line.match(
+            # ⑤ POD 指令：必须【顶格】（Raku 的 POD 指令是行首第一个字符）
+            if $raw ~~ /^ '=' / {
+                if    $raw ~~ /^ '=begin' / { $in-delimited-pod = True }
+                elsif $raw ~~ /^ '=end'   / { }                 # 收尾（无续行）
+                elsif $raw ~~ /^ '=cut'   / { }                 # 回到代码（无续行）
+                else                        { $in-abbrev-pod = True }
+                next;
+            }
+            for $code.match(
                 / 'is' \s+ 'native' \s* '(' \s* <["']>
                   $<lib>=[ <-["'()\s]>+ ]
                   <["']> \s* ')' /, :g) -> $m {

@@ -30,6 +30,7 @@ use RakuPM::Store;
 use RakuPM::Installer;
 use RakuPM::Lock;
 use RakuPM::Distribution;
+use RakuPM::Fs;
 use nqp;
 
 unit class RakuPM::Cleaner;
@@ -327,21 +328,8 @@ method !remove(IO::Path $p --> Nil) {
     $pp.d ?? rm-tree($pp) !! $pp.unlink;
 }
 
-sub rm-tree(IO::Path $d --> Nil) {
-    for $d.dir -> $e { $e.d ?? rm-tree($e) !! (try $e.unlink) }
-    try $d.rmdir;
-}
-
-# 递归统计大小
-sub dir-size(IO::Path $p --> Int) {
-    return 0 unless $p.e;
-    return (try { $p.s }) // 0 unless $p.d;
-    my $n = 0;
-    for (try { $p.dir }) // () -> $e {
-        $n += dir-size($e);
-    }
-    $n
-}
+# 递归删除 / 体积统计统一在 RakuPM::Fs（原先本文件各有一份 sub，
+# 与 Installer / Store / SelfManager 的实现重复且兜底策略不同）。
 
 sub fmt-bytes($n is copy --> Str) {
     my $v = ($n // 0).Real;

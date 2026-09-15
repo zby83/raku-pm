@@ -85,6 +85,10 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 多个进程同时首次编译同一份 lib/*.rakumod 的竞态（表现为偶发的
     # "===SORRY!=== Error while compiling" 却被串行复验误当用例本身 flaky）。
     # 设 RAKUPM_NO_PRECOMP_WARMUP 可跳过（回归 / 调试用）。
+    #
+    # 注意：0.41.3 起默认已是串行（$jobs == 1），因此这段**默认不会执行** ——
+    # 它只在用户显式 `--test-jobs=N`（N>1）时才作为并行的安全网生效。
+    # 保留它是为了「并行仍可用且不易假失败」，不是为了默认路径。
     if $jobs > 1 && @tests.elems > 1 {
         self!warmup-precomp(@tests, @inc, $source);
     }
@@ -110,11 +114,20 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
         }
     }
 
-    # ---- 并发失败必须串行复验一次，确认不是假失败 ----
-    # 并发/时序敏感的用例（如 Concurrent::Stack 的 stress.rakutest）会偶发失败，
-    # 复验通过即视为 flake，不让一次概率性失败阻断安装；复验仍挂才算真失败。
+    # ---- 失败用例串行复验一次：区分「假失败」与「真失败」 ----
+    # raku-pm 认定的「假失败」有两种来源，**串行复验对两者都可能翻盘**：
+    #   ① 并行（--test-jobs>1）时多个 raku 子进程同时【首次编译】同一份
+    #      lib/*.rakumod，偶发触发 rakudo 预编译缓存竞态：某个测试文件报
+    #      "===SORRY!=== Error while compiling" 却能在串行重跑时通过；
+    #   ② 上游测试自己就是 flaky 的 —— 实测 Concurrent::Stack 1.3 的
+    #      stress.rakutest 连跑 10 次挂 3 次（上游 push/pop 竞态丢数据）。
+    #      那是上游 bug，但用户不该为一个概率性失败而装不上包。
+    # 所以【两种模式下都复验】：复验仍挂才算真失败。
+    # 代价：真实失败会多跑一遍（只发生在失败路径上，可接受；不能为了省这一遍
+    # 而把 ② 类假失败变成安装失败）。注意提示语不要说成「并发首跑」——
+    # 默认已是串行（$jobs == 1），首跑并不并发，那样写是自相矛盾。
     if @fails.elems {
-        say "    ↻ 串行复验 {@fails.elems} 个失败用例一次（并发/时序敏感的用例会偶发失败）";
+        say "    ↻ 串行复验 {@fails.elems} 个失败用例一次（并行编译竞态 / 上游 flaky 都可能）";
         my @still-fail;
         my @still-outputs;
         for @fails -> $name {
@@ -126,7 +139,7 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
             if %r2<ok> {
                 # 注意：首跑失败可能是编译错误/环境瞬时问题，不一定是「用例本身不稳定」，
                 # 措辞不要下此定论；首跑全文保留在 <name>.log 供事后查看。
-                say "    ✓ $name（复验通过 —— 并发首跑的失败判定为假失败，已忽略；首跑日志保留在 {$name}.log）";
+                say "    ✓ $name（复验通过 —— 并行首跑的失败判定为假失败，已忽略；首跑日志保留在 {$name}.log）";
             }
             else {
                 @still-fail.push($name);

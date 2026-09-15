@@ -3,6 +3,7 @@
 use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::MD5;
+use RakuPM::Fs;
 
 unit role RakuPM::Client::SelfManager;
 # raku-pm 的默认上游 git 仓库。self-upgrade 不依赖是否把 RakuPM 发布到
@@ -311,7 +312,7 @@ method self-remove(Bool :$dry = False --> Nil) {
     my $snap = self.store.root.add('RakuPM');
     if $snap.d {
         say "  清理存储快照：{$snap.absolute}";
-        self!rm-tree($snap) unless $dry;
+        rm-tree($snap) unless $dry;
     }
 
     # 3) target/bin 下的 wrapper
@@ -331,11 +332,5 @@ method self-remove(Bool :$dry = False --> Nil) {
     say "      `raku-pm` 命令可能仍然存在（会跑 zef 装的那份）。";
     say "      要一并清掉：zef uninstall RakuPM";
 }
-# 递归删目录（Raku 的 IO::Path 没有 rmtree）
-method !rm-tree(IO::Path $dir --> Nil) {
-    return unless $dir.d;
-    for $dir.dir -> $e {
-        $e.d ?? self!rm-tree($e) !! (try { $e.unlink });
-    }
-    try { $dir.rmdir }
-}
+# 递归删除统一在 RakuPM::Fs（原先本 role 私有一份，与 Installer / Store / Cleaner
+# 的实现重复，且各自的异常兜底与目录句柄处理不一致）。

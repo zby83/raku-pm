@@ -6,6 +6,7 @@
 
 use JSON::Fast;
 use RakuPM::Spec;
+use RakuPM::Fs;
 
 unit class RakuPM::Distribution;
 
@@ -137,6 +138,92 @@ method !normalize-resources($r --> List) {
 # Raku 标准的 META6.json 用同一解析逻辑（顶层字段名一致，只是子结构不同）
 method from-meta6-file(IO::Path $path --> RakuPM::Distribution) {
     self.from-meta-file($path);
+}
+
+# ============ 单一构造入口（根治「手工挑字段漏传」）============
+#
+# 【为什么这两个方法必须存在】
+# Distribution 的字段会随能力演进不断增加（resources → git-deps → builder →
+# build-depends → test-depends → native-libs …）。而此前有 3 处代码在「手工挑
+# 字段重建 Distribution」：Ecosystem.fetch-distribution 与 Git.!distribution-from-git
+# 的两个分支。每加一个新字段，那 3 处就各漏一次 —— 这已经是本项目最高产的
+# 缺陷模式，实际造成的故障：
+#   · 漏 resources     → %?RESOURCES 取不到 → 资源对象回退成 resources 目录 → .open 即崩
+#   · 漏 git-deps      → 裸 git URL 依赖在链上消失（Draku）
+#   · 漏 builder       → 构建阶段被整个跳过 → native 库根本没编出来（GDBM；
+#                        360.zef.pm 索引里 120 个包同时受影响）
+#   · 漏 build-depends → 构建依赖不装 → builder 类 use 不到
+#   · 漏 test-depends  → 测试依赖不装 → use Test::META 崩
+# 结论：**派生/重建必须只经由下面两个入口**，它们对着属性清单写全，新增字段
+# 只需改这一处（t/distribution-fields.t 会盯着它）。
+
+# 派生一份改了若干字段的副本（不传就是等价拷贝）。
+# 用法：$dist.clone-with(:version("0.0.0-abc1234"), :auth("git:host"))
+method clone-with(*%over --> RakuPM::Distribution) {
+    my %h =
+        'name'          => $!name,
+        'version'       => $!version,
+        'auth'          => $!auth,
+        'description'   => $!description,
+        'provides'      => @!provides.List,
+        'depends'       => %!depends.clone,
+        'native-libs'   => @!native-libs.List,
+        'external-deps' => @!external-deps.List,
+        'git-deps'      => @!git-deps.List,
+        'resources'     => @!resources.List,
+        'builder'       => $!builder,
+        'build-depends' => %!build-depends.clone,
+        'test-depends'  => %!test-depends.clone,
+    ;
+    for %over.kv -> $k, $v { %h{$k} = $v }
+    RakuPM::Distribution.new(|%h)
+}
+
+# 从【生态索引行】（外部 JSON 数据）构造 Distribution。
+# 归一逻辑（provides/resources 可能是 Hash 或 Array、depends 有 5+ 种写法、
+# auth 可能写在 dist 串里）必须集中在这里，而不是散在各仓库各自手挑。
+method from-index-row(%row --> RakuPM::Distribution) {
+    my ($dep-hash, $native-libs, $external-deps, $git-deps) =
+        self!normalize-depends(%row<depends> // {});
+    RakuPM::Distribution.new:
+        :name(%row<name>),
+        :version(%row<version>),
+        :auth(self.auth-of-row(%row)),
+        :description(%row<description> // ''),
+        :provides(self.normalize-provides(%row<provides>)),
+        :depends($dep-hash),
+        :native-libs($native-libs),
+        :external-deps($external-deps),
+        :git-deps($git-deps),
+        # resources 不能省：它决定入库时 store 的 META6.json 能不能声明资源。
+        # 少了它，CUR::Installation 不知道这个包带了资源，%?RESOURCES<key> 取不到
+        # → 资源对象回退成 resources 目录 → 模块一 .open 就崩（Data::Generators）。
+        :resources(self!normalize-resources(%row<resources>)),
+        # builder 不能省：少了它 needs-build 恒假 → 构建阶段被整个跳过 →
+        # native 库（resources/libraries/*.so）根本没被编出来（GDBM）。
+        :builder(%row<builder> // ''),
+        # build-depends / test-depends 不能省：前者决定构建前要不要先装 builder 类，
+        # 后者决定跑测试前要不要先装 test-depends 里的包（use Test::META 之类）。
+        :build-depends(self.build-depends-from(%row)),
+        :test-depends(self.test-depends-from(%row));
+}
+
+# 索引行里的 auth：顶层 auth 优先；REA 等索引把身份写在 dist 串里
+# （"ADT:ver<0.5>:auth<github:timo>"），此时从串里取。
+# 取不到才给 'unknown'（与 from-meta-file 的 !normalize-auth 同语义）。
+# 【公开】索引行的 auth 解析是「索引数据 → 发行版身份」的知识，与 provides/
+# depends 的归一同类，归属这个类；Ecosystem.search-rows 展示 auth 也要用它。
+method auth-of-row(%row --> Str) {
+    my $a = %row<auth>;
+    return $a if $a.defined && $a.chars;
+
+    my $d = (%row<dist> // '').Str;
+    my $i = $d.index(':auth<');
+    return 'unknown' unless $i.defined;
+    my $s = $i + 6;                       # ':auth<' 的长度
+    my $e = $d.index('>', $s);
+    return 'unknown' unless $e.defined;
+    $d.substr($s, $e - $s)
 }
 
 # 【公开】按「阶段」从 META 哈希（生态索引行，或 META6.json 的解析结果）归一依赖。
@@ -573,17 +660,32 @@ method scan-provides(IO::Path $root --> List) {
 }
 
 # 递归收集目录下的模块源文件，跳过以 `.` 开头的路径段。
+#
+# 遍历走 RakuPM::Fs.walk-files（急切收集目录句柄 + 按绝对路径稳定排序），
+# 再做两层过滤，语义与旧实现一致：
+#   1) 丢弃【任何路径段】以 `.` 开头的文件 —— Fs 已按默认规则跳过
+#      .precomp/.git/.hg/.svn/blib 这些目录，这里再逐段确认，
+#      保持「点开头的路径段一律不算模块源」；
+#   2) 只保留 .rakumod / .pm6 —— .rakudoc 是文档不是可加载模块，绝不能算进
+#      provides，否则 Rakudo 的加载器会去「加载」一个文档文件而失败。
 method !walk-source-files(IO::Path $dir --> List) {
-    my @out;
-    for $dir.dir.sort({ .basename }) -> $e {
-        next if $e.basename.starts-with('.');
-        if $e.d {
-            @out.append(self!walk-source-files($e));
+    # 从文件往上逐级看 basename，直到 root（root 自己不计）。
+    sub has-dot-segment(IO::Path $p, IO::Path $root --> Bool) {
+        my $root-abs = $root.absolute.Str;
+        my $cur = $p;
+        loop {
+            last if $cur.absolute.Str eq $root-abs;   # 到 root 即停
+            return True if $cur.basename.starts-with('.');
+            my $up = $cur.parent;
+            last if $up eq $cur;                      # 已到文件系统根
+            $cur = $up;
         }
-        else {
-            my $b = $e.basename.lc;
-            @out.push($e) if $b.ends-with('.rakumod') || $b.ends-with('.pm6');
-        }
+        False
     }
-    @out.List
+    # 注意：块里不能用 `return`（在 Raku 里会从外层方法返回），写成表达式。
+    walk-files($dir).grep(-> $f {
+        my $b = $f.basename.lc;
+        !has-dot-segment($f, $dir)
+            && ($b.ends-with('.rakumod') || $b.ends-with('.pm6'))
+    }).List
 }

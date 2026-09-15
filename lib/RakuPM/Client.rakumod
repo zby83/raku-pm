@@ -18,6 +18,7 @@ use RakuPM::MD5;
 use RakuPM::FileLock;
 use RakuPM::Distribution;
 use RakuPM::Version;
+use RakuPM::InstallOptions;
 use RakuPM::Client::SelfManager;
 use RakuPM::Client::Tester;
 use RakuPM::Client::Git;
@@ -234,8 +235,14 @@ method install(Str $module, Str $constraint = '',
     $!test-jobs    = $test-jobs    if $test-jobs    > 0;
     $!test-timeout = $test-timeout if $test-timeout > 0;
 
+    # 把这一堆开关收成一个对象往下传（链上 6 层不再各抄一遍，见 InstallOptions 注释）
+    my $opts = RakuPM::InstallOptions.new(
+        :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
+        :$no-native-check, :$force, :$allow-test-failure,
+    );
+
     # --locked 要求锁文件已存在（对齐 Cargo 语义）：没有锁直接报错，而不是静默放行。
-    self!assert-lock-exists($locked);
+    self!assert-lock-exists($opts.locked);
 
     # 精确版本优先级高于范围约束
     my $effective = $version.defined ?? "= $version" !! $constraint;
@@ -243,7 +250,7 @@ method install(Str $module, Str $constraint = '',
     # 目标已装且满足约束 → 不折腾（对齐 zef 的「All candidates are
     # currently installed」）。放在 resolve 之前：自装的本地包不在任何
     # 仓库里，先 resolve 会直接死。
-    if !$force && !$dry && self!dep-satisfied($module, $effective) {
+    if !$opts.force && !$opts.dry && self!dep-satisfied($module, $effective) {
         say "==> 已安装：{$module}（满足约束，跳过；--force 强制重装）";
         return;
     }
@@ -256,7 +263,7 @@ method install(Str $module, Str $constraint = '',
     }
 
     # 严格模式：lock 与解析结果必须一致（锁存在性已在 !assert-lock-exists 兜住）
-    $!lock.enforce(@order) if $locked;
+    $!lock.enforce(@order) if $opts.locked;
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $dist {
@@ -264,18 +271,17 @@ method install(Str $module, Str $constraint = '',
     }
 
     # :from<native> 不是 Raku 包，只是系统级本地库，逐个探测后按需提示
-    self!check-native-libs(@order) unless $no-native-check;
+    self!check-native-libs(@order)   unless $opts.no-native-check;
     # :from<bin>/:from<Perl5> 是外部命令 / 别的语言，同样只提示不安装
-    self!check-external-deps(@order) unless $no-native-check;
+    self!check-external-deps(@order) unless $opts.no-native-check;
 
-    if $dry {
+    if $opts.dry {
         say "--dry：仅解析，未落盘";
         return;
     }
 
     # 逐包：构建 → 入 store → 跑测试 → 激活到 site
-    self!install-chain(@order, {}, :$no-test, :$no-build, :$no-test-deps, :$force,
-                        :$allow-test-failure, :$no-native-check);
+    self!install-chain(@order, {}, %(), $opts);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
@@ -307,13 +313,12 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 #   1. 该版本已安装（raku-pm 自己装的，或 zef 装的）→ 整个跳过；
 #   2. 该版本已在 store 里 → 跳过构建与测试（入库时已经做过），直接激活；
 #   3. store 里有该版本但是老格式（缺标准 META6.json）→ 自动重新入库。
-method !install-chain(@order, %source-override, %build-guard = %(),
-                      Bool :$no-test = False, Bool :$no-build = False,
-                      Bool :$no-test-deps = False,
-                      Bool :$force = False,
-                      Bool :$allow-test-failure = False,
-                      Bool :$no-native-check = False,
-                      Bool :$mark-explicit = True) {
+#
+# 所有开关收在 InstallOptions 一个对象里往下传 —— 原先 7 个布尔开关要在 6 层
+# 签名里各抄一遍，漏抄一处就「开关传了但不起作用」（!ensure-git-deps /
+# !ensure-phase-deps 就真漏过）。见 RakuPM::InstallOptions。
+method !install-chain(@order, %source-override, %build-guard,
+                      RakuPM::InstallOptions $opts) {
     # ---- P6 原子安装：整条链当一个事务 ----
     # 任何一个包失败（构建/测试/激活/写账本），都把 target 恢复成本次操作前的
     # 样子，而不是留下「装了一半」的坏状态。成功则落一个世代，可 `raku-pm rollback`
@@ -321,9 +326,7 @@ method !install-chain(@order, %source-override, %build-guard = %(),
     $!installer.begin-transaction();
     my $failure;
     {
-        self!install-chain-inner(@order, %source-override, %build-guard,
-                                 :$no-test, :$no-build, :$no-test-deps, :$force,
-                                 :$allow-test-failure, :$no-native-check);
+        self!install-chain-inner(@order, %source-override, %build-guard, $opts);
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
@@ -334,19 +337,15 @@ method !install-chain(@order, %source-override, %build-guard = %(),
     # 把它标成 explicit —— 用户点名要的；其余保持 dependency（依赖拉进来的）。
     # 卸载时的依赖回收靠这个区分：只回收 dependency 且已无人依赖的孤儿。
     #
-    # :$mark-explicit = False 的场景：【构建依赖】。ensure-build-deps 也走这条链，
-    # 但 MakeFromJSON 这类包是「为了构建别人才装」的，不是用户点名要的 —— 标成
-    # explicit 会导致卸掉 GDBM 之后它永远回收不掉。所以那边传 :!mark-explicit。
-    $!installer.mark-explicit(@order[*-1].name) if @order.elems && $mark-explicit;
+    # 依赖子链的 mark-explicit 见 !ensure-phase-deps / !ensure-git-deps：
+    # 那边传 $opts.with(:mark-explicit(False))，因为 MakeFromJSON 这类包是
+    # 「为了构建别人才装」的，标成 explicit 会导致卸掉 GDBM 之后它永远回收不掉。
+    $!installer.mark-explicit(@order[*-1].name) if @order.elems && $opts.mark-explicit;
     $!installer.commit-transaction();
 }
 
-method !install-chain-inner(@order, %source-override, %build-guard = %(),
-                      Bool :$no-test = False, Bool :$no-build = False,
-                      Bool :$no-test-deps = False,
-                      Bool :$force = False,
-                      Bool :$allow-test-failure = False,
-                      Bool :$no-native-check = False) {
+method !install-chain-inner(@order, %source-override, %build-guard,
+                      RakuPM::InstallOptions $opts) {
     for @order -> $dist {
         my $key = "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
@@ -366,7 +365,7 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
         # 但注意只按「精确版本」判断 —— 解析挑的是满足约束的最高版本，
         # 若已装版本不同则照常装（多版本本来就是支持的）。
         my $chain = $*REPO.repo-chain;
-        if !$force && self.is-installed($dist, :$chain) {
+        if !$opts.force && self.is-installed($dist, :$chain) {
             # 已装但账本缺记（历史版本格式差异 / 安装中断 / `raku-pm installed`
             # 自愈没跑过）→ 在被跳过时顺手补记，否则 `raku-pm installed` 会
             # 看不到它。用户的 Grammar::DSN 案例：旧代码版本装的、账本从未记到。
@@ -390,7 +389,7 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
         # 以及内容被篡改（!needs-readmit 里的 verify 不通过）。后者之前
         # 会「跳过入库 → Installer 完整性校验直接 die」，用户除了手删整个
         # store 没别的办法；现在自动重新入库，从干净源码恢复。
-        my $readmit = !$force && self!needs-readmit($dist);
+        my $readmit = !$opts.force && self!needs-readmit($dist);
         if $readmit {
             say "==> 存储条目需要重新入库：{$dist.name} {$dist.version}"
               ~ "（老格式或内容校验未通过，自动恢复）";
@@ -400,13 +399,13 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
         # 入库的前提就是构建和测试都通过了，再来一遍纯属浪费时间。
         # （--force 时照常全跑，用于「我就是想重验一遍」。）
         my $stage-spec = '';   # 测试用暂存 CUR 的 inst# 前缀（见下面 else 分支）
-        if $readmit || !$force && $!store.has($dist.name, $dist.version) {
+        if $readmit || !$opts.force && $!store.has($dist.name, $dist.version) {
             # 老格式重新入库前也要先构建：老条目入库时可能还没支持 Build 阶段，
             # 生成的资源文件在源码目录上，重新入库才能把它们复制进去。
-            if !$no-build && $!builder.needs-build($source, $dist) {
+            if !$opts.no-build && $!builder.needs-build($source, $dist) {
                 # git URL 依赖先进场：构建脚本可能要 use 它们
-                self!ensure-git-deps($dist, :$no-test, :$no-build, :$force, :$allow-test-failure);
-                self!ensure-phase-deps($dist, %build-guard, 'build', :$no-test, :$no-build, :$force);
+                self!ensure-git-deps($dist, $opts);
+                self!ensure-phase-deps($dist, %build-guard, 'build', $opts);
                 unless $!builder.run($dist, $source,
                                      :repo-spec($!installer.raku-lib-spec)) {
                     die "构建失败：{$dist.name} {$dist.version}"
@@ -424,12 +423,12 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
         }
         else {
             # git URL 依赖先进场：build 与 test 都可能要 use 它们（Draku 案例）
-            self!ensure-git-deps($dist, :$no-test, :$no-build, :$force, :$allow-test-failure);
+            self!ensure-git-deps($dist, $opts);
 
             # 构建阶段（zef 的顺序：build 在 test 之前 —— 测试可能要用构建产物）。
             # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
-            if !$no-build && $!builder.needs-build($source, $dist) {
-                self!ensure-phase-deps($dist, %build-guard, 'build', :$no-test, :$no-build, :$force);
+            if !$opts.no-build && $!builder.needs-build($source, $dist) {
+                self!ensure-phase-deps($dist, %build-guard, 'build', $opts);
                 unless $!builder.run($dist, $source,
                                      :repo-spec($!installer.raku-lib-spec)) {
                     die "构建失败：{$dist.name} {$dist.version}"
@@ -445,7 +444,7 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
             # 加载库失败才暴露。这里取到源码后、跑测试/激活前就挖出来查，缺了
             # 直接 die（由外层 CATCH 回滚）。--no-native-check 可整体跳过（与
             # :from<native> 检查同一开关）。
-            self!check-runtime-native-libs($dist, $source) unless $no-native-check;
+            self!check-runtime-native-libs($dist, $source) unless $opts.no-native-check;
 
             # 测试前把包暂存进一个【临时 CUR】：native 包靠 %?RESOURCES 找动态库，
             # 而 %?RESOURCES 只在模块从 CUR 加载时才被填充（平铺 -I lib 加载时
@@ -463,13 +462,14 @@ method !install-chain-inner(@order, %source-override, %build-guard = %(),
             }
 
             # 测试：在源码目录上跑 t/，但本包优先从暂存 CUR 加载（见 Tester @inc 顺序）
-            unless $no-test {
+            unless $opts.no-test {
                 # 测试依赖（test-depends）必须在跑测试前可用：典型如 Test::META，
                 # 只在测试期被 use，装完即可回收。与 build-depends 同思路——自底向上，
                 # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
                 # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
-                self!ensure-phase-deps($dist, %build-guard, 'test', :$no-test-deps, :$no-test, :$no-build, :$force);
-                self!run-tests($dist, $source, :$allow-test-failure, :$stage-spec);
+                self!ensure-phase-deps($dist, %build-guard, 'test', $opts);
+                self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure),
+                               :$stage-spec);
             }
         }
 
@@ -530,8 +530,7 @@ method is-installed(RakuPM::Distribution $dist,
 # 当普通发行版走完整安装链（install-from-git 内部会递归处理它自己的依赖）。
 # 与 !ensure-phase-deps 同一思路；$!git-seen 记 URL 防环（A→B→A 死循环）。
 method !ensure-git-deps(RakuPM::Distribution $dist,
-                        Bool :$no-test, Bool :$no-build, Bool :$force,
-                        Bool :$allow-test-failure = False --> Nil) {
+                        RakuPM::InstallOptions $opts --> Nil) {
     my @urls = $dist.git-deps;
     return unless @urls.elems;
 
@@ -540,8 +539,13 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
         $!git-seen{$url} = True;   # 先标记再装：嵌套成环时靠它截断
         say "";
         say "==> {$dist.name} 声明了 git 仓库依赖（先装它）：{$url}";
-        self.install-from-git($url,
-            :$no-test, :$no-build, :$force, :$allow-test-failure);
+        # 【整份 opts 透传】—— 原先这里只挑 4 个开关抄（no-test / no-build /
+        # force / allow-test-failure），漏掉了 no-native-check：用户加
+        # `--no-native-check` 装一个带 git 依赖的包时，那个 git 依赖仍会跑本机
+        # 库检查，缺库就 die，把整条链回滚 —— 用户明明关了检查却照样被拦。
+        # 收成一个对象后这类漏传在结构上不可能再发生。
+        # :mark-explicit(False)：git 依赖是「为了别人才装的」，不该标 explicit。
+        self.install-from-git($url, :opts($opts.with(:mark-explicit(False))));
     }
 }
 
@@ -552,9 +556,8 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
 # build/test 归一永远同步，注释也不会漂移。
 # 自底向上原则同样适用：这些依赖必须在构建/测试开始前可用。
 method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
-                          Bool :$no-test, Bool :$no-build, Bool :$no-test-deps,
-                          Bool :$force --> Nil) {
-    return if $phase eq 'test' && $no-test-deps;   # 仅 test 相支持跳过
+                          RakuPM::InstallOptions $opts --> Nil) {
+    return if $phase eq 'test' && $opts.no-test-deps;   # 仅 test 相支持跳过
     # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
     my %deps = $phase eq 'test' ?? $dist.test-depends !! $dist.build-depends;
     return unless %deps.elems;
@@ -575,10 +578,12 @@ method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
 
     my $label = $phase eq 'test' ?? '测试依赖' !! '构建依赖';
     say "  · 先装{$label}：{@order.map(*.name).join(', ')}";
-    # :!mark-explicit —— 这些依赖不是用户点名要的，保持 dependency，
+    # 【整份 opts 透传】—— 原先这里也只挑 3 个开关抄，漏了 no-native-check
+    # 与 allow-test-failure：构建/测试依赖的安装因此永远无法软通过已知平台失败、
+    # 也无法跳过本机库检查。收成一个对象后漏传在结构上不可能再发生。
+    # :mark-explicit(False) —— 这些依赖不是用户点名要的，保持 dependency，
     # 这样卸掉依赖它的包之后，它们能被 autoremove 回收。
-    self!install-chain(@order, %(), %build-guard,
-                       :$no-test, :$no-build, :$force, :!mark-explicit);
+    self!install-chain(@order, %(), %build-guard, $opts.with(:mark-explicit(False)));
 }
 
 # 在「已安装跳过」路径上顺手把账本补齐。

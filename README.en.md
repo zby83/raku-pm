@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.41.4>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.42.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -204,6 +204,12 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
         ├── RakuPM::Store           package store (multi-version + content digest)
         │
         ├── RakuPM::Installer       installer (store → CUR::Installation's site/)
+        │                           + transaction/generations + bin wrappers
+        │   ├── RakuPM::InstallOptions  carrier for the install-chain options
+        │   │                           (collapses 7+ boolean flags into one object)
+        │   ├── RakuPM::Ledger          the ONLY reader/writer of installed.json
+        │   └── RakuPM::Fs              recursive delete / copy / walk / size
+        │                               (single implementation point)
         │
         ├── RakuPM::NativeLib       system library (:from<native>) probing
         │                           logical name → per-OS file names + search paths + install command

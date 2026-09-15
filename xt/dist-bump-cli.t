@@ -1,6 +1,7 @@
 use Test;
 use lib 'lib';
 use JSON::Fast;
+use RakuPM::Author;
 
 # 端到端：真实 CLI 子进程跑 new → dist → bump，验证整条作者侧闭环
 %*ENV<RAKUPM_AUTHOR_AUTH> = 'github:tester';
@@ -22,13 +23,10 @@ sub run-cli(*@args, :$cwd = '') {
     ($p.exitcode, $out, $err)
 }
 
-# Git Bash 的 tar 是 MSYS 程序，Windows 绝对路径 C:\... 会被当成远程磁带机主机
-# （"Cannot connect to C: resolve failed"）。转成 MSYS 的 /c/... 才能正常读。
-sub wsl(Str $p --> Str) {
-    my $s = $p.subst('\\', '/', :g);
-    if $s ~~ /^ (<[A..Za..z]>) ':' \/ / { $s = '/' ~ $0.lc ~ $s.substr(2); }
-    $s
-}
+# 列 tar 内容：用 RakuPM::Author.tar-archive-list —— 它内部走 !tar-path，
+# 会探测 tar 是 GNU 还是 BSD（Windows 10+ 自带 bsdtar），两种都能正确读取。
+# 【别再自己写路径转换】：本机 tar 是 bsdtar，硬编码 MSYS 的 /c/… 会让 tar
+# 报错并返回空列表，测试假失败（这个 bug 就发生在这一行上）。
 
 # 场景1：new 创建骨架
 {
@@ -44,9 +42,7 @@ sub wsl(Str $p --> Str) {
     my $tgz = $cli.add('Foo-Cli-0.1.0.tar.gz');
     ok $tgz.e, '场景2：生成 Foo-Cli-0.1.0.tar.gz';
     # 解列校验内含 META6.json 且不含自身
-    my $p = run('tar', '-tzf', wsl($tgz.absolute.Str), :out, :err);
-    my @list = $p.out.slurp(:close).lines;
-    $p.err.slurp(:close);
+    my @list = RakuPM::Author.tar-archive-list($tgz);
     ok @list.grep({ $_ eq 'META6.json' }), '场景2：tar 含 META6.json';
     ok @list.grep(*.contains('Foo-Cli-0.1.0.tar.gz')) == 0, '场景2：包自身被排除';
 }

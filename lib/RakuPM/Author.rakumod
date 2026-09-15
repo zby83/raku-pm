@@ -11,6 +11,7 @@
 # 为什么用类方法而不是实例：这些操作没有状态可持有，入参就是那个目录。
 # new 已实现；后续 check / build / dist / bump / publish 都会落在本类。
 use RakuPM::Distribution;
+use RakuPM::Fs;
 use JSON::Fast;
 
 unit class RakuPM::Author;
@@ -659,22 +660,16 @@ method !run-build(IO::Path $dir, Bool :$quiet = False --> Nil) {
 # 也避免把正在生成的 tar 包自己打进去。RAKUPM_TAR 可覆盖 tar 命令。
 # 返回 True/False（失败原因已 note，由调用方决定 die）。
 method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
-    my @files;
-    sub walk(IO::Path $cur) {
-        for $cur.dir -> $e {
-            next if $e.absolute.Str eq $out.absolute.Str;   # 排除正在生成的包自身
-            if $e.d {
-                next if $e.basename (elem) < '.git' '.hg' '.svn' 'blib' '.precomp' >;
-                walk($e);
-            }
-            else {
-                next if $e.basename (elem) < '.DS_Store' 'META6.json.bak' >;
-                my $rel = self!tar-path($e.relative($dir).Str).subst(/^ '.\/' /, '');
-                @files.push($rel);
-            }
-        }
-    }
-    walk($dir);
+    # 走统一的 RakuPM::Fs.walk-files：默认跳过 .git/.hg/.svn/.precomp/blib，
+    # 这里再额外排除备份文件，以及【正在生成的 tar 包自身】—— 不排除的话会把
+    # 写到一半的包打进包里（自包含 / 体积翻倍）。顺序稳定（按绝对路径排序），
+    # 因此同一份内容每次打包得到的成员清单一致。
+    # 相对路径交给 !tar-path 转成当前 tar 认得的形态（GNU tar 要 /c/…、
+    # Windows 自带 bsdtar 要原生 C:/…），这两种都验过。
+    my @files = walk-files($dir, :skip-names(['.DS_Store', 'META6.json.bak']))
+        .grep({ .absolute.Str ne $out.absolute.Str })
+        .map({ self!tar-path(.relative($dir).Str).subst(/^ '.\/' /, '') })
+        .List;
     return False unless @files.elems;
 
     my $list-file = ($*TMPDIR // '/tmp'.IO)

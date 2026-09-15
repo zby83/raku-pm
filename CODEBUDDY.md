@@ -45,6 +45,12 @@ RakuPM::Client      编排器，本身 does 四个 role：SelfManager / Tester /
      │    └─ Spec               规格串解析（Foo:ver<1.2.3> / Foo@1.2.3），零依赖，install 与查询共用
      ├─ Store        包存储（多版本共存 + MD5 内容指纹）
      ├─ Installer    store → CompUnit::Repository::Installation（target/site）+ 事务/世代 + bin wrapper
+     │    ├─ InstallOptions   安装链的选项载体：7+ 个布尔开关收成一个对象往下传
+     │    │                   （原先要在 6 层签名里各抄一遍，漏一处就「开关不起作用」）
+     │    ├─ Ledger           账本 installed.json 的【唯一】读写入口
+     │    │                   （格式/排序/损坏报错/序列化选项只有一处定义）
+     │    └─ Fs               递归删除 / 复制 / 遍历 / 体积的单一实现处
+     │                        （急切收集目录句柄 + 统一跳过 .git/.precomp + 稳定排序）
      ├─ NativeLib    :from<native> 系统库探测（逻辑名 → 各系统文件名/搜索路径/安装命令）
      ├─ FileLock     跨进程 flock，写命令串行化（可重入、超时报错、进程被杀自动释放）
      ├─ Cleaner      clean/gc，默认只试算，--yes 才删
@@ -86,9 +92,22 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ## 测试约定
 
-- `t/`（44 个 `.t`，另有 `t/file-lock-helper.raku` 助手）是 `zef install` 会跑的那批，必须**安静**：任何往外喷 `⚠` / `[RakuPM]` 生产级警告的测试都要移到 `xt/`，否则安装日志看着像崩溃。`.workflow/master-pipeline.yml` 有洁净度守卫钉死这条。
-- `xt/`（20 个）放重/网络/故意失败的集成测试，只判成败不判噪音。
-- 新增依赖类字段时**六处要同步**：`Distribution`、Ecosystem.fetch-distribution、Git 两分支、`Client.!ensure-*-deps`、CLI 开关。
+- `t/`（51 个 `.t`，另有 `t/file-lock-helper.raku` 助手）是 `zef install` 会跑的那批，必须**安静**：任何往外喷 `⚠` / `[RakuPM]` 生产级警告的测试都要移到 `xt/`，否则安装日志看着像崩溃。`.workflow/master-pipeline.yml` 有洁净度守卫钉死这条。
+- `xt/`（28 个）放重/网络/故意失败的集成测试，只判成败不判噪音。
+- **新增依赖类字段只需改两处**（0.42.0 起）：`Distribution.clone-with`（派生/克隆字段清单）
+  与 `Distribution.from-index-row`（索引行归一）。**不要**再手工挑字段重建 Distribution ——
+  历史上那样做过 3 处，于是 resources / git-deps / builder / build-depends / test-depends
+  依次漏传。`t/distribution-fields.t` 是反射式守护：新增属性却没同步 `clone-with` 会立刻红。
+- **新增安装开关只需加进 `RakuPM::InstallOptions`**（不要再往链上各层加 `Bool :$xxx` 参数）：
+  链上 6 层只传这一个对象，漏传在结构上不可能发生。`xt/install-opts.t` 会验证开关真的
+  传到了依赖（build/test/git）子链。
+- **账本读写一律走 `RakuPM::Ledger`**（`entries` / `save` / `modify` / `modify-existing` /
+  `remove` / `set-git-sha`）。不要在别处直接 `spurt(to-json(...))` installed.json ——
+  `t/ledger.t` 覆盖主键、upsert 语义、semver 排序与损坏报错。
+- **文件系统操作一律走 `RakuPM::Fs`**（`rm-tree` / `copy-tree` / `walk-files` / `dir-size`）。
+  别再写本地 `for $d.dir { ... }` 递归：惰性迭代在 Windows 上会持住目录句柄让后续 rmdir 失败。
+- **新增 CLI 命令/选项要登记进 `bin/raku-pm.raku` 的 `allowed-flags`**：CLI 会按白名单
+  校验未知旗标（拼错必须报错，不能静默忽略）。`t/cli-flags.t` 覆盖两种位置的报错与生效。
 
 ## 踩坑清单
 
@@ -180,6 +199,38 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **改方法签名必须全链路核对透传**：`self-upgrade --force` 曾只在方法签名与文档里加了，CLI 派发行漏传 `:force` —— 文档说了不等于接线了。
 - **推送后必须核对远端**：本机 `git push ... | tail -3` 曾被沙箱静默拦截（stdout 空、无报错、origin 没动）→ 用 `git ls-remote` 显式比对远端 HEAD 与本地。多条命令用 `&&` 串联时中间失败会让后续验证不执行，容易误判「已推送」。
 - **多 raku 版本环境**：zef 是纯文本脚本，靠**第一行 shebang** 决定用哪个 raku；zef 用的 raku 与运行时 PATH 上的 raku 不一致时，site 预编译指纹不匹配（清缓存没用，重编还是老 raku 的指纹）。这正是「直接跑 `raku bin/raku-pm.raku`」更稳的原因（预编译落在本地 `lib/.precomp`，与当前 raku 自洽）。诊断 `Missing or wrong version of dependency` 类问题先查这条。
+
+### 0.42.0 重构新增
+
+- **逐行扫描器看不出「这行在字符串里」**：`NativeLib.runtime-native-libs` 原先只要
+  一行（去空白后）以 `=` 开头就当 POD 指令。heredoc 正文里嵌 Markdown/配置片段时
+  会误判成「缩写 POD」——而缩写块按 Raku 规则要到**空行**才结束，于是紧随其后的真实
+  `is native(...)` 被一起吞掉（漏报 → 不报缺库 → 运行期才崩）。现在：① POD 指令必须
+  **顶格**；② 先识别 heredoc 起始（`q:to/…/`、`:to<…>`、`裸 to/…/`）并整段跳过。
+  教训：**任何「靠行首特征判断语法上下文」的启发式，都要先问「这行会不会在字符串里？」**
+- **「漏传一个参数」是结构问题，不是纪律问题**：加开关要改 6 处、加字段要改 3 处，
+  迟早漏（本项目漏过 resources / git-deps / builder / build-depends / test-depends /
+  no-native-check / allow-test-failure）。对策不是「多检查一遍」，而是**让漏传不可能**：
+  收成一个对象（`InstallOptions`）、单一构造入口（`clone-with` / `from-index-row`）、
+  唯一读写入口（`Ledger`），再配反射式守护测试。
+- **账本的主键必须由账本自己保证**：`Ledger.modify` 在调用 `&fn` 前后都把 `name` 写死。
+  否则调用方漏设 name 会写出一条「读得出来但按名字找不到」的条目，后续 modify 会当新
+  条目追加 —— 账本静默长重影（实测踩到）。
+- **`$!` 未被设置时是 `Any`，不是 `Nil`**：`my $ok = False; try { ... }; $ok = False
+  unless $! ~~ Nil;` 这种写法**永远**会把 `$ok` 置假（`Any ~~ Nil` 为 False）。判
+  「刚才的 try 有没有出错」要显式初始化一个局部变量在 `CATCH` 里赋值，或直接不用 try
+  包（让错误自己炸出来更诚实）。
+- **`.raku` 比对要统一容器形态**：`('a',).raku` 是 `("a",)`，而 `.sort`/`.grep`/`.map`
+  的结果是 **Seq**（`.raku` 带 `.Seq` 后缀），`has @.x` 的访问器返回 **Array**
+  （`["a"]`）。列表断言两边都 `.List.raku` 才不会假失败。
+- **`done-testing` 必须写在文件末尾**：写在开头会先输出 `1..0`，看起来像「没跑测试」。
+- **tar 的路径形态随实现而变**：GNU tar 把 `C:` 当远程主机（要 `/c/…`），Windows 自带
+  bsdtar 认原生 `C:/…`。**不要在任何测试里硬编码转换**，用 `Author.tar-archive-list`
+  （内部走 `!tar-path` 自动探测）。
+- **CLI 的旗标位置**：`sub MAIN(*@args, *%early)` —— 命令位之前的 `--flag` 会被 Raku
+  MAIN 收进 `%early`（不接住的话，某些形态会抛 "rindex search target requires a
+  concrete string, but got null" 这种莫名其妙的内部错误）。接住后并入 `%opts`，
+  两个位置等价。
 
 ## 项目约定
 

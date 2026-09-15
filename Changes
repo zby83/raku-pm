@@ -1,5 +1,82 @@
 # Changes
 
+## 0.42.0 - 2026-09-16
+
+以全项目《架构与缺陷审查报告》为依据的重构 + 健壮性加固：新增 3 个模块、修 5 个
+既有/潜在缺陷、补 5 个守护测试。**无破坏性变更** —— 公开 API、命令行用法与磁盘
+布局都保持兼容。
+
+### 架构：消除三类「根因级」重复
+
+- 新增 `RakuPM::Fs`：递归删除 / 复制 / 遍历 / 体积的**单一实现处**。
+  原先 `rm-tree` 有 4 份（Installer / Store / Cleaner / SelfManager）、
+  `copy-tree` 2 份、目录遍历 5 份，各自的跳过规则与异常兜底互不一致；其中 3 份用
+  惰性 `for $d.dir`，会在整个递归期间持住目录句柄，Windows 上导致调用方随后
+  `rmdir` 失败（曾因此残留空目录）。现在一律**急切收集** + 统一跳过
+  `.git/.hg/.svn/.precomp/blib` + 按绝对路径稳定排序。
+  `copy-tree` 另加一道防呆：拒绝「目标目录在源目录内部」——那会自我复制到路径
+  长度爆炸（实测 "Failed to mkdir: name too long" 并留下几百层目录）。
+- 新增 `RakuPM::InstallOptions`：安装链的选项载体。7+ 个布尔开关原先要在
+  install → !install-local-dist → !install-chain → !install-chain-inner →
+  !ensure-phase-deps / !ensure-git-deps 共 6 层签名里各抄一遍，
+  加一个开关要改 6 处、漏一处就出现「开关传了但不起作用」。
+- 新增 `RakuPM::Ledger`：账本（installed.json）的**唯一**读写入口。原先同一套
+  「解析 → 守卫 → 改 → 序列化」样板在 Installer 里复制了 6 处，账本格式一变就要
+  同步 6 处。`Installer` 上原有公开方法保留为薄转发，外部调用方不受影响。
+- `Distribution` 新增**单一构造入口** `clone-with` / `from-index-row`，取消
+  `Ecosystem.fetch-distribution` 与 `Git.!distribution-from-git`（两分支）的手工
+  挑字段重建 —— 那是本项目最高产的缺陷模式（resources → git-deps → builder →
+  build-depends → test-depends 依次漏传，每次都造成真实故障）。
+
+### 修复
+
+- **native 库扫描漏报（潜在缺陷，已实证）**：`NativeLib.runtime-native-libs` 的
+  逐行 POD 启发式，在 heredoc / 多行字符串正文含 `=` 行首内容时（内嵌 Markdown /
+  配置片段很常见）会进入「缩写 POD」模式并吞到下一个空行，把紧随其后的真实
+  `is native(...)` 声明一起漏掉 → 不报缺库 → 安装照跑 → 运行期才以
+  `Slip (Empty)` / `Cannot locate native library` 崩（正是这个检查要消灭的形态）。
+  修法：① POD 指令必须**顶格**（Raku 规定指令是行首第一个字符）；② 识别 heredoc
+  起始（`q:to/…/`、`:to<…>`、裸 `to/…/`）并整段跳过正文。
+- **两处开关漏传**：`!ensure-git-deps` 漏 `no-native-check`；
+  `!ensure-phase-deps` 漏 `no-native-check` 与 `allow-test-failure`。用户给 git /
+  构建 / 测试依赖加这些开关时子链不认，仍会跑本机库检查并可因此 die、把整条链
+  回滚（用户明明关了开关却照样被拦）。收成 InstallOptions 后结构性消灭。
+- **串行模式下复验提示语错**：默认已改为串行，提示却仍写「并发首跑的失败判定为
+  假失败」，自相矛盾。改为与 jobs 无关的准确措辞。
+  （复验本身不能因默认串行而删：它还要对付**上游自己 flaky** 的测试 ——
+  实测 Concurrent::Stack 的 stress.rakutest 连跑 10 次挂 3 次，串行复验照样能翻盘；
+  xt/flaky-retry.t 会红。）
+- **CLI 未知旗标静默忽略**：选项原先是开放式接收（任何 `--key` 都进 `%opts`），
+  于是 `raku-pm install Foo --no-tets` 会照常跑测试（用户以为跳过了）、
+  `--verison=1.2` 被静默丢弃。现在按命令白名单校验，未知旗标报错并列出可用选项。
+  顺带修掉：旗标写在**命令位之前**时，Raku MAIN 会抛一句莫名的内部错误
+  （"rindex search target requires a concrete string, but got null"）——
+  用 `*%early` 接住并并入 `%opts`，两个位置从此等价（原先只有命令之后才有效）。
+- **既有 xt 测试失败**：`xt/dist-bump-cli.t` 硬编码 MSYS 的 `/c/…` 路径转换，但
+  Windows 自带 tar 是 bsdtar（认原生 `C:/…`）→ tar 报错、成员列表为空、断言假失败。
+  改用项目自己的 `Author.tar-archive-list`（自动适配 GNU / BSD 两种 tar）。
+
+### 新增测试（守护）
+
+- `t/distribution-fields.t`：**反射式**遍历 `Distribution` 的全部属性，断言
+  `clone-with` 逐个保留；并断言 `from-index-row` 对「每个字段都有值」的索引行全部
+  解析出来。以后新增字段却忘了同步这两个入口，测试立刻红。
+- `t/ledger.t`（30 例）：账本主键由账本自己保证、`modify`（upsert）与
+  `modify-existing` 的区别、版本 semver 排序（0.9.2 < 0.13.0）、老格式兼容、
+  按版本 / 整包删除、损坏账本的可读报错。
+- `xt/install-opts.t`（9 例）：用「构建依赖的源码声明了缺失的 native 库」
+  「测试依赖自带的测试必挂」两个真实场景，断言用户的开关**确实传到依赖子链**
+  （该文件在修复前是红的）。
+- `t/cli-flags.t`（24 例）：未知旗标两种位置都报错、合法旗标两种位置都生效、
+  5 个帮助入口都可用、未知命令报「未知命令」。
+- `t/native-lib-scan.t` 扩到 12 例：新增 heredoc 夹具（修复前必红）。
+
+### 文档
+
+- 两份 README 的架构图补上 3 个新模块；版本示例同步 0.42.0。
+- `CODEBUDDY.md` 补入本轮的新踩坑（heredoc/POD 扫描、InstallOptions 漏传、
+  账本主键、tar 形态差异）。
+
 ## 0.41.4 - 2026-09-15
 - 修复 self-upgrade 的「永远升不上去」死循环：旧版 self-upgrade 跑【旧版】扫描器
   去检查【全新】源码，而 raku-pm 自己的文档注释 / POD 里有 `is native('foo')` /

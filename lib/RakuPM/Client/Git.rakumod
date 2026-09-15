@@ -2,6 +2,8 @@
 
 use RakuPM::Distribution;
 use RakuPM::Version;
+use RakuPM::Fs;
+use RakuPM::InstallOptions;
 
 unit role RakuPM::Client::Git;
 # 从 git URL 安装一个发行版【及其全部依赖】。
@@ -15,25 +17,32 @@ method install-from-git(Str $url,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$preserve-version = False,
                         Bool :$allow-test-failure = False,
-                        Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+                        Int :$test-jobs = 0, Int :$test-timeout = 0,
+                        RakuPM::InstallOptions :$opts --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
     # CLI 显式给了并发度 / 超时则覆盖环境变量里的值
     self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
     self.set-test-timeout($test-timeout) if $test-timeout > 0;
 
+    # :$opts 是【安装链内部】的通道 —— !ensure-git-deps 会把整份选项透传下来
+    # （这样 git 依赖的子链也认用户的每个开关）。外部调用（CLI / SelfManager /
+    # 测试）走上面那组布尔开关，这里按同名字段组一份 —— 两条入口共用同一条链，
+    # 不需要在链上各抄一遍参数。
+    my $o = $opts // RakuPM::InstallOptions.new(
+        :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
+        :$no-native-check, :$force, :$allow-test-failure);
+
     # clone（或复用已有 clone）并读出 META6.json
     my $cache-dir = self!ensure-git-clone($url);
     my $dist      = self!distribution-from-git($url, $cache-dir, :$preserve-version);
 
-    self!install-local-dist($dist, $cache-dir, "   ← git: $url",
-                            :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
-                            :$no-native-check, :$force, :$allow-test-failure);
+    self!install-local-dist($dist, $cache-dir, "   ← git: $url", $o);
 
     # 记录安装时对应的 git 提交号：self-upgrade 的「同版本不同内容」检测靠它
     # 判断「版本号没变但上游被强推 / 改写历史」—— 此时版本相同、内容已不同。
     # --dry 不落盘，不记录；安装失败（Installer 抛错）也走不到这里。
-    unless $dry {
+    unless $o.dry {
         my $sha = self!git-short-sha($cache-dir);
         self.installer.set-git-sha($dist.name, $dist.version, $sha);
     }
@@ -58,7 +67,8 @@ method install-from-dir(IO::Path $dir,
                         Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$allow-test-failure = False,
-                        Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+                        Int :$test-jobs = 0, Int :$test-timeout = 0,
+                        RakuPM::InstallOptions :$opts --> Nil) {
     my $path = $dir.absolute.IO;
     die "目录不存在：{$path}" unless $path.d;
 
@@ -66,21 +76,23 @@ method install-from-dir(IO::Path $dir,
     self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
     self.set-test-timeout($test-timeout) if $test-timeout > 0;
 
+    my $o = $opts // RakuPM::InstallOptions.new(
+        :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
+        :$no-native-check, :$force, :$allow-test-failure);
+
     my $meta = self!find-meta-file($path);
     die "{$path} 里找不到 META6.json，无法识别为一个发行版"
         unless $meta.defined;
 
     my $dist = RakuPM::Distribution.from-meta-file($meta);
-    self!install-local-dist($dist, $path, "   ← 本地目录: {$path}",
-                            :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
-                            :$no-native-check, :$force, :$allow-test-failure);
+    self!install-local-dist($dist, $path, "   ← 本地目录: {$path}", $o);
 
     # 本地目录若是 git 工作树（开发者 `install .` 自装），记录 HEAD 提交号。
     # 这样 self-upgrade 能走「提交号一致即跳过」的快路径，而不是退化成
     # 逐文件比对——store 快照只含 lib/bin/resources/META，不含 t/README，
     # 与整仓 clone 逐文件比对永远判「内容已变」而误重装（见下面 #2）。
     # 非 git 目录不记录（!in-git-repo 返回 False），不影响普通本地安装。
-    unless $dry {
+    unless $o.dry {
         if self!in-git-repo($path.Str) {
             my $sha = self!git-short-sha($path);
             self.installer.set-git-sha($dist.name, $dist.version, $sha) if $sha.chars;
@@ -99,20 +111,16 @@ method !find-meta-file(IO::Path $dir --> IO::Path) {
 # $dist 是目标包，$source 是它的源码目录（clone 目录或本地目录），
 # $tag 只是打印时标注一下来源。
 method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $tag,
-                           Bool :$locked = False, Bool :$dry = False,
-                           Bool :$no-test = False, Bool :$no-build = False,
-                           Bool :$no-test-deps = False,
-                           Bool :$no-native-check = False, Bool :$force = False,
-                           Bool :$allow-test-failure = False --> Nil) {
+                           RakuPM::InstallOptions $opts --> Nil) {
     # --locked 要求锁文件已存在：没有锁直接报错（git / 本地目录安装同样受保护）。
-    self!assert-lock-exists($locked);
+    self!assert-lock-exists($opts.locked);
 
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
     my @deps  = self.resolve-deps-of($dist);
     # 目标包接在最后 —— 它不在仓库里，Resolver 看不见它
     my @order = (|@deps, $dist);
 
-    self.lock.enforce(@order) if $locked;
+    self.lock.enforce(@order) if $opts.locked;
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $d {
@@ -121,19 +129,19 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
     }
 
     # 本地库检查覆盖整条链：依赖包同样可能依赖系统库
-    self!check-native-libs(@order) unless $no-native-check;
+    self!check-native-libs(@order)   unless $opts.no-native-check;
     # 外部命令（:from<bin>）同理，只提示不安装
-    self!check-external-deps(@order) unless $no-native-check;
+    self!check-external-deps(@order) unless $opts.no-native-check;
 
-    if $dry {
+    if $opts.dry {
         say "--dry：仅解析，未落盘";
         return;
     }
 
     # 目标包的源码目录不在仓库里，用调用方给的这份
     my %override = "{ $dist.name }\0{ $dist.version }" => $source;
-    self!install-chain(@order, %override, :$no-test, :$no-build, :$no-test-deps, :$force,
-                       :$allow-test-failure);
+    # 注意这里显式传 %()：目标包自己要走完整构建/测试，不是「已在主链处理过」。
+    self!install-chain(@order, %override, %(), $opts);
 
     self.lock.write(@order, :store(self.store));
     say "✓ 完成。锁文件已更新：{self.lock-path}";
@@ -221,56 +229,17 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
     my $dist = RakuPM::Distribution.from-meta6-file($meta6);
     my $host = self!host-of($url);
 
-    # 升级 raku-pm 自己：保留 META6.json 里的真版本与 auth
-    # （name/provides/depends 同样来自 META6，避免丢掉）。
-    if $preserve-version {
-        return RakuPM::Distribution.new(
-            :name($dist.name),
-            :version($dist.version),
-            :auth($dist.auth),
-            :description($dist.description),
-            :provides($dist.provides),
-            :depends($dist.depends),
-            :external-deps($dist.external-deps),
-            # 下面这些之前被漏传：META6 里有 git URL 依赖 / 资源 / build-depends
-            # 的仓库，重建后全被丢光（曾导致 draku 的裸 git 依赖装不上）。
-            # build-depends 决定构建期要不要先装 builder，更不能丢。
-            :native-libs($dist.native-libs),
-            :git-deps($dist.git-deps),
-            :resources($dist.resources),
-            :build-depends($dist.build-depends),
-            # builder / test-depends 也要带上（与 Ecosystem.fetch-distribution
-            # 同款漏传）：test-depends 决定跑测试前要不要先装测试用的包，
-            # 漏了它，git 装的包即便 META6 声明了 test-depends 也会在测试期
-            # 找不到测试依赖（use Test::META 之类直接崩）。
-            :test-depends($dist.test-depends),
-            :builder($dist.builder),
-        );
-    }
+    # 升级 raku-pm 自己：保留 META6.json 里的真版本与 auth。
+    # 用 clone-with() 而不是手工挑字段 —— 手工挑字段曾在这里漏掉
+    # git-deps / native-libs / resources / build-depends / builder / test-depends
+    # （每次漏都造成真实故障，见 Distribution.clone-with 的注释）。
+    # 传空参即等价拷贝，新增字段自动带上。
+    return $dist.clone-with() if $preserve-version;
 
-    # 强制覆盖 version 与 auth（git 仓库拿 HEAD，不读 tag 当版本）
-    RakuPM::Distribution.new(
-            :name($dist.name),
-            :version("0.0.0-{$sha}"),
-            :auth("git:{$host}"),
-            :description($dist.description),
-            :provides($dist.provides),
-            :depends($dist.depends),
-            :external-deps($dist.external-deps),
-            :native-libs($dist.native-libs),
-            :git-deps($dist.git-deps),
-            :resources($dist.resources),
-            :build-depends($dist.build-depends),
-            # builder / test-depends 也要带上（与 Ecosystem.fetch-distribution
-            # 同款漏传）：test-depends 决定跑测试前要不要先装测试用的包，
-            # 漏了它，git 装的包即便 META6 声明了 test-depends 也会在测试期
-            # 找不到测试依赖（use Test::META 之类直接崩）。
-            :test-depends($dist.test-depends),
-            # builder 也要带上（与 Ecosystem.fetch-distribution 同款漏传）：
-            # 漏了它，git 装的包即便 META6 声明了 builder 也不会跑构建阶段。
-            :builder($dist.builder),
-        )
-    }
+    # 强制覆盖 version 与 auth（git 仓库拿 HEAD，不读 tag 当版本）。
+    # 同样走 clone-with —— 除这两项外其余字段原样保留，结构上不可能再漏。
+    $dist.clone-with(:version("0.0.0-{$sha}"), :auth("git:{$host}"))
+}
 method !git-short-sha(IO::Path $dir --> Str) {
     my $proc = run('git', '-C', $dir.Str, 'rev-parse', '--short=7', 'HEAD',
                    :out);
@@ -354,7 +323,7 @@ method fetch(Str $spec, Str :$to = '.', Str :$version = '',
     # 同名不同版本并存：目录已存在就带上版本号，避免静默覆盖
     $dest = $dest-root.add("{$safe}-{$ver}") if $dest.d;
 
-    self!copy-dir($src, $dest);
+    copy-tree($src, $dest);
 
     say "==> 已取到源码：{$name} {$ver}";
     say "    源  ：{$src.absolute}";
@@ -363,14 +332,6 @@ method fetch(Str $spec, Str :$to = '.', Str :$version = '',
     say "把它加成仓库就能按名安装（依赖解析与 search 也认）：";
     say "    raku-pm repos add {$dest-root.absolute}";
 }
-# 递归复制目录树（fetch 用）。
-# 跳过 .precomp：预编译字节码是派生产物，复制它只会白占空间、
-# 并让后续内容指纹计算慢十几倍（见 Store.!copy-tree 的同款处理）。
-method !copy-dir(IO::Path $src, IO::Path $dest --> Nil) {
-    $dest.mkdir;
-    for $src.dir -> $e {
-        next if $e.basename eq '.precomp';
-        my $d = $dest.add($e.basename);
-        $e.d ?? self!copy-dir($e, $d) !! $e.copy($d);
-    }
-}
+# 递归复制目录树（fetch 用）统一在 RakuPM::Fs.copy-tree —— 它跳过 .precomp
+# 与 VCS 元数据（.git/.hg/.svn/blib），并拒绝「目标在源目录内部」的自我复制
+# （后者会无限递归到路径长度爆炸）。原先本 role 私有一份，与 Store 重复。

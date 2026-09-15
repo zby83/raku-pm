@@ -13,6 +13,7 @@
 # 安装时决定"激活"哪个版本到 lib/。这就是版本管理的物理基础。
 
 use RakuPM::Distribution;
+use RakuPM::Fs;
 use JSON::Fast;
 use RakuPM::MD5;
 
@@ -122,7 +123,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
     die "发行版 {$dist.name} 缺少 lib/ 目录" unless $src-lib.d;
     my $dest-lib = $dest.add('lib');
     $dest-lib.mkdir;
-    self!copy-tree($src-lib, $dest-lib);
+    copy-tree($src-lib, $dest-lib);
 
     # 复制 resources/（如果存在）。
     # 之前只复制 lib/，结果装完之后 %?RESOURCES 指向一个不存在的文件 ——
@@ -133,7 +134,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
     if $src-res.d {
         my $dest-res = $dest.add('resources');
         $dest-res.mkdir;
-        self!copy-tree($src-res, $dest-res);
+        copy-tree($src-res, $dest-res);
     }
 
     # 复制 bin/（可执行脚本）。CUR::Installation 装包时不会自动处理 bin 字段——
@@ -144,7 +145,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
     if $src-bin.d {
         my $dest-bin = $dest.add('bin');
         $dest-bin.mkdir;
-        self!copy-tree($src-bin, $dest-bin);
+        copy-tree($src-bin, $dest-bin);
     }
 
     # 再写一份 Raku 标准 META6.json。
@@ -307,7 +308,7 @@ method digest-of(Str $name, Str $version --> Str) {
 # 从 store 移除某个版本（清理缓存）
 method remove(Str $name, Str $version --> Nil) {
     my $dir = self.path-for($name, $version);
-    self!rm-tree($dir) if $dir.d;
+    rm-tree($dir) if $dir.d;
     # 该发行版已无任何版本时，清掉空目录
     my $parent = $!root.add(self!safe-name($name));
     $parent.rmdir if $parent.d && !$parent.dir.elems;
@@ -321,7 +322,14 @@ method remove(Str $name, Str $version --> Nil) {
 # 就会因 .precomp 漂移而误报「内容已被修改」（install 复用同一版本被拦死就是这个
 # 原因）。:include-precomp 仅用于 verify 对旧条目的兼容回退。
 method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
-    my @files = self!collect-files($dir, :$include-precomp).map({ .relative($dir).Str }).sort;
+    # 遍历统一走 RakuPM::Fs.walk-files（急切收集目录句柄 + 按绝对路径稳定排序）。
+    # 【跳过规则刻意保持与历史逐字一致】：只跳 .digest（自指）与 .precomp
+    # （派生产物；:include-precomp 时连它一起收，供 verify 对老条目做兼容回退）。
+    # 刻意【不】套用 Fs 的默认 VCS 跳过 —— 内容指纹的值必须与历史条目逐位一致，
+    # 否则所有已入库条目都会被判「内容已被修改」而触发全量重新入库。
+    my @skip-dirs = $include-precomp ?? ().List !! ('.precomp',).List;
+    my @files = walk-files($dir, :skip-dirs(@skip-dirs), :skip-names(['.digest']))
+                    .map({ .relative($dir).Str }).sort;
     my @parts;
     for @files -> $rel {
         @parts.push($rel);
@@ -332,48 +340,21 @@ method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
     md5-hex(@parts.join("\0").encode('utf-8'))
 }
 
-# 递归收集所有文件（跳过 .digest 自身，避免自指；默认也跳过 .precomp）
-method !collect-files(IO::Path $dir, Bool :$include-precomp = False --> List) {
-    my @out;
-    for $dir.dir -> $entry {
-        next if $entry.basename eq '.digest';
-        next if $entry.basename eq '.precomp' && !$include-precomp;
-        $entry.d ?? @out.append(self!collect-files($entry, :$include-precomp))
-                 !! @out.push($entry);
-    }
-    @out.List
-}
+# 文件遍历 / 复制 / 删除统一在 RakuPM::Fs（原先本类各私有一份，
+# 与 Installer / Cleaner / Git 重复，跳过规则与异常兜底互不一致）。
 
 # md5-file / md5-hex 来自 RakuPM::MD5。md5-file 对 ≥64KB 文件走系统 md5 命令
 # 加速（内容指纹语义不变，指纹值与纯 Raku 版 / 生态版 Digest::MD5 完全一致），
 # 老 store 条目兼容。
 
-# 递归复制目录树（收进 store 时用）。
+# 收进 store 时的目录复制走 Fs.copy-tree，它跳过 .precomp：
+# 预编译字节码是派生产物，装包时会重新生成，不是发行版内容。实测一份 RakuPM：
+# 源码 lib 224KB，而 lib/.precomp 有 3.8MB（49 个文件）＝ 17 倍。收进来只会让
+# store 无谓膨胀，更要命的是内容指纹得把这 3.8MB 全读一遍算哈希（纯 Raku MD5
+# 只有 ~0.2MB/s），单版本就要十几秒 —— `raku-pm store` 在多版本 RakuPM 上
+# 「卡住」就是它。
 #
-# 跳过 .precomp：它是预编译字节码——派生产物，装包时会重新生成，不是发行版内容。
-# 实测一份 RakuPM：源码 lib 224KB，而 lib/.precomp 有 3.8MB（49 个文件），
-# 是源码的 17 倍。收进来只会让 store 无谓膨胀，更要命的是内容指纹
-# （!fingerprint，纯 Raku MD5 只有 ~0.2MB/s）得把这 3.8MB 全读一遍算哈希，
-# 单版本就要十几秒——`raku-pm store` 在多版本 RakuPM 上「卡住」就是它。
-#
-# 注意：!collect-files / !fingerprint 现在【也】跳过 .precomp（见上面注释）。
-# 因此内容指纹只覆盖「源码」而非预编译产物，store 条目无论新旧都不会因
-# .precomp 漂移而误报篡改。早期版本（!copy-tree 还没跳过 .precomp 时）写下的
-# .digest 是「含 .precomp」的，verify 里保留了对它们的兼容回退（含 .precomp
-# 重算一次对上就接受并迁移成内容指纹）。
-method !copy-tree(IO::Path $src, IO::Path $dest --> Nil) {
-    $dest.mkdir;
-    for $src.dir -> $entry {
-        next if $entry.basename eq '.precomp';
-        my $d = $dest.add($entry.basename);
-        $entry.d ?? self!copy-tree($entry, $d) !! $entry.copy($d);
-    }
-}
-
-# 递归删除目录树
-method !rm-tree(IO::Path $dir --> Nil) {
-    for $dir.dir -> $entry {
-        $entry.d ?? self!rm-tree($entry) !! $entry.unlink;
-    }
-    $dir.rmdir;
-}
+# 注意：!fingerprint 也跳过 .precomp（见上），因此指纹只覆盖「源码」而非预编译
+# 产物，store 条目无论新旧都不会因 .precomp 漂移而误报篡改。早期版本（!copy-tree
+# 还没跳过 .precomp 时）写下的 .digest 是「含 .precomp」的，verify 里保留了对
+# 它们的兼容回退（含 .precomp 重算一次对上就接受并迁移成内容指纹）。

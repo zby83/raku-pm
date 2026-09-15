@@ -23,6 +23,8 @@
 use RakuPM::Distribution;
 use RakuPM::Store;
 use RakuPM::Version;
+use RakuPM::Fs;
+use RakuPM::Ledger;
 use JSON::Fast;
 
 unit class RakuPM::Installer;
@@ -34,6 +36,9 @@ has Bool $.promote-bin = False;          # 装完把 wrapper 复制进 rakudo si
                                          # 默认关：库调用方（测试/嵌入）不该动系统目录，
                                          # 只有 CLI（bin/raku-pm.raku）显式开启。
 has $!cur;                               # CompUnit::Repository::Installation（惰性创建）
+has $!ledger;                            # RakuPM::Ledger（installed.json 的唯一读写入口，惰性创建）
+                                         # 原先账本读写逻辑在本类与 Client/Cleaner 三处各写一遍
+                                         # （6 个样板块），格式演进要同步 6 处 —— 收敛见 Ledger 注释。
 
 # ---- P6：原子安装 + 世代回滚 ----
 # 事务是可嵌套的：install-chain 里装 git 依赖时会递归回到 install-chain，
@@ -127,16 +132,12 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
 # 自底向上的安装顺序里，@order 最后一个就是本次的目标包（依赖在前），
 # 所以 Client 在链跑完后拿它来标 explicit。
 method mark-explicit(Str $name --> Nil) {
-    my $installed = $!target.add('installed.json');
-    return unless $installed.e;
-    my $j = try from-json($installed.slurp);
-    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
-    my @list = $j.List;
-    my $idx = @list.first({ ($_<name> // '') eq $name }, :k);
-    return unless $idx.defined;
-    return if (@list[$idx]<reason> // '') eq 'explicit';
-    @list[$idx]<reason> = 'explicit';
-    $installed.spurt(to-json(@list, :sorted-keys));
+    return unless self!ledger.exists;
+    my $cur = self!ledger.entries.first({ ($_<name> // '') eq $name });
+    # 只改已存在的条目；已是 explicit 就不写（避免无谓落盘 / mtime 变动）
+    return unless $cur.defined;
+    return if ($cur<reason> // '') eq 'explicit';
+    self!ledger.modify-existing($name, -> %e { %e<reason> = 'explicit' });
 }
 
 # 测试用「暂存安装」：把包装进一个【临时 CUR】（target/stage/<name>-<ver>），
@@ -177,7 +178,7 @@ method stage(RakuPM::Distribution $dist --> Str) {
     # 又取不到，甚至解析到 site 里那份老的、坏的副本上去（GDBM 在 zby 的
     # 0.31.9 现场就是这样：明明 stage 上一版还好用，这一版却加载了
     # site/sources/… 并报 site/dist/<id> 不存在）。先清空可让结果可复现。
-    try self!rm-tree($stage-prefix);
+    try rm-tree($stage-prefix);
     try {
         $stage-prefix.mkdir;
         my $cur = CompUnit::Repository::Installation.new(prefix => $stage-prefix.absolute);
@@ -202,20 +203,12 @@ method stage(RakuPM::Distribution $dist --> Str) {
 # 删掉某包的暂存 CUR（测试跑完、最终也装好了之后清理，避免 target/stage 累积）。
 method cleanup-stage(RakuPM::Distribution $dist --> Nil) {
     my $sp = $!target.add('stage').add("{$dist.name}-{$dist.version}");
-    self!rm-tree($sp);
+    rm-tree($sp);
 }
 
-# 递归删目录树（Raku 没有内置的 rm -rf；best-effort，忽略单文件失败）。
-method !rm-tree(IO::Path $p --> Nil) {
-    return unless $p.e;
-    if $p.d {
-        for $p.dir -> $child { self!rm-tree($child) }
-        try $p.rmdir;
-    }
-    else {
-        try $p.unlink;
-    }
-}
+# 注：递归删除 / 复制 / 遍历已统一到 RakuPM::Fs（原先本类私有一份，
+# 与 Store / Cleaner / SelfManager 各写一遍 —— 跳过规则与异常兜底各不相同，
+# 且惰性 `for $d.dir` 会在 Windows 上持住目录句柄让后续 rmdir 失败）。
 
 # ============ P6：原子安装 + 世代回滚 ============
 #
@@ -273,7 +266,7 @@ method commit-transaction(--> Nil) {
     # 本次其实没装任何东西（全是「已安装，跳过」）→ 不留世代，
     # 否则 `raku-pm install` 反复敲会刷出一堆内容相同的空世代。
     if @!tx-installed.elems == 0 {
-        try self!rm-tree(%tx<dir>);
+        try rm-tree(%tx<dir>);
         %!tx = (); @!tx-installed = (); @!tx-bins = ();
         return;
     }
@@ -316,7 +309,7 @@ method rollback-transaction(--> Nil) {
     #    从 store 装回，避免「账本说装了、实际加载不到」。
     self!restore-missing-from-store(%tx<before>);
     # 5) 丢弃这个半成品世代
-    try self!rm-tree(%tx<dir>);
+    try rm-tree(%tx<dir>);
 
     %!tx = (); @!tx-installed = (); @!tx-bins = ();
 }
@@ -398,7 +391,7 @@ method !prune-generations(Int $keep = 10 --> Nil) {
     return if @g.elems <= $keep;
     for @g[0 ..^ (@g.elems - $keep)] -> %g {
         next if %g<current>;
-        try self!rm-tree(self.generations-dir.add(%g<id>));
+        try rm-tree(self.generations-dir.add(%g<id>));
     }
 }
 
@@ -573,10 +566,12 @@ method adopt-from-cur(:$chain --> Int) {
     $n
 }
 
-# 一条账本/清单条目里的全部版本（兼容只有 version 字段的老格式）
+# 一条账本/清单条目里的全部版本（兼容只有 version 字段的老格式）。
+# 实现已上移到 RakuPM::Ledger.versions-of —— 排序走 semver（字典序会把
+# 0.9.2 判成高于 0.13.0，导致回滚时「激活版本」选错）。这里保留薄转发，
+# 免得改掉所有调用点。
 method !versions-of(%e --> List) {
-    (|@(%e<versions> // []), (%e<version> // ''))
-        .grep({ .defined && .chars }).unique.sort.List
+    self!ledger.versions-of(%e)
 }
 
 # 把 META6.json bin 字段里的脚本放到 $!target/bin/ 下，去掉 .raku/.rakumod 后缀。
@@ -849,47 +844,15 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
         self!repo.uninstall($d);
     }
 
-    # 账本侧
-    my $installed = $!target.add('installed.json');
-    return unless $installed.e;
-    my $j = try from-json($installed.slurp);
-    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
-    my @list = $j.List;
-
-    my @remaining;
-    for @list -> %e {
-        if %e<name> ne $name {
-            @remaining.push(%e);            # 别的包：原样保留
-            next;
-        }
-        next unless $ver.chars;             # 目标包 + 整包卸载 → 这条直接丢弃
-        # 目标包 + 按版本卸载 → 只去掉那一个版本；全没了就整条移除
-        my @vs = (|@(%e<versions> // []), (%e<version> // ''))
-                   # 版本比较走 semver（E 修复）：去掉的是与 $ver 语义相等的那个版本，
-                   # 不是字符串不相等的那一堆。
-                   .grep({ .chars && RakuPM::Version.from-string($_)
-                                     .cmp(RakuPM::Version.from-string($ver)) != Same })
-                   .unique
-                   # 按 semver 排，别用字符串字典序（0.9.2 与 0.13.0 的坑）
-                   .sort({ RakuPM::Version.from-string($^a).cmp(RakuPM::Version.from-string($^b)) });
-        if @vs.elems {
-            my %kept = %e;
-            %kept<versions> = @vs.List;
-            %kept<version>  = @vs[*-1];     # 激活版本回落到剩余里最高的
-            @remaining.push(%kept);
-        }
-    }
-
-    $installed.spurt(to-json(@remaining, :sorted-keys));
+    # 账本侧：整段交给 RakuPM::Ledger.remove（版本比较走 semver、激活版本回落、
+    # :sorted-keys 序列化都在那里统一实现）。账本文件不存在就什么都不做 ——
+    # 不能因为一次卸载就在 target 里凭空造出一个空账本。
+    self!ledger.remove($name, :version($ver)) if self!ledger.exists;
 }
 
 # 列出已安装（每包一条，含版本与指纹）
 method list-installed(--> List) {
-    my $installed = $!target.add('installed.json');
-    return () unless $installed.e;
-    my $j = try from-json($installed.slurp);
-    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
-    $j.List
+    self!ledger.entries
 }
 
 # ============ 反向依赖 / 依赖回收 ============
@@ -984,8 +947,7 @@ method orphaned-dependencies(--> List) {
 
 # 查某个包当前激活的版本（装过多个版本时取最高的那个）
 method installed-version(Str $name --> Str) {
-    my @v = self.installed-versions($name);
-    @v ?? @v[*-1] !! Str
+    self!ledger.installed-version($name)
 }
 
 # 记录 / 读取某次安装对应的 git 提交号。
@@ -996,45 +958,35 @@ method installed-version(Str $name --> Str) {
 # （git 装的包没有 tar 包校验和），提交号就是最便宜且足够强的替代品。
 #
 # 按版本分别记录（一条账本条目可有多个版本，各自来自不同提交）。
+# 只改已存在的条目（不存在说明这个包根本没记进账本，不该凭空造一条）。
 method set-git-sha(Str $name, Str $version, Str $sha --> Nil) {
-    my $installed = $!target.add('installed.json');
-    return unless $installed.e;
-    my $j = try from-json($installed.slurp);
-    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
-    my @list = $j.List;
-    my $idx = @list.first({ $_<name> eq $name }, :k);
-    return unless $idx.defined;
-    my %shas = @list[$idx]<git-shas> ?? %(@list[$idx]<git-shas>) !! %();
-    %shas{$version} = $sha;
-    @list[$idx]<git-shas> = %shas;
-    $installed.spurt(to-json(@list, :sorted-keys));
+    return unless self!ledger.exists;
+    self!ledger.set-git-sha($name, $version, $sha);
 }
 
 # 读某版本安装时记录的提交号；没记录过（老版本装的）返回空串。
 method recorded-git-sha(Str $name, Str $version --> Str) {
-    my $r = self.list-installed.first({ $_<name> eq $name });
-    return '' unless $r.defined;
-    return '' unless $r<git-shas>;
-    (%($r<git-shas>){$version} // '')
+    self!ledger.recorded-git-sha($name, $version)
 }
 
 # 查某包已安装的【全部】版本（升序）。多版本共存后这才是真相，
 # installed-version 只是它的「取最高」视图。
 #
-# 排序用 RakuPM::Version.cmp 而不是字符串字典序——字典序里
-# "0.13.0" < "0.9.2"（因为 '1' < '9'），会误把 0.9.2 当成最高版本。
-# 用户的实测案例：装 0.9.2 与 0.13.0 之后，installed 显示星号在 0.9.2
-# 上，明明最后装的是 0.13.0。
+# 排序走 semver，不能用字符串字典序——字典序里 "0.13.0" < "0.9.2"
+# （因为 '1' < '9'），会误把 0.9.2 当成最高版本。用户的实测案例：装 0.9.2
+# 与 0.13.0 之后 installed 显示星号在 0.9.2 上，明明最后装的是 0.13.0。
+# 实现已上移到 RakuPM::Ledger.installed-versions（账本的知识归账本）。
 method installed-versions(Str $name --> List) {
-    my $r = self.list-installed.first({ $_<name> eq $name });
-    return () unless $r.defined;
-    # 兼容老账本：早期只记单个 version 字段
-    my @v = |@($r<versions> // []), ($r<version> // '');
-    # 注意：semver 比较才是对的，"0.13.0" > "0.9.2"，不是字典序
-    RakuPM::Version.new.sort-versions(@v)
+    self!ledger.installed-versions($name)
 }
 
 # ============ 内部实现 ============
+
+# 账号本读写：全体走 RakuPM::Ledger（惰性创建）。
+# 账本格式（字段、排序、损坏报错、序列化选项）从此只有一处定义。
+method !ledger {
+    $!ledger //= RakuPM::Ledger.new(:path($!target.add('installed.json')));
+}
 
 # 惰性创建 CUR::Installation（它是内置类型，不需要 use）
 method !repo {
@@ -1046,41 +998,32 @@ method !repo {
 
 # 记录安装信息。同一包的多版本合并成一条：version 记最新，
 # versions 数组记全部——多版本共存后单看 version 是不够的。
+# 读-改-写交给 Ledger.modify（它负责「不存在则新建」与统一落盘）。
 method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '' --> Nil) {
-    my $installed = $!target.add('installed.json');
-    my $j = $installed.e ?? (try from-json($installed.slurp)) !! ();
-    ($j ~~ Failure || ! $j.defined) and die "安装账本 {$installed} 解析失败（可能已损坏）：{$!.message}";
-    my @list = $j.List;
+    self!ledger.modify($dist.name, -> %entry {
+        %entry<name>         = $dist.name;
+        %entry<version>      = $dist.version;
+        %entry<auth>         = $dist.auth;
+        %entry<provides>     = $dist.provides.List;
+        # 补记的包可能不在 store 里（古早条目），digest 取不到就留空
+        %entry<digest> = (try { $!store.digest-of($dist.name, $dist.version) }) // '';
+        %entry<installed-at> = DateTime.now.Str;
+        %entry<source> = $source if $source.chars;
 
-    my $idx = @list.first({ $_<name> eq $dist.name }, :k);
-    my %entry = $idx.defined ?? @list[$idx] !! %();
+        # reason：为什么装这个包 —— 'explicit'（用户点名要的）/'dependency'
+        #（作为依赖被拉进来的）。卸载时的依赖回收【只回收】'dependency' 且已经没人
+        # 再依赖它的那些，绝不碰 'explicit'。老账本没有这个字段时按 explicit 处理：
+        # 宁可不回收，也不能把用户自己装的东西悄悄删掉。
+        if $reason.chars {
+            my $cur = %entry<reason>;
+            # 只有「已明确标记为 explicit」时，才不被一次依赖安装降级成 dependency
+            %entry<reason> = ($cur.defined && $cur eq 'explicit' && $reason ne 'explicit')
+                ?? 'explicit' !! $reason;
+        }
 
-    %entry<name>         = $dist.name;
-    %entry<version>      = $dist.version;
-    %entry<auth>         = $dist.auth;
-    %entry<provides>     = $dist.provides.List;
-    # 补记的包可能不在 store 里（古早条目），digest 取不到就留空
-    %entry<digest> = (try { $!store.digest-of($dist.name, $dist.version) }) // '';
-    %entry<installed-at> = DateTime.now.Str;
-    %entry<source> = $source if $source.chars;
-
-    # reason：为什么装这个包 —— 'explicit'（用户点名要的）/'dependency'
-    #（作为依赖被拉进来的）。卸载时的依赖回收【只回收】'dependency' 且已经没人
-    # 再依赖它的那些，绝不碰 'explicit'。老账本没有这个字段时按 explicit 处理：
-    # 宁可不回收，也不能把用户自己装的东西悄悄删掉。
-    if $reason.chars {
-        my $cur = %entry<reason>;
-        # 只有「已明确标记为 explicit」时，才不被一次依赖安装降级成 dependency
-        %entry<reason> = ($cur.defined && $cur eq 'explicit' && $reason ne 'explicit')
-            ?? 'explicit' !! $reason;
-    }
-
-    my @vs = |@(%entry<versions> // []), $dist.version;
-    # 同样按 semver 升序存（与 installed-versions 同规则）。虽然读取时会重新
-    # 按 semver 排序，但让盘上的顺序也正确，免得以后有人直接取 [*-1] 踩坑。
-    %entry<versions> = RakuPM::Version.new.sort-versions(@vs);
-
-    $idx.defined ?? (@list[$idx] = %entry) !! @list.push(%entry);
-
-    $installed.spurt(to-json(@list, :sorted-keys));
+        my @vs = |@(%entry<versions> // []), $dist.version;
+        # 同样按 semver 升序存（与 installed-versions 同规则）。虽然读取时会重新
+        # 按 semver 排序，但让盘上的顺序也正确，免得以后有人直接取 [*-1] 踩坑。
+        %entry<versions> = RakuPM::Version.new.sort-versions(@vs);
+    });
 }

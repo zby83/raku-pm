@@ -103,6 +103,52 @@ sub looks-like-path(Str $s --> Bool) {
     False
 }
 
+# 每个命令允许的命名选项。选项是「开放式」接收的（任何 --key 都进 %opts），
+# 所以必须有一份白名单来挡拼错的旗标 —— 见 MAIN 里的校验。
+# 新增命令/选项时在这里登记；`target` 与 `no-lock` 是所有写命令的公共项。
+sub allowed-flags(Str $cmd --> SetHash) {
+    my @base = < target no-lock >;
+    my %per =
+        # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
+        'install'      => < locked dry no-test no-build no-test-deps no-native-check
+                            force allow-test-failure test-jobs test-timeout version >,
+        'upgrade'      => < dry version only >,
+        'fetch'        => < to version >,
+        'repos'        => < name >,
+        'uninstall'    => < version force recursive >,
+        'autoremove'   => < dry >,
+        'self-upgrade' => < from dry force no-test >,
+        'self-remove'  => < dry >,
+        'clean'        => < all yes force older-than name >,
+        'gc'           => < all yes force older-than name >,
+        'native'       => < os distro installed paths >,
+        'store'        => < verify >,
+        'verify'       => < content fix >,
+        'rollback'     => (),
+        'version'      => (),
+        'search'       => (),
+        'rdepends'     => (),
+        'rdeps'        => (),
+        'list'         => (),
+        'installed'    => (),
+        'env'          => (),
+        'lock'         => (),
+        'generations'  => (),
+        'gens'         => (),
+        'help'         => (),
+        # 作者侧（面向一个发行版目录）
+        'refresh'      => < dry >,
+        'new'          => < into auth version with-readme bin force dry >,
+        'check'        => < remote >,
+        'dist'         => < to no-build dry >,
+        'bump'         => < to major minor date dry >,
+    ;
+    my %out;
+    %out{$_} = True for @base;
+    %out{$_} = True for (%per{$cmd} // ()).list;
+    %out.SetHash
+}
+
 sub help-text() {
     q:to/HELP/;
 用法：raku-pm <命令> [参数]
@@ -329,17 +375,34 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
 HELP
 }
 
-sub MAIN(*@args) {
+sub MAIN(*@args, *%early) {
+    # 【为什么要 *%early】Raku 的 MAIN 会把【命令位之前】的 `--flag` 当成命名参数：
+    #   · 不声明 *% 的话，`raku-pm --target=/x install Foo` 会被 Raku 判成 USAGE；
+    #   · 更糟的是某些形态（`--help-`、任意未知长旗标）会直接抛一句莫名的内部错误
+    #     "rindex search target requires a concrete string, but got null"，
+    #     用户完全看不出是自己旗标写错了位置（v0.41.4 及以前一直如此）。
+    # 用 *%early 接住它们，再合并进 %opts，于是「旗标写在命令前 / 后」等价，
+    # 拼错也能被下面的白名单校验给出人话报错。
     unless @args {
+        # `raku-pm` / `raku-pm --help` / `raku-pm -h` → 帮助；其它旗标要明确报错，
+        # 不能静默打印帮助（那会让用户以为命令执行了）。
+        # 注意 `-h` 会被 Raku MAIN 归成短选项 `h` 收进 %early。
+        my @bad = %early.keys.grep({ $_ ne 'help' && $_ ne 'help-' && $_ ne 'h' }).sort;
+        if @bad {
+            note "未知选项：{@bad.map({ '--' ~ $_ }).join(', ')}";
+            note "  完整帮助：raku-pm help";
+            exit 1;
+        }
         print help-text();
         exit 0;
     }
 
     my $cmd = @args.shift;
 
-    # 注：--help / -h 在 zef 生成的 wrapper 层就被 `*%` 命名参数拦截了（会走 Raku 默认 USAGE），
-    # 传不到这里。所以也认 `help` 子命令与显式 `raku-pm --help-`（带尾巴不会被 wrapper 吃掉）。
-    if $cmd eq 'help' | '?' {
+    # 注：`--help` / `-h` 在 zef 生成的 wrapper 层会被 `*%` 命名参数吃掉（走 Raku
+    # 默认 USAGE，传不进来）；直接跑本脚本时则由上面的 *%early 接住。所以这两种
+    # 情形与 `help` 子命令都要走帮助。
+    if $cmd eq 'help' | '?' | '--help-' | '--help' | '-h' {
         print help-text();
         exit 0;
     }
@@ -362,6 +425,33 @@ sub MAIN(*@args) {
         else {
             @positional.push($a);
         }
+    }
+
+    # 把命令位【之前】的旗标（Raku MAIN 收进 %early）并进来 —— 两个位置从此等价。
+    # 命令位之后的写法优先（同名时以 %opts 为准）。
+    for %early.kv -> $k, $v { %opts{$k} = $v unless %opts{$k}:exists }
+
+    # 任何情况下都允许要帮助（zef 生成的 wrapper 用 `*%` 吃掉了 --help，
+    # 所以约定用 `--help-` 绕过它 —— 见 help 文案）。
+    # `-h` 会被 MAIN 归成短选项 h 收进 %early。
+    if %opts<help> || %opts<help-> || %opts<h> {
+        print help-text();
+        exit 0;
+    }
+
+    # ---- 未知旗标必须报错，不能静默忽略 ----
+    # 选项是开放式接收的（任何 --key 都进 %opts），原先从不校验。后果是
+    # 拼错旗标完全无声：`raku-pm install Foo --no-tets` 会照常跑测试（用户以为
+    # 跳过了）；`--verison=1.2` 被静默丢弃（用户以为装的是 1.2）。
+    # 对包管理器这类工具，「参数拼错」的代价很高（装了不该装的、跑了不该跑的），
+    # 而且这类错误事后极难联想。所以这里显式挡住，并把可用选项列出来。
+    my %allowed = allowed-flags($cmd);
+    my @unknown = %opts.keys.grep({ $_.chars && !%allowed{$_} }).sort;
+    if @unknown {
+        die "未知选项：{@unknown.map({ '--' ~ $_ }).join(', ')}\n"
+          ~ "  `raku-pm {$cmd}` 可用选项："
+          ~ (%allowed.keys.sort.map({ '--' ~ $_ }).join(', ') || '（本命令没有命名选项）') ~ "\n"
+          ~ "  完整帮助：raku-pm help";
     }
 
     # ---- 生产侧（作者侧）命令：与安装目标无关，不构造 Client、不进写锁 ----
@@ -437,8 +527,9 @@ sub MAIN(*@args) {
     # $*HOME 是 Raku 内置变量，类型就是 IO::Path：Windows 上给 C:\Users\...、
     # Unix 上给 /home/...，配合 .add 自动用对分隔符 —— 不需要自己判断系统。
     # （外层 .IO 是给 RAKUPM_TARGET 那个字符串兜的，不是给 $*HOME 的。）
-    # 注意 --target= 必须跟在命令后面写（本 CLI 所有选项都这样；写在命令前会被
-    # Raku MAIN 当成命名参数拦掉并打印 USAGE，--dry / --from 等同理）。
+    # 注意：--target= 写在命令【前】或【后】都可以（MAIN 用 *%early 接住命令位
+    # 之前的旗标再并入 %opts）。早期版本必须写在命令后面，否则会被 Raku MAIN
+    # 当成命名参数拦掉 —— 那个限制已消除。
     my $target = do {
         my $t = (%opts<target> ~~ Str && %opts<target>.trim.chars)
             ?? %opts<target>.trim
