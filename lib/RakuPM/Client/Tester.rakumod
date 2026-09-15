@@ -106,10 +106,14 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
         my @still-outputs;
         for @fails -> $name {
             my %orig = @results.first({ .<test>.basename eq $name });
-            # :serial —— 复验这轮不再重复打印「缺命令」提示
-            my %r2 = self!run-one-test-async(%orig<test>, @inc, $source, $log-dir, :serial);
+            # :serial + :log-suffix('.flake') —— 复验这轮不再重复打印「缺命令」提示，
+            # 且复验日志写 <name>.flake.log，不覆盖首跑的失败日志（保留诊断线索）。
+            my %r2 = self!run-one-test-async(%orig<test>, @inc, $source, $log-dir,
+                                            :serial, :log-suffix('.flake'));
             if %r2<ok> {
-                say "    ✓ $name（复验通过 —— 这个用例本身不稳定）";
+                # 注意：首跑失败可能是编译错误/环境瞬时问题，不一定是「用例本身不稳定」，
+                # 措辞不要下此定论；首跑全文保留在 <name>.log 供事后查看。
+                say "    ✓ $name（复验通过 —— 并发首跑的失败判定为假失败，已忽略；首跑日志保留在 {$name}.log）";
             }
             else {
                 @still-fail.push($name);
@@ -195,7 +199,7 @@ method test-invocation-rel-path(IO::Path $test, IO::Path $source --> Str) {
 # 返回 %( test => IO::Path, ok => Bool, output => Str, timed-out => Bool )。
 # 完整输出写入 $log-dir/<basename>.log，前台只显示成败（失败详情见 !run-tests 汇总）。
 method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log-dir,
-                           Bool :$serial = False --> Hash) {
+                           Bool :$serial = False, Str :$log-suffix = '' --> Hash) {
     # 【关键一】用【相对路径】调用测试文件（zef 语义）。zef 是在发行版根目录下
     # 跑 `raku t/foo.rakutest` 的，不少上游测试会把 $?FILE / callframe 的 file
     # 写进断言 —— 传绝对路径的话编译器记录的就是绝对路径，这类用例【必然】失败，
@@ -265,11 +269,14 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
     my $full = $out ~ $err;
     my $ok   = $exit.defined && !$timed-out && $exit.exitcode == 0;
 
-    # 落日志：每个测试文件一份，重装覆盖（天然按「每发行版每版本每文件」隔离）。
+    # 落日志：每个测试文件一份。默认名 <basename>.log；串行复验那轮传
+    # :log-suffix('.flake') 写成 <basename>.flake.log，【不覆盖】首跑的失败日志 ——
+    # 否则并发首跑的（编译/环境）错误全文会被复验的成功日志冲掉，失去诊断线索。
+    # 重装覆盖仍成立（天然按「每发行版每版本每文件」隔离）。
     try {
         $log-dir.mkdir(:p) unless $log-dir.d;
         my $header = $timed-out ?? "# 超时（>{self.test-timeout}s）已被终止\n" !! '';
-        $log-dir.add($test.basename ~ '.log').spurt($header ~ $full);
+        $log-dir.add($test.basename ~ $log-suffix ~ '.log').spurt($header ~ $full);
     }
 
     # 缺命令/编译器识别（仅首次打印，复验那轮 :serial 不重复刷）
