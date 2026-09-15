@@ -1,6 +1,7 @@
 use Test;
 use lib 'lib';
 use RakuPM::Author;
+use RakuPM::Fs;
 use JSON::Fast;
 
 # 让 check 门禁在测试环境里稳定通过（auth 与 dist 一致，不告警不报错）
@@ -23,9 +24,9 @@ sub make-dist(Str $tag, Str :$version = '0.1.0', Bool :$with-build = False --> I
         test-depends => ['Test'],
     );
     $d.add('META6.json').spurt(to-json(%meta, :sorted-keys));
-    my $lib = $d.add('lib/Dist/Sample.rakumod'); $lib.parent.mkdir(:parents);
+    my $lib = $d.add('lib/Dist/Sample.rakumod'); mkdir-p($lib.parent);
     $lib.spurt("unit module Dist::Sample;\n");
-    my $t = $d.add('t/01-basic.rakutest'); $t.parent.mkdir(:parents);
+    my $t = $d.add('t/01-basic.rakutest'); mkdir-p($t.parent);
     $t.spurt("use Test; use-ok 'Dist::Sample'; done-testing;\n");
     $d.add('Changes').spurt("# Change log for Dist::Sample\n\n## {$version}\n\n- init\n");
     if $with-build {

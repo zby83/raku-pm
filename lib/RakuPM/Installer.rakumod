@@ -183,7 +183,7 @@ method stage(RakuPM::Distribution $dist --> Str) {
     # site/sources/… 并报 site/dist/<id> 不存在）。先清空可让结果可复现。
     try rm-tree($stage-prefix);
     try {
-        $stage-prefix.mkdir;
+        mkdir-p($stage-prefix);
         my $cur = CompUnit::Repository::Installation.new(prefix => $stage-prefix.absolute);
         my $d6  = Distribution::Path.new($dir, :meta-file($meta));
         # :precompile(False) —— 与 install 同款理由（CUR 预编译缺 core 链会
@@ -608,7 +608,7 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
     return unless @bin.elems;
 
     my $bin-dir = $!target.add('bin');
-    $bin-dir.mkdir;
+    mkdir-p($bin-dir);
 
     # 自装 RakuPM 自身时，生成「自包含 wrapper」——不靠软链解析、不靠
     # $*PROGRAM.parent(2) 推 lib/ 位置（复制品场景会失）。bash wrapper
@@ -676,7 +676,7 @@ method promote-to-site-bin(IO::Path $wrapper, IO::Path :$site-bin? --> Bool) {
     return False unless $site-bin-dir.defined && $site-bin-dir.Str.chars;
 
     my $ok = try {
-        $site-bin-dir.mkdir;
+        mkdir-p($site-bin-dir);
         my $dst = $site-bin-dir.add($wrapper.IO.basename);
         $wrapper.copy($dst);
         try $dst.chmod(0o755) if $dst.e;
@@ -943,7 +943,7 @@ method !gens {
 method !repo {
     return $!cur if $!cur.defined;
     my $prefix = self.repo-prefix;
-    $prefix.mkdir;
+    mkdir-p($prefix);
     $!cur = CompUnit::Repository::Installation.new(prefix => $prefix.absolute);
 }
 

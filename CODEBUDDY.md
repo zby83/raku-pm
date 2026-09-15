@@ -39,6 +39,7 @@ raku -Ilib t/version.t                      # 单个测试（唯一可信的成�
 |---|---|
 | `t/` | 逐个 `raku <file>` 取**真实退出码**；且强制**洁净**（输出含 `⚠` / `[RakuPM]` 即判失败，因为 zef install 会跑这一批，喷警告会让安装日志看着像崩溃） |
 | `xt/` | 逐个取退出码，不判噪音（含重 / 网络 / 故意失败的集成测试） |
+| 具名实参检查 | 扫 `lib bin t xt tools`，报出「具名实参名不在任何 routine 形参或 `has` 属性里」的调用点。**必要性**：`method` 会**静默忽略**未知具名实参（`sub` 会报错），编译器和运行时都不提示。实现 `tools/NamedArgCheck.rakumod`，CLI `tools/check-named-args.raku` |
 | 文档纪律 | META6 版本 ↔ `README.md` / `README.en.md` 的 `RakuPM:ver<>` 示例 ↔ `Changes` 顶部条目三者一致；`provides` 与 `lib/` 下 `.rakumod` **互为全集**；`bin` 清单文件存在；`depends.runtime.requires` 无空项 |
 | 暂存编译（`--precommit`） | `raku -Ilib -c` 编译本次 `git add` 的 `.rakumod` / `.raku` / `.pm6` / `.t` |
 
@@ -46,6 +47,8 @@ raku -Ilib t/version.t                      # 单个测试（唯一可信的成�
 - 预提交钩子：`raku tools/install-hooks.raku` 把 `tools/git-hooks/pre-commit` 装进 `.git/hooks/`（跑 `--precommit`，秒级）。临时跳过：`git commit --no-verify`。
 - `t/run-suite-docs.t` 是门禁自身的守护测试：文档纪律一旦漂移，`zef install` 的测试阶段就会红。
 - 改了门禁脚本本身，**必须做变异验证**：人为破坏一处（改版本号 / 多加一个未声明的 lib 文件），确认它真的变红再恢复 —— 一个不会变红的门禁等于没有门禁（这是本项目 5 起「假绿测试」教训的直接对策）。
+- **具名实参检查的白名单 `%ALLOWED`**（`tools/NamedArgCheck.rakumod`）：只放**项目外 API** 的具名参数，每条都写理由。新增前先问「这个名字能不能在项目源码里找到声明」—— **能就别加**，那说明扫描器漏收（漏收才是该修的）。加错会让真实的拼写错误被静默放行。
+- 同理，**加扫描范围**（`:@dirs`）时要确认新目录里的代码确实会被正确解析；本检查器报的是「名字集合里没有」，集合是全项目的、不按被调方区分，所以抓的是**拼写 / 记忆错误**这类高发致命的，抓不到「名字合法但用错对象」的语义错误。
 - **`xt/` 里有几个用例需要联网**（如 `xt/fetch.t` 要拉生态索引）。在无网 / 沙箱环境里它们会以 `HTTP::Tinyish … status=599` 失败。**别急着改代码**：把同一份测试在未改动的旧代码树上跑一次对比（`git archive HEAD | tar -x -C <tmp树>`，再 `raku -Ilib xt/<x>.t`），两次表现一致就是环境问题。这条「两边跑同一份诊断」的纪律来自 `CompUnit::Repository::Staging` 那次的教训。
 - 本机沙箱还会拦 `reg.exe`（wrapper 代码要读 `HKCU\Environment` 判断 `PATHEXT`），表现为 `PROGRAM BLOCKED BY SECURITY POLICY` —— 同样是环境限制，真机不受影响。
 
@@ -184,6 +187,15 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   （本项目 `Installer::Generations` 拿一个 `$.dir` 就够），要么把纯逻辑提炼成
   **无状态函数**（本项目 `Installer::ShellTemplates` 只收几个已算好的路径串）。
   Client 的 role 之所以能工作，是因为它们一律只走**公开访问器**（`$.store` / `$.repos`）。
+- **`[ %h ]` 会把 Hash 展平成 Pair 列表（0.46.0 踩到）**：`[...]` 内部是列表上下文，
+  `[ %(a => 1, b => 2) ]` 得到的是**两个 Pair** 而非一个 Hash（`elems` 为 2）。
+  `f(*@x)` 传 Hash 同样展平。要装 Hash 用 `( %h, )`（圆括号 + 尾逗号）。
+  **`push` 反而安全** —— `Array.push` 用的是不展开的 `**@values`，所以项目里大量
+  `@x.push({...})` 都没问题。这个坑让具名实参检查器第一版的测试直接炸
+  （`check-texts([ %(...) ])` 进去的其实是两个 Pair），最后把接口改成收 Pair 才躲开。
+- **双引号串里的 `{ }` 是插值块，空块返回 Nil 并打警告（0.46.0 踩到）**：
+  `"...) { }\n"` 会输出 `Use of Nil in string context`。要写字面大括号就 `\{ \}`，
+  或改用 `q:to/END/`。
 - **method 会【静默忽略】未知具名参数（0.44.0 实测确认，最危险的一条）**：
   ```
   sub    s(:$x = 1) { }  ;  s(:zzz(9))      # 报 Unexpected named argument 'zzz'  ✅
@@ -336,19 +348,26 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 按「别留半成品」的原则登记在这里，而不是塞一个不合格的实现进去。
 
-- **具名实参名的全域静态检查（未做成）**。目标：把「`:$x` 的 `x` 在任何 routine
-  形参里都不存在」整类风险一次挡住（`method` 静默忽略，编译器帮不上忙）。
-  试过一版 `t/named-args.t`，**失败原因记录在此以免重蹈**：
+- **具名实参名的全域静态检查** —— 0.44.0 未做成，**0.46.0 已落地**
+  （`tools/NamedArgCheck.rakumod` + `tools/check-named-args.raku`，已接入门禁）。
+  实现关键是**全程字符级扫描**，不碰命名捕获。0.44.0 那版失败的三个原因记在这里
+  以免重蹈：
   ① Raku 正则里 `[$%@]` 是**分组不是字符类**（`%` 会被当量词直接编译错），
      字符类必须写 `<[$%@]>`；词边界是 `<|w>` 不是 `\b`；
   ② 更致命的是命名捕获配字符类时**匹配上了但捕获是 `Nil`** → `~Nil` 得到 `""`
      → `%declared` 里只留下一个空串键 → 所有命中都被误判成「已声明」而跳过
-     → **测试变成假绿**（比没有检查更糟，正是本项目反复强调的坑）。
-  ③ 结论：这类分析不该用正则硬凑，应当**手工扫描字符**（配平括号 + 逐字符取
-     `:` + sigil + 名字），或干脆用 Raku 的语法树（`RakuAST`）来做。
-  另需一个 `%ALLOWED` 白名单，容纳三种合法但「名字不在 routine 形参里」的写法：
-  绑公开/私有属性（`Foo.new(:$path)` ↔ `has $.path`）、传核心 API（`run(:%env)`）、
-  Hash 字面量简写（`%( :name($n), :$path )`）。白名单本身要写理由，它就是审查记录。
+     → **检查器变成假绿**（比没有检查更糟，正是本项目反复强调的坑）；
+  ③ 所以改用字符级扫描：手写「配平括号 + 逐字符取 `:` + sigil + 名字」。
+  白名单 `%ALLOWED` 容纳项目外 API 的具名参数（核心 IO / Proc / 正则副词、CPI、
+  `Distribution::Path`…），每条写理由 —— 它就是审查记录。另外 `%(...)` Hash 字面量的
+  **键**要豁免（用 `balanced-end` 找出 `%(` 的区间）。
+- **`mkdir-p` 需要在 Linux 上实测确认**：Windows 的 `CreateDirectoryW` 会自动建父
+  目录，所以本机**无法区分** `.mkdir` 与 `mkdir-p` —— 这也正是那个隐患一直没被发现的
+  原因。逐级创建的逻辑本身与平台无关，但要在 Linux/CI 上跑一次真安装才算验证过。
+- **TMPDIR 里的测试残骸**：十几个 `raku-pm-new-xt-*` 与几百个 `rakupm-*` 是历次测试
+  留下的（多数测试没清理临时目录）。0.46.0 只给 `xt/new-scaffold.t` 补了 `LEAVE` 清理
+  与更唯一的目录名，**其余测试还没普查**。它不只是脏，还会制造偶发失败
+  （PID 重用撞上残留目录，见 `xt/new-scaffold.t` 那次），值得单独立项。
 - **`Store.put` 的 `:%build` 兼容性**：`put` 新增的是可选具名参数，旧调用点不受影响；
   但**别用 `:%build` 简写去传名字不同的变量**（那就撞上面那条 gotcha 了）——
   调用点一律写 `build => %xxx`。

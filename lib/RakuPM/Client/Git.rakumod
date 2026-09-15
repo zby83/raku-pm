@@ -171,7 +171,7 @@ method !ensure-git-clone(Str $url is copy --> IO::Path) {
         }
     }
     else {
-        $cache-root.mkdir;
+        mkdir-p($cache-root);
         say "==> 克隆到本地缓存：$cache-dir";
         my $proc = run('git', 'clone', '--depth', '1', $url, $cache-dir.Str,
                        :out, :err);
@@ -317,7 +317,7 @@ method fetch(Str $spec, Str :$to = '.', Str :$version = '',
     my $src = self!source-dir-for($dist);
 
     my $dest-root = $to.IO;
-    $dest-root.mkdir;
+    mkdir-p($dest-root);
     my $safe = $name.subst('::', '-', :g);
     my $dest = $dest-root.add($safe);
     # 同名不同版本并存：目录已存在就带上版本号，避免静默覆盖

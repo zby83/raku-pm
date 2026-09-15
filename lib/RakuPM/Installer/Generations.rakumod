@@ -37,7 +37,7 @@ method next-id(--> Str) {
 
 # 记录当前世代
 method set-current(Str $id --> Nil) {
-    $!dir.mkdir;
+    mkdir-p($!dir);
     $!dir.add('current').spurt($id);
 }
 
@@ -78,7 +78,7 @@ method prune(Int $keep = 10 --> Nil) {
 # 开一个世代目录，写入 before.json，返回事务哈希 { id, dir, label, started, before }。
 # $before 是事务【开始前】的账本 JSON 文本（调用方负责读，没有账本时传 '[]'）。
 method begin(Str :$label = 'install', Str :$before = '[]' --> Hash) {
-    $!dir.mkdir;
+    mkdir-p($!dir);
     my $id = self.next-id;
     my %tx = (
         id      => $id,
@@ -87,7 +87,7 @@ method begin(Str :$label = 'install', Str :$before = '[]' --> Hash) {
         started => DateTime.now.Str,
         before  => $before,
     );
-    %tx<dir>.mkdir;
+    mkdir-p(%tx<dir>);
     %tx<dir>.add('before.json').spurt($before);
     %tx
 }

@@ -31,12 +31,16 @@
 use v6.d;
 use JSON::Fast;
 
+use lib $*PROGRAM.parent.Str;
+use NamedArgCheck;                       # 具名实参静态检查（本目录下的开发工具）
+
 my IO::Path $root = $*PROGRAM.parent.parent.absolute.IO;
 my $raku = $*EXECUTABLE.Str;
 
 my Bool $do-t    = True;
 my Bool $do-xt   = True;
 my Bool $do-docs = True;
+my Bool $do-static = True;               # 具名实参静态检查（秒级，预提交也跑）
 my Str  $filter  = '';
 my Int  $jobs    = 1;
 
@@ -48,12 +52,13 @@ while @argv.elems {
         print usage-text();
         exit 0;
     }
-    elsif $a eq '--only=t'      { $do-xt = False; $do-docs = False }
-    elsif $a eq '--only=xt'     { $do-t  = False; $do-docs = False }
+    elsif $a eq '--only=t'      { $do-xt = False; $do-docs = False; $do-static = False }
+    elsif $a eq '--only=xt'     { $do-t  = False; $do-docs = False; $do-static = False }
     elsif $a eq '--no-t'        { $do-t  = False }
     elsif $a eq '--no-xt'       { $do-xt = False }
     elsif $a eq '--docs-only'   { $do-t  = False; $do-xt = False }
     elsif $a eq '--no-docs'     { $do-docs = False }
+    elsif $a eq '--no-static'   { $do-static = False }
     elsif $a eq '--precommit'   { $do-t = False; $do-xt = False; $do-docs = True }
     elsif $a ~~ /^ '--filter=' (.+) $/ { $filter  = ~$0 }
     elsif $a ~~ /^ '--jobs='   (\d+) $/ { $jobs    = +$0 }
@@ -68,16 +73,17 @@ $jobs max= 1;
 # --------------------------------- 小工具 -------------------------------------
 sub usage-text(--> Str) {
     q:to/USAGE/;
-    raku tools/run-suite.raku — raku-pm 本地全量回归 + 文档纪律校验
+    raku tools/run-suite.raku — raku-pm 本地全量回归 + 静态检查 + 文档纪律校验
 
-      （无参数）        t/ + xt/ + 文档纪律
+      （无参数）        t/ + xt/ + 具名实参检查 + 文档纪律
       --no-xt           跳过 xt/（网络 / 重 / 故意失败的集成测试）
       --no-t            跳过 t/
       --only=t          只跑 t/
       --only=xt         只跑 xt/
-      --docs-only       只做文档纪律校验（秒级，适合预提交）
-      --precommit       文档纪律 + 编译暂存的 .rakumod/bin 文件（快，适合 git hook）
+      --docs-only       只做静态检查 + 文档纪律（秒级，适合预提交）
+      --precommit       静态检查 + 文档纪律 + 编译暂存的 .rakumod/bin 文件（快，适合 git hook）
       --no-docs         不做文档纪律校验
+      --no-static       不做具名实参检查（tools/check-named-args.raku）
       --filter=SUBSTR   只跑文件名含 SUBSTR 的用例
       --jobs=N          t/ 并发度（默认 1 = 串行，对齐 zef；N>1 才并行）
       -h, --help        本帮助
@@ -326,6 +332,25 @@ if $do-xt {
 elsif $do-t {
     say "";
     say "===== 跳过 xt/ =====";
+}
+
+if $do-static {
+    say "";
+    say "===== 具名实参检查（method 会【静默忽略】未知具名实参，编译器不报） =====";
+    my @nf = check-named-args($root);
+    if !@nf.elems {
+        say "  ok    没有「名字不在任何形参/属性里」的调用点";
+    }
+    else {
+        say "  FAIL 发现 {@nf.elems} 处：";
+        for @nf.head(15) -> $x {
+            say "        {$x<file>}:{$x<line>}  :{$x<name>}   {$x<snippet>}";
+        }
+        say "        …另有 {@nf.elems - 15} 处（raku tools/check-named-args.raku --verbose 看全部）"
+            if @nf.elems > 15;
+        @failed.append("具名实参检查（{@nf.elems} 处。逐个核对被调方签名；"
+                     ~ "确属项目外 API 的，加进 tools/NamedArgCheck.rakumod 的 %ALLOWED 并写明理由）");
+    }
 }
 
 if $do-docs {

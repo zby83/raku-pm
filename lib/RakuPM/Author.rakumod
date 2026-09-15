@@ -195,7 +195,7 @@ method scaffold(Str $name,
         my $f = $dist-dir.add($rel);
         say "  · {$rel}";
         next if $dry;
-        $f.parent.mkdir(:parents) unless $f.parent.e;
+        mkdir-p($f.parent) unless $f.parent.e;
         $f.spurt($content);
     }
     if $dry {
@@ -442,7 +442,7 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
     my $to-dir = ($to.defined && $to.trim.chars)
         ?? $to.trim.IO.absolute.IO
         !! $*CWD.absolute.IO;
-    $to-dir.mkdir(:parents) unless $to-dir.e;
+    mkdir-p($to-dir) unless $to-dir.e;
     # 归档名按 Raku 生态惯例把 :: 替换成 -（JSON::Fast → JSON-Fast-0.19.tar.gz）；
     # 同时避开 Windows 把文件名里的 : 当保留字符/ADS 的坑。
     my $safe-name = $name.subst('::', '-', :g);

@@ -18,6 +18,7 @@
 #   · 锁文件里写的是持有者信息（PID / 在做什么 / 开始时间），纯粹给报错和
 #     排查用，锁本身由内核保证。
 
+use RakuPM::Fs;
 unit class RakuPM::FileLock;
 
 # 进程内重入表：绝对路径 => 句柄 + 引用计数。
@@ -71,7 +72,7 @@ method acquire(Str :$what = 'raku-pm 操作', Int :$timeout = 600, Bool :$wait =
         return;
     }
 
-    $!path.parent.mkdir unless $!path.parent.e;
+    mkdir-p($!path.parent) unless $!path.parent.e;
     my $fh = $!path.open(:a);             # :a —— 文件不存在时创建
 
     my $deadline  = now + $timeout;
@@ -210,7 +211,7 @@ method should-bypass(IO::Path $path --> Bool) {
 # 探到就立刻还回去 —— 只用来判「此刻有没有人占」，不改变归属。
 method held-by-other(IO::Path $path --> Bool) {
     return False if %HELD{$path.absolute};   # 本进程占着的不算「别人」
-    try { $path.parent.mkdir unless $path.parent.e }
+    try { mkdir-p($path.parent) unless $path.parent.e }
     my $fh = (try { $path.open(:a) }) // Nil;
     return False unless $fh.defined;         # 打不开就当没人占，让调用方走正常取锁
     my $got = ((try { $fh.lock(:non-blocking); True }) // False);

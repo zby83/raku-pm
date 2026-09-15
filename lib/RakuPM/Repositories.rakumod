@@ -21,6 +21,7 @@ use JSON::Fast;
 use RakuPM::Repository::Local;
 use RakuPM::Repository::Ecosystem;
 
+use RakuPM::Fs;
 unit class RakuPM::Repositories;
 
 # 内置索引目录：让用户能 `raku-pm repos add rea` 而不是抄长 URL。
@@ -265,7 +266,7 @@ method update(Str $spec = '' --> Nil) {
 }
 
 method save(--> Nil) {
-    $!config-file.parent.mkdir;
+    mkdir-p($!config-file.parent);
     $!config-file.spurt(to-json(%( version => 1, repos => @!entries ), :sorted-keys));
 }
 

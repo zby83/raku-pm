@@ -40,6 +40,30 @@ sub rm-tree(IO::Path $path --> Nil) is export {
     try $path.rmdir;
 }
 
+# 逐级创建目录（等价 `mkdir -p`），已存在则无操作。返回 $p 以便链式调用。
+#
+# 为什么不用 IO::Path.mkdir 的 :parents / :p —— Rakudo 2026.08 上它的签名是
+#     :(IO::Path:D $: Int(Any) $mode = 511, *%_)
+# 只有 $mode，**没有任何 :parents**；传 :parents / :p 会被 *%_ 静默吞掉 ——
+# 不报错、也不生效。Windows 上因为 CreateDirectoryW 本身就会自动建父目录而
+# 「看起来正常」，Linux 上 mkdir(2) 不建父目录，于是
+# `<root>/<name>/<version>` 这类深层路径会直接失败。属于「只在 Linux/CI 上炸、
+# 本机 Windows 测不出来」的一类，实测签名确认过才改成逐级创建。
+sub mkdir-p(IO::Path $p --> IO::Path) is export {
+    return $p if $p.d;
+    my @missing;
+    my $cur = $p;
+    loop {
+        last if $cur.e;
+        my $parent = $cur.parent;
+        last if $parent.absolute.Str eq $cur.absolute.Str;   # 已经到根
+        @missing.push($cur);
+        $cur = $parent;
+    }
+    for @missing.reverse { try { $_.mkdir } }
+    $p
+}
+
 # 递归收集 $path 下的全部【普通文件】，返回 IO::Path 列表。
 #   :@skip-dirs  跳过的目录名（默认 DEFAULT-SKIP-DIRS）
 #   :@skip-names 跳过的文件名
@@ -82,7 +106,7 @@ sub copy-tree(IO::Path $src, IO::Path $dest,
     my $sep = $*SPEC.dir-sep;
     die "copy-tree：目标目录不能位于源目录内部（{$dest.absolute} 在 {$src.absolute} 内）"
         if $dest.absolute.Str.starts-with($src.absolute.Str ~ $sep);
-    $dest.mkdir;
+    mkdir-p($dest);
     my @entries = $src.dir;          # 急切收集
     for @entries -> $entry {
         next if $entry.basename (elem) @skip-dirs;

@@ -12,9 +12,26 @@ use JSON::Fast;
 my $raku = $*EXECUTABLE.absolute;
 my $bin  = $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku').absolute;
 
-# 工作目录：所有 new 的生成物都落在它下面（模块名不同，互不覆盖）
-my $work = ($*TMPDIR // '/tmp'.IO).add("raku-pm-new-xt-{$*PID}");
+# 工作目录：所有 new 的生成物都落在它下面（模块名不同，互不覆盖）。
+#
+# 名字里带 $*PID 与时间戳两道：只靠 $*PID 会踩「PID 重用」—— 上一次跑留下的
+# 目录还在，这一次同 PID 又撞上，场景1 的 `new Foo::Bar` 就会因「目标目录已存在」
+# 而退出 1。本文件曾在套件里偶发失败，根因就是这个（单独跑却总是绿的）。
+my $work = ($*TMPDIR // '/tmp'.IO).add("raku-pm-new-xt-{$*PID}-{now.Int}");
 $work.mkdir;
+
+# 用完就清：本文件以前不清，TMPDIR 里攒了十几个 raku-pm-new-xt-* 残骸，
+# 也正是上面那个偶发失败的温床。
+sub rm-tree(IO::Path $p) {
+    return unless $p.e;
+    if $p.d {
+        my @e = $p.dir;                    # 急切收集（Windows 目录句柄）
+        rm-tree($_) for @e;
+        try { $p.rmdir }
+    }
+    else { try { $p.unlink } }
+}
+LEAVE { rm-tree($work) if $work.e }
 
 sub run-new(*@args) {
     # 注意参数顺序：模块名是位置参数，选项紧跟。cwd 设到工作目录。

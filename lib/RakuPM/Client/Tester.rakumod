@@ -27,6 +27,7 @@ sub is-known-windows-test-failure(Str $dist-name, Str $test-basename, Str $outpu
     return $norm.contains('Log\Async.rakumod') || $norm.contains('Log/Async.rakumod');
 }
 
+use RakuPM::Fs;
 unit role RakuPM::Client::Tester;
 # 在源码目录上运行 t/ 下的测试（用 raku -I 同时加载源码 lib 与已装依赖）。
 # 任一测试失败即中止安装（除非调用方已传 :no-test 跳过，或 :allow-test-failure
@@ -331,7 +332,7 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
     # 否则并发首跑的（编译/环境）错误全文会被复验的成功日志冲掉，失去诊断线索。
     # 重装覆盖仍成立（天然按「每发行版每版本每文件」隔离）。
     try {
-        $log-dir.mkdir(:p) unless $log-dir.d;
+        mkdir-p($log-dir) unless $log-dir.d;
         my $header = $timed-out ?? "# 超时（>{self.test-timeout}s）已被终止\n" !! '';
         $log-dir.add($test.basename ~ $log-suffix ~ '.log').spurt($header ~ $full);
     }

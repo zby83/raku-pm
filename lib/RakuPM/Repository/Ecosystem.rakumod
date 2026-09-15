@@ -18,6 +18,7 @@ use RakuPM::HTTP;
 use JSON::Fast;
 use URI;
 
+use RakuPM::Fs;
 unit class RakuPM::Repository::Ecosystem does RakuPM::Repository;
 
 has Str      $.name       = '';                   # 人类可读名（zef / rea / cpan…）
@@ -231,7 +232,7 @@ method !refetch-index(IO::Path $cache --> Nil) {
         my $src = self!local-index-path;
         $src.e or die "本地索引文件不存在：{$!index-url}";
         my $text = $src.slurp;
-        $!cache-root.mkdir;
+        mkdir-p($!cache-root);
         self!atomic-spurt($cache, $text);
         self!build-index((try { from-json($text).List }) // ());
         $!loaded = True;
@@ -258,7 +259,7 @@ method !refetch-index(IO::Path $cache --> Nil) {
     }
     my $text = $resp ?? $resp.body !! '';
     if $text.defined && $text.chars {
-        $!cache-root.mkdir;
+        mkdir-p($!cache-root);
         self!atomic-spurt($cache, $text);
         $etag-file.spurt($resp.etag) if $resp.etag.chars;   # 记下 ETag 供下次条件请求
         # 远端直给 raw array；写入本地时再 wrap。
@@ -443,10 +444,10 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     my $tarball = $dist-dir.add("$version.tar.gz");
 
     say "==> 下载源码包 [{$!name}]：$url";
-    $tarball.parent.mkdir;
+    mkdir-p($tarball.parent);
     $!http.download($url, $tarball);
 
-    $dest.mkdir;
+    mkdir-p($dest);
     # 注意：Windows 上 GNU tar 会把参数里 `C:/...` 的 `C:` 当成远程主机
     # （host:file 语法同时作用于 -C 与目标文件），导致 "Cannot connect to C:"。
     # 规避办法：切到目标目录 $dest，以【相对文件名】../<ver>.tar.gz 调用 tar，

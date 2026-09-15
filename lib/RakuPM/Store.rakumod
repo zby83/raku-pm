@@ -116,7 +116,7 @@ method provides-of(Str $name --> List) {
 # 不传（测试、或不经构建阶段的直接入库）就记成 mode='not-recorded'。
 method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) {
     my $dest = self.path-for($dist.name, $dist.version);
-    $dest.mkdir;
+    mkdir-p($dest);
 
     # 写入标准 META.json（规范化，保证之后能独立读取）
     $dest.add('META.json').spurt($dist.to-meta-json);
@@ -125,7 +125,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     my $src-lib = $source.add('lib');
     die "发行版 {$dist.name} 缺少 lib/ 目录" unless $src-lib.d;
     my $dest-lib = $dest.add('lib');
-    $dest-lib.mkdir;
+    mkdir-p($dest-lib);
     copy-tree($src-lib, $dest-lib);
 
     # 复制 resources/（如果存在）。
@@ -136,7 +136,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     my $src-res = $source.add('resources');
     if $src-res.d {
         my $dest-res = $dest.add('resources');
-        $dest-res.mkdir;
+        mkdir-p($dest-res);
         copy-tree($src-res, $dest-res);
     }
 
@@ -147,7 +147,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     my $src-bin = $source.add('bin');
     if $src-bin.d {
         my $dest-bin = $dest.add('bin');
-        $dest-bin.mkdir;
+        mkdir-p($dest-bin);
         copy-tree($src-bin, $dest-bin);
     }
 
