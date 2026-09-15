@@ -36,18 +36,10 @@ sub make-dist(Str $tag, Str :$version = '0.1.0', Bool :$with-build = False --> I
     $d
 }
 
-# Git Bash 的 tar 是 MSYS 程序，Windows 绝对路径 C:\... 会被当成远程磁带机主机
-# （"Cannot connect to C: resolve failed"）。转成 MSYS 的 /c/... 才能正常读。
-sub wsl(Str $p --> Str) {
-    my $s = $p.subst('\\', '/', :g);
-    if $s ~~ /^ (<[A..Za..z]>) ':' \/ / { $s = '/' ~ $0.lc ~ $s.substr(2); }
-    $s
-}
+# 读归档内容交给模块自身的 tar-archive-list 做路径转换：原生 Windows（BSD tar）
+# 收 C:/…，Git Bash（GNU tar）收 /c/…，两种 tar 都能正确读，不在此重复转换逻辑。
 sub tar-list(IO::Path $out --> List) {
-    my $p = run('tar', '-tzf', wsl($out.absolute.Str), :out, :err);
-    my $o = $p.out.slurp(:close);
-    $p.err.slurp(:close);
-    return $p.exitcode == 0 ?? $o.lines.List !! ();
+    RakuPM::Author.tar-archive-list($out);
 }
 
 # 场景1：正常打包（含门禁通过）

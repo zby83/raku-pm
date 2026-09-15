@@ -1,6 +1,9 @@
 use Test;
 use JSON::Fast;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
+# 本文件验证【并发加速 / 失败首行+日志 / 超时 kill】，不验证预热；
+# 预热是串行开销，会让「并发快于串行」的计时断言失真。预热由 xt/tester-warmup.t 专门覆盖。
+%*ENV<RAKUPM_NO_PRECOMP_WARMUP> = 1;
 use RakuPM::Client;
 use RakuPM::Repository::Local;
 

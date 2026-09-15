@@ -76,6 +76,15 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
         !! self.target;
     my $log-dir = $log-root.add('log').add($dist.name).add($dist.version);
 
+    # 防御性预热：仅「并发且多测试文件」时，先串行把每个文件【编译一遍】
+    # （-c 只编译不执行），把共享模块 / 依赖的 precomp 缓存写热，消除并发首跑时
+    # 多个进程同时首次编译同一份 lib/*.rakumod 的竞态（表现为偶发的
+    # "===SORRY!=== Error while compiling" 却被串行复验误当用例本身 flaky）。
+    # 设 RAKUPM_NO_PRECOMP_WARMUP 可跳过（回归 / 调试用）。
+    if $jobs > 1 && @tests.elems > 1 {
+        self!warmup-precomp(@tests, @inc, $source);
+    }
+
     # 并发跑所有测试文件（每文件一个独立子进程，进程隔离但非沙箱）
     my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs);
 
@@ -185,6 +194,37 @@ method !run-tests-concurrent(@tests, @inc, IO::Path $source, IO::Path $log-dir,
     my @results = await @promises;
     $slots.close;
     @results;
+}
+# 防御性预热：串行编译每个测试文件（仅编译、不执行），把共享模块与依赖的 precomp
+# 缓存写热。动机：运行测试时每个文件是独立 raku 子进程；并发（test-jobs>1）且文件
+# 数>1 时，多个进程可能同时【首次编译】同一份 lib/*.rakumod（及其依赖），偶发触发
+# rakudo 预编译缓存竞态，表现为某个测试文件报 "===SORRY!=== Error while compiling"
+# 却在之后串行复验中通过 —— 这种「假失败」会被复验误当成用例本身 flaky。
+# 预热让所有首次编译都发生在【串行】阶段，真实并发轮只读已暖热的缓存，从根上消除
+# 这类竞态。预热本身的非致命编译错误不在此拦截（真实测试轮会照样报出并决定是否阻断）。
+# 用 -c（compile-only）而非真跑：既暖缓存，又不会重复执行测试、不产生 TAP 输出。
+method !warmup-precomp(@tests, @inc, IO::Path $source --> Nil) {
+    return if %*ENV<RAKUPM_NO_PRECOMP_WARMUP>:exists;
+    say "    · 预热预编译（串行，{@tests.elems} 个文件，避免并发首编竞态）";
+    for @tests -> $test {
+        # 复用与真实测试轮完全一致的相对调用形态与 :cwd，确保写进的 precomp 缓存
+        # 键（编译器 id + 源路径 + 包含路径）与真实轮可复用。
+        my $rel  = self.test-invocation-rel-path($test, $source);
+        my @cmd  = 'raku', '-c', |@inc, $rel;
+        my $proc = Proc::Async.new(|@cmd, :!merge);
+        my $out  = '';
+        my $err  = '';
+        $proc.stdout.tap: -> $c { $out ~= $c };
+        $proc.stderr.tap: -> $c { $err ~= $c };
+        my $exit;
+        try {
+            my $p    = $proc.start(:cwd($source.Str));
+            $exit = await $p;
+            CATCH { default { $exit = (.can('proc') && .proc ?? .proc !! Nil) } }
+        }
+        # 预热失败（如模块真有编译错误）不致命：真实测试轮会用同一文件再次编译并
+        # 按正常逻辑报出 / 软通过；这里不打日志，避免安装日志被预热噪声污染。
+    }
 }
 # 计算测试文件的【调用路径】（相对发行版根目录，zef 语义）。
 # 公开方法（无 !）：让回归测试能直接钉死这个契约，不依赖真去跑一个子进程

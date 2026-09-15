@@ -13,3 +13,6 @@ raku-pm.lock
 *.swp
 .DS_Store
 Thumbs.db
+
+# 项目级记忆 / 工作区数据（含私有笔记，勿提交到公开仓库）
+.workbuddy/

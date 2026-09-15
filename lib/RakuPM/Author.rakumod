@@ -588,12 +588,36 @@ method !probe-remote(Str $name, Str $version, Str $auth --> Bool) {
     $any-queried ?? False !! Nil
 }
 
-# Windows 路径 → tar 认得的形态：反斜杠转正斜杠，且盘符 C:/… 转成 MSYS 的
-# /c/…（Git Bash 的 tar 会把 C: 当成远程磁带机主机，报 "Cannot connect to C:"）。
-method !wsl(Str $p --> Str) {
+# 探测当前 tar 是否为 GNU tar（而非 Windows 自带的 BSD libarchive tar）。
+# 两者路径语义相反：GNU tar 把 C: 当成远程磁带机主机，需要 /c/…；
+# BSD tar（C:\Windows\System32\tar.exe，Windows 10+ 默认）认原生 C:/…。
+# 探测失败（tar --version 跑不动）时保守当作「非 GNU」→ 走原生 Windows 路径，
+# 即默认假设原生 Windows，而非 Git Bash。结果缓存一次，跨调用复用。
+method !tar-is-gnu(--> Bool) {
+    state $cached;
+    return $cached if $cached ~~ Bool;
+    my $tar = %*ENV<RAKUPM_TAR> // 'tar';
+    my $ver = '';
+    try {
+        my $p = run($tar, '--version', :out, :err);
+        $ver = ($p.out.slurp(:close) // '') ~ ($p.err.slurp(:close) // '');
+    }
+    $cached = so ($ver ~~ / 'GNU tar' /);
+    $cached
+}
+
+# 把路径转成「当前 tar 认得的形态」。统一先反斜杠转正斜杠；
+# 仅当 tar 是 GNU tar 时，才把盘符 C:/… 转成 MSYS 的 /c/…。
+# 默认（原生 Windows / BSD tar）保留 C:/… 原生形态——本管理器面向原生 Windows，
+# 不假设 Git Bash；若用户确用 GNU tar，探测后会自动走 /c/…。
+method !tar-path(Str $p --> Str) {
     my $s = $p.subst('\\', '/', :g);
-    if $s ~~ /^ (<[A..Za..z]>) ':' \/ / {
-        $s = '/' ~ $0.lc ~ $s.substr(2);
+    if self!tar-is-gnu {
+        my @c = $s.comb;
+        if @c.elems >= 3 && @c[0] ~~ /<[A..Za..z]>/
+           && @c[1] eq ':' && @c[2] eq '/' {
+            $s = '/' ~ @c[0].lc ~ $s.substr(2);
+        }
     }
     $s
 }
@@ -617,8 +641,8 @@ method !run-build(IO::Path $dir, Bool :$quiet = False --> Nil) {
     my $build-pm = $dir.add('Build.pm');
     if $build-pm.e && $build-pm.f {
         unless $quiet { say "==> 运行构建阶段 Build.pm" }
-        # 注意：rakudo 是原生 Windows 程序，收原生路径（C:\...），不能走 !wsl 的
-        # /c/... 转换（那是给 MSYS 的 tar 用的）。否则会 "Failed to stat file"。
+        # 注意：rakudo 是原生 Windows 程序，收原生路径（C:\...），不能走 !tar-path 的
+        # MSYS /c/... 转换（那只在 tar 是 GNU tar 时才会发生）。否则会 "Failed to stat file"。
         my $proc = run($*EXECUTABLE.Str, $build-pm.absolute.Str,
                        :cwd($dir.absolute), :out, :err);
         $proc.out.slurp(:close);
@@ -645,7 +669,7 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
             }
             else {
                 next if $e.basename (elem) < '.DS_Store' 'META6.json.bak' >;
-                my $rel = self!wsl($e.relative($dir).Str).subst(/^ '.\/' /, '');
+                my $rel = self!tar-path($e.relative($dir).Str).subst(/^ '.\/' /, '');
                 @files.push($rel);
             }
         }
@@ -658,9 +682,17 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
     $list-file.spurt(@files.join("\n"));
 
     my $tar = %*ENV<RAKUPM_TAR> // 'tar';
-    my $proc = run($tar, '-czf', self!wsl($out.absolute.Str),
-                   '-C', self!wsl($dir.absolute.Str),
-                   '--files-from=' ~ self!wsl($list-file.absolute.Str),
+    # 防御：先删掉可能残留的旧包。作用有二——
+    # 1) 避免 GNU tar 在「覆盖已存在输出文件」时若用户配了 ~/.tarrc 或
+    #    TAR_OPTIONS=--backup，会对输出文件做备份而报
+    #    "modify_backup: Couldn't visit directory" 且退出码 1（包其实已生成）；
+    # 2) 保持幂等，不留上次失败残留的半截包。
+    # 注意：不传 --backup=none 之类的 GNU 专有旗标——Windows 自带的是 BSD
+    # libarchive tar，会把它当未知选项直接报错；本管理器默认面向原生 Windows。
+    try $out.unlink if $out.e;
+    my $proc = run($tar, '-czf', self!tar-path($out.absolute.Str),
+                   '-C', self!tar-path($dir.absolute.Str),
+                   '--files-from=' ~ self!tar-path($list-file.absolute.Str),
                    :out, :err);
     $proc.out.slurp(:close);
     my $err = $proc.err.slurp(:close);
@@ -670,4 +702,15 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
         return False;
     }
     return True;
+}
+
+# 列出 tar.gz 归档内的成员名（供自检与回归测试用）。复用与 !tar-gz 完全一致的
+# !tar-path 路径转换：原生 Windows（BSD libarchive tar）收 C:/…、Git Bash（GNU
+# tar）收 /c/…，两种 tar 都能正确读取，避免测试里再硬编码一套路径转换。
+method tar-archive-list(IO::Path $out --> List) {
+    my $tar = %*ENV<RAKUPM_TAR> // 'tar';
+    my $p = run($tar, '-tzf', self!tar-path($out.absolute.Str), :out, :err);
+    my $o = $p.out.slurp(:close);
+    $p.err.slurp(:close);
+    return $p.exitcode == 0 ?? $o.lines.List !! ();
 }
