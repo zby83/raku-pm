@@ -1,5 +1,16 @@
 # Changes
 
+## 0.41.4 - 2026-09-15
+- 修复 self-upgrade 的「永远升不上去」死循环：旧版 self-upgrade 跑【旧版】扫描器
+  去检查【全新】源码，而 raku-pm 自己的文档注释 / POD 里有 `is native('foo')` /
+  `is native('...')` 这样的【样例】，被误当成真实依赖、报「缺少 foo/... 」而放弃
+  自装，导致 0.41.3 永远装不上去。两处修正：
+  - `self-upgrade` 现在【默认跳过】运行时本地库检查（raku-pm 是纯 Raku、无
+    native 依赖，检查对它无意义且自我阻碍）。这是打破鸡生蛋死循环的关键。
+  - `NativeLib.runtime-native-libs` 进一步跳过 **Raku POD 文档块**（`=begin/=end`
+    定界块、`=for`/`=head` 等缩写块到空行结束），不再只剥 `#` 行注释；扫描器
+    对任意包的文档样例都免疫（t/native-lib-scan.t 新增 POD 用例）。
+
 ## 0.41.3 - 2026-09-15
 - 修复 native 库扫描器误报：逐行匹配 `is native('...')` 前先剥离 `#` 行注释，
   否则模块文档注释里的样板 `is native('foo')` / `is native('...')` 会被当成真实

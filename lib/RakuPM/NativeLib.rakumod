@@ -482,9 +482,35 @@ method runtime-native-libs(IO::Path $source --> List) {
     for @files -> $f {
         next unless $f.f
                  && $f.extension.lc eq 'rakumod' | 'pm6' | 'pm';
-        # 逐行读：避免一次性把大文件吃进内存。每行先剥 # 行注释再匹配，
-        # 否则模块自身文档注释里的 `is native('...')` 样板会被当成真实依赖。
+        # 逐行读：避免一次性把大文件吃进内存。
+        # 跳过两类「文档」内容，否则会被当成真实依赖：
+        #   1) # 行注释（剥 # 到行尾）；
+        #   2) Raku POD 文档块：行首（去前导空白后）以 `=` 起头即进入 POD。
+        #      · =begin … =end 定界块：从 =begin 到配对 =end 整段跳过；
+        #      · =head/=item/=for/=comment/=pod/=table 等缩写块：从 `=` 行
+        #        起到【空行】或 =cut 整段跳过（缩写块以空行结束）；
+        #      · =cut 直接回到代码（无续行）；孤立 =end 也是收尾、无续行。
+        # 模块自身的文档注释 / POD 里常有 `is native('foo')` 这样的【样例】，
+        # 它们不是真实依赖；raku-pm 自己就因这种样例被旧扫描器误报缺
+        # duckdb/foo/... 而 self-upgrade 失败 —— 故必须整段跳过。
+        my $in-delimited-pod = False;   # =begin … =end 定界块
+        my $in-abbrev-pod    = False;   # =head/=item/… 缩写块（到空行结束）
         for $f.lines -> $raw {
+            if $in-delimited-pod {
+                $in-delimited-pod = False if $raw ~~ /^ \s* '=end' /;
+                next;
+            }
+            if $in-abbrev-pod {
+                if $raw ~~ /^ \s* $ / { $in-abbrev-pod = False }  # 空行结束缩写块
+                next;
+            }
+            if $raw ~~ /^ \s* '=' / {
+                if    $raw ~~ /^ \s* '=begin' / { $in-delimited-pod = True }
+                elsif $raw ~~ /^ \s* '=end'   / { }                 # 收尾（无续行）
+                elsif $raw ~~ /^ \s* '=cut'   / { }                 # 回到代码（无续行）
+                else                          { $in-abbrev-pod = True }
+                next;
+            }
             my $line = $raw.subst(/ '#' .* $ /, '');
             for $line.match(
                 / 'is' \s+ 'native' \s* '(' \s* <["']>
