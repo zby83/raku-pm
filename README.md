@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.43.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.44.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -359,10 +359,29 @@ raku-pm verify --fix        # 顺便修能修的
 | 账本有、store 没有 | 回滚/重装装不回来 | 否，需重装 |
 | CUR 有、账本没记 | 影响 `installed` / 依赖回收 / 世代回滚 | ✅ 补记账本 |
 | 声明过的资源文件没了 | 构建产物被删 | 否，需重装 |
+| **构建后资源仍没生成** | 构建没跑成功（0.44.0 起可查） | 否，需重装 |
+| **声明了 builder 却没有构建痕迹** | 旧版 raku-pm 装的，无从确认 | 否，需重装 |
+| **用 `--no-build` 装进去的** | 主动跳过了构建，但包声明了 builder | 否，需重装 |
+| **构建失败却仍被入库** | 不应发生 | 否，需重装 |
 
-一条诚实的边界：**「构建压根没跑成功」查不出来**。`Store` 只声明磁盘上真实存在
-的资源（声明了却找不到会让 `CUR::Installation` 装不上），所以构建失败导致的资源
-缺失在 store 元数据里不留痕迹。不假装能查。
+### 构建痕迹：`build.json` 旁车（0.44.0 起）
+
+store 每个条目多一个 `build.json`，记下构建阶段到底发生了什么：`mode`
+（`built` / `skipped-no-build` / `not-needed` / `not-recorded`）、成功与否、
+用的哪个 raku（编译器发行版号，便于排查预编译/ABI 不一致）、以及
+**声明过却没生成的那些资源**。
+
+它补的正是下面这条原本的诚实边界：只声明磁盘上真实存在的资源是 `Store` 的必然
+取舍（声明了却找不到会让 `CUR::Installation` 装不上），于是「构建没跑成功 →
+资源没生成」在 store 的 `META6.json` 里被**静默剔除**，事后看那份元数据干干净净，
+查无可查。`build.json` 把「被剔掉的是哪些」原样记下来，`verify` 才第一次能报出来。
+
+它刻意**不计入内容指纹**（`!fingerprint` 里与 `.digest` 同级跳过）：它是「条目
+怎么产出的」的记录，不是发行版内容；带时间戳，计入指纹会让每次重算都漂移、
+误报「内容已被修改」。
+
+仍然查不出来的一类：**资源压根没在任何 META6 里声明过**（上游打包就没声明）——
+那种情况连「该有什么」都不知道，不假装能查。
 
 ## 仓库：可配置的数组
 
@@ -632,6 +651,8 @@ $RAKUPM_TARGET/                   默认 ~/.raku-pm
 │       ├── META.json             raku-pm 自己的规范化元数据
 │       ├── META6.json            Raku 标准元数据（CUR::Installation 只认这个）
 │       ├── lib/                  源码
+│       ├── resources/            资源（native 包的 .so/.dll 构建产物在这里）
+│       ├── build.json            构建痕迹旁车（0.44.0 起；不计入内容指纹）
 │       └── .digest               内容指纹（MD5，用于防篡改）
 ├── site/                         ★ 模块搜索路径：CompUnit::Repository::Installation
 │   ├── precomp/                  Rakudo 管的预编译产物

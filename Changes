@@ -1,5 +1,72 @@
 # Changes
 
+## 0.44.0 - 2026-09-16
+
+审查报告里的 **H5**（`verify` 补记构建痕迹）落地，并在过程中**顺带查出并修掉
+两个真实的静默失效缺陷**。**无破坏性变更**（store 只多一个旁车文件，旧条目不受影响）。
+
+### 新能力：构建痕迹 `build.json` 旁车（H5）
+
+- 背景（此前 README 里被诚实标注为「查不出来」的一类）：`Store` 只把**磁盘上真实
+  存在**的资源写进 store 的 `META6.json`（必须如此 —— 声明了却找不到会让
+  `CUR::Installation` 装不上）。于是「构建没跑成功 → 声明过的资源压根没生成」
+  在元数据里被**静默剔除**，事后看那份 `META6.json` 干干净净，`verify` 无从判断。
+- 现在 `Store.put` 落一个 `build.json` 旁车，记下：构建阶段做了什么
+  （`mode` = `built` / `skipped-no-build` / `not-needed` / `not-recorded`、
+  成败、builder 名 / Build 文件名、用的 raku 与**编译器发行版号**），以及
+  `resources-declared` / `resources-present` / `resources-missing` ——
+  **被剔掉的是哪些，原样留证**。
+- 它**不计入内容指纹**（`!fingerprint` 里与 `.digest` 同级跳过）：是「条目怎么
+  产出的」的记录，不是发行版内容；带时间戳，计入指纹会让每次重算都漂移而误报
+  「内容已被修改」。已用测试钉死「改写 build.json 不影响 verify」「重新入库指纹不变」。
+- `Store.!meta6-for` 补写 `builder` 字段：store 作为快照不该丢掉「这个包需要构建」
+  这个事实，否则 `verify` 判断不了「一个没有痕迹的条目本不该有痕迹」。
+- `Installer.consistency-issues` 新增 4 类检查（全部 `fixable=False`，需重装）：
+  `missing-build-resource`（构建后资源仍没生成）、`no-build-trace`（声明了 builder
+  却没有痕迹）、`build-skipped`（用 `--no-build` 装进去的）、
+  `build-failed`（构建失败却仍入库）。
+- `Client.!install-chain-inner` 里**两处**重复的构建调用（readmit 分支与新装分支）
+  收敛成唯一的 `!build-phase`：加一个字段不再要改两处 —— 正是本项目最高产的漏传
+  模式。`ensure-git-deps` 的调用时机按原样保留不动。
+
+### 顺带修掉的两个静默失效缺陷（都源于下面那条 Rakudo 行为）
+
+- **① 按版本卸载会变成整包卸载**：`Reporter.uninstall` 写的是
+  `self.installer.uninstall($name, :$ver)`，而 `Installer.uninstall` 的形参叫
+  `:version` —— 具名参数被静默丢弃，版本约束凭空消失，
+  `raku-pm uninstall Foo --version=1.0.0` 会把 Foo 的**所有版本**都删掉，
+  却照样打印「已卸载 Foo 1.0.0」。既有测试没抓到是因为 `t/multi-version.t` 走的是
+  `$inst.uninstall(:version(...))`，**绕过了出问题的那一层**。
+- **② self-upgrade 的「在仓库里跑则 pull 当前仓库」永远走不到**：CLI 传
+  `:$src`，而 `SelfManager.self-upgrade` 的形参叫 `:source` —— 同样被静默丢弃，
+  开发者的本地提交被无视、直接去拉上游（与帮助文案承诺不符）。
+- 新增 `t/named-arg-wiring.t`：① 走 **Client 公开 API** 做行为断言（变异验证过：
+  退回 `:$ver` 时它确实变红，且复现了「两个版本全没」）；② 对 self-upgrade 的
+  调用形式做文本级钉（真跑要联网 + 改本机安装，不适合放进 `t/`）。
+
+### 那条 Rakudo 行为（本轮最重要的发现）
+
+本机 Rakudo（v2026.08）实测：`sub` 传未知具名参数会报
+`Unexpected named argument`，但 **`method` / 私有方法 / role 方法一律静默忽略**
+未知具名参数 —— 不报错、不警告、直接取默认值。也就是说**方法调用点上的具名实参
+名字拼错，编译器与运行时都不会告诉你**。上面两个缺陷都落在同一个盲区里。
+
+- 已把这条写进 `CODEBUDDY.md` 踩坑清单，并定下写法约定：
+  方法调用一律用具名 `name => value`（而不是 `:%x` 简写），除非形参确实同名。
+- 曾尝试写一个「全域静态检查」测试把整类风险挡住，**但没能做成可靠的实现**
+  （手工解析签名时形参表收集始终为空，成了「假绿」—— 比没有检查更糟），
+  已撤下、不发布半成品。**遗留项**：把「具名实参名必须存在」做成可靠的
+  lint（思路与踩到的坑记在 `CODEBUDDY.md`）。
+
+### 测试
+
+- 新增 `t/build-trace.t`（27 例）：构建成功 / 资源缺失 / `--no-build` / 无需构建 /
+  旧条目无痕迹 / 旁车不参与指纹，六种情形全覆盖。
+- 新增 `t/named-arg-wiring.t`（6 例，含变异验证）。
+- 两条新测试都按要求做了**修复前必然变红**的验证：`t/build-trace.t` 在未改动的
+  0.43.0 代码树上跑，报 `No such method 'facts'` 退出码 1。
+
+
 ## 0.43.0 - 2026-09-16
 
 健壮性加固第二轮（承接 0.42.0 的重构）：把「回归门禁」真正建起来，并拆掉 Installer

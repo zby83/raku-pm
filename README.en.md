@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.43.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.44.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -423,11 +423,33 @@ was perfectly intact, so section 1 still reported "all fine".
 | In ledger, not in store | rollback/reinstall can't restore it | no, reinstall |
 | In CUR, not in ledger | breaks `installed`, reclamation, rollback | yes, re-record |
 | Declared resource file gone | build output was deleted | no, reinstall |
+| **Resource still absent after the build** | the build didn't succeed (detectable since 0.44.0) | no, reinstall |
+| **`builder` declared but no build trace** | installed by an older raku-pm; unverifiable | no, reinstall |
+| **Installed with `--no-build`** | build deliberately skipped, yet a builder is declared | no, reinstall |
+| **Build failed but was stored anyway** | should not happen | no, reinstall |
 
-One honest limit: **"the build never succeeded" is not detectable.** The store only
-declares resources that actually exist on disk (declaring a phantom resource makes
-`CUR::Installation` fail), so a build failure leaves no trace in store metadata. We
-don't pretend otherwise.
+### Build traces: the `build.json` sidecar (since 0.44.0)
+
+Every store entry now carries a `build.json` recording what the build phase actually
+did: `mode` (`built` / `skipped-no-build` / `not-needed` / `not-recorded`), success
+or failure, which raku was used (the compiler release, handy for diagnosing
+precomp/ABI mismatch), and **the declared resources that were never produced**.
+
+This closes the honest limit stated below. Declaring only resources that exist on
+disk is a necessary trade-off in `Store` (declaring a phantom resource makes
+`CUR::Installation` fail), so "the build never succeeded → the resource was never
+produced" used to be **silently erased** from the store's `META6.json`; the
+metadata looked perfectly clean and nothing could be checked. `build.json` keeps
+the erased evidence verbatim, which is what finally makes `verify` able to report it.
+
+It is deliberately **excluded from the content digest** (skipped alongside
+`.digest` in `!fingerprint`): it is a record of *how the entry was produced*, not
+distribution content, and it carries a timestamp — including it would make every
+recomputation drift and raise false "content was modified" alarms.
+
+What remains undetectable: a resource that **no META6 ever declared** (upstream
+packaging never listed it). In that case there is no record of what should exist;
+we don't pretend otherwise.
 
 ## Repositories: a configurable array
 
@@ -713,6 +735,8 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
 │       ├── META.json             raku-pm's own normalised metadata
 │       ├── META6.json            Raku standard metadata (the only one CUR reads)
 │       ├── lib/                  sources
+│       ├── resources/            resources (native .so/.dll build output lives here)
+│       ├── build.json            build-trace sidecar (since 0.44.0; not in the digest)
 │       └── .digest               content digest (MD5, tamper detection)
 ├── site/                         ★ module search path: CompUnit::Repository::Installation
 │   ├── precomp/                  precompilation, managed by Rakudo

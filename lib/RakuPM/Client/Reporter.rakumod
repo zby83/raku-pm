@@ -740,7 +740,12 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
         }
     }
 
-    self.installer.uninstall($name, :$ver);
+    # 注意必须写 `version => $ver`，不能写 `:$ver`：
+    # Installer.uninstall 的形参叫 `:version`，而本机 Rakudo 上【方法会静默忽略
+    # 未知具名参数】（sub 才不会）。写错的话这里会传了个空气 —— 版本约束丢失，
+    # `uninstall Foo --version=1.0.0` 会把 Foo 的【所有版本】都卸掉，
+    # 却照样打印「已卸载 Foo 1.0」。实测确认过。
+    self.installer.uninstall($name, version => $ver);
     # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
     self.lock.remove($name) unless $ver.chars;
     say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";

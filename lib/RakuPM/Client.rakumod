@@ -399,21 +399,19 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         # 入库的前提就是构建和测试都通过了，再来一遍纯属浪费时间。
         # （--force 时照常全跑，用于「我就是想重验一遍」。）
         my $stage-spec = '';   # 测试用暂存 CUR 的 inst# 前缀（见下面 else 分支）
+        # 构建事实：交给 Store.put 落成条目的 build.json 旁车（见 RakuPM::Builder.facts）
+        my %build = %();
         if $readmit || !$opts.force && $!store.has($dist.name, $dist.version) {
             # 老格式重新入库前也要先构建：老条目入库时可能还没支持 Build 阶段，
             # 生成的资源文件在源码目录上，重新入库才能把它们复制进去。
-            if !$opts.no-build && $!builder.needs-build($source, $dist) {
-                # git URL 依赖先进场：构建脚本可能要 use 它们
-                self!ensure-git-deps($dist, $opts);
-                self!ensure-phase-deps($dist, %build-guard, 'build', $opts);
-                unless $!builder.run($dist, $source,
-                                     :repo-spec($!installer.raku-lib-spec)) {
-                    die "构建失败：{$dist.name} {$dist.version}"
-                      ~ "（--no-build 可跳过构建阶段）";
-                }
-            }
+            my $needs-build = $!builder.needs-build($source, $dist);
+            # git URL 依赖先进场：构建脚本可能要 use 它们。
+            # 【调用时机与原实现逐字一致】：只在「确实要构建」时调（--no-build
+            # 跳过构建时不装 git 依赖）。
+            self!ensure-git-deps($dist, $opts) if $needs-build && !$opts.no-build;
+            %build = self!build-phase($dist, $source, %build-guard, $opts);
             if $readmit {
-                my $digest = $!store.put($dist, $source);
+                my $digest = $!store.put($dist, $source, build => %build);
                 say "==> 重新入库完成：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
             }
             else {
@@ -427,16 +425,11 @@ method !install-chain-inner(@order, %source-override, %build-guard,
 
             # 构建阶段（zef 的顺序：build 在 test 之前 —— 测试可能要用构建产物）。
             # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
-            if !$opts.no-build && $!builder.needs-build($source, $dist) {
-                self!ensure-phase-deps($dist, %build-guard, 'build', $opts);
-                unless $!builder.run($dist, $source,
-                                     :repo-spec($!installer.raku-lib-spec)) {
-                    die "构建失败：{$dist.name} {$dist.version}"
-                      ~ "（--no-build 可跳过构建阶段）";
-                }
-            }
+            # 唯一的实现处见 !build-phase（此前这里与上面的 readmit 分支各写一遍，
+            # 加一个字段就要改两处 —— 项目最高产的漏传模式）。
+            %build = self!build-phase($dist, $source, %build-guard, $opts);
 
-            my $digest = $!store.put($dist, $source);
+            my $digest = $!store.put($dist, $source, build => %build);
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
 
             # 运行时 native 库（`is native('...')`）缺失即放弃安装：这些库名
@@ -521,6 +514,36 @@ method is-installed(RakuPM::Distribution $dist,
         }
     }
     False
+}
+
+# 构建阶段（唯一的实现处）。返回「构建事实」，交给 Store.put 落成 build.json 旁车。
+#
+# 【为什么抽出来】此前两处分支（readmit / 新装）各写一遍
+# `needs-build` → `ensure-phase-deps` → `run` → `die`。加一个字段就要改两处
+# —— 这正是本项目最高产的缺陷模式（resources / builder / build-depends /
+# test-depends 全都这样漏过）。
+#
+# 【为什么要把「跳过」也记下来】构建是唯一一个「失败了却可能不留痕」的阶段：
+# Store 只把【磁盘上真实存在】的资源写进 store 的 META6（必须如此，否则
+# CUR::Installation 装不上），于是「构建没跑成功 → 资源没生成」在元数据里被
+# 静默剔除。记下 mode 之后，verify 才能区分「构建失败」「被 --no-build 跳过」
+# 「本来就不需要构建」「没有记录」这四种情形。
+#
+# 注意：本方法【只做构建】。ensure-git-deps 的调用时机在两处原有差异
+# （分支 A 仅在确实要构建时调、分支 B 无条件先调），刻意留在调用方不动。
+method !build-phase(RakuPM::Distribution $dist, IO::Path $source, %build-guard,
+                    RakuPM::InstallOptions $opts --> Hash) {
+    return $!builder.facts($source, $dist, :mode('not-needed'))
+        unless $!builder.needs-build($source, $dist);
+    if $opts.no-build {
+        say "==> 跳过构建（--no-build）：{$dist.name} {$dist.version}";
+        return $!builder.facts($source, $dist, :mode('skipped-no-build'));
+    }
+    self!ensure-phase-deps($dist, %build-guard, 'build', $opts);
+    my $ok = $!builder.run($dist, $source, :repo-spec($!installer.raku-lib-spec));
+    die "构建失败：{$dist.name} {$dist.version}（--no-build 可跳过构建阶段）"
+        unless $ok;
+    $!builder.facts($source, $dist, :mode('built'), :ran, :ok($ok));
 }
 
 # git URL 形式的依赖（depends 里的裸 URL）先行安装。

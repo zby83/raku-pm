@@ -448,10 +448,10 @@ method consistency-issues(--> List) {
     }
 
     # ④ 入库时声明过的 resources，文件后来没了。
-    # 【查不到的一类，别硬查】：如果构建压根没跑成功，资源就不会被声明进去
-    # —— Store.!existing-resources 故意只声明磁盘上真实存在的资源（声明了却
-    # 找不到会让 CUR::Installation 装不上）。所以「构建失败导致资源缺失」在
-    # store 元数据里不留痕迹，这里查不出来，也不假装能查。
+    # 【这条只管「后来没了」】：它能查的是「store 的 META6 声明了、但文件现在不在」。
+    # 至于「构建压根没跑成功、资源从来没生成过」——Store.!existing-resources 会把
+    # 那类资源从 store 的 META6 里剔除（声明了却找不到会让 CUR::Installation 装不上），
+    # 所以它在元数据里【不留痕迹】，④ 看不到。这一类的证据在 ⑤ 的 build.json 旁车里。
     for self.list-installed -> %e {
         my $name = %e<name> // next;
         my $v = self!active-version-of(%e);
@@ -466,6 +466,63 @@ method consistency-issues(--> List) {
             next if self!resource-present($dir, $res);
             @issues.push(%( kind => 'missing-resource', name => $name, version => $v,
                 detail => "声明了资源 {$res} 但文件没生成（构建可能没跑成功）",
+                fixable => False ));
+        }
+    }
+    # ⑤ 构建痕迹（store 条目的 build.json 旁车）。
+    #
+    # 【专门补上「查不出来」的那个洞】见 ④。这里读的是入库时记下来的事实：
+    #   · resources-missing 非空  → 构建后声明过的资源仍不存在（构建没跑成功）
+    #   · build.mode = skipped-no-build 且包声明了 builder → 主动跳过了构建
+    #   · build.ran && !build.ok  → 构建失败却仍入库（不该发生）
+    #   · 没有 build.json 且声明了 builder → 旧版 raku-pm 装的，无从确认
+    # 全部 fixable=False：这类只能重装（`raku-pm install <包> --force`）或去
+    # 看构建日志；凭空补一条痕迹只会把问题藏起来。
+    for self.list-installed -> %e {
+        my $name = %e<name> // next;
+        my $v = self!active-version-of(%e);
+        next unless $v.chars && $!store.has($name, $v);
+        my $dir = $!store.path-for($name, $v);
+
+        # store 的 META6 里有没有 builder —— 决定「没有痕迹」算不算异常。
+        # 不给每个纯 Raku 包都刷一条无意义的不一致。
+        my %m6 = (try { from-json($dir.add('META6.json').slurp) }) // %();
+        my Bool $declares-builder = (%m6<builder> // '').Str.trim.chars > 0;
+
+        my $bt = $dir.add('build.json');
+        unless $bt.e {
+            # build.json 是 0.43.1 才有的；旧条目没有它属正常，只在该包
+            # 本来就需要构建时才提一句。
+            if $declares-builder {
+                @issues.push(%( kind => 'no-build-trace', name => $name, version => $v,
+                    detail => 'store 声明了 builder 却没有构建痕迹（旧版 raku-pm 装的）'
+                            ~ ' —— 无法确认构建产物是否齐备，建议重装一遍',
+                    fixable => False ));
+            }
+            next;
+        }
+
+        my %t = (try { from-json($bt.slurp) }) // %();
+        my %b = %(%t<build> // {});
+
+        for @(%t<resources-missing> // []) -> $res {
+            @issues.push(%( kind => 'missing-build-resource', name => $name, version => $v,
+                detail => "构建后 resources/{$res} 仍不存在（构建多半没跑成功），"
+                        ~ '已从 store 的声明里剔除 —— 运行期 %?RESOURCES 取不到，'
+                        ~ '用到它的模块会在取资源时崩',
+                fixable => False ));
+        }
+
+        my Str $mode = (%b<mode> // '').Str;
+        if $mode eq 'skipped-no-build' && $declares-builder {
+            @issues.push(%( kind => 'build-skipped', name => $name, version => $v,
+                detail => '这份是用 --no-build 装进 store 的，而包声明了 builder'
+                        ~ ' —— 若它需要构建产物，运行期会失败',
+                fixable => False ));
+        }
+        elsif %b<ran> && !%b<ok> {
+            @issues.push(%( kind => 'build-failed', name => $name, version => $v,
+                detail => '上次构建以失败告终却仍被入库（不应发生）—— 建议重装',
                 fixable => False ));
         }
     }

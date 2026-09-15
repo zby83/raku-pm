@@ -698,8 +698,13 @@ sub MAIN(*@args, *%early) {
             my $src  = raku-pm-git-root();
             my $from = %opts<from> ~~ Str ?? %opts<from> !! '';
             guarded('self-upgrade', {
+            # 具名参数必须写 `source => $src`，不能写 `:$src` 贪省事：
+            # SelfManager.self-upgrade 的形参叫 `:source`，而本机 Rakudo 上
+            # 【方法会静默忽略未知具名参数】（sub 才会报错）。写成 `:$src` 会
+            # 传了个空气 → 帮助里承诺的「在仓库里跑则 pull 当前仓库」那条分支
+            # 永远走不到（实测确认过），开发者的本地提交会被无视、直接去拉上游。
             $client.self-upgrade(:current(raku-pm-version()),
-                                 :dry(?%opts<dry>), :$src, :$from,
+                                 :dry(?%opts<dry>), source => $src, :$from,
                                  :force(?%opts<force>), :no-test(?%opts<no-test>));
             });
         }

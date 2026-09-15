@@ -91,7 +91,13 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ## 磁盘布局
 
-`$RAKUPM_TARGET/`（默认 `~/.raku-pm`）：`cache/`（索引 + 下载 tar 与解压目录，`dist/<发行版>/<版本>/`）、`store/<发行版>/<版本>/`（META.json + META6.json + lib/ + .digest）、`site/`（★CUR::Installation，唯一模块搜索路径）、`git-cache/`、`installed.json`（账本，记 `reason: explicit|dependency`）、`raku-pm.lock`、`generations/`（回滚世代）。
+`$RAKUPM_TARGET/`（默认 `~/.raku-pm`）：`cache/`（索引 + 下载 tar 与解压目录，`dist/<发行版>/<版本>/`）、`store/<发行版>/<版本>/`（META.json + META6.json + lib/ + resources/ + `.digest` + `build.json`）、`site/`（★CUR::Installation，唯一模块搜索路径）、`git-cache/`、`installed.json`（账本，记 `reason: explicit|dependency`）、`raku-pm.lock`、`generations/`（回滚世代）。
+
+`build.json` 是**构建痕迹旁车**（0.44.0 起）：记构建阶段做了什么 + 声明过却没生成的资源。
+它**不进内容指纹**（`!fingerprint` 里与 `.digest` 同级跳过）—— 是「条目怎么产出的」的
+记录而非发行版内容，带时间戳，计入会让每次重算都漂移。它存在的唯一理由：`Store` 只声明
+磁盘上真实存在的资源（否则 `CUR::Installation` 装不上），于是「构建没跑成功 → 资源没生成」
+在 `META6.json` 里被**静默剔除**、查无可查；旁车把被剔掉的原样留证，`verify` 才报得出来。
 
 `store/` 是缓存，`site/` 是运行环境（仿 cargo 的 registry/cache + src）。包在 `site/` 里，要让 raku 找得到必须设 `RAKULIB="inst#$RAKUPM_TARGET/site"`（`raku-pm env` 生成；`inst#` 前缀不能省）。
 
@@ -133,6 +139,14 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   别再写本地 `for $d.dir { ... }` 递归：惰性迭代在 Windows 上会持住目录句柄让后续 rmdir 失败。
 - **新增 CLI 命令/选项要登记进 `bin/raku-pm.raku` 的 `allowed-flags`**：CLI 会按白名单
   校验未知旗标（拼错必须报错，不能静默忽略）。`t/cli-flags.t` 覆盖两种位置的报错与生效。
+- **构建阶段只走 `Client.!build-phase`**（0.44.0 起）：它返回「构建事实」交给
+  `Store.put(..., build => %facts)` 落成 `build.json` 旁车。加字段只改这一处 ——
+  此前 readmit 与新装两个分支各写一遍 `needs-build`/`ensure-phase-deps`/`run`/`die`。
+  `t/build-trace.t` 覆盖六种情形（构建成功 / 资源缺失 / `--no-build` / 无需构建 /
+  旧条目无痕迹 / 旁车不参与指纹）。改 `build.json` 的字段或 `verify` 的判定，
+  必须同步这份测试。
+- **`verify` 的构建类检查全部 `fixable=False`**：这类问题只能重装或看构建日志；
+  凭空补一条痕迹只会把问题藏起来。别为了「让 `--fix` 看着更有效」而把它们标成可修。
 
 ## 踩坑清单
 
@@ -164,6 +178,21 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   （本项目 `Installer::Generations` 拿一个 `$.dir` 就够），要么把纯逻辑提炼成
   **无状态函数**（本项目 `Installer::ShellTemplates` 只收几个已算好的路径串）。
   Client 的 role 之所以能工作，是因为它们一律只走**公开访问器**（`$.store` / `$.repos`）。
+- **method 会【静默忽略】未知具名参数（0.44.0 实测确认，最危险的一条）**：
+  ```
+  sub    s(:$x = 1) { }  ;  s(:zzz(9))      # 报 Unexpected named argument 'zzz'  ✅
+  method m(:$x = 1) { }  ;  $o.m(:zzz(9))   # 静默忽略！$x 取默认值，无任何提示     ❌
+  ```
+  私有方法、role 方法同样静默；形参有没有默认值都一样；形参表里一个具名都没有时也静默。
+  **后果：方法调用点上具名实参的名字拼错，编译器和运行时都不会告诉你，参数凭空失效**
+  —— 正是「开关传了但不起作用」那一类缺陷的温床。已经因此栽过两次：
+  `uninstall($name, :$ver)`（形参叫 `version` → `--version` 约束消失、**整包被删**）、
+  `self-upgrade(:$src)`（形参叫 `source` →「在仓库里跑则 pull 当前仓库」永不走到）。
+  **写法约定**：方法调用一律写显式具名 `name => value`，而不是 `:%x` 简写
+  （除非形参确实同名）；改方法签名时用 `grep` 核对**所有调用点**传的名字。
+  两处已由 `t/named-arg-wiring.t` 钉死（变异验证过：退回旧写法会红）。
+  「全域静态检查」想做但**没做成可靠实现**（手工解析签名时形参表收不上来 → 假绿，
+  比没有检查更糟），已撤下 —— 见文末「遗留项」。
 
 ### Windows / 跨平台
 
@@ -295,3 +324,24 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 ## CI
 
 `.workflow/master-pipeline.yml`（Gitee Go）：`zef install --deps-only .` → `raku tools/run-suite.raku`（同一个门禁脚本，本地跑什么 CI 就跑什么）。跳过 xt/ 在流水线里设 `RAKUPM_CI_XT=0`。**Gitee Go 没有 Rakudo 托管插件**（只有 Maven/Node/Python/PHP/Go），必须 `shell@agent` 绑自有主机组，且 `hostGroupID` 需手动改成实际主机组 ID —— 所以 CI 在配好主机前**实际不会跑**，提交前请本地跑 `raku tools/run-suite.raku`。
+
+## 遗留项（想做但没做成 / 尚未做）
+
+按「别留半成品」的原则登记在这里，而不是塞一个不合格的实现进去。
+
+- **具名实参名的全域静态检查（未做成）**。目标：把「`:$x` 的 `x` 在任何 routine
+  形参里都不存在」整类风险一次挡住（`method` 静默忽略，编译器帮不上忙）。
+  试过一版 `t/named-args.t`，**失败原因记录在此以免重蹈**：
+  ① Raku 正则里 `[$%@]` 是**分组不是字符类**（`%` 会被当量词直接编译错），
+     字符类必须写 `<[$%@]>`；词边界是 `<|w>` 不是 `\b`；
+  ② 更致命的是命名捕获配字符类时**匹配上了但捕获是 `Nil`** → `~Nil` 得到 `""`
+     → `%declared` 里只留下一个空串键 → 所有命中都被误判成「已声明」而跳过
+     → **测试变成假绿**（比没有检查更糟，正是本项目反复强调的坑）。
+  ③ 结论：这类分析不该用正则硬凑，应当**手工扫描字符**（配平括号 + 逐字符取
+     `:` + sigil + 名字），或干脆用 Raku 的语法树（`RakuAST`）来做。
+  另需一个 `%ALLOWED` 白名单，容纳三种合法但「名字不在 routine 形参里」的写法：
+  绑公开/私有属性（`Foo.new(:$path)` ↔ `has $.path`）、传核心 API（`run(:%env)`）、
+  Hash 字面量简写（`%( :name($n), :$path )`）。白名单本身要写理由，它就是审查记录。
+- **`Store.put` 的 `:%build` 兼容性**：`put` 新增的是可选具名参数，旧调用点不受影响；
+  但**别用 `:%build` 简写去传名字不同的变量**（那就撞上面那条 gotcha 了）——
+  调用点一律写 `build => %xxx`。

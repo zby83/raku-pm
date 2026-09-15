@@ -49,6 +49,35 @@ method needs-build(IO::Path $source, RakuPM::Distribution $dist --> Bool) {
     self.build-file($source).defined || self.builder-name($dist) ne ''
 }
 
+# 组装「构建事实」，交给 Store.put 落成 store 条目里的 build.json 旁车。
+#
+# 【为什么要专门记这个】
+# 构建是唯一一个「失败了却可能完全不留痕」的阶段。原因在 Store.!meta6-for：
+# 它只声明磁盘上【真实存在】的资源（声明了却找不到会让 CUR::Installation 装不上），
+# 于是「构建没跑成功 → 声明过的 resources 压根没生成」在 store 的 META6.json 里
+# 被静默剔除 —— 事后 `raku-pm verify` 看到的是一份"干净"的元数据，查无可查。
+# 把事实单独记一份，「被剔除的是什么」就有据可依了。
+#
+# :$mode 取值（verify 靠它区分四种情形）：
+#   'built'              真的跑了构建（:$ok 表示成败）
+#   'skipped-no-build'   用户传了 --no-build 主动跳过
+#   'not-needed'         这个包压根不需要构建
+#   'not-recorded'       调用方没提供事实（Store.put 被直接调用，如测试/其它路径）
+method facts(IO::Path $source, RakuPM::Distribution $dist,
+             Str :$mode = 'not-recorded', Bool :$ran = False, Bool :$ok = False --> Hash) {
+    my $bf = self.build-file($source);
+    %(
+        mode    => $mode,
+        needed  => self.needs-build($source, $dist),
+        ran     => $ran,
+        ok      => $ok,
+        builder => self.builder-name($dist),
+        # 有的包走 Legacy Build 文件而不是 builder 字段，两个都记，便于对账
+        file    => $bf.defined ?? $bf.basename !! '',
+        raku    => $*EXECUTABLE.Str,
+    )
+}
+
 # 执行构建。返回 True/False（False = 构建失败，调用方应中止安装）。
 # :repo-spec 传 Installer.raku-lib-spec（inst#<target>/site）——
 # Build 脚本里 use 的依赖（如 LibraryMake）从这里加载：自底向上安装保证了

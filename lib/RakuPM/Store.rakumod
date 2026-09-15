@@ -111,7 +111,10 @@ method provides-of(Str $name --> List) {
 
 # 物化：把一个源码目录收进 store（相当于"下载并解包"后的落盘）
 # 返回内容指纹
-method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
+#
+# :%build 是「构建事实」（RakuPM::Builder.facts 产出），落成条目的 build.json 旁车。
+# 不传（测试、或不经构建阶段的直接入库）就记成 mode='not-recorded'。
+method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) {
     my $dest = self.path-for($dist.name, $dist.version);
     $dest.mkdir;
 
@@ -155,6 +158,11 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
     # %?RESOURCES 依然取不到（文件复制过去了也没用）。
     $dest.add('META6.json').spurt(to-json(self!meta6-for($dist, $dest, $source), :sorted-keys));
 
+    # 构建痕迹「旁车」：记录构建阶段发生了什么，以及【声明过但磁盘上没有的资源】。
+    # 必须放在这里 —— 资源已经复制完，!existing-resources 看到的就是最终状态；
+    # 而且它要与 !meta6-for 用同一套判定（共用私有方法，不另写一份）。
+    self!write-build-trace($dest, $source, $dist, %build);
+
     # 计算并写入内容指纹（放在最后：指纹覆盖 META.json + META6.json + lib + resources 全部文件）
     my $digest = self!fingerprint($dest);
     $dest.add('.digest').spurt($digest);
@@ -169,7 +177,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source --> Str) {
 # :$source 传进来是为了在 META6.json 里保留 bin 字段（Distribution 没存它，
 # 我们从源码目录的 META6.json 直接读；bin 脚本本来在源码里也是必要的）。
 method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? --> Hash) {
-    %(
+    my %m =
         name      => $dist.name,
         version   => $dist.version,
         auth      => $dist.auth,
@@ -181,13 +189,24 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? 
         # 只声明「磁盘上真实存在」的资源：声明了却找不到会让 CUR::Installation
         # 装不上，宁可少声明也别瞎声明（文件缺失属于包本身的问题，另说）。
         # 声明清单 = $dist 给的 ∪ 源码 META6.json 写的（见 !declared-resources）。
+        #
+        # 【注意】这层过滤会把「构建没跑成功 → 资源没生成」的证据一并抹掉。
+        # 补偿手段是 build.json 旁车（!write-build-trace）：被剔掉的是哪些，
+        # 那边原样记着，verify 才查得出来。
         resources => self!existing-resources(
             $root.add('resources'),
             self!declared-resources($dist, $source)),
         # bin 字段：源码里有 bin 目录就照搬。CUR::Installation 不处理它，但
         # 我们自己的 Installer.!install-bin 靠它来决定要不要建 wrapper。
-        bin       => $source.defined ?? self!bin-from-source($source) !! [],
-    )
+        bin       => $source.defined ?? self!bin-from-source($source) !! [];
+    # builder 也要落进 store 的快照：它是 META6 规范里的合法字段，
+    # CUR::Installation 不读它，但「这个包需要构建」是发行版的事实，
+    # store 作为完整快照不该丢。丢了的话 verify 就判断不了
+    # 「一个没有构建痕迹的条目本来该不该有」（no-build-trace 那条检查用它）。
+    # 空值不写，免得几十个纯 Raku 包的 META6 里都挂一个没意义的空字段。
+    my $b = $dist.builder;
+    %m<builder> = $b if $b.defined && $b.trim.chars;
+    %m
 }
 
 # 入库时要写进 META6.json 的 resources 声明清单。
@@ -263,6 +282,44 @@ method !resource-exists(IO::Path $res-dir, Str $name --> Bool) {
     False
 }
 
+# 写构建痕迹「旁车」build.json。
+#
+# 【它要解决的正是「查不出来」】
+# !meta6-for 只声明磁盘上真实存在的资源（必须如此，否则 CUR::Installation 装不上），
+# 于是「构建没跑成功 → 声明过的 resources 压根没生成」在 store 的 META6.json 里
+# 被静默剔除。事后看那份 META6 干干净净，`raku-pm verify` 无从判断。
+# 这里把【被剔掉的是什么】原样记下来：
+#   resources-declared  元数据声明要有的（$dist ∪ 源码 META6）
+#   resources-present   实际进 store 的
+#   resources-missing   声明了却没有的  ← 构建多半没跑成功（此前完全不留痕）
+# 另有 build.* 记「构建阶段本身做了什么」（见 RakuPM::Builder.facts）。
+#
+# 【为什么是旁车、且不计入内容指纹】
+# 它是「条目怎么产出的」的记录，不是发行版内容：不计入指纹（!fingerprint 的
+# skip-names 里有它），所以时间戳这类自然变动不会让 verify 误报「内容已被修改」；
+# 它也不进 CUR::Installation 的视野（那个只读 META6.json 声明的东西）。
+method !write-build-trace(IO::Path $dest, IO::Path $source,
+                          RakuPM::Distribution $dist, %build --> Nil) {
+    my $res-dir   = $dest.add('resources');
+    my @declared  = self!declared-resources($dist, $source).unique.sort;
+    my @present   = @declared.grep({   self!resource-exists($res-dir, $_) }).List;
+    my @missing   = @declared.grep({ ! self!resource-exists($res-dir, $_) }).List;
+
+    $dest.add('build.json').spurt(to-json(%(
+        at   => DateTime.now.Str,
+        raku => $*EXECUTABLE.Str,
+        # 编译器【发行版号】（如 2026.08）—— 别用 $*RAKU.version，那是语言版本
+        # （6.d），对「预编译指纹/ABI 是否同一个 raku」这类诊断没用。
+        # 取不到就留空：宁可没有证据，也不留假证据。
+        raku-version       => ((try $*RAKU.compiler.version.Str) // ''),
+        raku-lang          => ((try $*RAKU.version.Str) // ''),
+        build              => %build,
+        resources-declared => @declared.List,
+        resources-present  => @present,
+        resources-missing  => @missing,
+    ), :sorted-keys));
+}
+
 # 原 !provides-with-paths（模块名 → lib/ 相对路径）已上移到
 # RakuPM::Distribution.provides-with-paths —— 那里是「发行版 ↔ 磁盘文件」的
 # 归属地，消费侧（本类入库写 META6.json）与生产侧（refresh / check / dist）
@@ -323,12 +380,17 @@ method remove(Str $name, Str $version --> Nil) {
 # 原因）。:include-precomp 仅用于 verify 对旧条目的兼容回退。
 method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
     # 遍历统一走 RakuPM::Fs.walk-files（急切收集目录句柄 + 按绝对路径稳定排序）。
-    # 【跳过规则刻意保持与历史逐字一致】：只跳 .digest（自指）与 .precomp
-    # （派生产物；:include-precomp 时连它一起收，供 verify 对老条目做兼容回退）。
+    # 【跳过规则对历史条目逐字兼容】：只跳 .digest（自指）、.precomp（派生产物；
+    # :include-precomp 时连它一起收，供 verify 对老条目做兼容回退）与 build.json
+    # （构建痕迹「旁车」——是「条目怎么产出的」的记录，不是发行版内容；它带时间戳，
+    # 计入指纹就会每次重算都漂移、误报「内容已被修改」）。
+    # 新增 build.json 到跳过名单【不会改变任何历史条目的指纹】——老条目里没有这个
+    # 文件，跳到不存在的东西等于没跳。故此处调整是安全的（与 0.41.x 那次不同）。
     # 刻意【不】套用 Fs 的默认 VCS 跳过 —— 内容指纹的值必须与历史条目逐位一致，
     # 否则所有已入库条目都会被判「内容已被修改」而触发全量重新入库。
     my @skip-dirs = $include-precomp ?? ().List !! ('.precomp',).List;
-    my @files = walk-files($dir, :skip-dirs(@skip-dirs), :skip-names(['.digest']))
+    my @files = walk-files($dir, :skip-dirs(@skip-dirs),
+                           :skip-names(['.digest', 'build.json']))
                     .map({ .relative($dir).Str }).sort;
     my @parts;
     for @files -> $rel {
