@@ -1,0 +1,45 @@
+use lib 'lib';
+use Test;
+use RakuPM::NativeLib;
+
+# 回归：runtime-native-libs 必须只认【代码里】的 is native('...')，
+# 不能把模块自身文档注释里的 `is native('foo')` / `is native('duckdb')`
+# / `is native('...')` 样板当成真实依赖（raku-pm 自身曾因此 self-upgrade
+# 误报缺 duckdb/foo/... 而放弃安装）。
+
+plan 6;
+
+my $dir = ($*TMPDIR // '/tmp'.IO).add("rakupm-native-scan-{now.to-posix[0].Int}");
+$dir.mkdir;
+
+# 跨平台递归删除（IO::Path 没有 rmtree 方法）
+sub rm-tree(IO::Path $p) {
+    return unless $p.e;
+    if $p.d { rm-tree($_) for $p.dir }
+    $p.d ?? $p.rmdir !! $p.unlink;
+}
+LEAVE rm-tree($dir) if $dir.e;
+
+my $lib = $dir.add('lib/Fake/Native');
+$lib.mkdir;
+# 用单引号 heredoc，避免 # 与 $ 被插值
+$lib.add('Native.rakumod').spurt(q:to/EOF/);
+unit module Fake::Native;
+
+# 文档注释里的样板：is native('foo') / is native('duckdb') / is native('...')
+# 这些只是说明，扫描器必须忽略。
+
+sub real_version(--> int64) is native('zzz-real') { * }   # 行尾注释 is native('commented-out')
+
+method m() is native('another-real') { * }
+EOF
+
+my $nl = RakuPM::NativeLib.new;
+my @got = $nl.runtime-native-libs($dir);
+
+ok @got.grep('zzz-real'),      '真实声明（注释前）被识别：zzz-real';
+ok @got.grep('another-real'),  '真实声明（独立行）被识别：another-real';
+nok @got.grep('foo'),          '注释里的 is native(\'foo\') 样板被忽略';
+nok @got.grep('duckdb'),       '注释里的 is native(\'duckdb\') 样板被忽略';
+nok @got.grep('...'),          '注释里的 is native(\'...\') 样板被忽略';
+nok @got.grep('commented-out'), '行尾注释里的样板被忽略：commented-out';

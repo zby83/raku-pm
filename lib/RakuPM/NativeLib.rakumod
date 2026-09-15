@@ -465,7 +465,12 @@ method runtime-native-libs(IO::Path $source --> List) {
     my @files;
     sub walk(IO::Path $d) {
         try {
-            for $d.dir -> $e {
+            # 先强制迭代完 $d.dir（急切收集），及时释放目录句柄：
+            # 否则 Windows 上惰性迭代器在整个递归期间一直开着目录句柄，
+            # 函数结束后句柄要等 GC 才关，会导致调用方随后 rmdir 该目录
+            # 因「目录在使用中」失败（测试中 rm-tree 清理因此残留空目录）。
+            my @entries = $d.dir;
+            for @entries -> $e {
                 if $e.d { walk($e) }
                 else    { @files.push($e) }
             }
@@ -477,8 +482,10 @@ method runtime-native-libs(IO::Path $source --> List) {
     for @files -> $f {
         next unless $f.f
                  && $f.extension.lc eq 'rakumod' | 'pm6' | 'pm';
-        # 逐行读：避免一次性把大文件吃进内存
-        for $f.lines -> $line {
+        # 逐行读：避免一次性把大文件吃进内存。每行先剥 # 行注释再匹配，
+        # 否则模块自身文档注释里的 `is native('...')` 样板会被当成真实依赖。
+        for $f.lines -> $raw {
+            my $line = $raw.subst(/ '#' .* $ /, '');
             for $line.match(
                 / 'is' \s+ 'native' \s* '(' \s* <["']>
                   $<lib>=[ <-["'()\s]>+ ]

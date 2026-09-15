@@ -40,13 +40,17 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
                       .sort;
     return unless @tests.elems;
 
-    # 并发度：0 = auto = min(核数, 文件数, 8)。测试是【进程隔离】的（每文件一个
-    # raku 子进程），并发只加速、不改变单个测试的结果；但同一发行版的多个测试
-    # 文件共享源码目录与 t/lib，极少数包会因「并发写临时文件 / 端口争用」偶发
-    # 失败 —— 下面的「串行复验」就是为这种假失败兜底。
-    my $cores = (try $*KERNEL.cpu-cores) // 4;
+    # 并发度：0 = auto = 串行（与 zef 一致：zef 逐个跑测试文件，不并行）。
+    # 并行（--test-jobs=N，N>1）只在用户显式要求时启用。原因：并发会让多个
+    # raku 子进程同时【首次编译】同一份 lib/*.rakumod（及其依赖），偶发触发
+    # rakudo 预编译缓存竞态，表现为某个测试文件报 "===SORRY!=== Error while
+    # compiling" 却能在之后串行复验中通过；也会因「并发写临时文件 / 端口争用」
+    # 让少数包偶发失败。这些失败 zef 永远不会遇到（它串行），却正是 raku-pm
+    # 「zef 能装、raku-pm 频频报错」的主因。故默认串行、对齐生态主流行为，
+    # 保证安装可靠；要速度的用户自己开 --test-jobs。下面的「串行复验」仍保留
+    # 作为并发模式下的假失败兜底。
     my $jobs = self.test-jobs > 0 ?? self.test-jobs
-             !! min($cores, @tests.elems, 8);
+             !! 1;
     $jobs max= 1;
 
     say "  · 运行测试：{$dist.name} {$dist.version}（{@tests.elems} 个文件，并发 $jobs）";

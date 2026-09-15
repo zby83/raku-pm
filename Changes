@@ -1,0 +1,26 @@
+# Changes
+
+## 0.41.3 - 2026-09-15
+- 修复 native 库扫描器误报：逐行匹配 `is native('...')` 前先剥离 `#` 行注释，
+  否则模块文档注释里的样板 `is native('foo')` / `is native('...')` 会被当成真实
+  依赖，导致 `self-upgrade` 在自身（及无 native 依赖的纯 Raku 包）上误报缺少
+  duckdb / foo / ... 而放弃安装。同时递归收集目录条目改为急切收集，避免 Windows
+  上目录句柄泄漏导致清理时 rmdir 失败。
+- 测试执行默认改为串行，对齐 zef：zef 逐个跑测试文件、不并行；此前默认并发会让
+  多个 raku 子进程同时首次编译同一份 lib/*.rakumod，偶发触发 rakudo 预编译缓存
+  竞态（表现为 `===SORRY!=== Error while compiling` 假失败），这正是「zef 能装、
+  raku-pm 频频报错」的主因。需要速度的用户用 `--test-jobs=N`（N>1）显式并行。
+
+## 0.41.2 - 2026-09-15
+- 防御性预编译预热：并发测试前先串行 `raku -c` 写热 precomp 缓存，规避并发首跑
+  多进程同时首次编译同一份 lib/*.rakumod 的竞态（可用 RAKUPM_NO_PRECOMP_WARMUP=1 跳过）。
+- 面向原生 Windows 重写 tar 路径处理：`!wsl` 废弃，改 `!tar-is-gnu` / `!tar-path`
+  探测原生 BSD libarchive tar 与 GNU tar 的差异（盘符路径转换），不再假设 Git Bash。
+
+## 0.41.1
+- 并发测试失败串行复验时，复验轮日志写 `<name>.flake.log` 而非覆盖首跑
+  `<name>.log`，保留首跑（可能是确定性编译错误）全文用于诊断；复验通过提示改为
+  “并发首跑的失败判定为假失败”，不再臆断用例本身不稳定。
+
+## 0.41.0
+- 作者侧新增 `raku-pm dist`（打包 sdist，内联可选 Build.pm）与 `bump`（版本编排）命令。

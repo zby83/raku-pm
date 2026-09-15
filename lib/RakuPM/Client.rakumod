@@ -42,8 +42,9 @@ has RakuPM::Lock      $.lock;
 # 装完把 bin wrapper 也复制进 rakudo site/bin（zef 同款：装完即用）。
 # 默认 False（库调用方/测试不该动系统目录）；CLI（bin/raku-pm.raku）显式开。
 has Bool $.promote-bin = False;
-# 测试并发度（0 = auto = min(核数, 文件数, 8)）；CLI --test-jobs / 环境变量
-# RAKUPM_TEST_JOBS 可覆盖。测试是进程隔离的，并发只加速、不改变单文件结果。
+# 测试并发度（0 = auto = 串行，对齐 zef；--test-jobs=N 可显式并行加速）；
+# CLI --test-jobs / 环境变量 RAKUPM_TEST_JOBS 可覆盖。测试是进程隔离的，
+# 串行保证任意包都能像 zef 一样稳定装过；并行仅加速、但会引入预编译竞态等假失败。
 has Int $.test-jobs = 0;
 # 单测试超时（秒，默认 300）；CLI --test-timeout / 环境变量 RAKUPM_TEST_TIMEOUT 可覆盖。
 # 超时即 kill 子进程并判该文件失败（含复验）。
