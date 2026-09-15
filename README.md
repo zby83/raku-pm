@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.44.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.45.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -870,11 +870,18 @@ $ raku-pm install Foo          # 另一个终端同时装别的包
   等不到就明确报错并说明是谁在占着，不卡死。
 - **同一进程可重入**：`install` 内部还会调 `install` / `upgrade`，靠引用计数管理，
   只有最外层 release 才真正 unlock —— 否则嵌套释放会把外层的锁提前交出去。
-- **持锁期间给子进程开绿灯**：包的 Build.pm 里再调 `raku-pm install X` 是常态，
-  那种子进程会继承 `RAKUPM_NO_LOCK=1`，不会等自己手里的锁等到超时（自锁）。
-  另一个终端手动跑的 raku-pm 不继承这个环境，照样排队。
+- **持锁期间给子进程下「凭证」**：包的 Build.pm 里再调 `raku-pm install X` 是常态，
+  那种子进程不该等自己父进程手里的锁（会自锁到超时）。做法是持锁时下发一个随机
+  token（写进锁旁的 `.token` 文件 + 环境变量 `RAKUPM_LOCK_TOKEN`），子进程回来时
+  必须同时满足「盘上 token 一致」**且**「锁**此刻**确实被占」才免锁放行 ——
+  凭证随锁作废，父进程一放锁，晚到的子进程就老实排队；另一个终端手动跑的
+  raku-pm 根本没有这张凭证，同样排队。
+  （0.44.0 之前这里用的是「持锁就广播 `RAKUPM_NO_LOCK=1`」——那等于**给所有人
+  开门**：任何继承了该变量的进程都自动拿到免锁权限，连在锁内跑的测试都把锁
+  当没加，断言恒真。）
 - **逃生舱**：`--no-lock` 或 `RAKUPM_NO_LOCK=1` 完全跳过锁 —— 并发写会损坏
-  store 与锁文件，只在确认没有别的 raku-pm 在跑时用。
+  store 与锁文件，只在确认没有别的 raku-pm 在跑时用。这是**用户**显式要求的旁路，
+  与上面的子进程凭证是两回事：它不校验任何东西，设了就生效（所以别写进自动化）。
 
 顺带一个同源问题：生态索引缓存（10MB 上下）以前是 `$cache.spurt($text)` 直接写，
 两个进程同时刷新会交错写出半份 JSON，而受害者是**下一次**命令（现场已消失，极难排查）。

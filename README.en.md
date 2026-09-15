@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.44.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.45.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -998,13 +998,21 @@ Details (all in `RakuPM::FileLock`):
 - **Re-entrant within one process**: `install` calls `install`/`upgrade` internally,
   so a reference count is kept — only the outermost release really unlocks,
   otherwise a nested release would hand the lock away too early.
-- **Green light for child processes**: `Build.pm` calling `raku-pm install X` is
-  common; such children inherit `RAKUPM_NO_LOCK=1` so they don't wait on the lock
-  their own parent holds (self-deadlock). A raku-pm started by hand in another
-  terminal doesn't inherit that and still queues.
+- **A "token" is handed to child processes**: `Build.pm` calling `raku-pm install X`
+  is common, and such children must not wait on the lock their own parent holds
+  (self-deadlock). So on acquiring the lock we mint a random token (written to a
+  `.token` sidecar next to the lockfile, plus the `RAKUPM_LOCK_TOKEN` env var); a
+  child is let through only if **both** the on-disk token matches **and** the lock is
+  *currently* held. The token dies with the lock — once the parent releases, a
+  late-arriving child queues like everyone else, and a raku-pm started by hand in
+  another terminal has no token at all.
+  (Before 0.44.0 this was "broadcast `RAKUPM_NO_LOCK=1` while holding" — i.e. **open
+  the door for everyone**: any process inheriting that variable got a free pass,
+  including test suites run under the lock, whose assertions then held trivially.)
 - **Escape hatch**: `--no-lock` or `RAKUPM_NO_LOCK=1` skips the lock entirely —
   concurrent writes corrupt the store and lockfile, so only use it when you're sure
-  nothing else is running.
+  nothing else is running. This is an **explicit user** bypass, distinct from the
+  child-process token above: it validates nothing, it just takes effect.
 
 One more from the same family: the ecosystem index cache (~10MB) used to be written
 with `$cache.spurt($text)`, so two refreshes at once could interleave into a half

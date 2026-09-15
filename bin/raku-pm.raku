@@ -236,6 +236,9 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   默认最多等 600 秒（RAKUPM_LOCK_TIMEOUT 可调），超时会明确报错而不是无限等。
   确认无并发时可加 --no-lock（或 RAKUPM_NO_LOCK=1）跳过；进程被 kill 时锁由
   操作系统回收，不会留下卡死的陈旧锁。
+  持锁期间会给子进程下一张随机凭证（RAKUPM_LOCK_TOKEN，锁旁的 .token 文件），
+  让包的 Build.pm 里再调 raku-pm 时不至于等自己父进程的锁（自锁）；该凭证只在
+  锁确实被占时才有效，父进程一放锁即作废，别的进程伪造不了。
 
 缓存回收（store 只增不减，攒久了会有几百 MB）：
   raku-pm clean                     试算：列出可以回收什么（默认不删任何文件）

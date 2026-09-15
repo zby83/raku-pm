@@ -99,6 +99,11 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 磁盘上真实存在的资源（否则 `CUR::Installation` 装不上），于是「构建没跑成功 → 资源没生成」
 在 `META6.json` 里被**静默剔除**、查无可查；旁车把被剔掉的原样留证，`verify` 才报得出来。
 
+写锁落在 `<目标目录>/.raku-pm.run.lock`，旁边两个旁车：`.owner`（谁/在干什么/何时开始，
+纯给人看）与 `.token`（**锁凭证**，0.45.0 起：持锁时下发随机 token 供子进程核对，释放即删）。
+两者都另开文件而不写进锁文件本身 —— Windows 的 `LockFileEx` 是强制锁，持锁期间连【读】
+锁文件都会被拒，而这两个恰恰是别人需要读的信息。
+
 `store/` 是缓存，`site/` 是运行环境（仿 cargo 的 registry/cache + src）。包在 `site/` 里，要让 raku 找得到必须设 `RAKULIB="inst#$RAKUPM_TARGET/site"`（`raku-pm env` 生成；`inst#` 前缀不能省）。
 
 ## 环境变量
@@ -109,7 +114,8 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 | `RAKUPM_REPO` | 本地仓库根（**调用级**，显式指定会覆盖配置里存的 local 路径） | `.` |
 | `RAKUPM_ECOSYSTEM` | 生态索引兜底（逗号/分号分隔多个，URL 或别名） | zef |
 | `RAKUPM_REPOS_FILE` / `RAKUPM_INDEX_TTL` / `RAKUPM_HTTP_BACKEND` | 仓库配置文件 / 索引缓存 TTL / HTTP 后端顺序（默认 `tinyish,httptiny`） | — |
-| `RAKUPM_NO_LOCK` / `RAKUPM_LOCK_FILE` / `RAKUPM_LOCK_TIMEOUT` | 写锁相关 | — |
+| `RAKUPM_NO_LOCK` / `RAKUPM_LOCK_FILE` / `RAKUPM_LOCK_TIMEOUT` | 写锁相关。`RAKUPM_NO_LOCK` 是**用户**逃生舱（设了就跳过锁，别写进自动化） | — |
+| `RAKUPM_LOCK_TOKEN` | **内部**：持锁进程给子进程下的锁凭证（见下「锁凭证」），不手工设置 | — |
 | `RAKUPM_RAKU` / `RAKUPM_TAR` / `RAKUPM_NO_GIT` / `RAKUPM_DEBUG` | 子进程与外部命令覆盖 | — |
 | `RAKUPM_CI_XT` | CI 里设 `0` 可跳过 xt/ | 1 |
 
@@ -208,7 +214,8 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 - **`run(:out, :err)` 后必须 `slurp(:close)` 关闭管道**，无论成败、即使 exitcode==0 也不能提前返回。Windows 上句柄泄漏会导致后续 `run()` 或父进程永久挂死（Prompt::Hidden 现场）。注意：**「卡死/网络请求错误」不都是这个原因** —— 0.36.14 那批 `external-deps.t / fetch.t / repos update / search` 的挂起，真凶是下面两条（且 WSL 同样复现）。
 - **别用 exitcode 一刀切扔 stdout**：`return () unless exitcode == 0` 会丢掉命令非 0 退出但仍有效的输出（cygpath/which 场景）。要么不看 exitcode，要么「stdout 有内容就用 + exitcode 只告警」。
-- **锁持有时段的 env 污染（平台无关，很隐蔽）**：写命令在 `with-write-lock` 期间设 `RAKUPM_NO_LOCK=1` 广播给子进程（避免嵌套 raku-pm 自锁等 600s）。装 raku-pm 自己时会跑它自带的 `t/` → 子进程继承 `RAKUPM_NO_LOCK=1` → `t/client-write-lock.t` 每次都走 no-lock 快路径，真锁从未持起，三个断言全挂（看似平台 bug，实则不然）。**该文件开头 `%*ENV<RAKUPM_NO_LOCK>:delete;`**。教训：涉及锁/环境变量的测试，除洁净环境外还要在**模拟污染环境**下再跑一遍（`RAKUPM_NO_LOCK=1 raku -Ilib t/client-write-lock.t` 本地即可复现）。
+- **锁凭证：子进程免锁必须「校验」而不是「广播」（H6，0.45.0 修）**：`Build.pm` 里再调 `raku-pm install X` 是常态，那种子进程不该等自己父进程手里的锁（会自锁到 600s 超时）。0.44.0 之前的做法是持锁期间设 `RAKUPM_NO_LOCK=1` 广播给子进程 —— 一个**设了就开门**的全局布尔开关，后果两层：① 任何继承了该变量的进程都自动拿到免锁权限，**用户随手 export 一下就绕过了锁**；② 装 raku-pm 自己时会跑它自带的 `t/`，子进程继承该变量 → `t/client-write-lock.t` 真锁从未持起、三个断言恒真（假绿）。0.45.0 起改为**凭证制**：持锁时下发随机 token（锁旁 `.token` 文件 + `RAKUPM_LOCK_TOKEN` 环境变量），`FileLock.should-bypass` 要求「盘上 token 一致」**且**「锁此刻确实被占」才放行 —— 伪造不了，且凭证随锁作废（父进程一放锁，晚到的子进程照样排队）。`RAKUPM_NO_LOCK` 保留但**只作**用户逃生舱，程序内部**不再设置它**。回归：`t/file-lock-token.t`（20 例，含跨进程「正确凭证放行 / 伪造凭证被挡」）；另做过 5 个变异验证（弱化判定→⑤红、退回广播→④红、不校验锁被占→⑦红、不删凭证文件→⑥相关红）。
+  同族两个坑：**同进程嵌套不该走旁路**（否则内层绕过 `acquire` 的引用计数，外层 release 会把锁提前交出去）—— `should-bypass` 首行就用 `%HELD` 挡掉，交给计数处理；**测试里给子进程设环境变量不能用 `run(:env(...))`**（Windows 不生效，见上条），要临时改自己的 `%*ENV` 再恢复。涉及锁/环境变量的测试，除洁净环境外还要在**模拟污染环境**下再跑一遍（`RAKUPM_NO_LOCK=1 raku -Ilib t/client-write-lock.t` 本地即可复现）。
 - **Tester 子测试失败输出要加 `  | ` 缩进前缀**再转发，否则 CI 的 `2>&1` 会被原始 TAP 里的 `not ok` 误导（原始输出仍要传给 `!hint-missing-tool`）。
 
 ### 仓库 / 索引 / 解析
@@ -345,3 +352,9 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **`Store.put` 的 `:%build` 兼容性**：`put` 新增的是可选具名参数，旧调用点不受影响；
   但**别用 `:%build` 简写去传名字不同的变量**（那就撞上面那条 gotcha 了）——
   调用点一律写 `build => %xxx`。
+- **平台适配层 `RakuPM::Platform`（P1-7 / H9，未做）**：把 cmd / PowerShell / Git Bash /
+  WSL 的差异集中到一处，而不是散在 `Author`（tar 路径）、`Installer`（wrapper 模板）、
+  `FileLock`（Windows 强制锁）几处各判一次；非当前平台的分支强制配
+  `my $*DISTRO = Distro.new(:name('linux'))` 词法遮蔽测试（否则在 Windows 上开发时
+  那些分支**永远跑不到**）。平台差异在缺陷归因里占 12%，且「只有 Windows 能测」
+  这一条本身就会持续生产盲区。

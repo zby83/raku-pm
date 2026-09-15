@@ -29,6 +29,21 @@ my class Held {
 }
 my %HELD;
 
+# 持有者给自己派生的【子进程】下的凭证（锁的继承令牌）。
+#
+# 与 RAKUPM_NO_LOCK 的区别是本机制的要害：
+#   · RAKUPM_NO_LOCK 是【用户】的逃生舱 —— 用户显式要求跳过锁，设了就生效；
+#   · RAKUPM_LOCK_TOKEN 是【程序】的凭证 —— 子进程光"有这个变量"进不了门，
+#     必须 token 与盘上一致、且锁【此刻】真的被占着（见 should-bypass）。
+# 0.44.0 之前两者共用 RAKUPM_NO_LOCK 那一个布尔开关，等于"给所有人开门"：
+# 任何继承了该变量的进程都自动获得 bypass 权限，连在锁内跑的测试也把锁
+# 当没加（真锁从未持起，3 条断言恒真 —— 假绿）。
+# 这是内部协议，不在 README 的常规环境变量表里宣传。
+my constant ENV-TOKEN = 'RAKUPM_LOCK_TOKEN';
+
+# 凭证的进程内序号（同一纳秒内连开两把锁也不会撞上）
+my $SEQ = 0;
+
 has IO::Path $.path is required;   # 锁文件路径
 has IO::Path $.owner-path;         # 持有者信息（旁路灯，见下）
 has Str      $.info = '';          # 拿到锁后写进 owner-path 的持有者信息
@@ -92,6 +107,11 @@ method acquire(Str :$what = 'raku-pm 操作', Int :$timeout = 600, Bool :$wait =
     %HELD{$k} = Held.new(:$fh, :count(1));
     $!acquired = True;
 
+    # 给【本进程随后派生的子进程】下凭证：Build.pm / 测试里再调 raku-pm 时，
+    # 它们带着这个 token 回来，should-bypass 校验通过才免锁放行。
+    # 凭证同时落到锁旁边的 .token 文件（供子进程核对）与环境变量（供继承）。
+    self!publish-token;
+
     # 写持有者信息（失败无所谓 —— 锁本身由内核保证，这只是给人看的）
     self!write-info($what);
 }
@@ -127,8 +147,76 @@ method release(--> Nil) {
     return if $h.count > 0;               # 还有内层在用它
 
     %HELD{$k}:delete;
+    self!clear-token;                     # 凭证随锁一起作废：晚到的子进程必须老实排队
     try { $h.fh.unlock }
     try { $h.fh.close }
+}
+
+# ---- 锁的继承凭证（见 ENV-TOKEN 的说明）----
+
+# 凭证文件：锁文件旁边，同名 + .token。
+# 为什么不塞进锁文件本身：Windows 的 LockFileEx 是强制锁，持有者之外的进程
+# 连【读】锁文件都会被拒（Permission denied），而子进程恰恰必须能读它。
+# 同款理由见上面 owner 旁路灯的注释。
+method !token-path(--> IO::Path) {
+    $!path.parent.add($!path.basename ~ '.token')
+}
+
+# 生成凭证值。只需在「本次持锁期间」唯一即可，不承担密码学强度 —— 它的作用是
+# 让子进程能证明「占着这把锁的正是把我派出来的那个进程」，而不是一个谁都能
+# 随手设一下的布尔开关。
+method !new-token(--> Str) {
+    $SEQ++;
+    "{$*PID}-{now.Int}-{$SEQ}-{(rand * 1_000_000).Int}"
+}
+
+method !publish-token(--> Nil) {
+    my $token = self!new-token;
+    try { self!token-path.spurt($token) }
+    %*ENV{ENV-TOKEN} = $token;
+}
+
+method !clear-token(--> Nil) {
+    try { self!token-path.unlink }
+    %*ENV{ENV-TOKEN}:delete;
+}
+
+# ---- 供编排层（Client）用的判定 ----
+
+# 判定「本进程是某个持锁进程派生出来的后代，可以免锁直接执行」。
+#
+# 三件事必须同时成立，缺一不可 —— 这是与「设个 RAKUPM_NO_LOCK=1 就开门」的
+# 本质区别（那条老路让任何继承了环境的进程自动获得 bypass 权限，连用户手动
+# 设一下都能绕过锁）：
+#   1. 环境里带着 token（父进程持锁时下的凭证）；
+#   2. 盘上的 token 与它一致（占着锁的确实就是给我凭证的那个进程）；
+#   3. 锁【此刻】真的被占（凭证只在持锁期间有效 —— 父进程一放锁就作废，
+#      晚到的子进程不会凭一张过期凭证进门）。
+method should-bypass(IO::Path $path --> Bool) {
+    return False if %HELD{$path.absolute};   # 同进程重入：交给 acquire 的引用计数
+
+    my $env = %*ENV{ENV-TOKEN};
+    return False unless $env.defined && $env.chars;
+
+    my $tok-path = $path.parent.add($path.basename ~ '.token');
+    return False unless $tok-path.e;
+    my $disk = ((try { $tok-path.slurp }) // '').trim;
+    return False unless $disk.chars && $disk eq $env;
+
+    self.held-by-other($path)
+}
+
+# 非阻塞探一次锁：被【别的进程】占着返回 True，否则 False。
+# 探到就立刻还回去 —— 只用来判「此刻有没有人占」，不改变归属。
+method held-by-other(IO::Path $path --> Bool) {
+    return False if %HELD{$path.absolute};   # 本进程占着的不算「别人」
+    try { $path.parent.mkdir unless $path.parent.e }
+    my $fh = (try { $path.open(:a) }) // Nil;
+    return False unless $fh.defined;         # 打不开就当没人占，让调用方走正常取锁
+    my $got = ((try { $fh.lock(:non-blocking); True }) // False);
+    if $got { try { $fh.unlock } }
+    try { $fh.close }
+    $got ?? False !! True
 }
 
 # 方便写法：$lock.hold({ ... }) —— 离开作用域（含抛异常）自动释放

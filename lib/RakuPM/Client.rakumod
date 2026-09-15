@@ -142,30 +142,36 @@ method !run-lock-path(--> IO::Path) {
 
 method with-write-lock(&block, Str :$what = '写操作',
                        Bool :$no-lock = False, Int :$timeout is copy) {
-    # 逃生舱：--no-lock 或 RAKUPM_NO_LOCK=1（并发写会损坏 store / installed.json，
-    # 只在确认没有别的 raku-pm 在跑时用）。
+    # 两种「跳过锁」完全不同，别混在一起：
+    #
+    #  a) 用户逃生舱（$no-lock / RAKUPM_NO_LOCK）—— 用户显式要求，设了就生效。
+    #     并发写会损坏 store / installed.json，只在确认没有别的 raku-pm 在跑时用。
+    #
+    #  b) 子进程继承（下面的 should-bypass）—— 父进程持锁期间派生的子进程
+    #     （包的 Build.pm、测试里再调 `raku-pm install X`）不该等自己父进程
+    #     手里的锁，否则自锁到超时。但这条路【不是】靠一个布尔环境变量开门：
+    #     子进程必须带着父进程下的凭证、且校验「锁此刻确实被占」才放行。
+    #     0.44.0 之前两条路共用 RAKUPM_NO_LOCK，等于给所有人开门 —— 任何继承
+    #     了该变量的进程都自动获得 bypass 权限，连在锁内跑的测试都把锁当没加
+    #     （真锁从未持起、断言恒真）。现在凭证是随机 token，伪造不了。
+    #
+    # 同进程嵌套（install 里再调 install 是常态）两条路都不走 —— 由
+    # FileLock 的引用计数处理（见 should-bypass 首行的 %HELD 判定）。
+    #
     # 注意 LEAVE 要在最前面声明并用 .defined 兜着：下面那条 return 发生在
     # $lock 赋值之前，不兜的话 LEAVE 会对 Any 调 release 直接崩。
     my $lock;
-    my $prev-no-lock = %*ENV<RAKUPM_NO_LOCK>;
-    LEAVE {
-        $lock.release if $lock.defined;
-        $prev-no-lock.defined
-            ?? (%*ENV<RAKUPM_NO_LOCK> = $prev-no-lock)
-            !! (%*ENV<RAKUPM_NO_LOCK>:delete);
-    }
+    LEAVE { $lock.release if $lock.defined }
 
     return &block()
         if $no-lock || ?(%*ENV<RAKUPM_NO_LOCK> // '').match(/\S/);
 
-    $timeout //= (%*ENV<RAKUPM_LOCK_TIMEOUT> // 600).Int;
-    $lock  = RakuPM::FileLock.new(:path(self!run-lock-path));
-    $lock.acquire(:$what, :$timeout);
+    my $lock-path = self!run-lock-path;
+    return &block() if RakuPM::FileLock.should-bypass($lock-path);
 
-    # 持锁期间给子进程开绿灯：包的 Build.pm / 测试里可能再调 `raku-pm install X`，
-    # 那是【本进程派生的子进程】，会继承环境变量；不设这个它就会等自己手里的锁
-    # 等到超时（自锁）。另一个终端手动跑的 raku-pm 不继承这里的环境，照样排队。
-    %*ENV<RAKUPM_NO_LOCK> = '1';
+    $timeout //= (%*ENV<RAKUPM_LOCK_TIMEOUT> // 600).Int;
+    $lock  = RakuPM::FileLock.new(:path($lock-path));
+    $lock.acquire(:$what, :$timeout);   # 持锁期间由 FileLock 给子进程下凭证
 
     &block()
 }
