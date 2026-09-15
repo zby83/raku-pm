@@ -390,6 +390,153 @@ method check(IO::Path $root, Bool :$remote = False, Bool :$quiet = False,
     );
 }
 
+# raku-pm dist [路径] [--to=目录] [--no-build] [--dry] [--quiet]
+#   —— 打包 sdist（发布前必需）：把校验过的发行版卷成可上传的【源码】归档
+#   <name>-<version>.tar.gz（含 META6 + lib/ + bin/ + t/ + resources + LICENSE +
+#   README 等，排除 .git / blib / .precomp / .DS_Store 等）。它是 publish 的输入物。
+#   顺序：
+#     1) 先跑 check 门禁（硬错误直接拒，绝不打包一个过不了预检的包）；
+#     2) 可选地跑构建阶段（发现 Build.pm 才跑；--no-build 跳过）—— 原生扩展类
+#        发行版靠它在原地编出 resources/libraries/*.so，产物会进 tar 包；
+#     3) 打成 tar.gz，默认放当前目录（--to= 指定），打包时自动排除自身避免循环。
+#   产物是源码分发：生态只传源码，消费者在自己机器上编译，所以不打预编译字节。
+method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
+            Bool :$dry = False, Bool :$quiet = False --> Hash) {
+    my $dir = ($root // '.').IO.absolute.IO;
+    my $meta-file = $dir.add('META6.json');
+    unless $dir.e && $dir.d {
+        die "目录不存在：{$dir}";
+    }
+    unless $meta-file.e {
+        die "{$dir} 里没有 META6.json，无法打包（它是发行版的根）";
+    }
+
+    my %meta;
+    {
+        my $parsed = try from-json($meta-file.slurp);
+        if $parsed ~~ Failure || ! $parsed.defined || !($parsed ~~ Associative) {
+            die "META6.json 不是有效的 JSON 对象：{$meta-file}";
+        }
+        %meta = $parsed;
+    }
+    my $name    = (%meta<name> // '').Str;
+    my $version = (%meta<version> // '').Str;
+    unless $name.chars && $version.chars {
+        die "META6.json 缺少 name 或 version，无法命名归档";
+    }
+
+    # 1) 门禁：check 有硬错误直接拒（绝不打包过不了预检的包）
+    my $r = self.check($dir, :quiet(True));
+    if !$r<ok> {
+        die "预检未通过，已拒绝打包（先 `raku-pm check` 修复 {$r<errors>.elems} 个错误）：\n  "
+          ~ $r<errors>.join("\n  ");
+    }
+
+    # 2) 可选构建阶段（声明了才跑；--no-build 跳过）
+    unless $no-build {
+        self!run-build($dir, :quiet($quiet));
+    }
+
+    # 3) 输出位置：默认当前目录，归档名 <name>-<version>.tar.gz
+    my $to-dir = ($to.defined && $to.trim.chars)
+        ?? $to.trim.IO.absolute.IO
+        !! $*CWD.absolute.IO;
+    $to-dir.mkdir(:parents) unless $to-dir.e;
+    # 归档名按 Raku 生态惯例把 :: 替换成 -（JSON::Fast → JSON-Fast-0.19.tar.gz）；
+    # 同时避开 Windows 把文件名里的 : 当保留字符/ADS 的坑。
+    my $safe-name = $name.subst('::', '-', :g);
+    my $out = $to-dir.add("{$safe-name}-{$version}.tar.gz");
+
+    if $dry {
+        say "==> [dry] 将打包 {$dir} → {$out}";
+        say "  （未生成任何文件）";
+        return %( ok => True, file => $out.absolute.Str, name => $name, version => $version );
+    }
+
+    unless $quiet { say "==> 打包 sdist：{$out}" }
+    my $ok = self!tar-gz($dir, $out);
+    unless $ok {
+        die "打包失败：未能生成 {$out}（tar 可能未安装，或目录无可打包文件）";
+    }
+    unless $quiet { say "  ✓ 已生成 {$out}" }
+    return %( ok => True, file => $out.absolute.Str, name => $name, version => $version );
+}
+
+# raku-pm bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
+#   —— 版本编排：按 semver 递增 META6.json 的 version，并在 Changes 顶部加一条
+#   版本头（## X.Y.Z - DATE）。默认 --patch（修 bug）；--minor 新能力；--major
+#   不兼容变更；--to= 精确指定目标版本（覆盖推断）。--dry 只预览不改文件。
+#   约定（与项目纪律一致）：patch=修 bug / minor=新能力 / major=磁盘布局或不兼容变更。
+method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = False,
+            Str :$date = '', Bool :$dry = False --> Hash) {
+    my $dir = ($root // '.').IO.absolute.IO;
+    my $meta-file = $dir.add('META6.json');
+    unless $dir.e && $dir.d {
+        die "目录不存在：{$dir}";
+    }
+    unless $meta-file.e {
+        die "{$dir} 里没有 META6.json，无法 bump 版本";
+    }
+
+    my %meta;
+    {
+        my $parsed = try from-json($meta-file.slurp);
+        if $parsed ~~ Failure || ! $parsed.defined || !($parsed ~~ Associative) {
+            die "META6.json 不是有效的 JSON 对象：{$meta-file}";
+        }
+        %meta = $parsed;
+    }
+    my $cur = (%meta<version> // '').Str.trim;
+    # 注意：列表赋值 `($ma,$mi,$pa) = X` 返回的是左值容器列表（恒为真），
+    # 不能接 `or die` 当守卫。这里先收进 @v 再数段数。
+    my @v = self!parse-ver($cur);
+    unless @v.elems == 3 {
+        die "无法从当前版本 '{$cur}' 推断递增；请用 --to=X.Y.Z 指定目标版本";
+    }
+    my ($ma, $mi, $pa) = @v;
+
+    my $new = do {
+        if $to.defined && $to.trim.chars {
+            self!parse-ver($to.trim)
+                or die "非法的目标版本：{$to}（应为 X.Y.Z，如 1.2.3）";
+            $to.trim.subst(/^ 'v' /, '');
+        }
+        elsif $major { "{$ma+1}.0.0" }
+        elsif $minor { "{$ma}.{$mi+1}.0" }
+        else         { "{$ma}.{$mi}.{$pa+1}" }
+    };
+    unless $new ~~ /^ <[0..9]>+ '.' <[0..9]>+ '.' <[0..9]>+ $/ {
+        die "目标版本格式不对：{$new}（应为 X.Y.Z）";
+    }
+
+    my $today = ($date.defined && $date.trim.chars) ?? $date.trim !! Date.today.Str;
+
+    if $dry {
+        say "==> [dry] {$cur} → {$new}（Changes 顶部加 ## {$new} - {$today}）";
+        say "  （未修改任何文件）";
+        return %( ok => True, from => $cur, to => $new, changes => '' );
+    }
+
+    # 写 META6
+    %meta<version> = $new;
+    $meta-file.spurt(to-json(%meta, :sorted-keys));
+    say "==> META6.json 版本 {$cur} → {$new}";
+
+    # 写 Changes：已有则顶部插入新版本头，没有则从标题起创建
+    my $changes-file = $dir.add('Changes');
+    my $entry = "## {$new} - {$today}\n\n- Bump to {$new}.\n\n";
+    if $changes-file.e {
+        $changes-file.spurt($entry ~ $changes-file.slurp);
+    }
+    else {
+        my $name = (%meta<name> // '').Str;
+        $changes-file.spurt("# Change log for {$name}\n\n" ~ $entry);
+    }
+    say "==> Changes 顶部加 ## {$new} - {$today}";
+
+    return %( ok => True, from => $cur, to => $new, changes => $changes-file.absolute.Str );
+}
+
 # 打印预检报告（✗ 错误 / ! 警告）。空结果给一句「就绪」。
 method !emit-check-report(IO::Path $dir, @errors, @warnings --> Nil) {
     say "==> 预检 {$dir} 的发布资格";
@@ -439,4 +586,88 @@ method !probe-remote(Str $name, Str $version, Str $auth --> Bool) {
         return True if $found ~~ Bool && $found;
     }
     $any-queried ?? False !! Nil
+}
+
+# Windows 路径 → tar 认得的形态：反斜杠转正斜杠，且盘符 C:/… 转成 MSYS 的
+# /c/…（Git Bash 的 tar 会把 C: 当成远程磁带机主机，报 "Cannot connect to C:"）。
+method !wsl(Str $p --> Str) {
+    my $s = $p.subst('\\', '/', :g);
+    if $s ~~ /^ (<[A..Za..z]>) ':' \/ / {
+        $s = '/' ~ $0.lc ~ $s.substr(2);
+    }
+    $s
+}
+
+# 把版本串解析成 (major, minor, patch) Int 列表；容忍 v 前缀与缺失的后段（补 0）。
+# 解析不了返回空列表（调用方 `or die`）。
+method !parse-ver(Str $v --> List) {
+    my $s = $v.trim.subst(/^ 'v' /, '');
+    return () unless $s.chars;
+    if $s ~~ /^ (<[0..9]>+) [ '.' (<[0..9]>+) ]? [ '.' (<[0..9]>+) ]? $/ {
+        return ($0.Int, ($1 ?? $1.Int !! 0), ($2 ?? $2.Int !! 0)).List;
+    }
+    return ();
+}
+
+# 可选构建阶段：发现 Build.pm（约定 class Build 的 build 方法）就原地跑一遍。
+# 原生扩展类发行版靠它编译 C 源生成 resources/libraries/*.so，产物会进 tar 包。
+# META6 的 builder 字段（Distribution::Builder::*）暂不在 dist 内分发执行：
+# 源分发不带预编译产物，真正的构建在消费者 install 时由 Builder 角色完成。
+method !run-build(IO::Path $dir, Bool :$quiet = False --> Nil) {
+    my $build-pm = $dir.add('Build.pm');
+    if $build-pm.e && $build-pm.f {
+        unless $quiet { say "==> 运行构建阶段 Build.pm" }
+        # 注意：rakudo 是原生 Windows 程序，收原生路径（C:\...），不能走 !wsl 的
+        # /c/... 转换（那是给 MSYS 的 tar 用的）。否则会 "Failed to stat file"。
+        my $proc = run($*EXECUTABLE.Str, $build-pm.absolute.Str,
+                       :cwd($dir.absolute), :out, :err);
+        $proc.out.slurp(:close);
+        my $err = $proc.err.slurp(:close);
+        if $proc.exitcode != 0 {
+            die "构建阶段失败（Build.pm 退出码 {$proc.exitcode}）：{$err.trim}";
+        }
+    }
+}
+
+# 把发行版目录打成 gzip 压缩的 tar 源分发。
+# 做法：递归收集相对路径清单（排除 VCS / 预编译 / 临时文件，以及输出包自身），
+# 写临时清单后 `tar -czf <out> -C <dir> --files-from=<清单>`，避免命令行过长、
+# 也避免把正在生成的 tar 包自己打进去。RAKUPM_TAR 可覆盖 tar 命令。
+# 返回 True/False（失败原因已 note，由调用方决定 die）。
+method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
+    my @files;
+    sub walk(IO::Path $cur) {
+        for $cur.dir -> $e {
+            next if $e.absolute.Str eq $out.absolute.Str;   # 排除正在生成的包自身
+            if $e.d {
+                next if $e.basename (elem) < '.git' '.hg' '.svn' 'blib' '.precomp' >;
+                walk($e);
+            }
+            else {
+                next if $e.basename (elem) < '.DS_Store' 'META6.json.bak' >;
+                my $rel = self!wsl($e.relative($dir).Str).subst(/^ '.\/' /, '');
+                @files.push($rel);
+            }
+        }
+    }
+    walk($dir);
+    return False unless @files.elems;
+
+    my $list-file = ($*TMPDIR // '/tmp'.IO)
+        .add("rakupm-dist-{($*PID)}-{now.to-posix[0].Int}.list");
+    $list-file.spurt(@files.join("\n"));
+
+    my $tar = %*ENV<RAKUPM_TAR> // 'tar';
+    my $proc = run($tar, '-czf', self!wsl($out.absolute.Str),
+                   '-C', self!wsl($dir.absolute.Str),
+                   '--files-from=' ~ self!wsl($list-file.absolute.Str),
+                   :out, :err);
+    $proc.out.slurp(:close);
+    my $err = $proc.err.slurp(:close);
+    $list-file.unlink;
+    if $proc.exitcode != 0 {
+        note "tar 打包失败（退出码 {$proc.exitcode}）：{$err.trim}";
+        return False;
+    }
+    return True;
 }

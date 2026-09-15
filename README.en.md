@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.40.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.41.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1421,9 +1421,11 @@ ships these producer commands itself:
 - `raku-pm new <module>` — scaffold a brand-new distribution (see below)
 - `raku-pm refresh` — rebuild META6.json's `provides` from disk
 - `raku-pm check` — pre-flight check before publishing (the gate below)
+- `raku-pm dist [path]` — package the sdist (required before publishing, below)
+- `raku-pm bump [path]` — version orchestration (below; bump version + write `Changes`)
 
-Build & packaging / publishing (the rest of the producer side) is not implemented
-yet and is covered today by `mi6` and `fez`.
+Login / publishing (the remaining producer-side pieces: `login` / `publish`) are
+not implemented yet and are covered today by `mi6` and `fez`.
 
 ### Scaffold: raku-pm new
 
@@ -1523,6 +1525,54 @@ The report marks errors with `[✗]` and warnings with `[!]`; **any hard error e
 non-zero**, so it drops straight into a CI publish gate. `--remote` that cannot
 resolve (offline / index fetch failed) only warns, never blocks — the definitive
 "no re-upload of the same version" is enforced by the server.
+
+### Package the sdist: raku-pm dist
+
+`dist` rolls the validated distribution into an uploadable **source** archive
+`<name>-<version>.tar.gz` (the input to `publish`). The order: **run the `check`
+gate first** (any hard error is rejected outright — it never packages a dist that
+fails pre-flight) → optionally run the **build phase** → write the tar.gz.
+
+- **Build phase is inlined**: if the distribution directory has a `Build.pm`
+  (the conventional `class Build` with a `build` method), `dist` runs it in place
+  (native-extension dists use it to compile `resources/libraries/*.so`, and the
+  product lands in the tarball). A pure-Raku dist has no `Build.pm` and is skipped
+  automatically. `--no-build` forces the build to be skipped.
+- **What gets packaged**: META6 + `lib/` + `bin/` + `t/` + `resources/` + `LICENSE`
+  + `README`, etc.; `.git` / `.hg` / `.svn` / `blib` / `.precomp` / `.DS_Store` are
+  excluded. **The tarball being generated is excluded automatically**, so re-running
+  never rolls an old package into the new one.
+- **The product is a source distribution**: ecosystems ship source only and consumers
+  compile on their own machine, so precompiled bytecode is not included.
+- The archive lands in the **current directory** by default; `--to=<dir>` points it
+  elsewhere; `--dry` previews without writing.
+
+```bash
+raku-pm dist                 # package current dir → ./<name>-<version>.tar.gz
+raku-pm dist ./some-dist     # target a specific directory
+raku-pm dist --no-build      # skip the build phase
+raku-pm dist --to=../out     # place it under ../out
+```
+
+### Version orchestration: raku-pm bump
+
+`bump` increments `META6.json`'s `version` by semver and prepends a
+`## X.Y.Z - DATE` heading to `Changes` (creating it from a title if absent). The
+convention matches the project rules: **patch = bug fix / minor = new feature /
+major = layout or incompatible change**.
+
+```bash
+raku-pm bump                 # default --patch: 0.1.0 → 0.1.1
+raku-pm bump --minor         # 0.1.0 → 0.2.0
+raku-pm bump --major         # 0.1.0 → 1.0.0
+raku-pm bump 2.5.0           # a positional that looks like a version → exact: → 2.5.0
+raku-pm bump --to=2.5.0      # same, explicit spelling
+raku-pm bump --date=2026-09-15   # set the heading date (defaults to today)
+raku-pm bump --dry           # preview only, no META6 / Changes change
+```
+
+When the current version cannot be inferred (e.g. `version: '*'`), `bump` errors
+and asks for an explicit `--to=`.
 
 ## Tests
 
@@ -1677,8 +1727,8 @@ consumer side above:
 | --- | --- | --- |
 | Rebuild `provides` in META6.json | ✅ `raku-pm refresh` (0.37.7) | mi6's `mi6 build` |
 | Scaffold a new distribution | ✅ `raku-pm new` (0.39.0) | `mi6 new` / `fez init` |
-| Build & package (sdist) | ⬜ not yet | `mi6 build` + `dist.ini` plugins |
-| Version & changelog orchestration | ⬜ not yet | `mi6 release` |
+| Build & package (sdist) | ✅ `raku-pm dist` (0.41.0, Build.pm inlined) | `mi6 build` + `dist.ini` plugins |
+| Version & changelog orchestration | ✅ `raku-pm bump` (0.41.0) | `mi6 release` |
 | Pre-flight check before publishing | ✅ `raku-pm check` (0.40.0) | `fez review` |
 | Publish to the ecosystem | ⬜ not yet | `fez upload` |
 

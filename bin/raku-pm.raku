@@ -302,9 +302,18 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
                        文件存在、license/description/authors 齐全；任何硬错误都
                        以非零退出。加 --remote 再联网查同版本是否已发布
                        （同版本不可重传；离线或查不到只告警、不阻断）
+  dist [路径] [--to=目录] [--no-build] [--dry]
+                       打包 sdist（发布前必需，默认当前目录）：先跑 check 门禁
+                       （有硬错误直接拒），再可选跑 Build.pm 构建阶段（--no-build
+                       跳过），最后打成 <name>-<version>.tar.gz 源分发（排除
+                       .git/blib/.precomp 等；自动排除自身）。是 publish 的输入物
+  bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
+                       版本编排：按 semver 递增 META6 version（默认 --patch，
+                       或 --minor/--major/--to= 精确指定），并在 Changes 顶部加
+                       ## X.Y.Z - DATE 版本头；位置参数像版本号时当 --to，否则当目录
 
-  等价于 mi6 的 `mi6 build` 里「重生成 META6.json provides」那部分能力。
-  构建打包 / 发布（生产侧的其余环节）尚未实现。
+  等价 mi6 的 `mi6 build`（重生成 provides）+ fez 的 `fez build` 拆出的「打包」半截；
+  构建/发布（生产侧其余环节：login / publish）尚未实现。
 
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
@@ -386,6 +395,39 @@ sub MAIN(*@args) {
         my $path = (@positional[0] // '.').IO;
         my $r = (require RakuPM::Author).check($path, :remote(?%opts<remote>));
         exit $r<ok> ?? 0 !! 1;
+    }
+
+    if $cmd eq 'dist' {
+        my $path = (@positional[0] // '.').IO;
+        (require RakuPM::Author).dist($path,
+            :to(%opts<to> ~~ Str ?? %opts<to> !! ''),
+            :no-build(?%opts<no-build>),
+            :dry(?%opts<dry>),
+        );
+        exit 0;
+    }
+
+    if $cmd eq 'bump' {
+        # 位置参数：像版本号（v?N.N.N）就当 --to，否则当目录
+        my $bump-dir = '.';
+        my $bump-to  = '';
+        if @positional {
+            my $p = @positional[0];
+            if $p ~~ /^ 'v'? <[0..9]>+ [ '.' <[0..9]>+ ]* $/ {
+                $bump-to = $p;
+            }
+            else {
+                $bump-dir = $p;
+            }
+        }
+        (require RakuPM::Author).bump($bump-dir.IO,
+            :to($bump-to),
+            :major(?%opts<major>),
+            :minor(?%opts<minor>),
+            :date(%opts<date> ~~ Str ?? %opts<date> !! ''),
+            :dry(?%opts<dry>),
+        );
+        exit 0;
     }
 
     # 安装目标根：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm

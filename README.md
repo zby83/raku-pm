@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.40.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.41.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -1253,8 +1253,10 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 - `raku-pm new <模块名>` —— 创建新发行版骨架（见下）
 - `raku-pm refresh` —— 以磁盘为准重建 META6.json 的 provides
 - `raku-pm check` —— 发布前预检（上架前安全闸门，见下）
+- `raku-pm dist [路径]` —— 打包 sdist（见下，发布前必需）
+- `raku-pm bump [路径]` —— 版本编排（见下，递增版本 + 写 Changes）
 
-构建打包 / 发布（生产侧的其余环节）尚未实现，眼下由 `mi6` 与 `fez` 承担。
+登录 / 发布（生产侧其余环节：`login` / `publish`）尚未实现，眼下由 `mi6` 与 `fez` 承担。
 
 ### 创建骨架：raku-pm new
 
@@ -1345,6 +1347,47 @@ raku-pm check --remote        # 额外联网查同版本是否已发布（同版
 报告用 `[✗]` 标错误、`[!]` 标警告；**任何硬错误都以非零退出**，可直接接进
 CI 发布门禁。`--remote` 查不到（离线 / 索引拉取失败）只告警、不阻断——最终的
 「同版本不可重传」由服务器强制。
+
+### 打包 sdist：raku-pm dist
+
+`dist` 把校验过的发行版卷成可上传的**源码**归档 `<name>-<version>.tar.gz`
+（这是 `publish` 的输入物）。顺序是：**先跑 `check` 门禁**（有硬错误直接拒，
+绝不打包一个过不了预检的包）→ 可选地跑**构建阶段** → 打 tar.gz。
+
+- **构建阶段内联**：发行版目录里若有 `Build.pm`（约定 `class Build` 的 `build`
+  方法），`dist` 会原地跑它一遍（原生扩展类靠它编出 `resources/libraries/*.so`，
+  产物会进 tar 包）。纯 Raku 发行版没有 `Build.pm`，自动跳过。用 `--no-build`
+  可强制跳过构建。
+- **打包内容**：META6 + `lib/` + `bin/` + `t/` + `resources/` + `LICENSE` +
+  `README` 等；排除 `.git` / `.hg` / `.svn` / `blib` / `.precomp` / `.DS_Store`
+  等。**自动排除正在生成的 tar 包自身**，所以重复跑不会把旧包卷进新包。
+- **产物是源码分发**：生态只传源码，消费者在自己机器上编译，因此不打预编译字节。
+- 归档默认放**当前目录**，`--to=<目录>` 指定别的落点；`--dry` 只预览不改文件。
+
+```bash
+raku-pm dist                 # 打包当前目录 → ./<name>-<version>.tar.gz
+raku-pm dist ./some-dist     # 指定目录
+raku-pm dist --no-build      # 跳过构建阶段
+raku-pm dist --to=../out     # 放到 ../out 下
+```
+
+### 版本编排：raku-pm bump
+
+`bump` 按 semver 递增 `META6.json` 的 `version`，并在 `Changes` 顶部加一条
+`## X.Y.Z - DATE` 版本头（没有 `Changes` 会自动从标题起创建）。约定与项目纪律一致：
+**patch=修 bug / minor=新能力 / major=磁盘布局或不兼容变更**。
+
+```bash
+raku-pm bump                 # 默认 --patch：0.1.0 → 0.1.1
+raku-pm bump --minor         # 0.1.0 → 0.2.0
+raku-pm bump --major         # 0.1.0 → 1.0.0
+raku-pm bump 2.5.0           # 位置参数像版本号 → 精确指定：→ 2.5.0
+raku-pm bump --to=2.5.0      # 同上（显式写法）
+raku-pm bump --date=2026-09-15   # 指定版本头日期（默认今天）
+raku-pm bump --dry           # 只预览，不改 META6 / Changes
+```
+
+当前版本无法推断（如 `version: '*'`）时，`bump` 会报错要求用 `--to=` 显式指定。
 
 ## 测试
 
@@ -1487,8 +1530,8 @@ site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**�
 | --- | --- | --- |
 | 重建 META6.json 的 `provides` | ✅ `raku-pm refresh`（0.37.7） | mi6 的 `mi6 build` |
 | 创建发行版骨架 | ✅ `raku-pm new`（0.39.0） | `mi6 new` / `fez init` |
-| 构建与打包（sdist） | ⬜ 待实现 | `mi6 build` + `dist.ini` 插件 |
-| 版本与变更编排（bump / `Changes`） | ⬜ 待实现 | `mi6 release` |
+| 构建与打包（sdist） | ✅ `raku-pm dist`（0.41.0，Build.pm 内联） | `mi6 build` + `dist.ini` 插件 |
+| 版本与变更编排（bump / `Changes`） | ✅ `raku-pm bump`（0.41.0） | `mi6 release` |
 | 上架前预检 | ✅ `raku-pm check`（0.40.0） | `fez review` |
 | 发布到生态 | ⬜ 待实现 | `fez upload` |
 
