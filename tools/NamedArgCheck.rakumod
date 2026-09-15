@@ -64,19 +64,38 @@ sub heredoc-marker(Str $line --> Str) {
     ''
 }
 
+# heredoc 内容整行遮蔽为等长空格。
+#
+# 【两遍扫描】先确认"结束标记真的存在"，再遮蔽 —— 这一步至关重要：
+# 单遍实现里，只要判据误把某行当成 heredoc 起始（例如文档注释里恰好列了
+# `q:to/END/` 这种示例），就会一路遮蔽到文件末尾或下一次偶然出现该标记的行，
+# 静默吞掉大片真实代码，而检查器照样输出"通过"（作者第一版就是这么翻车的：
+# NativeLib 的注释里列了各种 heredoc 写法 → 273 行的 `has Str $.os` 整行变空格，
+# 属性名一个都收不到）。两遍扫描让"找不到结束标记"自然退化为"不是 heredoc"。
 sub mask-heredocs(Str $src --> Str) {
     my @lines = $src.lines;
-    my $marker = '';
-    for @lines <-> $ln {
-        if $marker.chars {
-            $marker = '' if $ln.trim eq $marker;
-            $ln = ' ' x $ln.chars;
+    my @mask;                                  # 待遮蔽的行号
+    my $MAX-SPAN = 500;                        # 防御：真 heredoc 也不该有几千行
+    my $i = 0;
+    while $i < @lines.elems {
+        my $m = heredoc-marker(@lines[$i]);
+        if $m.chars {
+            my $j = $i + 1;
+            my $end = -1;
+            while $j < @lines.elems && ($j - $i) <= $MAX-SPAN {
+                if @lines[$j].trim eq $m { $end = $j; last }
+                $j++;
+            }
+            if $end > $i {
+                @mask.push($_) for ($i + 1) .. $end;
+                $i = $end + 1;
+                next;
+            }
+            # 找不到结束标记 → 判据失效，不当作 heredoc，继续往下扫
         }
-        else {
-            my $m = heredoc-marker($ln);
-            $marker = $m if $m.chars;
-        }
+        $i++;
     }
+    @lines[$_] = ' ' x @lines[$_].chars for @mask;
     @lines.join("\n")
 }
 

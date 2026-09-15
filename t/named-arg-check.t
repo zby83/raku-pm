@@ -13,7 +13,7 @@ use NamedArgCheck;
 # 最后一条是**项目自检**：把整棵仓库丢进去必须 0 嫌疑。它同时是门禁的守护
 # （有人在 lib 里写下 :no-tets 这类拼错时，这条会红）。
 
-plan 12;
+plan 13;
 
 my $decl = q:to/SRC/;
 unit class Demo;
@@ -94,10 +94,19 @@ sub findings-for(Str $call --> List) {
     is names-of(@f), '', '⑪ 跨行签名的形参收全（:alpha/:beta 都认）';
 }
 
-# ⑫ 项目自检：整棵仓库必须 0 嫌疑
+# ⑫ 反向保护：起始判据误判（有起始行、却没有结束标记）时不能一路吞掉后面
+#    —— 单遍实现会遮蔽到文件末尾，把后面的真实代码静默吃掉（0.46.1 修的就是它）
+{
+    my $bad = "my \$s = q:to/NEVER/;\nDemo.new.store(:ver(1));\n";
+    my @f = check-texts('bad.rakumod' => ($decl ~ "\n" ~ $bad));
+    ok names-of(@f).contains('ver'),
+       '⑫ 结束标记不存在时不当作 heredoc（否则会静默吞掉后面整段代码）';
+}
+
+# ⑬ 项目自检：整棵仓库必须 0 嫌疑
 {
     my $root = $*PROGRAM.parent.parent;
     my @f = check-named-args($root);
-    is @f.elems, 0, '⑫ 项目自身 0 嫌疑（工具对自己也要成立）';
+    is @f.elems, 0, '⑬ 项目自身 0 嫌疑（工具对自己也要成立）';
     diag '  嫌疑明细 = ' ~ @f.raku if @f.elems;
 }
