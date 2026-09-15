@@ -4,7 +4,7 @@ This file provides guidance to CodeBuddy Code when working with code in this rep
 
 ## 仓库是什么
 
-`RakuPM`（`META6.json` 里的 `name`；**版本号以 `META6.json` 为唯一事实来源，别在本文里硬编码**）——仿 Raku 官方包管理器 zef 分层架构的**教学用**包管理器。分两半：**消费侧**（找包/解析/下载/构建/测试/安装/升级/卸载/回收）与**生产侧**（作者侧，面向一个发行版目录，目前只有 `refresh`）。约 8500 行 Raku，27 个 `provides` 模块 + 1 个 CLI。远端 `gitee.com/skyter10086/raku-pm`（master，公开仓库）。
+`RakuPM`（`META6.json` 里的 `name`；**版本号以 `META6.json` 为唯一事实来源，别在本文里硬编码**）——仿 Raku 官方包管理器 zef 分层架构的**教学用**包管理器。分两半：**消费侧**（找包/解析/下载/构建/测试/安装/升级/卸载/回收）与**生产侧**（作者侧，面向一个发行版目录，目前只有 `refresh`）。约 1 万行 Raku（`lib/`），模块清单以 `META6.json` 的 `provides` 为准（当前 30 个）+ 1 个 CLI。远端 `gitee.com/skyter10086/raku-pm`（master，公开仓库）。
 
 不是玩具壳子：依赖解析、内容寻址存储、事务/世代回滚、`:from<native>` 跨系统探测、多索引合并都是真跑通的实现。README.md（中文）/ README.en.md（英文）是主要设计文档，架构、目录布局、设计取舍都写在里面，动手前先读对应章节。
 
@@ -19,15 +19,35 @@ raku -Ilib bin/raku-pm.raku help
 
 装成命令：`zef install .`（Windows 下得到 `raku-pm.exe`）。依赖：`zef install --deps-only .`（JSON::Fast / HTTP::Tiny / URI）。
 
-测试：
+测试（**一律走回归门禁脚本**，本地与 CI 共用同一条代码路径）：
 
 ```bash
-raku -Ilib t/version.t        # 单个测试（唯一可信的成败信号：进程退出码）
-prove6 t/                     # 全量单测（默认带 -Ilib）
-prove6 xt/                    # 集成测试，zef install 不会跑这一批
+raku tools/run-suite.raku                   # t/ + xt/ + 文档纪律（提交/推送前跑这个）
+raku tools/run-suite.raku --no-xt           # 跳过 xt/（网络 / 重测试）
+raku tools/run-suite.raku --docs-only       # 只验版本号与 provides 一致性（秒级）
+raku tools/run-suite.raku --filter=native   # 只跑文件名含 native 的用例
+raku -Ilib t/version.t                      # 单个测试（唯一可信的成败信号：进程退出码）
 ```
 
-**`prove6` 的退出码不可信** —— 它会把「Subtest N doesn't have a plan」这类无害解析告警判成失败（exit=1），真实失败数为 0 也照样红。CI/脚本判成败用逐个 `raku <file>.t` 的退出码，或扫输出里的 `not ok` / `Failed: [1-9]`。
+**不要用 `prove6` 判成败** —— 它会把「Subtest N doesn't have a plan」这类无害解析告警判成失败（exit=1），真实失败数为 0 也照样红。
+
+## 回归门禁（`tools/run-suite.raku`）
+
+这是**唯一**的测试判定口径。`.workflow/master-pipeline.yml` 里 CI 也只调它，避免出现「本地绿、CI 红」而让人怀疑门禁本身。
+
+| 检查 | 内容 |
+|---|---|
+| `t/` | 逐个 `raku <file>` 取**真实退出码**；且强制**洁净**（输出含 `⚠` / `[RakuPM]` 即判失败，因为 zef install 会跑这一批，喷警告会让安装日志看着像崩溃） |
+| `xt/` | 逐个取退出码，不判噪音（含重 / 网络 / 故意失败的集成测试） |
+| 文档纪律 | META6 版本 ↔ `README.md` / `README.en.md` 的 `RakuPM:ver<>` 示例 ↔ `Changes` 顶部条目三者一致；`provides` 与 `lib/` 下 `.rakumod` **互为全集**；`bin` 清单文件存在；`depends.runtime.requires` 无空项 |
+| 暂存编译（`--precommit`） | `raku -Ilib -c` 编译本次 `git add` 的 `.rakumod` / `.raku` / `.pm6` / `.t` |
+
+- **默认串行**（`--jobs=1`），对齐 zef：并发会让多个 raku 子进程同时**首次编译**同一份 `lib/*.rakumod`，偶发触发预编译缓存竞态（假失败 `===SORRY!=== Error while compiling`）。要快自己开 `--jobs=N`。
+- 预提交钩子：`raku tools/install-hooks.raku` 把 `tools/git-hooks/pre-commit` 装进 `.git/hooks/`（跑 `--precommit`，秒级）。临时跳过：`git commit --no-verify`。
+- `t/run-suite-docs.t` 是门禁自身的守护测试：文档纪律一旦漂移，`zef install` 的测试阶段就会红。
+- 改了门禁脚本本身，**必须做变异验证**：人为破坏一处（改版本号 / 多加一个未声明的 lib 文件），确认它真的变红再恢复 —— 一个不会变红的门禁等于没有门禁（这是本项目 5 起「假绿测试」教训的直接对策）。
+- **`xt/` 里有几个用例需要联网**（如 `xt/fetch.t` 要拉生态索引）。在无网 / 沙箱环境里它们会以 `HTTP::Tinyish … status=599` 失败。**别急着改代码**：把同一份测试在未改动的旧代码树上跑一次对比（`git archive HEAD | tar -x -C <tmp树>`，再 `raku -Ilib xt/<x>.t`），两次表现一致就是环境问题。这条「两边跑同一份诊断」的纪律来自 `CompUnit::Repository::Staging` 那次的教训。
+- 本机沙箱还会拦 `reg.exe`（wrapper 代码要读 `HKCU\Environment` 判断 `PATHEXT`），表现为 `PROGRAM BLOCKED BY SECURITY POLICY` —— 同样是环境限制，真机不受影响。
 
 ## 架构
 
@@ -49,8 +69,12 @@ RakuPM::Client      编排器，本身 does 四个 role：SelfManager / Tester /
      │    │                   （原先要在 6 层签名里各抄一遍，漏一处就「开关不起作用」）
      │    ├─ Ledger           账本 installed.json 的【唯一】读写入口
      │    │                   （格式/排序/损坏报错/序列化选项只有一处定义）
-     │    └─ Fs               递归删除 / 复制 / 遍历 / 体积的单一实现处
-     │                        （急切收集目录句柄 + 统一跳过 .git/.precomp + 稳定排序）
+     │    ├─ Fs               递归删除 / 复制 / 遍历 / 体积的单一实现处
+     │    │                   （急切收集目录句柄 + 统一跳过 .git/.precomp + 稳定排序）
+     │    ├─ Installer::Generations      <target>/generations/ 的格式与生命周期
+     │    │                   （id 分配 / before.json / meta.json / manifest.json / current / 裁剪）
+     │    └─ Installer::ShellTemplates  bin wrapper 的三段平台 shell 模板（纯字符串函数）
+     │                        （bash / cmd .bat / PowerShell .ps1；不碰文件系统与 CUR，可单独单测）
      ├─ NativeLib    :from<native> 系统库探测（逻辑名 → 各系统文件名/搜索路径/安装命令）
      ├─ FileLock     跨进程 flock，写命令串行化（可重入、超时报错、进程被杀自动释放）
      ├─ Cleaner      clean/gc，默认只试算，--yes 才删
@@ -92,8 +116,9 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ## 测试约定
 
-- `t/`（51 个 `.t`，另有 `t/file-lock-helper.raku` 助手）是 `zef install` 会跑的那批，必须**安静**：任何往外喷 `⚠` / `[RakuPM]` 生产级警告的测试都要移到 `xt/`，否则安装日志看着像崩溃。`.workflow/master-pipeline.yml` 有洁净度守卫钉死这条。
-- `xt/`（28 个）放重/网络/故意失败的集成测试，只判成败不判噪音。
+- `t/`（数量以目录为准，另有 `t/file-lock-helper.raku` 助手）是 `zef install` 会跑的那批，必须**安静**：任何往外喷 `⚠` / `[RakuPM]` 生产级警告的测试都要移到 `xt/`，否则安装日志看着像崩溃。`tools/run-suite.raku` 与 CI 都有洁净度守卫钉死这条。
+- `xt/` 放重/网络/故意失败的集成测试，只判成败不判噪音。
+- **改 if/else 或 fallback 分支，必须有人为触发该分支的测试**。本项目 5 起「假绿」全命中同一判据：**bug 存在时那条测试也是绿的**（`run(:env)` 假绿、`.bat` fallback 分支从未被执行、`$bad-bat ~~ s///` 是 no-op、单反斜杠夹具、锁内 env 污染）。写新分支时自问：如果把这个分支永远关掉，我的测试会红吗？
 - **新增依赖类字段只需改两处**（0.42.0 起）：`Distribution.clone-with`（派生/克隆字段清单）
   与 `Distribution.from-index-row`（索引行归一）。**不要**再手工挑字段重建 Distribution ——
   历史上那样做过 3 处，于是 resources / git-deps / builder / build-depends / test-depends
@@ -131,6 +156,14 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **`for $标量变量` 对容器值只迭代【1 次】**（0.37.7 踩到）：`my $l = ('a','b','c').List; for $l -> $x {...}` 只跑**一轮**、`$x` 是**整个 List** —— 本该三行的输出会挤成一行（字符串插值把 List 拼成空格分隔）。`Array` / `Seq` / 列表字面量放进标量同样如此；只有 `@` 数组变量（`for @a`）才逐元素。方法调用结果**不受影响**（`for $out.lines` 正常，因为外面没有 Scalar 容器）。**解法：`for $x.list -> ...`（或 `.map`）**。顺带：`my @a = $l` **也不会**展平 —— `@a` 会变成「单元素 = 那个 List」。
 - **`is-deeply` 按容器类型严格比较**（0.37.6 踩到）：`my @got = <返回 List 的方法>` 会把结果装成 `Array`，`is-deeply @got, ('a','b')` 因 `Array eqv List` 为 False 而**假失败**（内容明明一样）。接 List 用标量（`my $got = ...`）。
 - **`/<[0-9]>/` 报 `Unsupported use of - as character range`**：Raku 字符类里的范围用 `..` 不是 `-` → 写 `/<[0..9]>/`（项目里既有写法如 `<[A..Za..z0..9._-]>`，注意那里的 `-` 在末尾才是字面量）。
+- **role 不能访问「宿主的属性」**（0.43.0 踩到）：`role R { method m { $!target } }` 直接编译报
+  `Attribute $!target not declared in role R` —— role 只认**自己在 role 内声明**的 `has`。
+  （`self!private-method` 反过来是允许的：role 里调 `self!install-chain` 能命中
+  `Client.rakumod` 里定义的私有方法，本项目 Client 的四个 role 就这么用。）
+  所以拆分「共享私有状态的代码」时**不要用 role**：要么把状态提炼成**值对象**
+  （本项目 `Installer::Generations` 拿一个 `$.dir` 就够），要么把纯逻辑提炼成
+  **无状态函数**（本项目 `Installer::ShellTemplates` 只收几个已算好的路径串）。
+  Client 的 role 之所以能工作，是因为它们一律只走**公开访问器**（`$.store` / `$.repos`）。
 
 ### Windows / 跨平台
 
@@ -232,12 +265,33 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   concrete string, but got null" 这种莫名其妙的内部错误）。接住后并入 `%opts`，
   两个位置等价。
 
+### 0.43.0 重构新增
+
+- **拆「大文件」看的是职责层级，不是行数**：`Installer` 1029 行里有 5 类职责，但真正该走的是
+  两处**抽象层级明显不同**的东西 ——
+  ① 三段平台 shell 模板（约 150 行）：属于「怎么让用户敲得到命令」，与「把发行版交给 CUR」
+     不是一回事 → 提成无状态函数 `Installer::ShellTemplates`；
+  ② `<target>/generations/` 的目录格式（约 120 行）：属于「历史版本存储」→ 提成值对象
+  `Installer::Generations`。抽出后 1029 → 923 行，但更重要的是**这两块各自可独立单测**了
+  （`t/installer-shell-templates.t` / `t/installer-generations.t`，都不需要 CUR 或 store）。
+- **拆分重构的验收标准是「输出逐字节相同」，不是「测试还是绿的」**：wrapper 是用户可见契约
+  （内嵌绝对路径、`RAKULIB`、fallback 分支），测试只断言了"文件存在"。做法：`git archive HEAD`
+  取旧版树 → 用**固定的 target 路径**在新旧两棵树上各跑一次生成 → 比 md5。三轮 wrapper
+  （bash/.bat/.ps1）全部 `IDENTICAL` 才算拆对。改动这类"生成用户可见文本"的代码，都该这么验。
+- **`next-id` 按「磁盘上还剩的最大 id」递增，所以 discard 掉的号会被复用**：这是刻意的 ——
+  世代编号不留空洞，`raku-pm generations` 看到的是 1..N 而不是带缺口的一串。
+  不要把"编号复用"当 bug 去修。
+- **`[%(a=>1, b=>2)]` 会摊成两个单键 Hash**（老坑，0.43.0 又在测试夹具里踩到一次）：
+  `finish(installed => [%(name=>'A',version=>'1.0')])` 里的 `name`/`version` 会各自成对，
+  插值出 `("A ", " 1.0")` 并喷 `Use of Nil in string context`。造 fixture 一律
+  `my @l; @l.push(%(...));`。
+
 ## 项目约定
 
-- **每次改动都要递增 `META6.json` 的版本号**（semver：patch=修 bug / minor=新能力 / major=磁盘布局或行为不兼容变更）。改版本号时同步两份 README 里出现的 `RakuPM:ver<x.y.z>` 示例。
+- **每次改动都要递增 `META6.json` 的版本号**（semver：patch=修 bug / minor=新能力 / major=磁盘布局或行为不兼容变更）。改版本号时同步两份 README 里出现的 `RakuPM:ver<x.y.z>` 示例 —— 这三处 + `Changes` 顶部条目的一致性由 `run-suite.raku` 的文档纪律校验强制。
+- **提交/推送前跑 `raku tools/run-suite.raku`**（或先 `raku tools/install-hooks.raku` 装预提交钩子，它自动跑文档纪律 + 暂存文件编译）。推送后单独核对 `git rev-parse HEAD` 与 `origin/master` 是否一致。
 - **文档双语**：`README.md` 与 `README.en.md` 保持同步、顶部互链，改一份要检查另一份。
-- 推送后单独核对 `git rev-parse HEAD` 与 `origin/master` 是否一致。
 
 ## CI
 
-`.workflow/master-pipeline.yml`（Gitee Go）：`zef install --deps-only .` → 逐个 `raku` 跑 t/ 与 xt/ → t/ 洁净度守卫。**Gitee Go 没有 Rakudo 托管插件**（只有 Maven/Node/Python/PHP/Go），必须 `shell@agent` 绑自有主机组，且 `hostGroupID` 需手动改成实际主机组 ID；默认生效前 xt/ 靠手动 `prove6 xt/`。
+`.workflow/master-pipeline.yml`（Gitee Go）：`zef install --deps-only .` → `raku tools/run-suite.raku`（同一个门禁脚本，本地跑什么 CI 就跑什么）。跳过 xt/ 在流水线里设 `RAKUPM_CI_XT=0`。**Gitee Go 没有 Rakudo 托管插件**（只有 Maven/Node/Python/PHP/Go），必须 `shell@agent` 绑自有主机组，且 `hostGroupID` 需手动改成实际主机组 ID —— 所以 CI 在配好主机前**实际不会跑**，提交前请本地跑 `raku tools/run-suite.raku`。

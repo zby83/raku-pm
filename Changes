@@ -1,5 +1,65 @@
 # Changes
 
+## 0.43.0 - 2026-09-16
+
+健壮性加固第二轮（承接 0.42.0 的重构）：把「回归门禁」真正建起来，并拆掉 Installer
+最后两块越界职责。**无破坏性变更** —— 公开 API、命令行用法、磁盘布局、以及生成出来的
+wrapper 文本全部与 0.42.0 逐字节兼容。
+
+### 新增：回归门禁（本轮最重要的东西）
+
+- `tools/run-suite.raku`：**唯一**的测试判定口径。t/（逐个取真实退出码 + 强制洁净 ——
+  任何 `⚠` / `[RakuPM]` 生产级警告即判失败，因为 zef install 会跑这一批）、xt/（只判
+  成败）、文档纪律校验。默认**串行**（对齐 zef；`--jobs=N` 才并行，理由见 0.41.3）。
+  `prove6` 不进这条链路：它会把「Subtest N doesn't have a plan」这类无害解析告警当失败。
+- **文档纪律纳入门禁**：META6 版本 ↔ README.md / README.en.md 的 `RakuPM:ver<>` 示例 ↔
+  Changes 顶部条目三者必须一致；`provides` 与 `lib/` 下 `.rakumod` 必须互为全集；
+  `bin` 清单文件必须存在；`depends.runtime.requires` 不得有空项。这些此前全靠人肉自觉，
+  已漂移过多次。
+- `tools/git-hooks/pre-commit` + `tools/install-hooks.raku`：预提交跑「文档纪律 + 编译本次
+  暂存的文件」，秒级（不跑测试 —— 钩子一慢就会被 `--no-verify` 绕过）。
+- `.workflow/master-pipeline.yml` 改为直接调同一个脚本：本地跑什么，CI 就跑什么，
+  不再出现「本地绿、CI 红」而让人怀疑门禁本身。
+- 门禁本身做了**变异验证**：故意改坏版本号 / 多加一个未声明的 lib 文件 / 让 provides 指向
+  不存在的文件 / 让用例失败 / 让 t/ 喷警告 —— 五种情况都如实变红之后才恢复。不会变红的
+  门禁等于没有门禁（这是本项目 5 起「假绿测试」的直接对策）。
+
+### 架构：拆掉 Installer 最后两块越界职责（1029 → 923 行）
+
+- 新增 `RakuPM::Installer::ShellTemplates`：bin wrapper 的三段平台 shell 模板
+  （bash / cmd `.bat` / PowerShell `.ps1`）。原先它们是混在安装逻辑里的约 150 行字符串
+  拼接，平台细节（cmd 的二次解析、PATHEXT、GNU vs BSD `sort -V`、`RAKUPM_RAKU` 兜底）
+  与「把发行版交给 CUR」纠缠在一起。提成**无状态函数**后可脱离文件系统与 CUR 单独单测。
+- 新增 `RakuPM::Installer::Generations`：`<target>/generations/` 的格式与生命周期
+  （id 分配 / `before.json` / `meta.json` / `manifest.json` / `current` / 裁剪），原先散在
+  Installer 的 6 个私有方法里。提成**值对象**（只吃一个 `$.dir`）。
+- 为什么不用 role：Raku 的 role 只能访问自己在 role 内声明的属性，访问宿主的 `$!target`
+  会直接编译报错（`Attribute $!target not declared in role`）。拆共享私有状态的代码，
+  应当把状态提炼成值对象、把纯逻辑提炼成无状态函数。
+- **验收标准是「输出逐字节相同」**：用 `git archive HEAD` 取 0.42.0 的代码树，在新旧两棵树
+  上用**固定的 target 路径**各生成一次 wrapper，比 md5 —— bash / `.bat` / `.ps1` 三轮全部
+  `IDENTICAL`。拆这种「生成用户可见文本」的代码，只看测试是否绿是不够的。
+- `Generations.finish` 加 `// ''` 守卫：调用方若误把 Hash 展平后传进来，不再喷一屏
+  `Use of Nil in string context`，只写空。
+
+### 测试
+
+- 新增 `t/installer-generations.t`（23 例）：id 分配、discard 后编号复用（刻意不留空洞）、
+  prune 只保留最新且永不裁掉当前世代。
+- 新增 `t/installer-shell-templates.t`（19 例）：钉住三个模板的关键结构（LF vs CRLF、
+  `inst#` 前缀、fallback 分支、`@args`、GNU/BSD sort 两条路）。
+- 新增 `t/run-suite-docs.t`：门禁自身的守护 —— 文档纪律一旦漂移，`zef install` 的测试阶段
+  就会红，而不是等用户发现。
+- 门禁接入后全量：t/ 55 个用例全绿，xt/ 全绿。
+
+### 文档
+
+- `CODEBUDDY.md`：新增「回归门禁」章节；把「新增/修改 if-else 或 fallback 分支，必须有人为
+  触发该分支的测试」写成规则（本项目 5 起假绿全部命中同一判据：bug 存在时那条测试也是绿的）；
+  补 role 属性访问限制、逐字节等价验收、「`[%(...)]` 会摊平」等踩坑。
+- 两份 README 的模块清单同步新增的两个模块。
+- 模块数量与用例数量在文档里改为「以 `META6.json` / 目录为准」，不再硬编码，避免再次漂移。
+
 ## 0.42.0 - 2026-09-16
 
 以全项目《架构与缺陷审查报告》为依据的重构 + 健壮性加固：新增 3 个模块、修 5 个

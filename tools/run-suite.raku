@@ -1,0 +1,358 @@
+#!/usr/bin/env raku
+# ==============================================================================
+# tools/run-suite.raku — raku-pm 本地全量回归 + 文档纪律校验
+#
+# 【为什么需要它】
+#   · 项目此前没有「一条命令跑完」的入口，全靠临时手写 for 循环；而 CI（Gitee Go）
+#     需要自有主机、实际长期没跑，等于没有门禁。
+#   · prove6 不能用：它把「Subtest N doesn't have a plan」这类无害解析告警当失败
+#     （exit=1）→ 常年假红。只有逐个 `raku <file>` 的真实退出码才是成败信号。
+#   · 文档纪律（META6 版本 ↔ 两份 README 的版本示例 ↔ Changes 条目；provides 清单
+#     与 lib/ 下实际文件是否互为全集）此前无人校验，已漂移过多次。
+#
+# 本脚本是**唯一**的判定口径：本地跑它、CI 跑它，是同一条代码路径。
+#
+# 【用法】
+#   raku tools/run-suite.raku                  # t/ + xt/ + 文档纪律（默认）
+#   raku tools/run-suite.raku --no-xt          # 跳过 xt/（网络/重测试）
+#   raku tools/run-suite.raku --only=t         # 只跑 t/
+#   raku tools/run-suite.raku --docs-only      # 只做文档纪律校验（秒级）
+#   raku tools/run-suite.raku --precommit      # 预提交门禁：文档纪律 + 编译暂存文件
+#   raku tools/run-suite.raku --filter=native  # 只跑文件名含 native 的
+#   raku tools/run-suite.raku --jobs=4         # 并行度（默认 1 = 串行，见下）
+#
+# 退出码：0 全过 / 1 有失败 / 2 参数错。
+#
+# 【为什么默认串行】与 zef 一致 —— zef 逐个跑测试文件，不并行。并发会让多个 raku
+# 子进程同时【首次编译】同一份 lib/*.rakumod，偶发触发 rakudo 预编译缓存竞态
+# （表现为 ===SORRY!=== Error while compiling 的假失败）。要速度自己开 --jobs。
+# ==============================================================================
+
+use v6.d;
+use JSON::Fast;
+
+my IO::Path $root = $*PROGRAM.parent.parent.absolute.IO;
+my $raku = $*EXECUTABLE.Str;
+
+my Bool $do-t    = True;
+my Bool $do-xt   = True;
+my Bool $do-docs = True;
+my Str  $filter  = '';
+my Int  $jobs    = 1;
+
+# ---------------------------------- 参数 --------------------------------------
+my @argv = @*ARGS;
+while @argv.elems {
+    my $a = @argv.shift;
+    if $a eq '--help' || $a eq '-h' || $a eq 'help' {
+        print usage-text();
+        exit 0;
+    }
+    elsif $a eq '--only=t'      { $do-xt = False; $do-docs = False }
+    elsif $a eq '--only=xt'     { $do-t  = False; $do-docs = False }
+    elsif $a eq '--no-t'        { $do-t  = False }
+    elsif $a eq '--no-xt'       { $do-xt = False }
+    elsif $a eq '--docs-only'   { $do-t  = False; $do-xt = False }
+    elsif $a eq '--no-docs'     { $do-docs = False }
+    elsif $a eq '--precommit'   { $do-t = False; $do-xt = False; $do-docs = True }
+    elsif $a ~~ /^ '--filter=' (.+) $/ { $filter  = ~$0 }
+    elsif $a ~~ /^ '--jobs='   (\d+) $/ { $jobs    = +$0 }
+    else {
+        note "未知选项：$a";
+        note "  用 `raku tools/run-suite.raku --help` 看用法（不接受拼错的旗标）";
+        exit 2;
+    }
+}
+$jobs max= 1;
+
+# --------------------------------- 小工具 -------------------------------------
+sub usage-text(--> Str) {
+    q:to/USAGE/;
+    raku tools/run-suite.raku — raku-pm 本地全量回归 + 文档纪律校验
+
+      （无参数）        t/ + xt/ + 文档纪律
+      --no-xt           跳过 xt/（网络 / 重 / 故意失败的集成测试）
+      --no-t            跳过 t/
+      --only=t          只跑 t/
+      --only=xt         只跑 xt/
+      --docs-only       只做文档纪律校验（秒级，适合预提交）
+      --precommit       文档纪律 + 编译暂存的 .rakumod/bin 文件（快，适合 git hook）
+      --no-docs         不做文档纪律校验
+      --filter=SUBSTR   只跑文件名含 SUBSTR 的用例
+      --jobs=N          t/ 并发度（默认 1 = 串行，对齐 zef；N>1 才并行）
+      -h, --help        本帮助
+
+    退出码：0 全过 / 1 有失败 / 2 参数错。
+    USAGE
+}
+
+# 急切收集（Windows 上惰性迭代会持住目录句柄），按 basename 稳定排序。
+# 刻意**不**依赖 lib/RakuPM/Fs —— 门禁脚本必须在源码坏掉时仍能跑起来。
+sub walk-files(IO::Path $d --> List) {
+    return () unless $d.d;
+    my @out;
+    my @entries = $d.dir;               # 急切收集
+    for @entries.sort({ .basename }) -> $e {
+        $e.d ?? @out.append(walk-files($e)) !! @out.push($e);
+    }
+    @out.List
+}
+
+sub norm(Str $p --> Str) { $p.subst('\\', '/', :g) }
+
+sub rel-str(IO::Path $f --> Str) { norm($f.relative($root).Str) }
+
+sub test-files(Str $dir, Str $filter --> List) {
+    my $d = $root.add($dir);
+    return () unless $d.d;
+    my @files = $d.dir.grep({
+        .f && (.extension.lc eq 't' || .extension.lc eq 'rakutest')
+    }).sort({ .basename });
+    @files = @files.grep({ .basename.contains($filter) }) if $filter.chars;
+    @files.List
+}
+
+# ------------------------------- 跑一个测试文件 -------------------------------
+sub run-one(IO::Path $f, Bool $strict --> Hash) {
+    my $rel = rel-str($f);
+    my $p = run($raku, $rel, :out, :err, :cwd($root));
+    my $out = $p.out.slurp(:close);
+    my $err = $p.err.slurp(:close);
+    my $code = $p.exitcode;
+    my $all = $out ~ $err;
+    my @noise = $strict
+        ?? $all.lines.grep({ $_.contains('⚠') || $_.contains('[RakuPM]') }).List
+        !! ().List;
+    %(
+        rel   => $rel,
+        code  => $code,
+        noise => @noise,
+        ok    => ($code == 0 && !@noise.elems),
+        tail  => $all.lines.tail(25).join("\n"),
+    )
+}
+
+sub report(%r, Bool $strict --> Nil) {
+    if %r<ok> {
+        say "  ok    {%r<rel>}";
+        return;
+    }
+    say "  FAIL  {%r<rel>}";
+    say "        （退出码 {%r<code>}）" if %r<code> != 0;
+    if %r<noise>.elems {
+        say "        （喷了生产级警告 ⚠ / [RakuPM]，会搞乱 zef install 日志）：";
+        for %r<noise>.head(5) -> $n { say "          {$n.trim}" }
+    }
+    if %r<tail>.trim.chars {
+        say "        --- 输出尾部 ---";
+        for %r<tail>.lines -> $l { say "        {$l}" }
+    }
+}
+
+sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
+    my @files = test-files($dir, $filter);
+    say "";
+    say "===== {$label} ({$dir}/, {@files.elems} 个用例) =====";
+    if !@files.elems {
+        say "  （没有匹配的用例{$filter.chars ?? "（filter=$filter）" !! ''}）";
+        return ().List;
+    }
+
+    my @failed;
+    if $jobs > 1 && @files.elems > 1 {
+        my @batches;
+        my Int $n = 0;
+        for @files -> $f {
+            @batches[$n div $jobs].push($f);
+            $n++;
+        }
+        for @batches -> @b {
+            my @rs = await @b.map(-> $f { start { run-one($f, $strict) } });
+            for @rs -> %r { report(%r, $strict); @failed.push(%r<rel>) unless %r<ok> }
+        }
+    }
+    else {
+        for @files -> $f {
+            my %r = run-one($f, $strict);
+            report(%r, $strict);
+            @failed.push(%r<rel>) unless %r<ok>;
+        }
+    }
+    @failed.List
+}
+
+# ------------------------------ 文档纪律校验 ----------------------------------
+sub check-docs(--> List) {
+    my @fails;
+
+    my $meta-path = $root.add('META6.json');
+    if !$meta-path.f {
+        return ("META6.json 不存在",).List;
+    }
+
+    my $meta;
+    try { $meta = from-json($meta-path.slurp) }
+    if !$meta.defined {
+        return ("META6.json 无法解析 —— 发布前必须先修好它",).List;
+    }
+    unless $meta ~~ Associative {
+        return ("META6.json 顶层必须是对象（Associative），实为 {$meta.WHAT.raku}",).List;
+    }
+
+    my $version = ($meta<version> // '').Str;
+    @fails.push("META6.json 缺 version 字段") unless $version.chars;
+
+    # 1) 版本号三处一致：META6 ↔ README.md ↔ README.en.md
+    for <README.md README.en.md> -> $rn {
+        my $f = $root.add($rn);
+        if !$f.f {
+            @fails.push("{$rn} 不存在");
+            next;
+        }
+        my @found;
+        for $f.lines -> $line {
+            # 注意 <[ ... ]> 里的范围必须写 `..`（`0-9` 会被 Rakudo 拒为
+            # 「Unsupported use of - as character range」）—— 见 Author.rakumod 同款写法。
+            my @ms = $line.match(/ 'RakuPM:ver<' (<[0..9.]>+) '>' /, :g) // ();
+            for @ms -> $m { @found.push(~$m[0]) }
+        }
+        if !@found.elems {
+            @fails.push("{$rn} 里找不到 `RakuPM:ver<x.y.z>` 版本示例（约定：必须与 META6 同步）");
+            next;
+        }
+        for @found.unique -> $v {
+            @fails.push("{$rn} 的版本示例 RakuPM:ver<{$v}> 与 META6 的 {$version} 不一致")
+                if $v ne $version;
+        }
+    }
+
+    # 2) Changes 顶部条目 = META6 版本
+    my $ch = $root.add('Changes');
+    if !$ch.f {
+        @fails.push("Changes 不存在（约定：每次改动必须补条目）");
+    }
+    else {
+        my $first = $ch.lines.first({ $_ ~~ /^ '## ' / });
+        if !$first.defined {
+            @fails.push("Changes 里找不到 `## X.Y.Z` 形式的版本标题");
+        }
+        else {
+            my $m = $first.match(/ '## ' (<[0..9.]>+) /);
+            my $cv = $m.defined ?? ~$m[0] !! '';
+            @fails.push("Changes 最新条目 {$cv} 与 META6 的 {$version} 不一致")
+                if $cv.chars && $cv ne $version;
+        }
+    }
+
+    # 3) provides ↔ lib/ 下实际 .rakumod 互为全集
+    my %provides = %($meta<provides> // {});
+    my @declared = %provides.values.map({ norm($_.Str) }).sort.unique;
+    my @actual = walk-files($root.add('lib'))
+        .grep({ .extension.lc eq 'rakumod' })
+        .map({ rel-str($_) }).sort;
+    for @actual -> $f {
+        @fails.push("lib 下的 {$f} 未在 META6 provides 里声明（装了也 use 不到）")
+            unless $f (elem) @declared;
+    }
+    for @declared -> $f {
+        @fails.push("META6 provides 声明的 {$f} 不存在") unless $root.add($f).f;
+    }
+
+    # 4) bin 清单里的文件必须存在
+    my @bins = ($meta<bin> // []).List;
+    for @bins -> $b {
+        my $p = norm($b.Str);
+        @fails.push("META6 bin 声明的 {$p} 不存在") unless $root.add($p).f;
+    }
+
+    # 5) 依赖清单里不能有空项（空字符串会让解析器拿到无意义约束）
+    my %depends = %($meta<depends> // {});
+    my %runtime = %(%depends<runtime> // {});
+    my @req = (%runtime<requires> // []).List;
+    for @req -> $r {
+        @fails.push("META6 depends.runtime.requires 里有空项")
+            unless $r.defined && $r.Str.trim.chars;
+    }
+
+    @fails.List
+}
+
+# ---------------------------- 暂存文件的编译门禁 ------------------------------
+sub staged-source-files(--> List) {
+    my $p = run('git', 'diff', '--cached', '--name-only', '--diff-filter=ACM',
+                :out, :err, :cwd($root));
+    my $out = $p.out.slurp(:close);
+    my $err = $p.err.slurp(:close);
+    return ().List unless $p.exitcode == 0;
+    $out.lines.map(*.trim).grep({
+        .chars && !.starts-with('#') &&
+        (.ends-with('.rakumod') || .ends-with('.raku') || .ends-with('.pm6') ||
+         .ends-with('.rakutest') || .ends-with('.t'))
+    }).grep({ $root.add($_).f }).List
+}
+
+sub check-staged-compile(--> List) {
+    my @fails;
+    my @files = staged-source-files();
+    return @fails.List unless @files.elems;
+    say "";
+    say "===== 编译暂存文件（{@files.elems} 个） =====";
+    for @files -> $f {
+        my $p = run($raku, '-Ilib', '-c', $f, :out, :err, :cwd($root));
+        my $out = $p.out.slurp(:close);
+        my $err = $p.err.slurp(:close);
+        if $p.exitcode == 0 {
+            say "  ok    {$f}";
+        }
+        else {
+            say "  FAIL  {$f}";
+            for (($out ~ $err).lines.tail(15)) -> $l { say "        {$l}" }
+            @fails.push("{$f} 编译失败");
+        }
+    }
+    @fails.List
+}
+
+# ---------------------------------- 主流程 ------------------------------------
+my @failed;
+
+if $do-t {
+    @failed.append(run-suite('t', "单测（zef install 测试阶段跑的就是这一批，强制安静）", True));
+}
+
+if $do-xt {
+    @failed.append(run-suite('xt', "集成测试（重 / 网络 / 故意失败；只判成败不判噪音）", False));
+}
+elsif $do-t {
+    say "";
+    say "===== 跳过 xt/ =====";
+}
+
+if $do-docs {
+    say "";
+    say "===== 文档纪律校验（版本号一致性 / provides 完整性 / bin / Changes） =====";
+    my @df = check-docs();
+    if !@df.elems {
+        say "  ok    版本号三处一致、provides 与 lib/ 互为全集、bin 与依赖清单正常";
+    }
+    else {
+        for @df -> $m { say "  FAIL  {$m}" }
+        @failed.append(@df);
+    }
+    if @*ARGS.grep({ $_ eq '--precommit' }).elems {
+        @failed.append(check-staged-compile());
+    }
+}
+
+# ---------------------------------- 汇总 --------------------------------------
+say "";
+say "=========================== 汇总 ===========================";
+if @failed.elems {
+    say "失败 {@failed.elems} 项：";
+    for @failed -> $f { say "  · {$f}" }
+    say "";
+    say "**回归不通过** —— 修好再提交/推送。";
+    exit 1;
+}
+say "全部通过 ✅（串行判定口径；jobs={$jobs}）";
+exit 0;

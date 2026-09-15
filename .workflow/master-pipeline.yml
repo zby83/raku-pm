@@ -9,9 +9,13 @@
 #        所以必须走 shell@agent 在自有主机上跑。
 #   4. 把下面 step 的 hostGroupID 改成你自己的主机组 ID
 #
-# 【为什么逐个 raku <file>.t 跑，而不用 prove6】
-#   prove6 会把「Subtest N doesn't have a plan」这类无害解析告警当成失败
-#   （exit=1），CI 会常年假红。逐个跑 raku 的退出码才是真实成败信号。
+# 【为什么这里只有一行 raku tools/run-suite.raku】
+#   判定口径必须与本地完全一致，否则「本地绿、CI 红」会让人怀疑门禁本身。
+#   所有规则（逐文件真实退出码、t/ 洁净度守卫、文档纪律、xt/ 可选）都写在
+#   tools/run-suite.raku 里，本地跑它、CI 跑它，是同一条代码路径。
+#     · 为什么不用 prove6：它把「Subtest N doesn't have a plan」这类无害解析
+#       告警当失败（exit=1）→ 常年假红。只有逐个 raku <file> 的退出码才是真信号。
+#     · 想跳过 xt/（含网络/重测试）：在流水线里设 RAKUPM_CI_XT=0。
 # ==============================================================================
 version: '1.0'
 name: master-pipeline
@@ -30,18 +34,16 @@ stages:
       steps:
         - step: shell@agent
           name: run_tests
-          displayName: 运行 t/ 与 xt/
+          displayName: 运行 t/ 与 xt/（tools/run-suite.raku）
           # ↓↓↓ 改成你自己的主机组 ID（Gitee Go → 主机管理）↓↓↓
           hostGroupID: gitee-go
           script: |
             set -u
             REPO_URL="https://gitee.com/skyter10086/raku-pm.git"
             BRANCH="${BRANCH:-master}"
-            RUN_XT="${RAKUPM_CI_XT:-1}"
 
             echo "========== 环境 =========="
             command -v raku || { echo "!! 未找到 raku：请先在主机上安装 Rakudo"; exit 1; }
-            command -v zef  || { echo "!! 未找到 zef：请先在主机上安装 zef"; exit 1; }
             raku -v
 
             WORK="/tmp/rakupm-ci-$$"
@@ -56,48 +58,16 @@ stages:
               tail -20 /tmp/zef-deps.log
             fi
 
-            fail=0
-            # run_suite <dir> <label> <strict_noise>
-            #   strict_noise=1（仅 t/）：除退出码非 0 外，往外喷 ⚠/[RakuPM]
-            #   生产级警告也判失败 —— 钉死 0.36.9 修的「zef install 日志噪音」不许回归。
-            #   每个文件只跑一遍，避免 t/ 被重复执行带来的副作用/双倍耗时。
-            run_suite () {
-              dir="$1"; label="$2"; strict_noise="$3"
-              echo ""
-              echo "========== $label ($dir) =========="
-              for f in "$dir"/*.t; do
-                out=$(raku "$f" 2>&1)
-                rc=$?
-                ok=1; noise=0
-                [ $rc -eq 0 ] || ok=0
-                if [ "$strict_noise" = "1" ] && echo "$out" | grep -qE "⚠|\[RakuPM\]"; then
-                  noise=1
-                fi
-                if [ $ok -eq 1 ] && [ $noise -eq 0 ]; then
-                  printf 'ok    %s\n' "$f"
-                else
-                  printf 'FAIL  %s\n' "$f"
-                  [ $ok -eq 0 ]   && echo "  (测试退出码非 0)"
-                  [ $noise -eq 1 ] && { echo "  (t/ 喷了生产级警告，会搞乱 zef install 日志):"; echo "$out" | grep -E "⚠|\[RakuPM\]" | head -5; }
-                  echo "$out" | tail -25
-                  fail=1
-                fi
-              done
-            }
-
-            # t/ 是 zef install 测试阶段会跑的那批 → 强制洁净度
-            run_suite t "安静单测（zef install 的测试阶段就跑这一批）" 1
-
-            if [ "$RUN_XT" = "1" ]; then
-              # xt/ 含重/网络/故意失败测试，只判成败、不判噪音
-              run_suite xt "集成测试（重 / 网络 / 故意失败）" 0
+            echo "========== 运行门禁（与本地同一条代码路径）=========="
+            rc=0
+            if [ "${RAKUPM_CI_XT:-1}" = "0" ]; then
+              raku tools/run-suite.raku --no-xt || rc=$?
             else
-              echo ""
-              echo "========== 跳过 xt/（RAKUPM_CI_XT=0）=========="
+              raku tools/run-suite.raku || rc=$?
             fi
 
             rm -rf "$WORK"
-            if [ "$fail" -ne 0 ]; then
+            if [ "$rc" -ne 0 ]; then
               echo "!! CI 失败"
               exit 1
             fi

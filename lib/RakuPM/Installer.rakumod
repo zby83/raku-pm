@@ -25,6 +25,8 @@ use RakuPM::Store;
 use RakuPM::Version;
 use RakuPM::Fs;
 use RakuPM::Ledger;
+use RakuPM::Installer::ShellTemplates;
+use RakuPM::Installer::Generations;
 use JSON::Fast;
 
 unit class RakuPM::Installer;
@@ -39,6 +41,7 @@ has $!cur;                               # CompUnit::Repository::Installation（
 has $!ledger;                            # RakuPM::Ledger（installed.json 的唯一读写入口，惰性创建）
                                          # 原先账本读写逻辑在本类与 Client/Cleaner 三处各写一遍
                                          # （6 个样板块），格式演进要同步 6 处 —— 收敛见 Ledger 注释。
+has $!gens;                              # RakuPM::Installer::Generations（<target>/generations/ 的读写）
 
 # ---- P6：原子安装 + 世代回滚 ----
 # 事务是可嵌套的：install-chain 里装 git 依赖时会递归回到 install-chain，
@@ -228,7 +231,7 @@ method cleanup-stage(RakuPM::Distribution $dist --> Nil) {
 #   · 同版本 --force 重装被回滚时，CUR 里那份会被摘掉，此时若 store 里还有
 #     该版本会重新装回（见 rollback-transaction 末尾的补齐）。
 
-method generations-dir(--> IO::Path) { $!target.add('generations') }
+method generations-dir(--> IO::Path) { self!gens.dir }
 
 # 开事务（可嵌套）。返回事务哈希。
 method begin-transaction(Str :$label = 'install' --> Hash) {
@@ -237,20 +240,10 @@ method begin-transaction(Str :$label = 'install' --> Hash) {
 
     @!tx-installed = ();
     @!tx-bins      = ();
-    my $dir = self.generations-dir;
-    $dir.mkdir;
-    my $id  = self!next-generation-id($dir);
+    # before.json 由 Generations.begin 落盘（它同时也把快照放进返回的事务哈希）。
     my $ledger = $!target.add('installed.json');
-    %!tx = (
-        id      => $id,
-        dir     => $dir.add($id),
-        label   => $label,
-        started => DateTime.now.Str,
-        # 事务前的账本快照 —— 回滚的真值来源（没有账本就视作空安装）
-        before  => $ledger.e ?? $ledger.slurp !! '[]',
-    );
-    %!tx<dir>.mkdir;
-    %!tx<dir>.add('before.json').spurt(%!tx<before>);
+    %!tx = self!gens.begin(:$label,
+                           before => ($ledger.e ?? $ledger.slurp !! '[]'));
     %!tx
 }
 
@@ -266,24 +259,15 @@ method commit-transaction(--> Nil) {
     # 本次其实没装任何东西（全是「已安装，跳过」）→ 不留世代，
     # 否则 `raku-pm install` 反复敲会刷出一堆内容相同的空世代。
     if @!tx-installed.elems == 0 {
-        try rm-tree(%tx<dir>);
+        self!gens.discard(%tx);
         %!tx = (); @!tx-installed = (); @!tx-bins = ();
         return;
     }
 
-    %tx<dir>.add('meta.json').spurt(to-json({
-        id         => %tx<id>,
-        label      => %tx<label>,
-        created-at => DateTime.now.Str,
-        started-at => (%tx<started> // ''),
-        installed  => @!tx-installed.map({ "{.<name>} {.<version>}" }).List,
-    }, :sorted-keys));
-
     my $ledger = $!target.add('installed.json');
-    %tx<dir>.add('manifest.json').spurt($ledger.e ?? $ledger.slurp !! '[]');
-
-    self!set-current-generation(%tx<id>);
-    self!prune-generations();
+    self!gens.finish(%tx,
+        ledger-json => ($ledger.e ?? $ledger.slurp !! '[]'),
+        installed   => @!tx-installed.List);
 
     %!tx = (); @!tx-installed = (); @!tx-bins = ();
 }
@@ -309,7 +293,7 @@ method rollback-transaction(--> Nil) {
     #    从 store 装回，避免「账本说装了、实际加载不到」。
     self!restore-missing-from-store(%tx<before>);
     # 5) 丢弃这个半成品世代
-    try rm-tree(%tx<dir>);
+    self!gens.discard(%tx);
 
     %!tx = (); @!tx-installed = (); @!tx-bins = ();
 }
@@ -349,50 +333,23 @@ method cur-has(Str $name, Str $version --> Bool) {
     })
 }
 
-# ---- 世代的读写 ----
-
-method !next-generation-id(IO::Path $dir --> Str) {
-    my @ids = $dir.dir.grep(*.d).map(*.basename).grep(/^ \d+ $/).sort;
-    (@ids ?? @ids[*-1].Int + 1 !! 1).fmt('%06d')
-}
-
 method !set-current-generation(Str $id --> Nil) {
-    self.generations-dir.mkdir;
-    self.generations-dir.add('current').spurt($id);
+    self!gens.set-current($id);
 }
 
 # 当前世代 id（没有世代则空串）
 method current-generation(--> Str) {
-    my $f = self.generations-dir.add('current');
-    $f.e ?? $f.slurp.trim !! ''
+    self!gens.current
 }
 
 # 所有世代（按 id 升序），每条含 id / created-at / label / installed 列表
 method list-generations(--> List) {
-    my $dir = self.generations-dir;
-    return () unless $dir.d;
-    my $cur = self.current-generation;
-    $dir.dir.grep(*.d).map(*.basename).grep(/^ \d+ $/).sort.map(-> $id {
-        my $mf = $dir.add($id).add('meta.json');
-        my %m  = $mf.e ?? ((try from-json($mf.slurp)) // {}) !! {};
-        %(
-            id         => $id,
-            current    => ($id eq $cur),
-            created-at => (%m<created-at> // ''),
-            label      => (%m<label> // ''),
-            installed  => (%m<installed> // []),
-        )
-    }).List
+    self!gens.list
 }
 
 # 只保留最近 $keep 个世代（当前世代永不删）
 method !prune-generations(Int $keep = 10 --> Nil) {
-    my @g = self.list-generations;
-    return if @g.elems <= $keep;
-    for @g[0 ..^ (@g.elems - $keep)] -> %g {
-        next if %g<current>;
-        try rm-tree(self.generations-dir.add(%g<id>));
-    }
+    self!gens.prune($keep);
 }
 
 # 退回到某个世代：让 target 与该世代的 manifest 一致。
@@ -400,7 +357,7 @@ method !prune-generations(Int $keep = 10 --> Nil) {
 #   · 目标世代有、现在没有的版本 → 从 store 装回
 # 装不回（store 里已被 gc 掉）会警告，不中断 —— 直接把世代切成当前。
 method rollback-to(Str $id --> Nil) {
-    my $dir = self.generations-dir.add($id);
+    my $dir = self!gens.generation-dir($id);
     die "没有世代「$id」（用 `raku-pm generations` 看看有哪些）" unless $dir.d;
     my $mf = $dir.add('manifest.json');
     die "世代「$id」缺少 manifest.json（可能是不完整的旧世代）" unless $mf.e;
@@ -715,46 +672,14 @@ method write-self-wrapper(IO::Path $dst, Str :$version = '' --> Nil) {
 }
 method !write-bash-wrapper(IO::Path $dst, Str :$version --> Nil) {
     my $target-abs = $!target.absolute;
-    my $raku-abs   = $*EXECUTABLE.absolute;
-    # 所有路径都用 IO::Path.add 拼，分隔符交给 Raku 按平台处理，不手写 \ 或 /。
-    my $store-abs = $!target.add('store', 'RakuPM').absolute;
-    my $site-abs  = $!target.add('site').absolute;
-    # .bat 的版本是生成时已知的，直接算出完整入口绝对路径（cmd 用反斜杠）。
-    my $entry-abs = $!target.add('store', 'RakuPM', $version, 'bin', 'raku-pm.raku').absolute;
-
-    my $body = "#!/usr/bin/env bash\n" ~
-        "# raku-pm 自包含 wrapper —— 不管软链还是复制都能跑\n" ~
-        "# 自动从 store 里挑最新版的 raku-pm，设好 RAKULIB 后 exec。\n" ~
-        "# target 写死在下面：用户的 RAKUPM_TARGET 一般是 ~/.raku-pm，固定。\n" ~
-        "TARGET='{$target-abs}'\n" ~
-        "STORE='{$store-abs}'\n" ~
-        "# 安装时的 raku 绝对路径作为 fallback（PATH 找不到时用这个）。\n" ~
-        "RAKUPM_RAKU='{$raku-abs}'\n" ~
-        "export RAKULIB=\"inst#{$site-abs}\"\n" ~
-        "# 找 store 里 RakuPM 的最新版本（版本目录名是运行时才挑得出的，\n" ~
-        "# 所以只有这一小段在 bash 里拼）。\n" ~
-        "# GNU sort 支持 -V（semver）；macOS 自带的 BSD sort 没有 -V，报错且无输出\n" ~
-        "# → 出错时退回字典序（store 里的版本目录足够近似，升级重装会重写 wrapper）\n" ~
-        "LATEST=\$(ls -1 \"\$STORE\" 2>/dev/null | sort -V 2>/dev/null | tail -1)\n" ~
-        "if [ -z \"\$LATEST\" ]; then\n" ~
-        "    LATEST=\$(ls -1 \"\$STORE\" 2>/dev/null | sort | tail -1)\n" ~
-        "    fi\n" ~
-        "if [ -z \"\$LATEST\" ]; then\n" ~
-        "    echo \"raku-pm wrapper: \$STORE 里没找到 RakuPM\" >&2\n" ~
-        "    echo \"试试：rm -rf \$TARGET && 重新跑 zef install .\" >&2\n" ~
-        "    exit 1\n" ~
-        "    fi\n" ~
-        "SRC=\"\$STORE/\$LATEST/bin/raku-pm.raku\"\n" ~
-        "if [ ! -f \"\$SRC\" ]; then\n" ~
-        "    echo \"raku-pm wrapper: \$SRC 不存在\" >&2\n" ~
-        "    exit 1\n" ~
-        "    fi\n" ~
-        "# PATH 里有 raku 就用 PATH 里的（自动跟系统更新走），否则用安装时的绝对路径。\n" ~
-        "if command -v raku >/dev/null 2>&1; then\n" ~
-        "    exec raku \"\$SRC\" \"\$@\"\n" ~
-        "else\n" ~
-        "    exec \"\$RAKUPM_RAKU\" \"\$SRC\" \"\$@\"\n" ~
-        "    fi\n";
+    # 三段平台 shell 模板已提到 RakuPM::Installer::ShellTemplates（纯字符串函数，
+    # 不碰文件系统与 CUR，可单独单测）。这里只负责算路径、落盘、打印。
+    my $body = bash-wrapper-body(
+        $target-abs,
+        $!target.add('store', 'RakuPM').absolute,
+        $!target.add('site').absolute,
+        $*EXECUTABLE.absolute,
+    );
 
     # 覆盖旧 wrapper
     try $dst.unlink if $dst.e;
@@ -772,51 +697,13 @@ method !write-bash-wrapper(IO::Path $dst, Str :$version --> Nil) {
 # 写两个并存：cmd 用户用 .bat（并接受 < > 撞墙的现实），PowerShell 用户
 # 把 PATHEXT 加上 .PS1 后就会优先选 .ps1。
 method !write-win-wrappers(IO::Path $dst, Str :$version, :$target-abs, :$raku-abs, :$site-abs, :$entry-abs --> Nil) {
+    # 模板在 RakuPM::Installer::ShellTemplates（.ps1 的 LF->CRLF 也在那边做）。
     my $bat = $dst.IO.parent.add($dst.IO.basename ~ '.bat');
-    my $bat-body = "@echo off\r\n" ~
-        "rem raku-pm wrapper (Windows cmd/PowerShell)\r\n" ~
-        "rem Generated by raku-pm self-install. Pointing to store version {$version}.\r\n" ~
-        "set \"RAKULIB=inst#{$site-abs}\"\r\n" ~
-        "set \"RAKUPM_RAKU={$raku-abs}\"\r\n" ~
-        "rem 先直接调 raku —— cmd 会按 PATHEXT + PATH 顺序自己找；\r\n" ~
-        "rem 不要在前面探测（where 不认 Git Bash 风格的 POSIX 路径 /c/...，\r\n" ~
-        "rem 会误判\"找不到\"，然后 cmd 直接 exit，不触发下面的 fallback）。\r\n" ~
-        "raku \"{$entry-abs}\" %*\r\n" ~
-        "if errorlevel 1 (\r\n" ~
-        "    \"%RAKUPM_RAKU%\" \"{$entry-abs}\" %*\r\n" ~
-        "    )\r\n";
-    $bat.spurt($bat-body);
+    $bat.spurt(win-bat-body($version, $site-abs, $raku-abs, $entry-abs));
     say "==> bin/{$bat.IO.basename} ← Windows .bat wrapper（version={$version}）";
 
-    # 再多写一个 raku-pm.ps1 —— cmd 的 .bat 对带 < > & | % 的参数
-    # 会二次解析（即使用户加了引号也救不回来），PowerShell 用户走
-    # .ps1 入口可绕开 cmd：& raku ... 是 PowerShell 直接 spawn raku
-    # 进程，会按 Windows CRT 规则给参数加引号，< > & | 全程安全。
-    # PowerShell 默认 PATHEXT 是 .COM;.EXE;.BAT;.CMD... 不含 .PS1，
-    # 所以 .ps1 要被命令解析找到，必须先在 PATHEXT 里加 .PS1（最常用：
-    # `[Environment]::SetEnvironmentVariable('PATHEXT',$env:PATHEXT+';.PS1','User')`，
-    # 重开终端生效）。一旦加上，PowerShell 就会优先选 .PS1 而不是 .BAT。
     my $ps1 = $dst.IO.parent.add($dst.IO.basename ~ '.ps1');
-    # 写 ps1 用 LF-only（不要 \r\n）—— Raku 字面量里裸 \r 在某些组合下
-    # 会被词法器搞糊涂（试过 "{\r\n}" 直接 Confused）。PowerShell 不挑
-    # 换行符，LF 一样跑。下面用 "\n" 拼，最后 spurt 时再变 CRLF。
-    # 同样原因：{ 和 } 都要用 \{ \} 转义，否则 Raku 词法器以为在做字符串插值。
-    my $ps1-lf = "# raku-pm wrapper (PowerShell, 优先于 .bat 解析)\n" ~
-        "# Generated by raku-pm self-install. Pointing to store version {$version}.\n" ~
-        "# 跟 .bat 同样的入口/RAKULIB，但用 & raku ... 直接 spawn，不经 cmd，\n" ~
-        "# 所以 < > & | % 都不会被 cmd 当重定向符二次解析。\n" ~
-        "\$env:RAKULIB = 'inst#{$site-abs}'\n" ~
-        "\$env:RAKUPM_RAKU = '{$raku-abs}'\n" ~
-        "# 先用 PATH 里的 raku，找不到再 fallback 到 RAKUPM_RAKU\n" ~
-        "try \{" ~ "\n" ~
-        "    & raku '{$entry-abs}' @args\n" ~
-        "    exit \$LASTEXITCODE\n" ~
-        "\} catch [System.ComponentModel.Win32Exception] \{" ~ "\n" ~
-        "    # raku 不在 PATH 上时 & 抛 Win32Exception；用安装时的绝对路径再来一次\n" ~
-        "    & '{$raku-abs}' '{$entry-abs}' @args\n" ~
-        "    exit \$LASTEXITCODE\n" ~
-        "\}\n";
-    $ps1.spurt($ps1-lf.subst("\n", "\r\n", :g));   # PowerShell 也能跑 LF，CRLF 仅为对齐 .bat
+    $ps1.spurt(win-ps1-body($version, $site-abs, $raku-abs, $entry-abs));
     say "==> bin/{$ps1.IO.basename} ← Windows PowerShell .ps1 wrapper（version={$version}）";
 }
 
@@ -986,6 +873,13 @@ method installed-versions(Str $name --> List) {
 # 账本格式（字段、排序、损坏报错、序列化选项）从此只有一处定义。
 method !ledger {
     $!ledger //= RakuPM::Ledger.new(:path($!target.add('installed.json')));
+}
+
+# 世代目录的读写：全体走 RakuPM::Installer::Generations（惰性创建）。
+# 目录格式（id 分配 / before.json / meta.json / manifest.json / current / 裁剪）
+# 从此只有一处定义 —— 原先散在本类的 6 个私有方法里。
+method !gens {
+    $!gens //= RakuPM::Installer::Generations.new(:dir($!target.add('generations')));
 }
 
 # 惰性创建 CUR::Installation（它是内置类型，不需要 use）
