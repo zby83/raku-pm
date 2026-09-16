@@ -7,6 +7,7 @@
 use JSON::Fast;
 use RakuPM::Spec;
 use RakuPM::Fs;
+use RakuPM::Platform;
 
 unit class RakuPM::Distribution;
 
@@ -446,7 +447,8 @@ method !is-git-url(Str $s --> Bool) {
 # 返回值：是否命中了这个语法（没命中就交给常规解析，保持原行为）。
 method !collect-by-distro(Hash $spec, %h, @external --> Bool) {
     my $hit = False;
-    my @keys = ('by-distro.name', $*DISTRO.name.Str), ('by-kernel.name', $*KERNEL.name.Str);
+    # 平台名走 RakuPM::Platform（唯一读 $*DISTRO/$*KERNEL 的地方，可被测试遮蔽）。
+    my @keys = ('by-distro.name', distro-name()), ('by-kernel.name', kernel-name());
     for @keys -> $pair {
         my $key = $pair[0];
         my $cur = $pair[1].Str;

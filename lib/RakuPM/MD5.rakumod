@@ -18,6 +18,8 @@
 # ^[0-9a-f]{32}$ 时静默回退纯 Raku，指纹永远算得出来。RAKUPM_MD5=raku
 # 强制走纯 Raku（调试/验证用）。
 
+use RakuPM::Platform;
+
 unit module RakuPM::MD5;
 
 # RFC 1321 的 64 个移位位数（原生 int，去装箱）
@@ -131,28 +133,18 @@ sub slurp-bytes(IO::Path $path --> Buf) {
     $buf
 }
 
-# Distro 只提供 is-win，没有 is-macosx —— 这是个真踩过的坑：写
-# `$*DISTRO.is-macosx` 时，Windows 上 is-win 为真、elsif 短路根本走不到，
-# 测试全绿；一到 Linux/macOS 就「No such method 'is-macosx' for invocant of
-# type 'Distro'」，直接崩在 Store 的指纹计算上（md5-file → system-md5）。
-# macOS 识别与 NativeLib.!detect-os 保持一致：看 $*DISTRO.name。
-sub is-macos-distro(--> Bool) {
-    my $n = ($*DISTRO.name // '').lc;
-    so $n.contains('macos') || $n.contains('darwin') || $n.contains('osx')
-}
+# 平台判断统一走 RakuPM::Platform —— 那是全项目唯一读 $*DISTRO 的地方，
+# 因而可以被测试用 `my $*DISTRO = ...` 遮蔽，在 Windows 开发机上真实走进
+# Linux / macOS 两支（见 t/platform.t）。历史教训写在那边模块头注释里：
+# 这里曾经写 `$*DISTRO.is-macosx`（Distro 根本没这个方法），Windows 上
+# is-win 为真、elsif 短路，全套测试全绿；一到 Linux 就崩在 Store 的指纹计算上。
 
 # 用系统 md5 命令算文件指纹；失败/格式不对返回 ''。
 sub system-md5(IO::Path $path --> Str) {
-    my @cmd;
-    if $*DISTRO.is-win {
-        @cmd = ('certutil', '-hashfile', $path.Str, 'MD5');
-    }
-    elsif is-macos-distro() {
-        @cmd = ('md5', '-q', $path.Str);
-    }
-    else {
-        @cmd = ('md5sum', $path.Str);
-    }
+    # 只探测一次：一次调用里平台不会变，旧实现分两处各判一次。
+    my $os = os-key();
+
+    my @cmd = md5-command($path, $os);
 
     my $proc = try { run(@cmd, :out, :err) };
     return '' unless $proc ~~ Proc;
@@ -161,19 +153,9 @@ sub system-md5(IO::Path $path --> Str) {
     my $code = try { $proc.exitcode } // -1;
     return '' unless $code == 0;
 
-    my $hex;
-    if $*DISTRO.is-win {
-        # certutil 输出第二行是哈希值
-        $hex = $out.lines[1] // '';
-    }
-    elsif is-macos-distro() {
-        $hex = $out.lines[0] // '';
-    }
-    else {
-        # md5sum: "<hex>  <file>"
-        $hex = $out.words[0] // '';
-    }
-    $hex = $hex.trim.lc;
+    # 输出格式各平台不同（certutil 第二行 / md5 -q 第一行 / md5sum 第一个词），
+    # 由 Platform.parse-md5-output 按平台取 —— 那边可被遮蔽测试覆盖。
+    my $hex = parse-md5-output($out, $os).trim.lc;
     return '' unless $hex ~~ /^ <[0..9 a..f]> ** 32 $/;
     $hex
 }

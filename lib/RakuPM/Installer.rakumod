@@ -25,6 +25,7 @@ use RakuPM::Store;
 use RakuPM::Version;
 use RakuPM::Fs;
 use RakuPM::Ledger;
+use RakuPM::Platform;
 use RakuPM::Installer::ShellTemplates;
 use RakuPM::Installer::Generations;
 use JSON::Fast;
@@ -714,7 +715,7 @@ method promote-to-site-bin(IO::Path $wrapper, IO::Path :$site-bin? --> Bool) {
 # 不调 which（which 在跨平台/断链时不可靠，是 0.18.0~0.19.0 一连串 bug 的根源）。
 method write-self-wrapper(IO::Path $dst, Str :$version = '' --> Nil) {
     self!write-bash-wrapper($dst, :$version);
-    if $*DISTRO.is-win {
+    if is-windows() {
         # site-abs / entry-abs / target-abs / raku-abs 各自重算（带连字符的 named
         # 参数得写全：site-abs => $site-abs，不能用 :$site-abs 简写 —— 编译器不会
         # 报错但接收端拿到 undef；这一行就当文档留下）。

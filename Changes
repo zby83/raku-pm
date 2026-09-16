@@ -1,5 +1,70 @@
 # Changes
 
+## 0.47.0 - 2026-09-16
+
+落地审查报告遗留项 **H9（平台分支不可达）**，顺带修掉用户报的 `raku-pm version`
+在 Linux 上喷 `Use of Nil in string context`。**无破坏性变更**；`--os=` 现在会校验取值。
+
+### 新能力：`RakuPM::Platform` —— 平台差异的唯一出处
+
+- 要解决的问题：`if $*DISTRO.is-win { ... } else { ... }` 在当前平台上是**单向短路**的，
+  非当前平台那一半代码在开发机上**永远跑不到**，错误也就永远测不出来。项目真实栽过：
+  `MD5.system-md5` 里写了 `$*DISTRO.is-macosx`（`Distro` 根本没这个方法），Windows 上
+  `is-win` 为真、`elsif` 直接短路，全套测试全绿；一到 Linux 就
+  「No such method 'is-macosx'」崩在 Store 的内容指纹计算上。
+- 做法：把「这台机器是什么平台」收敛成一个模块。`os-key` / `is-windows` / `is-macos` /
+  `path-list-sep` / `env-dirs` / `exec-suffixes` / `find-executable` / `native-path`（MSYS
+  路径转换）/ `which-command` / `kill-tree`（taskkill vs SIGKILL）/ `library-file-names` /
+  `library-search-paths` / `linux-family` / `md5-command` / `parse-md5-output` 全在这里，
+  一律**调用时**读 `$*DISTRO`。
+- 因此测试能用 `my $*DISTRO = Distro.new(:name('linux'))` 词法遮蔽，在任意一台机器上把
+  三个平台的分支**真跑一遍**（Raku 的动态变量查找是运行期的，能穿透进被调模块）。
+- 消费方全部改为调用它（`MD5` / `NativeLib` / `Client` / `Client::Tester` /
+  `Client::Reporter` / `Client::SelfManager` / `Installer` / `Distribution`）。
+  `NativeLib` 的公开方法（`os-key` / `os-label` / `package-key` / `candidates` /
+  `search-paths`）签名不变，只把实现委托过去。
+- 途中修掉两个真实缺陷：① `os-key` 若只信 `$*DISTRO.is-win`，遮蔽成 `win32` 会被误判成
+  linux（Rakudo 只把 name `mswin32` 判成 win）→ 补 name 判据；② `native-path` 原先**无
+  条件**做 MSYS 转换，在 Linux 上会把合法的绝对路径 `/c/foo` 篡改成 `C:\foo` → 改为按平台门控。
+- `--os=` 现在**校验取值**：只认 win32/windows、darwin/macos/osx、linux/unix；拼错直接报错。
+  （`resolve-os` 对认不出的值会回落到本机 —— 静默判错平台比报错更糟。）
+- 回归：新增 `t/platform.t`（94 例，三平台 × 每个函数 + 消费方跟随遮蔽 + 真实 md5 输出
+  样本解析 + kill-tree 契约与真杀 + 遮蔽不泄漏）、`t/platform-centralized.t`（12 例，
+  禁止 `lib/` 除 Platform 外再直接用 `$*DISTRO`/`$*KERNEL`，并反向要求 Platform 自己确实在读）。
+
+### 修复：`raku-pm version` 在 Linux 上的 `Use of Nil in string context`
+
+- 现场：0.46.1 在 Linux 上每次 `raku-pm version` 都在 stderr 多一行警告，报的行号指向
+  `bin/raku-pm.raku` 第 76 行 —— 而那行看起来毫无字符串插值。
+- 根因：76-77 行是**一条跨行语句**
+  `return ($d.meta<version> // ...) if $d.meta<name> eq 'RakuPM';`。
+  `eq` 是**字符串比较**，会对左操作数调 `.Str`；某些已装发行版的 meta 里没有 `name`
+  字段 → `Nil` → 警告。Rakudo 报的是这条语句的**起始行**，所以指到 76。
+- 改法：`next unless (($d.meta<name> // '') eq 'RakuPM')`。项目里 20+ 处读 CUR 元数据的
+  地方本来就都写了 `// ''`，只有 CLI 这一处漏了。
+- 新增 `t/meta-definedness.t`（8 例）：同一份探针只差一行守卫，证明那行守卫是承重的；
+  外加全库静态检查（禁止 `meta<...>` 直接 `eq`/`ne`），并修掉 `xt/skip-installed.t`
+  里最后一处同类写法。
+
+### 修复：Linux 上的测试超时看门狗从未生效（做 H9 时挖出来的）
+
+- 现场：把 Tester 的超时杀进程抽成 `Platform.kill-tree` 后，`xt/tester-async.t` 场景 3
+  （`sleep 30` 的测试应被看门狗杀掉、安装应在远小于 30s 内返回）**跑了 60.95s**。
+- 查下去发现两件事：① 我抽出来时把签名写成 `Proc $p`，而调用点传的是
+  `$proc.start()` 返回的 **Promise** → 类型检查失败 → 异常在 Promise 的 `.then`
+  回调里被静默吞掉 → 根本没杀；② 更要紧的是**回看基线**：0.46.1 的 Unix 分支写的是
+  `try $p.kill(9)`，而那里的 `$p` **本来就是 Promise**（`Promise` 没有 `.kill`）——
+  也就是说**超时看门狗在 Linux/macOS 上从来没有生效过**，只是被 `try` 吞得无声无息。
+  Windows 分支只用 `$pid`（走 taskkill）、碰都不碰这个参数，所以开发机上永远发现不了。
+- 改法：`kill-tree` 的第一个参数改成 `$proc where *.can('kill')`（既在**平台分支之前**
+  拒绝传错对象，又允许测试传替身对象），调用点改传 `$proc`。
+- 这条也顺手说明了 H9 的价值：它与 `is-macosx` 那次是同一类 —— **非当前平台的分支
+  没有任何验证**，错误就长期潜伏在用户那边。
+- 回归：`t/platform.t` 新增三个断言（误传 Promise 立刻抛；Unix 分支调 `kill(9)`；
+  Windows 分支不调 `.kill`），并**真起一个睡 3600s 的子进程真杀一次**（0.2s 见效）。
+  变异验证：把 Unix 分支改成 `kill(0)` → 变红；把 Tester 调用点退回传 Promise →
+  `xt/tester-async.t` 场景 3 变红（即本次那个回归本身）。
+
 ## 0.46.1 - 2026-09-16
 
 修 0.46.0 引入的检查器健壮性隐患：**heredoc 遮蔽改为两遍扫描**。

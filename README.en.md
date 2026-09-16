@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.46.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.47.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -215,8 +215,17 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
         │   └── RakuPM::Installer::ShellTemplates  the three platform shell templates
         │                               (bash / cmd .bat / PowerShell .ps1 — pure string functions)
         │
+        ├── RakuPM::Platform        the ONLY source of platform differences (H9)
+        │                           OS detection / path-list separator / executable
+        │                           suffixes / MSYS paths / process killing / library
+        │                           search paths / md5 command & output format.
+        │                           Every function reads $*DISTRO at call time, so tests
+        │                           can shadow it (`my $*DISTRO = Distro.new(:name('linux'))`)
+        │                           and really exercise all three platform branches anywhere.
+        │
         ├── RakuPM::NativeLib       system library (:from<native>) probing
         │                           logical name → per-OS file names + search paths + install command
+        │                           (all platform knowledge delegated to RakuPM::Platform)
         │
         ├── RakuPM::Cleaner         cache cleanup (`clean` / `gc`): decides which
         │                           versions are still in use; dry-run by default

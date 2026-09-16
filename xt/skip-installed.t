@@ -326,7 +326,10 @@ LEAVE { rmrf($tmp) }
        '构造不一致：账本无、site 有';
     ok try { CompUnit::Repository::Installation.new(
               :prefix($client.installer.repo-prefix.absolute)
-           ).installed.first({ $_.meta<name> eq 'Adopted' }).defined },
+           # (meta<name> // '') 兜 undefined：`eq` 是字符串比较，读到没有 name
+           # 字段的发行版会喷 "Use of Nil in string context"（t/meta-definedness.t
+           # 有专门守卫，禁的就是裸写 meta<...> eq）。
+           ).installed.first({ (($_.meta<name> // '') eq 'Adopted') }).defined },
        '构造不一致：自家 site 仍认得 Adopted';
 
     # 注入自家 site chain，模拟生产路径 RAKULIB 包含自家 site 的场景

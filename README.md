@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.46.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.47.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -175,8 +175,16 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │   └── RakuPM::Installer::ShellTemplates   bin wrapper 的三段平台 shell 模板
         │                                （bash / cmd .bat / PowerShell .ps1，纯字符串函数）
         │
+        ├── RakuPM::Platform        平台差异的【唯一】出处（H9）
+        │                           系统判别 / 路径分隔符 / 可执行后缀 / MSYS 路径 /
+        │                           强杀进程 / 库搜索路径 / md5 命令与输出格式
+        │                           一律在调用时读 $*DISTRO，故测试能用
+        │                           `my $*DISTRO = Distro.new(:name('linux'))`
+        │                           遮蔽，在任意机器上把三个平台的分支真跑一遍
+        │
         ├── RakuPM::NativeLib       系统本地库（:from<native>）探测
         │                           逻辑名 → 各系统文件名 + 搜索路径 + 安装命令
+        │                           （平台知识全部委托给 RakuPM::Platform）
         │
         ├── RakuPM::FileLock        跨进程文件锁（flock）：写命令串行化
         │                           可重入、超时报错、进程被杀自动释放

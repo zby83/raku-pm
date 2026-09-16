@@ -16,6 +16,16 @@
 # （github:raku-community-modules/NativeLibs）在做类似的事。
 
 use RakuPM::Fs;
+use RakuPM::Platform;
+
+# 本类也有 os-key / os-label / package-key 三个【同名方法】，而 Raku 里
+# `is export` 的 sub 不能用 `RakuPM::Platform::xxx` 全限定名引用
+# （实测报 "Could not find symbol '&xxx' in 'RakuPM::Platform'"），
+# 方法体里裸写 `os-key()` 又让人分不清是导入的 sub 还是 self.os-key。
+# 所以在类定义【之前】先把这三个 sub 存成词法别名，方法体用别名调用，无歧义。
+my &plat-resolve-os  = &resolve-os;
+my &plat-os-label    = &os-label;
+my &plat-package-key = &package-key;
 
 # ============ heredoc / 多行字符串识别（runtime-native-libs 专用）============
 #
@@ -253,17 +263,9 @@ my %LIBS =
     ),
 ;
 
-# Linux 发行版族：把 $*DISTRO.name / desc 里的关键词归到包管理器族。
-# 因为 apt / dnf / pacman / apk / zypper 的包名各不相同，给错命令等于没给。
-my %FAMILY =
-    debian => ('debian', 'ubuntu', 'mint', 'raspbian', 'pop', 'elementary',
-               'kali', 'devuan'),
-    rhel   => ('rhel', 'centos', 'fedora', 'rocky', 'almalinux', 'amzn',
-               'redhat', 'amazon'),
-    arch   => ('arch', 'manjaro', 'endeavouros', 'artix', 'garuda'),
-    alpine => ('alpine',),
-    suse   => ('suse', 'opensuse', 'sled'),
-;
+# Linux 发行版族（debian/rhel/arch/alpine/suse）的识别表与算法已上移到
+# RakuPM::Platform（%FAMILY + linux-family）—— 「哪个发行版算哪个包管理器族」
+# 本身就是平台知识，且只有放在那边才能被 t/platform.t 用 `my $*DISTRO` 遮蔽验证。
 
 # ============ 系统识别 ============
 
@@ -273,43 +275,24 @@ my %FAMILY =
 has Str $.os     = '';
 has Str $.distro = '';
 
-# 'win32' | 'darwin' | 'linux'（其余 Unix 也归到 linux 这一支，规则一致）
+# 'win32' | 'darwin' | 'linux'。
+# 显式 --os= 优先（windows / macos 等别名由 Platform 规范化），认不出来则探测本机。
+# 这里用全限定名调 Platform：本类也有同名方法（os-key/os-label/package-key），
+# 裸写会解析到导入的 sub，读起来有歧义。
 method os-key(--> Str) {
-    $!os && $!os.lc ne 'auto' ?? $!os.lc !! self!detect-os
-}
-
-method !detect-os(--> Str) {
-    return 'win32'  if $*DISTRO.is-win;
-    my $n = ($*DISTRO.name // '').lc;
-    return 'darwin' if $n.contains('macos') || $n.contains('darwin') || $n.contains('osx');
-    'linux'
+    plat-resolve-os($!os)
 }
 
 method os-label(--> Str) {
-    given self.os-key {
-        when 'win32'  { 'Windows' }
-        when 'darwin' { 'macOS'   }
-        default       { 'Linux/Unix' }
-    }
+    plat-os-label(self.os-key)
 }
 
-# Linux 发行版族（debian/rhel/arch/alpine/suse），认不出来就给泛用 'linux'。
-# 只在 Linux 上有意义；Windows/macOS 请直接用 package-key。
-method !linux-family(--> Str) {
-    return 'linux' unless self.os-key eq 'linux';
-    my $n = ($!distro || $*DISTRO.name // '').lc;
-    # 强制指定 distro 时不再参考 desc，避免真实机器的描述串干扰测试结果
-    my $d = $!distro.chars ?? '' !! ($*DISTRO.desc // '').lc;
-    for %FAMILY.kv -> $fam, @names {
-        return $fam if @names.first({ $n.contains($_) || $d.contains($_) });
-    }
-    'linux'
-}
-
-# 决定用哪套安装命令的键：
+# 决定用哪套「安装本地库」命令的键：
 #   Windows → 'win32'，macOS → 'darwin'，Linux → 发行版族（debian/rhel/arch…）
+# $!distro 为空时 Platform 拿本机 $*DISTRO 的名字/描述兜底；强制指定 distro 时
+# 不参考 desc（避免真实机器的描述串干扰测试结果 —— 原语义保持）。
 method package-key(--> Str) {
-    self.os-key eq 'linux' ?? self!linux-family !! self.os-key
+    plat-package-key(:os(self.os-key), :name($!distro))
 }
 
 # ============ 文件名解析 ============
@@ -327,97 +310,20 @@ method candidates(Str $lib --> List) {
         return @known.List;
     }
 
-    # 未知库：走通用命名规则。注意 Windows 是「不需要 lib 前缀」的那一支。
-    given self.os-key {
-        when 'win32'  { ("$key.dll", "lib$key.dll") }
-        when 'darwin' { ("lib$key.dylib", "$key.dylib") }
-        default       { ("lib$key.so", "$key.so") }
-    }
+    # 未知库：走通用命名规则（Windows 是不加 lib 前缀的那一支）。
+    # 规则本身在 Platform（那边三个平台都能被遮蔽测试覆盖）。
+    library-file-names($key, self.os-key)
 }
 
 # ============ 搜索路径 ============
 
-# 本系统的库搜索路径（按可能性排序）
+# 本系统的库搜索路径（按可能性排序）。
+# 具体是哪些目录完全是平台知识（Windows 的 DLL 搜索顺序与系统目录、macOS 的
+# Homebrew/MacPorts、Debian 的多架构目录），已全部上移到
+# RakuPM::Platform.library-search-paths —— 在那边三个平台都能被遮蔽测试覆盖，
+# 而留在这里的话，Windows 开发机永远走不到 darwin/linux 两支。
 method search-paths(--> List) {
-    my @raw = do given self.os-key {
-        when 'win32' {
-            # Windows 找 DLL 的顺序：① 可执行文件所在目录 ② 系统目录 ③ PATH …
-            # ① 正是【rakudo 的 bin 目录】（raku.exe 就在那儿）——
-            #    zef / 各发行版常把配套的 DLL 直接放在 <rakudo>/bin 下
-            #    （本机实测就有 moar.dll / readline.dll / libwinpthread-1.dll …），
-            #    NativeCall 加载时也能找到，但 raku-pm 的检查原先只看 PATH 与
-            #    系统目录，于是把一个【明明可用】的库报成「未找到」。
-            #    所以这一项必须放进来，且优先于 PATH。
-            ( self!rakudo-bin-dirs,
-              'C:/Windows/System32', 'C:/Windows/SysWOW64',
-              self!env-dirs('PATH', ';'),
-              'C:/vcpkg/installed/x64-windows/bin',
-              'C:/vcpkg/installed/x86-windows/bin',
-            ).flat
-        }
-        when 'darwin' {
-            ( self!env-dirs('DYLD_LIBRARY_PATH', ':'),
-              self!env-dirs('DYLD_FALLBACK_LIBRARY_PATH', ':'),
-              '/opt/homebrew/lib',      # Apple Silicon 的 Homebrew
-              '/usr/local/lib',         # Intel Mac 的 Homebrew
-              '/opt/local/lib',         # MacPorts
-              '/usr/lib',
-            ).flat
-        }
-        default {
-            ( self!env-dirs('LD_LIBRARY_PATH', ':'),
-              '/usr/local/lib', '/usr/lib', '/lib',
-              '/usr/lib64', '/lib64',
-              self!multiarch-dirs,
-            ).flat
-        }
-    };
-
-    # 去掉结尾的分隔符，避免拼出双斜杠。Windows 的 PATH 条目常以【反斜杠】结尾
-    # （C:\foo\），原先只处理了正斜杠，反斜杠会漏掉。
-    @raw.grep({ .defined && .chars > 1 })    # 过滤 PATH 里的垃圾条目（如单独的 "C"）
-        .map({ .subst(/ <[\\/]> $ /, '') })
-        .unique
-        .List
-}
-
-# rakudo 的 bin 目录（raku.exe 所在目录）。
-# Windows 的 DLL 搜索顺序第一条就是【可执行文件所在目录】，所以放在
-# <rakudo>/bin 下的 DLL（moar.dll、readline.dll，以及各发行版自己拷进去的
-# sqlite3.dll 之类）NativeCall 加载得到 —— 检查路径必须包含它。
-# 取不到就返回空，不影响其它搜索路径。
-method !rakudo-bin-dirs(--> List) {
-    my @out;
-    try {
-        my $bin = $*EXECUTABLE.absolute.IO.parent;
-        @out.push($bin.absolute) if $bin.defined && $bin.d;
-    }
-    @out.unique.List
-}
-
-# 读环境变量里的目录列表（Windows 用分号分隔，Unix 用冒号）
-method !env-dirs(Str $name, Str $sep --> List) {
-    my $v = %*ENV{$name};
-    return () unless $v.defined && $v.chars;
-    $v.split($sep).grep(*.chars).List
-}
-
-# Debian/Ubuntu 的多架构目录（x86_64-linux-gnu、aarch64-linux-gnu 等）。
-# 现代 Debian 系把库全挪到了这里，只搜 /usr/lib 会漏掉。
-method !multiarch-dirs(--> List) {
-    my @archs = 'x86_64-linux-gnu', 'aarch64-linux-gnu', 'arm-linux-gnueabihf',
-                'i386-linux-gnu', 'riscv64-linux-gnu';
-    my @out;
-    for '/usr/lib', '/lib' -> $base {
-        @out.append(@archs.map({ "$base/$_" }));
-    }
-    # 机器上真实存在的架构目录优先（用 dir 反查，避免猜错）
-    my $ul = '/usr/lib'.IO;
-    if $ul.d {
-        @out.append($ul.dir.grep({ .d && .basename.ends-with('-linux-gnu') })
-                          .map(*.Str));
-    }
-    @out.List
+    library-search-paths(self.os-key)
 }
 
 # ============ 探测 ============

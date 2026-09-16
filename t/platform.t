@@ -1,0 +1,236 @@
+use Test;
+use lib $*PROGRAM.parent.parent.add('lib').Str;
+use RakuPM::Platform;
+use RakuPM::NativeLib;
+
+# H9：平台分支的可达性测试。
+#
+# 背景（审查报告 H9 / 项目真实事故）：`if $*DISTRO.is-win { ... } else { ... }`
+# 这类分支在当前平台上是【单向短路】的 —— Windows 开发机上 else 分支永不执行，
+# 于是它的错误永远测不出来。项目真实栽过：MD5.system-md5 里写了
+# `$*DISTRO.is-macosx`（Distro 根本没有这个方法），Windows 上 is-win 为真、
+# elsif 短路，全套测试全绿；一到 Linux 就崩在 Store 的内容指纹计算上。
+#
+# 做法：所有平台差异都收敛到 RakuPM::Platform，而它的函数一律在【调用时】
+# 读 $*DISTRO；于是用 `my $*DISTRO = Distro.new(:name(...))` 词法遮蔽，就能在
+# 任何一台机器上把三个平台的分支都真跑一遍。这个文件就是那套矩阵。
+#
+# 本文件必须保持安静（t/ 是 zef install 会跑的那批）——只用 is/ok，不喷生产级警告。
+
+my $real-os = os-key();          # 本机真实平台，最后用来验收「遮蔽没有泄漏」
+my @OS = <win32 darwin linux>;
+
+# 各平台的期望值。三列都写全，是为了让「加一个平台维度」时非改不可。
+my %EX =
+    win32 => %(
+        label    => 'Windows',
+        sep      => ';',
+        suffixes => ('', '.exe', '.bat', '.cmd', '.ps1'),
+        libs     => ('demo.dll', 'libdemo.dll'),
+        win      => True,  mac => False, linux => False,
+        which    => 'where',
+        path-in  => '/c/Users/foo',
+        path-out => "C:\\Users\\foo",
+        # Windows 找 DLL 的第一条就是 rakudo 的 bin 目录
+        in-paths => 'C:/Windows/System32',
+    ),
+    darwin => %(
+        label    => 'macOS',
+        sep      => ':',
+        suffixes => ('',),
+        libs     => ('libdemo.dylib', 'demo.dylib'),
+        win      => False, mac => True,  linux => False,
+        which    => 'which',
+        # macOS/Linux 上 /c/Users/foo 是【合法绝对路径】，绝不能被篡改成 C:\...
+        path-in  => '/c/Users/foo',
+        path-out => '/c/Users/foo',
+        in-paths => '/opt/homebrew/lib',
+    ),
+    linux => %(
+        label    => 'Linux/Unix',
+        sep      => ':',
+        suffixes => ('',),
+        libs     => ('libdemo.so', 'demo.so'),
+        win      => False, mac => False, linux => True,
+        which    => 'which',
+        path-in  => '/c/Users/foo',
+        path-out => '/c/Users/foo',
+        in-paths => '/usr/lib',
+    ),
+;
+
+# ---------- 1. 遮蔽本身生效（后面所有断言的前提）----------
+for @OS -> $os {
+    my $*DISTRO = Distro.new(:name($os));
+    is $*DISTRO.name.Str, $os,
+       "遮蔽 \$*DISTRO 生效：name=$os（不生效则本文件全部假绿）";
+    is os-key(), $os, "os-key() 跟随遮蔽 → $os";
+}
+
+# ---------- 2. 平台函数矩阵：三平台都走一遍 ----------
+for @OS -> $os {
+    my %e = %EX{$os};
+    my $*DISTRO = Distro.new(:name($os));
+
+    is os-label(),            %e<label>,              "[$os] os-label()";
+    is path-list-sep(),       %e<sep>,                "[$os] 环境变量目录分隔符";
+    is exec-suffixes(),       %e<suffixes>.List,      "[$os] 可执行文件候选后缀";
+    is library-file-names('demo'), %e<libs>.List,     "[$os] 通用库文件名规则";
+    is is-windows(),          %e<win>,                "[$os] is-windows()";
+    is is-macos(),            %e<mac>,                "[$os] is-macos()";
+    is is-linux(),            %e<linux>,              "[$os] is-linux()";
+    is which-command(),       %e<which>,              "[$os] which/where";
+
+    # 路径形态：只有 Windows 才做 MSYS 转换
+    is native-path(%e<path-in>).Str, %e<path-out>,
+       "[$os] native-path()（Windows 转 MSYS，Unix 原样保留）";
+
+    # 库搜索路径
+    my @sp = library-search-paths();
+    ok @sp.elems > 0,                    "[$os] 库搜索路径非空";
+    # 用【完全相等】而不是 contains：一条路径打错字（/opt/homebrew/libX）仍然
+    # contains /opt/homebrew/lib（前缀也是子串），contains 会把这种 bug 放过去。
+    # 这条断言被变异验证抓过一次，别改回去。
+    ok @sp.grep({ $_ eq %e<in-paths> }).elems > 0,
+       "[$os] 搜索路径含 %e<in-paths>（完全相等）";
+    is @sp.grep({ .chars <= 1 }).elems, 0, "[$os] 搜索路径无垃圾条目";
+    is @sp.elems, @sp.unique.elems,        "[$os] 搜索路径已去重";
+    is @sp.grep({ $_ ~~ / <[\\\/]> $ / }).elems, 0, "[$os] 搜索路径已去尾部斜杠";
+
+    # ---------- 3. 消费方必须跟着走（这才是「分支可达」的证明）----------
+    my $nl = RakuPM::NativeLib.new;
+    is $nl.os-key(),   $os,       "[$os] NativeLib.os-key 跟随遮蔽";
+    is $nl.os-label(), %e<label>, "[$os] NativeLib.os-label 跟随遮蔽";
+    is $nl.candidates('demo'), %e<libs>.List,
+       "[$os] NativeLib.candidates 用该平台的命名规则";
+    ok $nl.search-paths().elems > 0, "[$os] NativeLib.search-paths 非空";
+}
+
+# ---------- 4. 系统 md5：命令与输出格式（非当前平台平时根本跑不到）----------
+{
+    my $p = '/tmp/x.bin'.IO;
+    is md5-command($p, 'win32'),  ('certutil', '-hashfile', '/tmp/x.bin', 'MD5'),
+       'win32 用 certutil -hashfile ... MD5';
+    is md5-command($p, 'darwin'), ('md5', '-q', '/tmp/x.bin'),
+       'darwin 用 md5 -q';
+    is md5-command($p, 'linux'),  ('md5sum', '/tmp/x.bin'),
+       'linux 用 md5sum';
+
+    # 用各平台【真实输出样本】验解析——这是最容易写错、又最难在本机发现的一环
+    my $certutil = "MD5 hash of file C:\\x\\y.bin:\n"
+                 ~ "d41d8cd98f00b204e9800998ecf8427e\n"
+                 ~ "CertUtil: -hashfile command completed successfully.\n";
+    is parse-md5-output($certutil, 'win32').trim,
+       'd41d8cd98f00b204e9800998ecf8427e', 'certutil 输出取第二行';
+
+    is parse-md5-output("900150983cd24fb0d6963f7d28e17f72\n", 'darwin').trim,
+       '900150983cd24fb0d6963f7d28e17f72', 'md5 -q 输出取第一行';
+
+    is parse-md5-output("900150983cd24fb0d6963f7d28e17f72  /tmp/x.bin\n", 'linux').trim,
+       '900150983cd24fb0d6963f7d28e17f72', 'md5sum 输出取第一个词';
+
+    # 三种输出的实际 hex 都是同一份内容的摘要：解析结果必须一致
+    my @hex = (
+        parse-md5-output($certutil, 'win32').trim,
+        parse-md5-output("d41d8cd98f00b204e9800998ecf8427e\n", 'darwin').trim,
+        parse-md5-output("d41d8cd98f00b204e9800998ecf8427e  any\n", 'linux').trim,
+    );
+    is @hex.unique.elems, 1, '三种平台输出解析出同一个摘要';
+}
+
+# ---------- 5. 显式 --os 覆盖：不受遮蔽影响 ----------
+{
+    my $*DISTRO = Distro.new(:name('win32'));   # 假装在 Windows
+    is resolve-os('linux'), 'linux', '显式 --os=linux 覆盖当前平台';
+    is package-key(:os<linux>, :name<ubuntu>), 'debian',
+       '--os=linux --distro=ubuntu → debian 族';
+    is path-list-sep('linux'), ':',  '显式 os 决定分隔符';
+    is path-list-sep('win32'), ';',  '显式 os=win32 → 分号';
+}
+
+# ---------- 5b. kill-tree：契约 + 真杀一次 ----------
+#
+# 为什么要单测：这个错误【在 Windows 上几乎不可能被发现】—— Windows 分支只用
+# $pid（走 taskkill），碰都不碰第一个参数；而 Unix 分支用 try 包着，「传错对象」
+# 会被 try 吞掉、静默不杀。0.46.1 的 Unix 超时看门狗从未生效就是这么来的
+# （那时传的是 start() 返回的 Promise，而 Promise 没有 .kill）。
+# 对策有两层，这里把两层都钉住：
+#   ① 签名写严（Proc::Async）→ 传错对象在**平台分支之前**就抛类型错；
+#   ② 下面真起一个长睡子进程、真的杀掉它 → 当前平台那条分支是**真跑过**的。
+{
+    # ① 误传 Promise 必须【立刻】抛错，而不是被 try 静默吞掉
+    my $prom = start { 1 };
+    dies-ok { kill-tree($prom, 999999) },
+        '误传 Promise（没有 .kill）立刻抛错，不会被静默吞掉';
+    await $prom;
+}
+
+{
+    # ② 两个平台分支各调什么 —— 用替身对象记录收到的信号（所以签名用
+    #    `where *.can('kill')` 而不是具体类型：替身才有机会被传进去）。
+    my class FakeProc {
+        has Int $.signal = 0;
+        method kill(Int $sig) { $!signal = $sig }
+    }
+
+    {
+        my $*DISTRO = Distro.new(:name('linux'));
+        my $fake = FakeProc.new;
+        kill-tree($fake, 999999);
+        is $fake.signal, 9, 'Unix 分支调 Proc.kill(9)（SIGKILL）';
+    }
+
+    {
+        # Windows 分支走 taskkill，【不碰】第一个参数 —— 这正是「传错对象」
+        # 在 Windows 上查不出来的原因（假 PID，taskkill 只会报错、无副作用）
+        my $*DISTRO = Distro.new(:name('win32'));
+        my $fake = FakeProc.new;
+        kill-tree($fake, 999999);
+        is $fake.signal, 0, 'Windows 分支不调 Proc.kill（走 taskkill）';
+    }
+}
+
+{
+    # ③ 真杀一次：起一个睡 3600 秒的子进程，看 kill-tree 能否让它立刻结束。
+    # 用当前平台（不遮蔽）—— 这样验的就是本机实际会走的那条分支。
+    my $proc = Proc::Async.new($*EXECUTABLE.Str, '-e', 'sleep 3600');
+    my $started = $proc.start;
+    my $pid = await $proc.pid;
+    ok $pid.defined, '拿到子进程 PID（kill-tree 的 Windows 分支要用）';
+
+    my $t0 = now;
+    kill-tree($proc, $pid);
+    my $exited = await Promise.anyof($started, Promise.in(20));
+    my $elapsed = now - $t0;
+
+    ok $exited.defined, '长睡子进程被杀掉了（20 秒内退出）';
+    ok $elapsed < 15, "kill-tree 见效很快（{$elapsed.round(0.1)}s，远小于 3600s）";
+}
+
+# ---------- 6. os 名别名归一化 ----------
+{
+    is normalize-os-key('Windows'), 'win32',  'Windows → win32';
+    is normalize-os-key('macOS'),   'darwin', 'macOS → darwin';
+    is normalize-os-key('osx'),     'darwin', 'osx → darwin';
+    is normalize-os-key('linux'),   'linux',  'linux → linux';
+    is normalize-os-key('auto'),    '',       'auto → 交回自动探测';
+    is normalize-os-key('haiku'),   '',       '不认识 → 交回自动探测';
+    is resolve-os('haiku'), $real-os,         '不认识的值回落到本机（不静默判错）';
+}
+
+# ---------- 7. 遮蔽不泄漏：循环结束后必须回到本机 ----------
+is os-key(), $real-os, '全部遮蔽块结束后，os-key() 回到本机真实平台';
+
+# 覆盖率自检：NativeLib 的 %LIBS 表三平台都有条目（防止新加库时漏一列）
+{
+    my $w = RakuPM::NativeLib.new(:os<win32>);
+    my $d = RakuPM::NativeLib.new(:os<darwin>);
+    my $l = RakuPM::NativeLib.new(:os<linux>);
+    for <sqlite3 openssl zlib> -> $lib {
+        ok $w.candidates($lib).elems > 0, "已知库 $lib 有 win32 候选";
+        ok $d.candidates($lib).elems > 0, "已知库 $lib 有 darwin 候选";
+        ok $l.candidates($lib).elems > 0, "已知库 $lib 有 linux 候选";
+    }
+}
+
+done-testing;

@@ -4,6 +4,7 @@ use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::MD5;
 use RakuPM::Fs;
+use RakuPM::Platform;
 
 unit role RakuPM::Client::SelfManager;
 # raku-pm 的默认上游 git 仓库。self-upgrade 不依赖是否把 RakuPM 发布到
@@ -263,7 +264,7 @@ method !upgrade-from-git(Str $repo-dir, Bool :$dry = False, Bool :$no-test = Fal
     #    但 Windows 默认 PATHEXT 是 .COM;.EXE;.BAT;.CMD... 不含 .PS1，
     #    所以 `raku-pm` 仍然会走 .bat 入口，< > & | 这些字符依然会撞 cmd。
     #    一行命令让 PowerShell 也能用 .ps1：
-    if $*DISTRO.is-win && self!ps1-pathhelp-needed {
+    if is-windows() && self!ps1-pathhelp-needed {
         say "";
         say "  ※ Windows PowerShell 用户：";
         say "    target/bin/raku-pm.ps1 已写好，但需要先把 .PS1 加进 PATHEXT 才会优先用它";

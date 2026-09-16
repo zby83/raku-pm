@@ -1,6 +1,9 @@
 # RakuPM::Client::Tester — role（从 RakuPM::Client 拆出）
 
 use RakuPM::Distribution;
+# 平台判断统一走 RakuPM::Platform（唯一读 $*DISTRO 的地方，可被测试遮蔽）。
+# 必须在下面这个 sub 之前 use —— 它就用了 is-windows()。
+use RakuPM::Platform;
 
 # 识别「Windows 平台上的已知上游测试失败」。
 # 这类失败与 raku-pm 无关、也不影响包的实际使用，安装时在 Windows 上自动软通过
@@ -9,7 +12,7 @@ use RakuPM::Distribution;
 # 避免真 bug 被静默掩盖。
 sub is-known-windows-test-failure(Str $dist-name, Str $test-basename, Str $output --> Bool) is export {
     # 仅 Windows 需要识别（Linux/macOS 上这些用例本就通过）。
-    return False unless $*DISTRO.is-win;
+    return False unless is-windows();
     # Log::Async 0.0.17 的 t/12-context.rakutest：Context.generate 用
     # .contains('Log/Async') 过滤自己的调用帧，Windows 路径是 Log\Async
     # （反斜杠），正斜杠子串匹配不上 → 把模块自己的帧当 caller 返回，
@@ -293,23 +296,17 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
         # 必须 await 一下才能拿到整数 PID（供 Windows 的 taskkill 用）。
         my $pid = await $proc.pid;
         # 超时看门狗：到点强制杀掉子进程。
-        # 关键（实测）：Windows 上 Proc::Async.kill 对任意信号都无效（子进程照跑
-        # 满 30s），必须走系统 taskkill /PID <pid> /F /T 才能真杀；Unix 上
-        # $p.kill(9)（SIGKILL）有效。用 $finished 守卫：进程已正常退出就不再杀，
-        # 否则一个很快通过的测试也会被误判超时。
+        # 具体怎么杀是平台差异（Windows 上 Proc::Async.kill 对所有信号都无效，
+        # 必须 taskkill /F /T；Unix 用 SIGKILL）→ 走 RakuPM::Platform.kill-tree。
+        # 【传 $proc 而不是 $p】：$p 是 start() 返回的 Promise，它没有 .kill；
+        # 曾经 Unix 分支传的就是 $p，`try $p.kill(9)` 被静默吞掉 →
+        # Linux 上的看门狗从未生效（Windows 走 taskkill 所以一直没暴露）。
+        # 用 $finished 守卫：进程已正常退出就不再杀，否则一个很快通过的测试
+        # 也会被误判超时。
         my $timer = Promise.in(self.test-timeout).then: {
             return if $finished;
             $timed-out = True;
-            if $*DISTRO.is-win {
-                try {
-                    my $tk = run('taskkill', '/PID', ~$pid, '/F', '/T', :out, :err);
-                    $tk.out.slurp(:close) if $tk.out;
-                    $tk.err.slurp(:close) if $tk.err;
-                }
-            }
-            else {
-                try $p.kill(9);
-            }
+            kill-tree($proc, $pid);
         };
         $exit = await $p;
         $finished = True;
@@ -372,7 +369,7 @@ method !hint-missing-tool(Str $output --> Nil) {
 
     note "";
     note "  💡 这个用例失败的原因是【缺命令】，不是包本身有问题：{@missing.join(', ')}";
-    if $*DISTRO.is-win {
+    if is-windows() {
         note "     Windows 上若缺 cl（MSVC）：改用 VS 的 Developer Command Prompt，";
         note "     或 winget install Microsoft.VisualStudio.2022.BuildTools 装构建工具。";
     }

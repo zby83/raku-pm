@@ -4,6 +4,7 @@ use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::Spec;
 use RakuPM::NativeLib;
+use RakuPM::Platform;
 use RakuPM::Repository::Matching;
 
 # does RakuPM::Repository::Matching：查询命令（search / store / installed）
@@ -43,22 +44,10 @@ method !check-external-deps(@order --> Nil) {
     note "   请先用系统包管理器装好（apt / brew / choco …）；Raku 代码照常会装好。";
 }
 
-# 在 PATH 里找可执行文件（Windows 上补 .exe/.bat/.cmd 后缀）
+# 在 PATH 里找可执行文件（Windows 上补 .exe/.bat/.cmd 后缀）。
+# 平台差异（分隔符、扩展名）走 RakuPM::Platform —— 那里可被测试遮蔽。
 method !has-command(Str $cmd --> Bool) {
-    return False unless $cmd.chars;
-    my $path = %*ENV<PATH> // %*ENV<Path> // %*ENV<path> // '';
-    my $sep  = $*DISTRO.is-win ?? ';' !! ':';
-    for $path.split($sep) -> $dir {
-        next unless $dir.chars;
-        my $d = $dir.IO;
-        return True if $d.add($cmd).f;
-        if $*DISTRO.is-win {
-            for <.exe .bat .cmd .ps1> -> $ext {
-                return True if $d.add($cmd ~ $ext).f;
-            }
-        }
-    }
-    False
+    has-executable($cmd)
 }
 
 # 安装流程里的检查 + 打印。
@@ -396,21 +385,21 @@ method detect-bin-on-path(Str $name --> List) {
     my %seen;
     my $own-bin = self.target.add('bin').absolute;
 
-    # which -a (Unix) / where (Windows) 列出所有候选。
+    # which -a (Unix) / where (Windows) 列出所有候选。工具名走 Platform。
     # 不依赖 cygpath —— Windows 用 where（返回 Windows 原生路径），
     # Unix/Linux/WSL 用 which（返回原生路径），Raku 都能直接处理。
     # Windows 的 where 只搜标准可执行扩展名（.exe/.bat/.cmd），
     # 所以额外搜 <name>.bat 以覆盖 bash wrapper 对应的 .bat 文件。
     my @cands;
-    if $*DISTRO.is-win {
+    if is-windows() {
         for $name, $name ~ '.bat' -> $query {
-            my $proc = run('where', $query, :out, :err);
+            my $proc = run(which-command(), $query, :out, :err);
             @cands.append($proc.out.slurp(:close).lines.map(*.trim).grep(*.chars))
                 if $proc.exitcode == 0;
         }
     }
     else {
-        my $proc = run('which', '-a', $name, :out, :err);
+        my $proc = run(which-command(), '-a', $name, :out, :err);
         @cands = $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars)
             if $proc.exitcode == 0;
     }

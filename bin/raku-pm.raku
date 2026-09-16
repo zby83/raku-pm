@@ -57,6 +57,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # 新 store 快照目录的首跑都要冷编译）的主因。改为在 MAIN 里确定需要时 require
 # （见 $client 构造点）；version / help 在那之前就 exit，一个模块都不编。
 use RakuPM::NativeLib;
+use RakuPM::Platform;  # --os 的取值校验（零依赖，冷启动无负担）
 use RakuPM::Spec;      # 规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）—— 零依赖，冷启动无负担
 use JSON::Fast;
 
@@ -73,8 +74,12 @@ sub raku-pm-version(--> Str) {
     for $*REPO.repo-chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         for $repo.installed -> $d {
-            return ($d.meta<version> // $d.meta<ver> // 'unknown')
-                if $d.meta<name> eq 'RakuPM';
+            # 必须先 // '' 再比较：`eq` 是【字符串】比较，会对左操作数调 .Str；
+            # 某些已装发行版的 meta 里没有 name 字段，遍历到它就喷
+            # "Use of Nil in string context"（Linux 上实测，每次 `raku-pm version`
+            # 都多一行警告）。用 // '' 兜住 undefined，语义不变、输出干净。
+            next unless (($d.meta<name> // '') eq 'RakuPM');
+            return ($d.meta<version> // $d.meta<ver> // 'unknown');
         }
     }
     'unknown'
@@ -764,6 +769,13 @@ sub MAIN(*@args, *%early) {
             # 便于不切机器就查另一套系统该装什么。
             my $os     = %opts<os>     ~~ Str ?? %opts<os>     !! '';
             my $distro = %opts<distro> ~~ Str ?? %opts<distro> !! '';
+            # --os 只认三个平台键（含 windows / macos / osx 等别名）。拼错必须
+            # 明确报错：Platform.resolve-os 对认不出的值会回落成「本机」，那就成了
+            # 「用户以为在查 Windows、其实查的是本机」—— 静默判错平台比报错更糟。
+            if $os.chars && !normalize-os-key($os).chars {
+                die "无法识别的 --os=「{$os}」：只认 win32 / windows、"
+                  ~ "darwin / macos / osx、linux / unix";
+            }
             my $nl = RakuPM::NativeLib.new(:os($os), :distro($distro));
 
             my @libs = @positional;

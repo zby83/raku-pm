@@ -78,7 +78,13 @@ RakuPM::Client      编排器，本身 does 四个 role：SelfManager / Tester /
      │    │                   （id 分配 / before.json / meta.json / manifest.json / current / 裁剪）
      │    └─ Installer::ShellTemplates  bin wrapper 的三段平台 shell 模板（纯字符串函数）
      │                        （bash / cmd .bat / PowerShell .ps1；不碰文件系统与 CUR，可单独单测）
+     ├─ Platform     平台差异的【唯一】出处（系统判别/路径分隔符/可执行后缀/MSYS 路径/
+     │               强杀进程/库搜索路径/md5 命令与格式）。函数一律在【调用时】读 $*DISTRO，
+     │               所以测试能用 `my $*DISTRO = Distro.new(:name('linux'))` 遮蔽，在任意
+     │               机器上把三个平台的分支真跑一遍（t/platform.t）；t/platform-centralized.t
+     │               禁止别处再直接写 $*DISTRO（要新分支就加到这里来）
      ├─ NativeLib    :from<native> 系统库探测（逻辑名 → 各系统文件名/搜索路径/安装命令）
+     │               平台知识全部委托给 Platform；公开方法名保持不变
      ├─ FileLock     跨进程 flock，写命令串行化（可重入、超时报错、进程被杀自动释放）
      ├─ Cleaner      clean/gc，默认只试算，--yes 才删
      └─ Lock         锁文件（精确版本 + 指纹 + native-libs）
@@ -156,6 +162,13 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   必须同步这份测试。
 - **`verify` 的构建类检查全部 `fixable=False`**：这类问题只能重装或看构建日志；
   凭空补一条痕迹只会把问题藏起来。别为了「让 `--fix` 看着更有效」而把它们标成可修。
+- **平台判断只许写在 `RakuPM::Platform` 里**（0.47.0 起）：别处再直接用 `$*DISTRO` /
+  `$*KERNEL` 会被 `t/platform-centralized.t` 拦下。加一个平台维度＝加到 Platform +
+  在 `t/platform.t` 补**三平台**断言（那里用 `my $*DISTRO` 遮蔽，非当前平台的分支也能真跑）。
+  该文件末尾还有一条「遮蔽不泄漏」的验收断言，别删。
+- **读外部元数据做字符串比较前必须 `// ''`**（0.47.0 起）：`meta<name> eq 'X'` 这种写法
+  会被 `t/meta-definedness.t` 静态拦下。那条测试同时用「同一份探针只差一行守卫」证明
+  这行守卫是承重的 —— 它自己也做过阴性对照（注释里提到不该误报）。
 
 ## 踩坑清单
 
@@ -196,6 +209,21 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **双引号串里的 `{ }` 是插值块，空块返回 Nil 并打警告（0.46.0 踩到）**：
   `"...) { }\n"` 会输出 `Use of Nil in string context`。要写字面大括号就 `\{ \}`，
   或改用 `q:to/END/`。
+- **`eq`/`ne`/`~~` 是字符串比较，操作数为 `Nil` 会喷 `Use of Nil in string context`（0.47.0 踩到）**：
+  用户现场就是它 —— Linux 上每次 `raku-pm version` 都多一行警告。根因是 `bin/raku-pm.raku`
+  里 `if $d.meta<name> eq 'RakuPM'`，而某些已装发行版的 meta 里没有 `name` 字段。
+  **读【外部】数据（CUR 的 `$d.meta<...>`）做字符串比较前一律 `// ''` 兜 undefined**。
+  项目里 20+ 处本来就都写了，只有 CLI 这一处漏了 —— `t/meta-definedness.t` 现在静态守着。
+  另注意：**Rakudo 报的行号是那条【语句】的起始行**，不是出错那一行。若语句是跨行的
+  （`return X\n if Y eq Z;`），报的是 `return` 那行 —— 现场因此指到一个看起来毫无插值的
+  行号上。排查这类警告时先把可疑的多行语句展开成单行再看行号。
+- **`is export` 的 sub 不能用全限定名调用（0.47.0 实测）**：`use RakuPM::Platform;` 之后
+  `resolve-os('x')` 正常，但 `RakuPM::Platform::resolve-os('x')` 报
+  `Could not find symbol '&resolve-os' in 'RakuPM::Platform'`（`is export` 把 sub 放进
+  `EXPORT` 包，模块自身命名空间查不到）。当调用方**有同名方法**（NativeLib 就有
+  `os-key`/`os-label`/`package-key`）而无法裸写时，正解是**在类定义之前**存词法别名：
+  `my &plat-resolve-os = &resolve-os;`，方法体里调 `plat-resolve-os(...)`（本项目
+  `NativeLib.rakumod` 就这么做，并附了注释说明为什么不能全限定）。
 - **method 会【静默忽略】未知具名参数（0.44.0 实测确认，最危险的一条）**：
   ```
   sub    s(:$x = 1) { }  ;  s(:zzz(9))      # 报 Unexpected named argument 'zzz'  ✅
@@ -214,7 +242,22 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ### Windows / 跨平台
 
-- **`Distro` 只有 `is-win`**（内省确认方法表里没有 `is-macosx`/`is-linux`/`is-unix`）。`if $*DISTRO.is-win {...} elsif $*DISTRO.is-macosx {...}` 在非 Win 上直接炸；macOS 判 `$*DISTRO.name` 含 `macos|darwin|osx`。测非 Win 分支用 `my $*DISTRO = Distro.new(:name('linux'))` 词法遮蔽并**断言遮蔽生效**（参考 `t/md5.t`）。
+- **平台判断一律走 `RakuPM::Platform`（H9，0.47.0 起）**：`if $*DISTRO.is-win { ... }
+  else { ... }` 在当前平台上是**单向短路**的 —— 非当前平台那一半代码在开发机上永远跑不到，
+  错误也就永远测不出来。真实事故：`MD5.system-md5` 写了 `$*DISTRO.is-macosx`（`Distro`
+  根本没这方法），Windows 上 `is-win` 为真、`elsif` 短路，全套测试全绿；一到 Linux 就崩在
+  Store 的内容指纹计算上。所以：差异全部收进 Platform，**别处再写 `$*DISTRO` 会被
+  `t/platform-centralized.t` 拦下**；加新分支＝加到 Platform + 在 `t/platform.t` 补三平台断言。
+- **`Distro` 只有 `is-win`**（方法表里没有 `is-macosx`/`is-linux`/`is-unix`）；macOS 判
+  `$*DISTRO.name` 含 `macos|darwin|osx`。测非 Win 分支用 `my $*DISTRO = Distro.new(:name('linux'))`
+  词法遮蔽 —— **Raku 的动态变量查找是运行期的，能穿透进被调模块的方法**（实测：
+  遮蔽后 `NativeLib.os-key` 真的返回 `linux`），所以一条遮蔽测试能覆盖所有消费方。
+  两条实测坑：① **`Distro.new(:name('win32')).is-win` 是 False**（Rakudo 只把 name `mswin32`
+  判成 win）→ 只信 `is-win` 的话，按本项目自己的平台键 `win32` 遮蔽会被静默判成 linux，
+  于是遮蔽测试验的是错的那一支（Platform.os-key 因此额外看 name）；
+  ② **`'darwin'.contains('win')` 为真**（da-**rwin**）→ 判 Windows 必须排在 darwin 之后。
+- **遮蔽不会泄漏**：`my $*DISTRO` 的作用域一结束就恢复（`t/platform.t` 末条专门验收），
+  但**报错行号容易误读** —— 见「Raku 语言级」里多行语句那条。
 - **规格串在 cmd 下会被重定向解析**：`:ver<>` / `:auth<>` 不安全，用 `Foo@1.2.0`、`Foo@1.2.3#zef:x` 简写（`t/spec.t` 覆盖）。
 - **cmd 的 `&&` 和 `||` 是绑定的**：`A && B || C` 实际是 `(A && B) || C`，不是 `if A then B else C` —— A 失败时 C 也不执行，wrapper 直接退 A 的退出码、fallback 永远不触发。要真 if/else 用 `if errorlevel N (...)` 块结构。**`where.exe` 不认 Git Bash 风格 POSIX 路径**（`/c/Users/...`），找不到就非 0，别用它做探测。
 - **wrapper 生成**：`.ps1` 模板里裸 `\r\n` 写在双引号字面量中会 Confused（词法器吃 `{\r\n}` 挂掉）→ 先 LF-only 拼、最后再换 CRLF（PS 本身不挑换行符，CRLF 只为与 .bat 对齐）；PS 传参用 `'entry' @args` 安全；要跑 `.ps1` 需 `PATHEXT` 含 `.PS1`（`reg query HKCU\Environment` 用单引号）。**.bat 与 .ps1 都要写**。
@@ -224,6 +267,14 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ### 子进程 / 管道 / 锁
 
+- **`kill` 类操作的第一个参数必须是 Proc::Async，不能是 `start()` 的 Promise（0.47.0 踩到）**：
+  `my $p = $proc.start(:cwd(...))` 返回的是 **Promise**，它**没有 `.kill`**。而超时看门狗里
+  `try $p.kill(9)` 会把「方法不存在」也一并吞掉 → **静默不杀**。0.46.1 及以前 Unix 分支写
+  的正是这个，所以**超时看门狗在 Linux/macOS 上从未生效**；Windows 分支只用 `$pid`（走
+  taskkill）、碰都不碰这个参数，于是开发机上永远发现不了。现在 `Platform.kill-tree` 的
+  签名是 `$proc where *.can('kill')` —— **约束检查发生在平台分支之前**，传错对象在任何
+  平台都立刻失败（`xt/tester-async.t` 场景 3 会红）。推广：**凡是"错误对象会被 try 静默
+  吞掉"的入口，都要把约束写进签名**，否则这个错在某一半平台上是不可见的。
 - **`run(:out, :err)` 后必须 `slurp(:close)` 关闭管道**，无论成败、即使 exitcode==0 也不能提前返回。Windows 上句柄泄漏会导致后续 `run()` 或父进程永久挂死（Prompt::Hidden 现场）。注意：**「卡死/网络请求错误」不都是这个原因** —— 0.36.14 那批 `external-deps.t / fetch.t / repos update / search` 的挂起，真凶是下面两条（且 WSL 同样复现）。
 - **别用 exitcode 一刀切扔 stdout**：`return () unless exitcode == 0` 会丢掉命令非 0 退出但仍有效的输出（cygpath/which 场景）。要么不看 exitcode，要么「stdout 有内容就用 + exitcode 只告警」。
 - **锁凭证：子进程免锁必须「校验」而不是「广播」（H6，0.45.0 修）**：`Build.pm` 里再调 `raku-pm install X` 是常态，那种子进程不该等自己父进程手里的锁（会自锁到 600s 超时）。0.44.0 之前的做法是持锁期间设 `RAKUPM_NO_LOCK=1` 广播给子进程 —— 一个**设了就开门**的全局布尔开关，后果两层：① 任何继承了该变量的进程都自动拿到免锁权限，**用户随手 export 一下就绕过了锁**；② 装 raku-pm 自己时会跑它自带的 `t/`，子进程继承该变量 → `t/client-write-lock.t` 真锁从未持起、三个断言恒真（假绿）。0.45.0 起改为**凭证制**：持锁时下发随机 token（锁旁 `.token` 文件 + `RAKUPM_LOCK_TOKEN` 环境变量），`FileLock.should-bypass` 要求「盘上 token 一致」**且**「锁此刻确实被占」才放行 —— 伪造不了，且凭证随锁作废（父进程一放锁，晚到的子进程照样排队）。`RAKUPM_NO_LOCK` 保留但**只作**用户逃生舱，程序内部**不再设置它**。回归：`t/file-lock-token.t`（20 例，含跨进程「正确凭证放行 / 伪造凭证被挡」）；另做过 5 个变异验证（弱化判定→⑤红、退回广播→④红、不校验锁被占→⑦红、不删凭证文件→⑥相关红）。
@@ -348,6 +399,15 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 按「别留半成品」的原则登记在这里，而不是塞一个不合格的实现进去。
 
+- **在真 Linux 上跑一次完整 `t/` + `xt/`（0.47.0 之后的第一优先）**：开发机是 Windows，
+  而本轮新收进 Platform 的非 Windows 分支虽然都有遮蔽断言，但**有几件事遮蔽验不了**：
+  ① `kill-tree` 在 Unix 上 `SIGKILL` 的**真实效果**（`t/platform.t` 的「真杀一次」用的是
+  当前平台，在 Windows 上验的是 taskkill 那条）；② `md5sum` / `md5 -q` 真的存在且输出格式
+  与 `parse-md5-output` 的样本一致；③ `mkdir-p` 逐级创建（Windows 的 `CreateDirectoryW`
+  会自动建父目录，本机无法区分）；④ `native-path` 的「不做 MSYS 转换」在 Linux 上是否真的
+  不误伤。**用户环境是 WSL/Linux，这条最容易在那里结掉** —— 跑 `raku tools/run-suite.raku`
+  即可（结果里 `xt/` 若有失败，先按「与基线树对照」的办法区分环境问题与真回归）。
+
 - **具名实参名的全域静态检查** —— 0.44.0 未做成，**0.46.0 已落地**
   （`tools/NamedArgCheck.rakumod` + `tools/check-named-args.raku`，已接入门禁）。
   实现关键是**全程字符级扫描**，不碰命名捕获。0.44.0 那版失败的三个原因记在这里
@@ -361,9 +421,22 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   白名单 `%ALLOWED` 容纳项目外 API 的具名参数（核心 IO / Proc / 正则副词、CPI、
   `Distribution::Path`…），每条写理由 —— 它就是审查记录。另外 `%(...)` Hash 字面量的
   **键**要豁免（用 `balanced-end` 找出 `%(` 的区间）。
+- **平台适配层 `RakuPM::Platform`（P1-7 / H9）—— 0.47.0 已落地**。
+  所有 `$*DISTRO` / `$*KERNEL` 判断都收进了 `lib/RakuPM/Platform.rakumod`，
+  且**由 `t/platform-centralized.t` 强制**（lib/ 别处再直接用这两个动态变量就报错）。
+  三平台分支的可达性由 `t/platform.t`（88 例，遮蔽 + 消费方跟随 + 真实 md5 输出样本）
+  保证；两个守卫都做过变异验证（含「注释里提到不该误报」的阴性对照）。
+- **H9 之后仍留在原地的两类「平台相关」代码（有意为之，不是漏做）**：
+  ① `RakuPM::Author` 的 tar 路径处理 —— 它判的是**工具种类**（`tar --version` 探 GNU vs
+  BSD libarchive），不是 `$*DISTRO`：在 Git Bash 里跑的 `tar` 与原生 Windows 的 `tar`
+  完全不同，用平台判会判错，所以**探测工具比查平台更正确**，保持现状。
+  ② `Installer::ShellTemplates` 的三段 shell 模板 —— 那是**内容**不是判断，
+  已是无状态纯函数、可单独单测（`t/installer-shell-templates.t`），无需再抽。
+  真要做的是给非当前平台**生成出来的产物**补断言（现在靠逐字节比对旧版本保证等价）。
 - **`mkdir-p` 需要在 Linux 上实测确认**：Windows 的 `CreateDirectoryW` 会自动建父
   目录，所以本机**无法区分** `.mkdir` 与 `mkdir-p` —— 这也正是那个隐患一直没被发现的
   原因。逐级创建的逻辑本身与平台无关，但要在 Linux/CI 上跑一次真安装才算验证过。
+  （用户环境是 WSL/Linux，这条最容易在那里结掉。）
 - **TMPDIR 里的测试残骸**：十几个 `raku-pm-new-xt-*` 与几百个 `rakupm-*` 是历次测试
   留下的（多数测试没清理临时目录）。0.46.0 只给 `xt/new-scaffold.t` 补了 `LEAVE` 清理
   与更唯一的目录名，**其余测试还没普查**。它不只是脏，还会制造偶发失败
@@ -371,9 +444,4 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **`Store.put` 的 `:%build` 兼容性**：`put` 新增的是可选具名参数，旧调用点不受影响；
   但**别用 `:%build` 简写去传名字不同的变量**（那就撞上面那条 gotcha 了）——
   调用点一律写 `build => %xxx`。
-- **平台适配层 `RakuPM::Platform`（P1-7 / H9，未做）**：把 cmd / PowerShell / Git Bash /
-  WSL 的差异集中到一处，而不是散在 `Author`（tar 路径）、`Installer`（wrapper 模板）、
-  `FileLock`（Windows 强制锁）几处各判一次；非当前平台的分支强制配
-  `my $*DISTRO = Distro.new(:name('linux'))` 词法遮蔽测试（否则在 Windows 上开发时
-  那些分支**永远跑不到**）。平台差异在缺陷归因里占 12%，且「只有 Windows 能测」
-  这一条本身就会持续生产盲区。
+- **平台适配层 `RakuPM::Platform`（P1-7 / H9）—— 0.47.0 已落地**（见上）。
