@@ -133,4 +133,42 @@ is $cleaner.plan<items>.elems, 0, '回收完再算：默认范围内没有可删
 is $cleaner.plan(:all)<items>.map(*<kind>).sort.List, ('git', 'index'),
    '回收完再算：--all 只剩索引与 git 缓存（这两个是刻意保留的）';
 
+# ---------- 来源 4：保留世代 manifest 引用的版本也受保护 ----------
+# 隔离小场景（不干扰上面的主线）：store 里有 JSON 1.0.0；账本 / 锁 / 自家 site
+# 都不认它；但一个保留世代的 manifest.json 记着它 → 必须保护，否则 rollback-to
+# 那个世代时 store 已空、装不回（只能留空世代 + 警告）。这是 H3 修的真实缺口。
+{
+    my $g = $tmp.add('gen2');
+    my $gstore = RakuPM::Store.new(:root($g.add('store')));
+    $gstore.put(json-dist('1.0.0'), $src);
+    my $ginst = RakuPM::Installer.new(:target($g), :store($gstore));
+    my $glock = RakuPM::Lock.new(:path($g.add('raku-pm.lock')));
+    # 故意：不 install（不写账本）、不 lock —— 只在世代 manifest 里出现
+    my $ggen = $g.add('generations');
+    $ggen.add('000001').mkdir;
+    $ggen.add('000001/manifest.json').spurt(q:to/MF/);
+    [ { "name": "JSON", "version": "1.0.0", "auth": "t:me",
+        "provides": [ "JSON" ], "versions": [ "1.0.0" ] } ]
+    MF
+    $ggen.add('current').spurt('000001');
+
+    my $gc = RakuPM::Cleaner.new(:target($g), :store($gstore),
+                                 :installer($ginst), :lock($glock));
+
+    my %gkeep = $gc.protected-versions;
+    ok %gkeep{key('JSON', '1.0.0')},
+       '来源4：保留世代 manifest 引用的版本（1.0.0）受保护';
+    nok %gkeep{key('JSON', '9.9.9')},
+       '来源4：manifest 里没出现的版本不在保护集（仍可被回收）';
+
+    my %gplan = $gc.plan;
+    my @gstore-items = %gplan<items>.grep(*<kind> eq 'store');
+    nok @gstore-items.first({ .<label> eq 'JSON 1.0.0' }),
+       '有世代引用时，1.0.0 不进 store 回收列表';
+    is @gstore-items.elems, 0,
+       '该场景下没有可回收的 store 版本（全部被保护）';
+    # 试算绝不落盘：1.0.0 仍在
+    ok $gstore.path-for('JSON', '1.0.0').d, '来源4 试算后 1.0.0 仍在';
+}
+
 done-testing;

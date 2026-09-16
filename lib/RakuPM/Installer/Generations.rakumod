@@ -64,6 +64,30 @@ method list(--> List) {
     }).List
 }
 
+# 所有保留世代的 manifest 里出现过的 (name\0version) 集合。
+# 供 RakuPM::Cleaner.protected-versions 合并：rollback-to 会把账本恢复到某个
+# 世代的 manifest，缺了的版本从 store 装回（见 Installer.!restore-missing-from-store）。
+# 若 clean 把这些版本从 store 回收了，回滚就只能留空世代 + 警告。所以这些版本
+# 【绝不能进回收列表】，哪怕它们已经不在当前账本 / 锁 / 自家 site 里。
+# 返回 %( "Name\0ver" => True, ... )，空目录 / 解析失败都安全返回空集合。
+method protected-versions(--> Hash) {
+    my %keep;
+    return %keep unless $!dir.d;
+    for $!dir.dir.grep(*.d).map(*.basename).grep(/^ \d+ $/) -> $id {
+        my $mf = $!dir.add($id).add('manifest.json');
+        next unless $mf.e;
+        my @entries = (try from-json($mf.slurp)) // ();
+        for @entries -> %e {
+            my $n = (%e<name> // '').Str;
+            next unless $n.chars;
+            for (|@(%e<versions> // []), (%e<version> // '')).map(*.Str).grep(*.chars) -> $v {
+                %keep{"$n\0$v"} = True;
+            }
+        }
+    }
+    %keep
+}
+
 # 只保留最近 $keep 个世代（当前世代永不删）。
 # 注意：裁剪发生在**提交之后**，所以当前世代一定在 @g 里且一定不会被删。
 method prune(Int $keep = 10 --> Nil) {

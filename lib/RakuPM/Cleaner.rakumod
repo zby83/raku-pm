@@ -7,11 +7,13 @@
 #   在此之前唯一的清理办法是手删 ~/.raku-pm/store。
 #
 # 【安全边界】删哪些、留哪些，判据只有一条：**这个版本还在不在被用**。
-# 受保护的（绝不删）来自三处，取并集：
+# 受保护的（绝不删）来自四处，取并集：
 #   1. installed.json 账本里记的版本（多版本共存时全部记在 versions 里）；
 #   2. 自家 site/（CUR::Installation）里实际装着的版本 —— 账本可能缺记，
 #      以磁盘为准；
-#   3. raku-pm.lock 锁定的版本 —— `--locked` 安装会直接复用它，删了要重下。
+#   3. raku-pm.lock 锁定的版本 —— `--locked` 安装会直接复用它，删了要重下；
+#   4. 保留世代的 manifest.json 里记的版本 —— rollback-to 会把账本恢复到某个
+#      世代的 manifest，缺失版本从 store 装回；若被回收就装不回了（只能留空世代）。
 # 除此之外都是缓存：删了最坏的结果是下次重装时重新下载/重新入库，
 # 不会让已装好的包失效（site/ 是另一份拷贝，不依赖 store）。
 #
@@ -28,6 +30,7 @@
 
 use RakuPM::Store;
 use RakuPM::Installer;
+use RakuPM::Installer::Generations;
 use RakuPM::Lock;
 use RakuPM::Distribution;
 use RakuPM::Fs;
@@ -155,6 +158,17 @@ method protected-versions(--> Hash) {
         my $n = (%e<name> // '').Str;
         my $v = (%e<version> // '').Str;
         %keep{"$n\0$v"} = True if $n.chars && $v.chars;
+    }
+
+    # 来源 4：保留世代的 manifest 引用的版本 —— rollback-to 会把这些版本从
+    # store 装回，若被 clean 回收就装不回了（只能留空世代 + 警告）。只认自家
+    # generations/（与 site 同源），不碰别的目录。格式知识全在 Generations 里。
+    my $gen-dir = $!target.add('generations');
+    if $gen-dir.d {
+        my $gens = RakuPM::Installer::Generations.new(:dir($gen-dir));
+        for $gens.protected-versions.kv -> $k, $v {
+            %keep{$k} = $v;
+        }
     }
 
     %keep

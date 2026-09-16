@@ -1,5 +1,17 @@
 # Changes
 
+## 0.52.2 - 2026-09-16
+
+修复 `clean` / `gc` 会回收「被保留世代引用的版本」的真实缺口（AI 审查提的 H3）。**修 bug → patch。**
+
+- `RakuPM::Installer::Generations` 新增 `protected-versions`：扫所有保留世代的 `manifest.json`，
+  返回其中出现过的 `name\0version` 集合（空目录 / 解析失败都安全返回空）。
+- `RakuPM::Cleaner.protected-versions` 新增来源 4：合并世代 manifest 引用的版本。
+  `rollback-to` 把账本恢复到某世代的 `manifest` 后，缺失版本从 `store` 装回；若被 clean
+  回收就装不回了（只能留空世代 + 警告）。现在这些版本纳入受保护集，clean 不会打断回滚。
+- `t/clean.t` 增加隔离回归块（6 断言）：账本/锁/site 都不认的版本，只要被某世代 manifest
+  引用就受保护、不进回收列表、试算不落盘。
+
 ## 0.52.1 - 2026-09-16
 
 修复 `info` / `browse` 拿不到许可证与主页地址的真·生态联调问题（对 360.zef.pm 实测暴露）。**修 bug → patch。**
