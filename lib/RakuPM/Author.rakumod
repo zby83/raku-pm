@@ -12,6 +12,7 @@
 # new 已实现；后续 check / build / dist / bump / publish 都会落在本类。
 use RakuPM::Distribution;
 use RakuPM::Fs;
+use RakuPM::Net;                 # assert-online（publish --remote 离线时硬拦）
 use JSON::Fast;
 
 unit class RakuPM::Author;
@@ -463,6 +464,148 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
     return %( ok => True, file => $out.absolute.Str, name => $name, version => $version );
 }
 
+# raku-pm publish [路径] [--to=<repo-dir>] [--from=<tar.gz>] [--no-build]
+#                 [--force] [--dry] [--remote] [--quiet]
+#   —— 把打包好的发行版【部署】到本地目录仓库，使 `raku-pm install` 能从该仓库
+#   解析并装上它。这是 fez publish 在「本地 / 教学」场景下的等价物：真实生态是
+#   把 sdist 上传到远端索引服务器（需要服务端支持 + 账号登录，暂未实现），本地
+#   场景则是把源码放进一个目录仓库（已用 `repos add` 登记的目录），别人或 CI 就能
+#   从那里装。闭合作者侧工作流：new → refresh → check → dist → publish。
+#
+#   顺序：
+#     1) 先跑 check 门禁（dist 内部已跑，硬错误直接拒，绝不发布过不了预检的包）；
+#     2) 可选构建阶段（--no-build 跳过；默认发现 Build.pm 才跑）；
+#     3) 打成 sdist 源分发（复用 dist；或用 --from=<tar.gz> 直接吃现成包）；
+#     4) 确定发布目标目录（--to= 优先；否则 RAKUPM_PUBLISH_REPO 环境变量）；
+#     5) 碰撞检查：目标下 <name>-<version>/ 已存在 → 报错（先 bump），除非 --force；
+#        --remote 还额外联网查已配置远程生态索引里是否已有同名同版本
+#        （离线模式会硬拦，不静默放过去）；
+#     6) 解包 sdist 进目标目录，使其立即可被该仓库收录（Local 仓库扫子目录 META6.json）。
+#   --dry 只装机读结果与落点、不写入任何文件。默认打印进度，--quiet 静音。
+#
+#   设计要点：落点用 <repo>/<name>-<version>/（name 的 :: 换成 -），多版本各占一目录，
+#   与 Local 仓库「一个子目录一个发行版」的布局一致；解包用 dist 打出的同一个 tar，
+#   因此「能被发布出去的」与「别人 install 时拿到的」是同一份内容（不另起一套拷贝）。
+method publish(IO::Path $root, Str :$to = '', Str :$from = '',
+               Bool :$no-build = False, Bool :$force = False,
+               Bool :$dry = False, Bool :$remote = False, Bool :$quiet = False --> Hash) {
+    my $dir = ($root // '.').IO.absolute.IO;
+    my $meta-file = $dir.add('META6.json');
+    unless $dir.e && $dir.d {
+        die "目录不存在：{$dir}";
+    }
+    unless $meta-file.e {
+        die "{$dir} 里没有 META6.json，无法发布（它是发行版的根）";
+    }
+
+    my %meta;
+    {
+        my $parsed = try from-json($meta-file.slurp);
+        if $parsed ~~ Failure || ! $parsed.defined || !($parsed ~~ Associative) {
+            die "META6.json 不是有效的 JSON 对象：{$meta-file}";
+        }
+        %meta = $parsed;
+    }
+    my $name    = (%meta<name> // '').Str;
+    my $version = (%meta<version> // '').Str;
+    unless $name.chars && $version.chars {
+        die "META6.json 缺少 name 或 version，无法发布";
+    }
+    my $safe-name = $name.subst('::', '-', :g);
+
+    # 3) 得到 sdist：要么复用现成包，要么复用 dist 现打一份
+    my $tar;
+    my $built-internally = False;
+    if $from.defined && $from.trim.chars {
+        $tar = $from.trim.IO.absolute.IO;
+        unless $tar.e && $tar.f {
+            die "指定的 sdist 不存在：{$tar}";
+        }
+        unless $quiet { say "==> 复用已构建的 sdist：{$tar}" }
+    }
+    else {
+        # dist 内部会先跑 check 门禁、再可选构建、最后打包，返回文件路径。
+        # 产物落临时目录（不污染当前目录）；发布成功后再清理。
+        my $tmp-dir = ($*TMPDIR // '/tmp'.IO).absolute.IO;
+        mkdir-p($tmp-dir) unless $tmp-dir.e;
+        my $r = self.dist($dir, :to($tmp-dir.absolute.Str), :no-build($no-build), :quiet(True));
+        unless $r<ok> {
+            die "打包失败，无法发布（先 `raku-pm dist` 看错误）";
+        }
+        $tar = $r<file>.IO.absolute.IO;
+        $built-internally = True;
+        unless $quiet { say "==> 已构建 sdist：{$tar}" }
+    }
+
+    # 4) 发布目标目录：--to= > RAKUPM_PUBLISH_REPO > 报错让用户显式给
+    my $dest = do {
+        if $to.defined && $to.trim.chars {
+            $to.trim.IO.absolute.IO
+        }
+        elsif %*ENV<RAKUPM_PUBLISH_REPO>:exists
+             && %*ENV<RAKUPM_PUBLISH_REPO>.defined
+             && %*ENV<RAKUPM_PUBLISH_REPO>.trim.chars {
+            %*ENV<RAKUPM_PUBLISH_REPO>.trim.IO.absolute.IO
+        }
+        else {
+            die "请指定发布目标目录：--to=<repo-dir>，或设置 RAKUPM_PUBLISH_REPO。"
+              ~ "\n  目标目录应是用 `raku-pm repos add` 登记过的本地目录仓库"
+              ~ "（`install` 才能从那里解析到这个包）";
+        }
+    };
+    # 落点：<dest>/<name>-<version>/（与 Local 仓库「子目录即发行版」布局一致）
+    my $drop = $dest.add("{$safe-name}-{$version}");
+
+    # 5) 碰撞检查：同版本目录已存在则拒绝（先 bump 或加 --force）
+    if $drop.e && $drop.d && !$force {
+        die "版本已发布到 {$drop}（同版本目录已存在）。要覆盖请加 --force，"
+          ~ "或先 `raku-pm bump` 升版本。";
+    }
+    if $remote {
+        # --remote 联网查远端生态索引是否已有同名同版。离线模式必须硬拦
+        # （assert-online 在 offline 时直接 die，不会静默放过去去撞网络）。
+        assert-online("查询已发布版本 {$name}:ver<{$version}>");
+        my $exists = self!probe-remote($name, $version, (%meta<auth> // '').Str);
+        if $exists === True {
+            die "远程生态索引里已存在 {$name}:ver<{$version}>，无法重传（先 bump）";
+        }
+        elsif $exists ~~ Bool {
+            # False：确认未发布，放行
+        }
+        else {
+            warn "未能联网确认远程版本是否已发布（离线或索引拉取失败）；"
+              ~ "将仅做本地碰撞检查";
+        }
+    }
+
+    if $dry {
+        say "==> [dry] 将把 sdist 解包到：{$drop}";
+        say "  （未写入任何文件）";
+        return %( ok => True, file => $tar.absolute.Str, dest => $drop.absolute.Str,
+                   name => $name, version => $version );
+    }
+
+    # 6) 解包：建目标仓库目录（若不存在）+ 落点目录 + tar -xzf
+    #    （成员是相对路径、无顶层前缀，直接落进 drop）
+    mkdir-p($dest) unless $dest.e;
+    mkdir-p($drop);
+    my $ok = self!tar-extract($tar, $drop);
+    unless $ok {
+        # 解包失败清掉可能生成的半截目录，避免留下不完整的包
+        try $drop.rmdir if $drop.e && !$drop.dir.elems;
+        die "解包失败：未能把 {$tar} 解到 {$drop}（tar 可能未安装，或包已损坏）";
+    }
+    # 内部构建的临时 tar 不再需要；用户用 --from 给的不动
+    try $tar.unlink if $built-internally;
+
+    unless $quiet {
+        say "==> 已发布到本地仓库：{$drop}";
+        say "    现在其它机器 `raku-pm repos add {$dest.absolute}` 后即可 `raku-pm install {$name}`";
+    }
+    return %( ok => True, file => $tar.absolute.Str, dest => $drop.absolute.Str,
+               name => $name, version => $version );
+}
+
 # raku-pm bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
 #   —— 版本编排：按 semver 递增 META6.json 的 version，并在 Changes 顶部加一条
 #   版本头（## X.Y.Z - DATE）。默认 --patch（修 bug）；--minor 新能力；--major
@@ -694,6 +837,25 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
     $list-file.unlink;
     if $proc.exitcode != 0 {
         note "tar 打包失败（退出码 {$proc.exitcode}）：{$err.trim}";
+        return False;
+    }
+    return True;
+}
+
+# 把 sdist 源分发解包进目标目录（publish 用）。成员是相对路径、无顶层前缀
+# （见 !tar-gz：相对 dir 且剥离了 ./），所以 `tar -xzf <tar> -C <dest>` 直接把
+# META6 / lib/ / bin/ / t/ … 落到 <dest> 下。路径转换复用 !tar-path：原生 Windows
+# （BSD libarchive tar）收 C:/…、Git Bash（GNU tar）收 /c/…，两种 tar 一致。
+# 返回 True/False（失败原因已 note，由调用方决定 die）。
+method !tar-extract(IO::Path $tar, IO::Path $dest --> Bool) {
+    my $t = %*ENV<RAKUPM_TAR> // 'tar';
+    my $p = run($t, '-xzf', self!tar-path($tar.absolute.Str),
+                '-C', self!tar-path($dest.absolute.Str),
+                :out, :err);
+    $p.out.slurp(:close);
+    my $err = $p.err.slurp(:close);
+    if $p.exitcode != 0 {
+        note "tar 解包失败（退出码 {$p.exitcode}）：{$err.trim}";
         return False;
     }
     return True;

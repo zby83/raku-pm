@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.50.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.51.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1683,9 +1683,11 @@ ships these producer commands itself:
 - `raku-pm check` — pre-flight check before publishing (the gate below)
 - `raku-pm dist [path]` — package the sdist (required before publishing, below)
 - `raku-pm bump [path]` — version orchestration (below; bump version + write `Changes`)
+- `raku-pm publish [path]` — deploy to a local directory repo (see below; requires `dist` first)
 
-Login / publishing (the remaining producer-side pieces: `login` / `publish`) are
-not implemented yet and are covered today by `mi6` and `fez`.
+Login / publishing: deploying to a **local directory repo** (`publish`) is
+implemented; uploading to a real ecosystem (`login`) is still pending and is
+covered today by `fez`.
 
 ### Scaffold: raku-pm new
 
@@ -1813,6 +1815,49 @@ raku-pm dist ./some-dist     # target a specific directory
 raku-pm dist --no-build      # skip the build phase
 raku-pm dist --to=../out     # place it under ../out
 ```
+
+### Deploy to a local repo: raku-pm publish
+
+`publish` **deploys** the sdist built by `dist` into a local directory repo, so
+that other machines / CI can `raku-pm install` from there. This is the local /
+teaching equivalent of `fez publish`: a real ecosystem uploads the sdist to a
+remote index server (needs server support + account login, not implemented yet),
+while the local case drops the source into a directory repo (one already
+registered via `raku-pm repos add`).
+
+- **Target directory**: `--to=<repo-dir>` first; else the env var
+  `RAKUPM_PUBLISH_REPO`; else it errors asking you to specify one. The target
+  should be a local repo registered with `repos add`, so `install` can resolve
+  the package from it.
+- **Drop location**: `<repo>/<name>-<version>/` (`::` in the name becomes `-`).
+  One subdirectory per distribution, matching the Local repo layout; multiple
+  versions coexist as separate directories.
+- **Reuse / rebuild**: by default it rebuilds a sdist via `dist` (which runs the
+  `check` gate + optional build first); `--from=<tar.gz>` consumes an existing
+  package and skips repackaging.
+- **Collision check**: if the drop directory already exists it refuses (same
+  version cannot be re-uploaded) — `raku-pm bump` first, or `--force` to
+  overwrite. `--remote` also checks online whether a same-name same-version
+  exists in the configured remote ecosystem index (offline mode hard-blocks it,
+  never silently proceeds).
+- **Not dry-run by default** — `publish` deploys immediately (extracts into the
+  directory); use `--dry` to preview the drop location only. Deleting is
+  irreversible, but publishing only *adds a directory* to the repo, so on a
+  mistake just `rm` it.
+- The internally built temporary sdist is cleaned up after a successful deploy;
+  a package given via `--from` is never deleted.
+
+```bash
+raku-pm publish                  # package cwd and extract into RAKUPM_PUBLISH_REPO (or error asking --to)
+raku-pm publish --to=../my-dists # extract into the named local repo
+raku-pm publish --from=../out/Foo-1.0.0.tar.gz --to=../my-dists  # reuse an existing package
+raku-pm publish --dry            # preview the drop location only, write nothing
+raku-pm publish --remote         # before publishing, also check online that no same-name same-version exists
+```
+
+After publishing, another machine does `raku-pm repos add <repo>` and can
+`raku-pm install <name>` to get your copy — the producer flow
+`new → refresh → check → dist → publish` closes here.
 
 ### Version orchestration: raku-pm bump
 

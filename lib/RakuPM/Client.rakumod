@@ -876,6 +876,51 @@ method !dep-satisfied(Str $module, Str $constraint --> Bool) {
     False
 }
 
+# 把一个「模块名或发行版名」规格定位到一个具体的发行版（含版本挑选）。
+# 返回 Hash：name（索引里的发行版名）/ version（选中的版本）/ dist（元数据对象）。
+#
+# 【只读元数据，不物化源码】这是它有别于 !fetch-source 的关键：`raku-pm depends`
+# 只想看一眼依赖图，不该为了看一眼就把 tarball 下下来。
+#
+# 挑版本走 RakuPM::Version.pick-best（semver），不是字典序 —— 字典序会把
+# 0.9.2 判成高于 0.13.0，显示与「取最高」都会错。
+#
+# $eff 是**已归一化**的版本约束（'' / '>=1.0' / '= 1.2.3'），由调用方算好：
+# 「--version 精确版优先于约束串」这条优先级只在一处写，别在这里再写一遍。
+#
+# 【为什么放在 Client 而不是各 role】fetch（Git role）与 depends（Reporter role）
+# 都要用它。各写一份就会漂移 —— 本项目在 Fs / Ledger / Distribution 上已经反复
+# 吃过这个亏。挑不到就 die：对调用方来说这是「查不到」，不是「可忽略」。
+method !resolve-dist-for-spec(Str $spec, Str $eff = '' --> Hash) {
+    # 既能按模块名（provides）也能按发行版名取
+    my @names = |self!dist-names-for-module($spec);
+    @names.push($spec) unless @names.elems;
+
+    my ($name, $ver) = ('', '');
+    for @names.unique -> $n {
+        my @vs;
+        for self.repos -> $r { @vs.append(|$r.available-versions($n)) }
+        @vs = @vs.grep(*.chars).unique;
+        next unless @vs.elems;
+        my $best = RakuPM::Version.new.pick-best($eff, @vs);
+        next unless $best.chars;
+        ($name, $ver) = ($n, $best);
+        last;
+    }
+
+    unless $name.chars {
+        die "在所有已配置的仓库里都找不到 {$spec}"
+          ~ ($eff.chars ?? "（版本约束 {$eff}）" !! '')
+          ~ "。\n已配置的仓库：{self.repos.map(*.id).join(', ')}";
+    }
+
+    for self.repos -> $r {
+        my $d = try $r.fetch-distribution($name, $ver);
+        return %( name => $name, version => $ver, dist => $d ) if $d.defined;
+    }
+    die "无法从仓库读取 {$name} {$ver} 的元数据";
+}
+
 method resolve-deps-of(RakuPM::Distribution $dist --> List) {
     my @specs;
     for $dist.depends.kv -> $module, $constraint {
@@ -906,6 +951,88 @@ method resolve-deps-of(RakuPM::Distribution $dist --> List) {
 
 
 
+
+# ============ 本地发行版的单阶段执行（raku-pm test / build）============
+#
+# 对应 zef 的 `zef test .` 与 `zef build .`：只跑一个阶段，不安装、不写 store、
+# 不动账本、不碰锁文件。典型用途是开发时改完代码立刻跑一遍测试。
+#
+# 【刻意不替你装依赖】这两个命令只**报告**缺哪些 phase 依赖，不顺手去装。理由：
+#   · 用户的意图是「跑一下看看」，不是「改我的环境」；
+#   · 安装要走跨进程写锁 + 事务，而这两个命令是只读的 —— 混在一起会让一条
+#     只读命令随时可能变成一个长时间的联网安装（还会改写 store 与账本）。
+# 缺依赖时给一句明确的下一步，而不是替用户决定。
+#
+# 【为什么不是 install --no-...】install 的每个开关都在安装链上（resolve → store
+# → test → activate），没有「只跑到 test 就停」的形态；硬凑会出现「半装」状态。
+
+# 从本地目录读出一个发行版。识别判据与 install-from-dir 同一份（只认 META6.json）。
+method !dist-from-dir(IO::Path $dir --> RakuPM::Distribution) {
+    my $path = $dir.absolute.IO;
+    die "目录不存在：{$path}" unless $path.d;
+    my $meta = self!find-meta-file($path);
+    die "{$path} 里找不到 META6.json，无法识别为一个发行版" unless $meta.defined;
+    RakuPM::Distribution.from-meta-file($meta);
+}
+# 报告某个阶段（test / build）缺哪些依赖 —— 只报告、不安装（理由见上）。
+# 为什么值得单独报：不报的话「缺依赖」会以「某个用例里的 use 失败」的形态出现，
+# 输出里只有一堆堆栈，指不到「你少了 3 个包」这个结论。
+method !report-missing-phase-deps(RakuPM::Distribution $dist, Str $phase --> Nil) {
+    my %deps = $phase eq 'test' ?? $dist.test-depends !! $dist.build-depends;
+    my @missing;
+    for %deps.kv -> $mod, $cons {
+        next if $dist.provides-module($mod);
+        next if self!dep-satisfied($mod, $cons);
+        @missing.push($cons.chars && $cons ne '*' ?? "{$mod} {$cons}" !! $mod);
+    }
+    return unless @missing;
+    note "⚠ {$phase} 阶段缺 {@missing.elems} 个依赖（这两个命令不会替你装）：";
+    note "    {@missing.join(', ')}";
+    note "  先跑 `raku-pm install .`（它连 {$phase} 依赖一起装好），之后就都能用了。";
+}
+# 只跑测试（raku-pm test <路径>）。
+method test-dir(IO::Path $dir, Bool :$allow-test-failure = False,
+                Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+    my $path = $dir.absolute.IO;
+    my $dist = self!dist-from-dir($path);
+
+    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值（与 install 三入口一致）
+    self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
+    self.set-test-timeout($test-timeout) if $test-timeout > 0;
+
+    my @tests = self.test-files($path);
+    unless @tests.elems {
+        note "{$dist.name} 没有可跑的测试（没有 t/ 目录，或 t/ 下没有 .t / .rakutest）。";
+        return;
+    }
+
+    say "==> 测试 {$dist.identity()}（不安装）";
+    self!report-missing-phase-deps($dist, 'test');
+    # !run-tests 的语义正好是我们要的：任一用例失败即 die（→ 非零退出码），
+    # 「命令的成败 = 测试的成败」。它自己会打印每个文件的成败与日志位置。
+    self!run-tests($dist, $path, :$allow-test-failure);
+    say "✓ 测试通过：{$dist.name} {$dist.version}";
+}
+# 只跑构建（raku-pm build <路径>），不安装。
+method build-dir(IO::Path $dir --> Nil) {
+    my $path = $dir.absolute.IO;
+    my $dist = self!dist-from-dir($path);
+
+    unless self.builder.needs-build($path, $dist) {
+        say "==> {$dist.name} {$dist.version} 没有构建步骤"
+          ~ "（既无 Build 文件，META6 也没声明 builder）—— 无需构建";
+        return;
+    }
+
+    say "==> 构建 {$dist.identity()}（不安装）";
+    self!report-missing-phase-deps($dist, 'build');
+    # repo-spec 传 inst#<target>/site：Build 脚本里 use 的依赖（LibraryMake 这类）
+    # 从已装的 CUR 里加载 —— 与安装链里跑构建时用的是同一个规格串。
+    my $ok = self.builder.run($dist, $path,
+                              :repo-spec(self.installer.raku-lib-spec));
+    die "构建失败：{$dist.name} {$dist.version}（细节见上方输出）" unless $ok;
+    say "✓ 构建成功：{$dist.name} {$dist.version}";
+}
 
 # ============ 缓存回收（raku-pm clean / gc）============
 #

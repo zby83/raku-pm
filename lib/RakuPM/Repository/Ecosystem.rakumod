@@ -15,6 +15,7 @@
 use RakuPM::Distribution;
 use RakuPM::Repository;
 use RakuPM::HTTP;
+use RakuPM::Net;
 use JSON::Fast;
 use URI;
 
@@ -242,6 +243,32 @@ method !refetch-index(IO::Path $cache --> Nil) {
         self!atomic-spurt($cache, $text);
         self!build-index((try { from-json($text).List }) // ());
         $!loaded = True;
+        return;
+    }
+    # ---- 离线模式：这一轮绝不联网（0.51.0）----
+    # 位置很关键：必须在 is-local-index 分支【之后】—— 本地索引文件是磁盘读取、
+    # 与网络无关，离线时照样该能用（把它拦掉就等于离线连本地仓库都不能装包了）。
+    #
+    # 有缓存就复用。注意这里仍然置 degraded：缓存可能是旧的，按 degraded 的原义
+    # （「本次索引内容未必完整 / 最新」）就该置。区分「离线」与「拉取失败」靠文案
+    # 和 RakuPM::Net.offline()，不靠这个标记。
+    if offline() {
+        if $cache.e {
+            my @r = self!load-rows($cache);
+            if @r {
+                self!build-index(@r);
+                $!degraded = True;
+                $!loaded   = True;
+                note "  · 离线模式（--offline）：复用本地索引缓存（{$!name}）";
+                return;
+            }
+        }
+        $!degraded = True;
+        self!build-index(());
+        $!loaded = True;
+        note "⚠ 离线模式（--offline）且本地无索引缓存（{$!name}）：本次按空索引处理";
+        note "  若这个包本该在这个索引里：先联网跑一次 `raku-pm repos update` 建好缓存，";
+        note "  之后就能一直离线复用了。";
         return;
     }
     say "==> 拉取生态索引 [{$!name}]：{$!index-url}";

@@ -37,11 +37,7 @@ unit role RakuPM::Client::Tester;
 # 软通过 —— 后者只打 warning 不中断，给已知平台 bug 留逃生口）。
 method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
                   Bool :$allow-test-failure = False, Str :$stage-spec = '' --> Nil) {
-    my $t = $source.add('t');
-    return unless $t.d;
-    # 两种扩展名都要收：老包用 t/foo.t，新包（zef 生态主流）用 t/foo.rakutest
-    my @tests = $t.dir.grep({ .extension.lc eq 't' || .extension.lc eq 'rakutest' })
-                      .sort;
+    my @tests = self.test-files($source);
     return unless @tests.elems;
 
     # 并发度：0 = auto = 串行（与 zef 一致：zef 逐个跑测试文件，不并行）。
@@ -187,6 +183,20 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     self!hint-missing-tool($combined);
     die "测试失败：{$dist.name} 有 {@fails.elems} 个用例未通过（已自动重试过一次；"
       ~ "完整日志在 $log-dir；仍要用 --no-test 跳过，或用 --allow-test-failure 软通过）";
+}
+
+# 一个源码目录里所有测试文件（t/*.t 与 t/*.rakutest）。
+# 两种扩展名都要收：老包用 t/foo.t，新包（zef 生态主流）用 t/foo.rakutest。
+# 排序让跑的顺序稳定（并发轮与串行复验都一致）。
+# 返回 List 而不是惰性 Seq：调用方要 .elems 判空，惰性 Seq 上反复遍历会重读目录
+# （Windows 上尤其要避免 —— 目录句柄握在手里会让调用方随后的 rmdir 失败）。
+# 公开给 test-dir 用（raku-pm test 要先知道「有没有测试可跑」才好给提示，
+# 而不是打一句误导的「✓ 测试通过」）。
+# 无 `!` 前缀：role 内的方法默认是公开的，这里保持可被其它 role / 测试直接调用。
+method test-files(IO::Path $source --> List) {
+    my $t = $source.add('t');
+    return () unless $t.d;
+    $t.dir.grep({ .extension.lc eq 't' || .extension.lc eq 'rakutest' }).sort.List
 }
 
 # 并发跑多个测试文件：用 Channel 当信号量限制同时跑的子进程数（上限 $jobs）。

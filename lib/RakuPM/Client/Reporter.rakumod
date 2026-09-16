@@ -4,6 +4,7 @@ use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::Spec;
 use RakuPM::NativeLib;
+use RakuPM::Net;
 use RakuPM::Platform;
 use RakuPM::Repository::Matching;
 
@@ -487,6 +488,17 @@ method show-env(--> Nil) {
     self!show-rakupm-on-path();
     say "";
     say "想查「某个包实际从哪个仓库加载、有哪些同名包被遮蔽」：raku-pm which [模块名]";
+    say "";
+    # 离线状态也在这里报。`--offline` 是个**会改变行为**的开关：排查
+    # 「为什么查不到新版本 / 为什么索引没刷新 / 为什么 git 没 pull」时，
+    # 第一个该确认的就是它 —— 而它恰恰是设置完就忘的那种状态。
+    if offline() {
+        say "# 离线模式：已开启（--offline / RAKUPM_OFFLINE=1）";
+        say "#   本轮不联网，只用本地缓存与已装内容；去掉 --offline 或 unset 即可联网。";
+    }
+    else {
+        say "# 离线模式：未开启（加 --offline 或设 RAKUPM_OFFLINE=1 可强制只走本地缓存）";
+    }
 }
 # 列出 PATH 中所有 raku-pm 候选位置 + 状态。
 # 这是「装了多个版本后哪个 raku-pm 会被敲到」的真相来源 —— 如果最前面
@@ -948,6 +960,125 @@ method autoremove(Bool :$dry = False --> Nil) {
         }
     }
     say "✓ 回收完成，共 {%done.elems} 个";
+}
+
+# 正向依赖树（`raku-pm depends`）—— 与 rdepends 互补：那边回答「谁依赖了我」。
+#
+# 【为什么不能直接复用 resolve-deps-of】安装链里那个刻意**跳过已被满足的依赖**
+# （zef 的「只装缺失的」语义），所以它返回的列表不能当「这个包的依赖」看。
+# 这里要的是**完整**依赖图：每个依赖都列出来，并标注「已装 / 待装 / 找不到」。
+#
+# 【已装的不往下展开】它的依赖由它自己那份元数据负责，展开会让输出爆炸
+# （真实生态里一个装过的包往往牵连出几十个节点）。想追就单独 `depends <它>`，
+# 输出更短也更好读 —— 这比给一个几百行的树有用。
+#
+# 【环】生态里真实存在互相依赖的发行版（NativeLibs ↔ NativeHelpers::Blob），
+# 所以必须有 %seen 守卫，否则递归不终止。第二次遇到同一个发行版时**明确标注**
+# 并停下，不静默跳过 —— 静默跳过会让人以为依赖树就只有这么多。
+method show-depends(Str $spec = '', Str :$constraint = '' --> Nil) {
+    unless $spec.chars {
+        note "请指定要查的包（或模块）名，例如：raku-pm depends GDBM";
+        return;
+    }
+
+    # 定位根发行版。查不到就说清「只查仓库」这个边界：本地已装的包（比如
+    # RakuPM 自己）不在任何索引里，不说清的话用户很容易以为命令坏了。
+    my %root;
+    my $ok = try { %root = self!resolve-dist-for-spec($spec, $constraint); True };
+    unless $ok.defined && %root<dist>.defined {
+        note "在已配置的仓库里找不到「{$spec}」（depends 只查仓库里的发行版）。";
+        note "  如果它是你本地装的包：`raku-pm installed` 看它在不在，"
+           ~ "`raku-pm rdepends {$spec}` 反查谁依赖它。";
+        return;
+    }
+    my $dist = %root<dist>;
+
+    say "{$dist.identity()} 的依赖：";
+
+    my %seen = ($dist.name => True);   # 根也记进去：依赖若有环能绕回来
+    my @need;                          # 本次需要安装的发行版（深度优先序）
+    self!walk-deps($dist, '', %seen, @need);
+
+    # 外部命令依赖（META6 的 :from<bin>）：不是 Raku 包、装不了，但缺了包也
+    # 用不起来。顺手报出来，省得用户去翻 META6.json。
+    my @ext = self.check-external-deps((|@need, $dist));
+    if @ext.elems {
+        my @miss = @ext.grep({ !self!has-command($_) });
+        say "";
+        if @miss.elems {
+            note "⚠ 另有 {@miss.elems} 个外部命令依赖不在 PATH 中：{@miss.join(', ')}";
+            note "  raku-pm 不装系统命令，用系统包管理器装（apt / brew / choco …）";
+        }
+        else {
+            say "外部命令依赖：{@ext.join(', ')}（都在 PATH 中）";
+        }
+    }
+
+    say "";
+    if @need.elems {
+        say "共 {@need.elems} 个发行版需要安装：";
+        for @need -> $d { say "  · {$d.name} {$d.version}" }
+        say "";
+        say "装：raku-pm install {$spec}";
+    }
+    else {
+        say "依赖都已满足，不需要装任何东西。";
+    }
+}
+
+# 递归打印依赖树（show-depends 的实现细节）。
+# %seen 是「已展开过的发行版名」集合，@need 累积「本次需要安装」的那些。
+# 两个容器都是**按引用**往下传的（Hash / Array 参数传的是容器本身，不是副本），
+# 所以递归里 push 的东西调用方能直接读到。
+method !walk-deps(RakuPM::Distribution $dist, Str $indent, %seen, @need --> Nil) {
+    # 自己提供的模块不算外部依赖（有些包的 META6 会把自己也写进 depends）
+    #
+    # 【必须是 .pairs 而不是 .kv】Hash.kv 返回的是**扁平列表** (键, 值, 键, 值…)
+    # 而不是 Pair 列表，于是 grep 的块拿到的是字符串，`.key` 会报
+    # "No such method 'key' for string 'FxFoo'"（实测踩到）。
+    # 下面 `for @deps.kv -> $i, $pair` 里的 .kv 反而是对的 —— 那个 .kv 作用在
+    # **List** 上，给的是 (下标, 元素)。
+    my @deps = $dist.depends.pairs.grep({ !$dist.provides-module(.key) }).list;
+    return unless @deps.elems;
+
+    for @deps.kv -> $i, $pair {
+        my $mod  = $pair.key.Str;
+        # 约束值可能是非 Str（META6 里写成 null 之类）→ 一律 .Str，否则后面
+        # 传给 !dep-satisfied / 拼进字符串时会类型检查失败。
+        my $cons = $pair.value.Str;
+        my $last = $i == @deps.elems - 1;
+        my $branch = $last ?? '└─ ' !! '├─ ';
+        my $child  = $indent ~ ($last ?? '   ' !! '│  ');
+        my $cv     = ($cons.chars && $cons ne '*') ?? " {$cons}" !! '';
+
+        # 已装（raku-pm 装的或 zef 装的都算）→ 叶子，不再往下展开
+        if self!dep-satisfied($mod, $cons) {
+            say "{$indent}{$branch}{$mod}{$cv}  （已装）";
+            next;
+        }
+
+        # 用 `try { …; True }` 认「解析失败」：Raku 的 try 失败返回的是 Nil，
+        # 直接 `my %h = try { … }` 在失败时会拿 Nil 赋给 Hash 而炸（踩过多次）。
+        my %got;
+        my $found = try { %got = self!resolve-dist-for-spec($mod, $cons); True };
+        unless $found.defined && %got<dist>.defined {
+            note "{$indent}{$branch}{$mod}{$cv}  ★ 找不到（所有仓库里都没有提供它的发行版）";
+            note "{$child}   看看挂了哪些索引：raku-pm repos list；"
+               ~ "收录更全的生态存档：raku-pm repos add rea";
+            next;
+        }
+
+        my $d     = %got<dist>;
+        my $label = "{$d.name} {$d.version}";
+        if %seen{$d.name} {
+            say "{$indent}{$branch}{$label}{$cv}  ★（已在上方展开）";
+            next;
+        }
+        %seen{$d.name} = True;
+        @need.push($d);
+        say "{$indent}{$branch}{$label}{$cv}  ★";
+        self!walk-deps($d, $child, %seen, @need);
+    }
 }
 
 # 反查谁依赖了我（既接受发行版名，也接受它提供的模块名）。

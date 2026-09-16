@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.50.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.51.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -1479,8 +1479,10 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 - `raku-pm check` —— 发布前预检（上架前安全闸门，见下）
 - `raku-pm dist [路径]` —— 打包 sdist（见下，发布前必需）
 - `raku-pm bump [路径]` —— 版本编排（见下，递增版本 + 写 Changes）
+- `raku-pm publish [路径]` —— 部署到本地目录仓库（见下，发布前必需先 dist）
 
-登录 / 发布（生产侧其余环节：`login` / `publish`）尚未实现，眼下由 `mi6` 与 `fez` 承担。
+登录 / 发布：本地目录仓库的发布（`publish`）已实现；真实生态的上传（`login`）
+仍待做，眼下由 `fez` 承担。
 
 ### 创建骨架：raku-pm new
 
@@ -1594,6 +1596,38 @@ raku-pm dist ./some-dist     # 指定目录
 raku-pm dist --no-build      # 跳过构建阶段
 raku-pm dist --to=../out     # 放到 ../out 下
 ```
+
+### 部署到本地仓库：raku-pm publish
+
+`publish` 把 `dist` 打出的 sdist **部署**到一个本地目录仓库，使别人 / CI 能
+`raku-pm install` 从那里装上它。这是 `fez publish` 在「本地 / 教学」场景下的等价物：
+真实生态是把 sdist 上传到远端索引服务器（需要服务端支持 + 账号登录，暂未实现），
+本地场景则是把源码放进一个目录仓库（已用 `raku-pm repos add` 登记过的目录）。
+
+- **目标目录**：`--to=<repo-dir>` 优先；否则读环境变量 `RAKUPM_PUBLISH_REPO`；
+  都没有就报错，让你显式指定。**目标应是用 `repos add` 登记过的本地仓库**，
+  `install` 才能从那里解析到这个包。
+- **解包落点**：`<repo>/<name>-<version>/`（name 的 `::` 换成 `-`）。一个子目录
+  一个发行版，与 Local 仓库布局一致；多版本各占一目录，可并存。
+- **复用 / 重打**：默认复用 `dist` 现打一份 sdist（内部先跑 check 门禁 + 可选构建）；
+  用 `--from=<tar.gz>` 直接吃现成包，跳过重新打包。
+- **碰撞检查**：落点目录已存在会被拦（同版本不能重传）—— 先 `raku-pm bump` 升版本，
+  或加 `--force` 覆盖。`--remote` 还会联网查已配置远程生态索引是否已有同名同版
+  （离线模式会硬拦，不静默放过去）。
+- **默认只试算？不**——publish 默认**直接部署**（解包写目录）；只想知道会落到哪用
+  `--dry`。删文件不可撤销，但发布只是「往仓库加一个目录」，出错时 `rm` 掉即可。
+- 内部构建的临时 sdist 在部署成功后自动清理；`--from` 给的包不会被删。
+
+```bash
+raku-pm publish                 # 打包当前目录并解包进 RAKUPM_PUBLISH_REPO（或报错提示 --to）
+raku-pm publish --to=../my-dists # 解包进指定本地仓库
+raku-pm publish --from=../out/Foo-1.0.0.tar.gz --to=../my-dists  # 复用现成包
+raku-pm publish --dry           # 只打印落点，不写文件
+raku-pm publish --remote        # 发布前额外联网确认远端没有同名同版
+```
+
+发布之后，别的机器 `raku-pm repos add <repo>` 即可 `raku-pm install <name>` 拿到
+你这一份——作者侧工作流 `new → refresh → check → dist → publish` 至此闭合。
 
 ### 版本编排：raku-pm bump
 

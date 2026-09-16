@@ -4,6 +4,10 @@ use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::Fs;
 use RakuPM::InstallOptions;
+use RakuPM::Net;
+# 平台差异统一走 RakuPM::Platform（唯一读 $*DISTRO 的地方，可被测试遮蔽）——
+# look 起交互 shell 时要用 is-windows() 选 COMSPEC / $SHELL。
+use RakuPM::Platform;
 
 unit role RakuPM::Client::Git;
 # 从 git URL 安装一个发行版【及其全部依赖】。
@@ -162,6 +166,21 @@ method !ensure-git-clone(Str $url is copy --> IO::Path) {
     my $key        = self!git-cache-key($url);
     my $cache-dir  = $cache-root.add($key);
 
+    # ---- 离线模式：git 是子进程、不走 RakuPM::HTTP 门面，只能自己判（0.51.0）----
+    # 有本地 clone 就直接复用（跳过 pull）—— 这正是离线模式最有用的地方：
+    # 之前联网拉过的仓库，之后断网也能照常装、照常自升级。
+    # 没有副本就只能报错，且必须说清是「离线所以拿不到」：把 git 的 exit=128
+    # 原样抛出去，看起来会像「仓库坏了 / 认证失败」，方向完全错。
+    if offline() {
+        if $cache-dir.d {
+            say "==> 离线模式（--offline）：复用本地 clone，跳过 git pull：{$cache-dir}";
+            return $cache-dir;
+        }
+        die "离线模式下没有 {$url} 的本地副本，无法安装。\n"
+          ~ "  本地缓存目录：{$cache-dir}\n"
+          ~ "  先联网跑一次同样的命令（去掉 --offline）把它 clone 下来，之后即可离线复用。";
+    }
+
     if $cache-dir.d {
         say "==> 更新本地缓存：$cache-dir";
         my $proc = run('git', '-C', $cache-dir.Str, 'pull', '--ff-only',
@@ -263,74 +282,106 @@ method !host-of(Str $url --> Str) {
     }
     'unknown'
 }
-# 把某个发行版的源码取到指定目录 —— 只取源码，不安装、不解析依赖。
+# 取源码到目录 —— fetch 与 look 的公共实现：
+#   解析（模块名 → 发行版名 → 版本）→ 读元数据 → 物化源码（下载/解缓存）→ 复制到目标。
 #
-# 主要用途是填充「本地目录仓库」：
-#   raku-pm fetch HTTP::Client --to=~/my-dists
-#   raku-pm repos add ~/my-dists
-# 之后这些包就能按名安装、能被依赖解析自动找到、也能被 search 搜到。
-#
-# 刻意不复用 !resolve：那边会把依赖一起解析，而 fetch 只想要目标这一份源码；
+# 刻意不复用 !resolve：那边会把依赖一起解析，而这里只想要目标这一份源码；
 # 本地场景里依赖未必在任何仓库中，一 resolve 就死。
+#
+# 从 fetch 里抽出来，是因为 look 需要**完全同一套**解析逻辑，而两者对
+# 「取到之后干什么」的表述不同（fetch 要提示怎么加成仓库，look 要进目录）。
+# 复制一份迟早两边漂移 —— 本项目已经吃过「同一逻辑两处实现」的亏（见 Fs / Ledger）。
+#
+# 返回 Hash：name / version / src（物化后的源码目录，可能在缓存里）/ dest（目标副本）。
 #
 # :$version  精确版本；不给则取满足约束的最高版本（即最新）
 # :$to       目标目录，默认当前目录。会在其下建 <发行版名>/ 子目录。
 # :$constraint 版本约束串（"1.2+" / ">=1.0"…，CLI 由规格串解析填入，
 #              `raku-pm fetch 'Foo:ver<1.2+>'`）。与 :$version 同时给时
 #              精确版本优先 —— 与 install 的优先级一致。
-method fetch(Str $spec, Str :$to = '.', Str :$version = '',
-             Str :$constraint = '' --> Nil) {
+method !fetch-source(Str $spec, Str :$to = '.', Str :$version = '',
+                     Str :$constraint = '' --> Hash) {
+    # 精确版本优先于约束串（与 install 的优先级一致）。这条归一化只写在这里，
+    # 定位逻辑（Client.!resolve-dist-for-spec）只管接一个算好的约束。
     my $eff = $version.trim.chars        ?? "= {$version.trim}"
             !! $constraint.trim.chars    ?? $constraint.trim
             !! '';
 
-    # 既能按模块名（provides）也能按发行版名取
-    my @names = |self!dist-names-for-module($spec);
-    @names.push($spec) unless @names.elems;
-
-    my ($name, $ver) = ('', '');
-    for @names.unique -> $n {
-        my @vs;
-        for self.repos -> $r { @vs.append(|$r.available-versions($n)) }
-        @vs = @vs.grep(*.chars).unique;
-        next unless @vs.elems;
-        my $best = RakuPM::Version.new.pick-best($eff, @vs);
-        next unless $best.chars;
-        ($name, $ver) = ($n, $best);
-        last;
-    }
-
-    unless $name.chars {
-        die "在所有已配置的仓库里都找不到 {$spec}"
-          ~ ($eff.chars ?? "（版本约束 {$eff}）" !! '')
-          ~ "。\n已配置的仓库：{self.repos.map(*.id).join(', ')}";
-    }
-
-    my $dist;
-    for self.repos -> $r {
-        $dist = try $r.fetch-distribution($name, $ver);
-        last if $dist.defined;
-    }
-    die "无法从仓库读取 {$name} {$ver} 的元数据" unless $dist.defined;
+    my %got  = self!resolve-dist-for-spec($spec, $eff);
+    my $dist = %got<dist>;
+    my $ver  = %got<version>;
+    my $safe = %got<name>.subst('::', '-', :g);
 
     # 生态仓库会在这一步下载 tar 包并解包（带缓存，重复取不重复下载）
     my $src = self!source-dir-for($dist);
 
     my $dest-root = $to.IO;
     mkdir-p($dest-root);
-    my $safe = $name.subst('::', '-', :g);
     my $dest = $dest-root.add($safe);
     # 同名不同版本并存：目录已存在就带上版本号，避免静默覆盖
     $dest = $dest-root.add("{$safe}-{$ver}") if $dest.d;
 
     copy-tree($src, $dest);
 
-    say "==> 已取到源码：{$name} {$ver}";
-    say "    源  ：{$src.absolute}";
-    say "    目标：{$dest.absolute}";
+    %( name => %got<name>, version => $ver, src => $src, dest => $dest );
+}
+# 只取源码、不安装（zef 无对应命令，是 raku-pm 自己加的）。
+#
+# 主要用途是填充「本地目录仓库」：
+#   raku-pm fetch HTTP::Client --to=~/my-dists
+#   raku-pm repos add ~/my-dists
+# 之后这些包就能按名安装、能被依赖解析自动找到、也能被 search 搜到。
+method fetch(Str $spec, Str :$to = '.', Str :$version = '',
+             Str :$constraint = '' --> Nil) {
+    my %r    = self!fetch-source($spec, :$to, :$version, :$constraint);
+    my $root = $to.IO;
+
+    say "==> 已取到源码：{%r<name>} {%r<version>}";
+    say "    源  ：{%r<src>.absolute}";
+    say "    目标：{%r<dest>.absolute}";
     say "";
     say "把它加成仓库就能按名安装（依赖解析与 search 也认）：";
-    say "    raku-pm repos add {$dest-root.absolute}";
+    say "    raku-pm repos add {$root.absolute}";
+}
+# 取源码并进去看（对应 zef 的 `zef look`）。
+#
+# 【默认不起 shell】默认只把源码取到目录并打印路径。理由：
+#   · 可预测、可脚本化（`cd "$(raku-pm look Foo | tail -1)"` 这种用法才成立）；
+#   · 能测 —— 起交互 shell 的代码在 CI 里没法验，只能靠人肉点一次。
+# 要真进交互 shell 加 `--shell`；而且**只在交互终端里才起**（$*IN.t），
+# 管道 / CI 里起交互 shell 只会挂在那儿等输入（比报错更难查）。
+#
+# 【目录是持久的，不是临时目录】默认放 <前缀>/cache/look。zef 用临时目录、
+# 退出即删；但反复看同一个包时复用已取的副本能省一次下载，用户回头再来看也还在。
+# 想一次性的就自己给方向：look Foo --to=/tmp/x（等将来有需求再说）。
+method look(Str $spec, Str :$version = '', Str :$constraint = '',
+            Bool :$shell = False --> Nil) {
+    my $dest-root = self.target.add('cache', 'look');
+    my %r    = self!fetch-source($spec, :to($dest-root.Str),
+                                 :$version, :$constraint);
+    my $dest = %r<dest>;
+
+    say "==> 源码：{%r<name>} {%r<version>}";
+    say "    {$dest.absolute}";
+
+    my $interactive = $*IN.t;
+    if $shell && !$interactive {
+        say "  （--shell 已忽略：当前不是交互终端，起了也是一直等输入）";
+    }
+    unless $shell && $interactive {
+        say "";
+        say "看源码：cd {$dest.absolute}";
+        say "要直接进去：raku-pm look {$spec} --shell";
+        return;
+    }
+
+    # 平台差异只在 RakuPM::Platform 判（t/platform-centralized.t 强制）：
+    # Windows 用 COMSPEC（cmd.exe），类 Unix 用 $SHELL 兜 /bin/sh。
+    my $sh = is-windows() ?? (%*ENV<COMSPEC> // 'cmd.exe')
+                          !! (%*ENV<SHELL> // '/bin/sh');
+    say "==> 进入 {$sh}（exit 退出后回到原目录）";
+    # 不带 :out/:err → 子进程继承本进程的标准流，交互才能真正可用。
+    run($sh, :cwd($dest.Str));
 }
 # 递归复制目录树（fetch 用）统一在 RakuPM::Fs.copy-tree —— 它跳过 .precomp
 # 与 VCS 元数据（.git/.hg/.svn/blib），并拒绝「目标在源目录内部」的自我复制

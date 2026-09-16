@@ -1,4 +1,5 @@
 use RakuPM::HTTP::Backend;
+use RakuPM::Net;
 
 # RakuPM::HTTP — 网络层门面（双后端：HTTP::Tinyish 优先 + HTTP::Tiny 兜底 + 重试 + 代理 + TTL）。
 #
@@ -105,7 +106,16 @@ method !instance(Str $name) {
     $inst
 }
 
+# 【离线硬闸门】三个请求出口的第一行都是 assert-online：离线时直接报错。
+#
+# 为什么放在门面这一层，而不是各调用点自己判断：
+#   · 后端有三个（tinyish / httptiny / 代码注册的自定义后端），调用点也有几处
+#     （拉索引、下 tarball、将来还会有别的）；
+#   · 任何一处忘了判断，行为就变成「离线时偷偷联网」——最难查的一类问题
+#     （用户以为断网了，实际在慢慢超时；CI 以为确定性，实际打到了公网）。
+# 放在这里，漏判会立刻炸出来：吵，但方向明确。
 method get-text(Str $url --> Str) {
+    assert-online("HTTP GET {$url}");
     for @!order -> $name {
         my $be = self!instance($name) // next;
         return self!with-retry({ $be.get-text($url) });
@@ -114,6 +124,7 @@ method get-text(Str $url --> Str) {
 }
 
 method download(Str $url, IO::Path $dest --> Nil) {
+    assert-online("下载 {$url}");
     for @!order -> $name {
         my $be = self!instance($name) // next;
         self!with-retry({ $be.download($url, $dest); True });
@@ -126,6 +137,7 @@ method download(Str $url, IO::Path $dest --> Nil) {
 # 后端若未实现 get-text-conditional（自定义/测试桩），退化为普通 GET（200 + 正文）。
 method get-text-conditional(Str $url, Str :$if-none-match = ''
                             --> RakuPM::HTTP::ConditionalResponse) {
+    assert-online("条件获取 {$url}");
     for @!order -> $name {
         my $be = self!instance($name) // next;
         my $resp = self!with-retry({

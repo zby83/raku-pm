@@ -13,6 +13,10 @@
 #   uninstall <模块名> [--version=X]                       卸载；不给 --version 就卸所有版本
 #                                                         （还有包依赖它时会拒绝；--recursive 一并卸、--force 强卸）
 #   rdepends <包或模块名>                                  反查谁依赖了它
+#   depends <模块>                                         显示完整依赖树（rdepends 的反面）
+#   test [路径]                                            只跑测试、不安装
+#   build [路径]                                           只跑构建、不安装
+#   look <模块> [--shell]                                  取源码进目录看
 #   autoremove                                            回收不再被依赖的包
 #   self-upgrade [--from=<git-url>] [--dry]               升级 raku-pm 自身（默认 gitee 上游）
 #   self-remove [--dry]                                   卸载 raku-pm 自身（含快照与 wrapper）
@@ -61,6 +65,7 @@ use RakuPM::NativeLib;
 use RakuPM::Platform;  # --os 的取值校验（零依赖，冷启动无负担）
 use RakuPM::Spec;      # 规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）—— 零依赖，冷启动无负担
 use RakuPM::Prefix;    # 前缀解析（--target / RAKUPM_TARGET / 默认）—— 零依赖，同上
+use RakuPM::Net;       # 离线开关（--offline / RAKUPM_OFFLINE）—— 零依赖，同上
 use JSON::Fast;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
@@ -114,7 +119,11 @@ sub looks-like-path(Str $s --> Bool) {
 # 所以必须有一份白名单来挡拼错的旗标 —— 见 MAIN 里的校验。
 # 新增命令/选项时在这里登记；`target` / `no-lock` / `promote-bin` 是所有命令的公共项。
 sub allowed-flags(Str $cmd --> SetHash) {
-    my @base = < target no-lock promote-bin no-promote-bin >;
+    # `offline` 是所有命令的公共项：它只改变「允不允许出网」，不改变命令语义。
+    # 放在 base 而不是逐命令登记，是因为「哪些命令会联网」是随时会变的事实，
+    # 而漏登记一个的后果是「--offline 被当成拼错的旗标直接报错」—— 很吵但安全；
+    # 反过来说，不允许某些命令离线也没有任何意义（离线只会让它更保守）。
+    my @base = < target no-lock promote-bin no-promote-bin offline >;
     my %per =
         # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
         'install'      => < locked dry no-test no-build no-test-deps no-native-check
@@ -137,6 +146,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'search'       => (),
         'rdepends'     => (),
         'rdeps'        => (),
+        'depends'      => (),
         'list'         => (),
         'installed'    => (),
         'env'          => (),
@@ -145,12 +155,18 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'generations'  => (),
         'gens'         => (),
         'help'         => (),
+        # 本地发行版的单阶段执行（只读：不装、不改账本、不写锁）
+        'test'         => < allow-test-failure test-jobs test-timeout >,
+        'build'        => (),
+        # 取源码进目录
+        'look'         => < version shell >,
         # 作者侧（面向一个发行版目录）
         'refresh'      => < dry >,
         'new'          => < into auth version with-readme bin force dry >,
         'check'        => < remote >,
         'dist'         => < to no-build dry >,
         'bump'         => < to major minor date dry >,
+        'publish'      => < to from no-build force dry remote quiet >,
     ;
     my %out;
     %out{$_} = True for @base;
@@ -172,6 +188,11 @@ sub help-text() {
   native <本地库>…                                      检查系统本地库是否可用
   native --installed                                    扫描已装发行版声明的本地库
   fetch <模块> [--version=X] [--to=<目录>]                取源码到指定目录（不安装），用来搭本地仓库
+  look <模块> [--version=X] [--shell]                     取源码并给出目录路径（--shell 才进交互 shell）
+  depends <模块>                                          显示完整依赖树（已装 / 待装 / 找不到一眼看清）
+  test [路径] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
+                                                        只跑测试、不安装（默认路径 = 当前目录）
+  build [路径]                                            只跑构建、不安装（默认路径 = 当前目录）
   search  <关键词>                                      搜索发行版（仓库索引 + 本地已装的包）
                                                         关键词可带版本：search 'Foo:ver<1.0+>'
   repos                                                 列出已配置的仓库
@@ -206,6 +227,14 @@ sub help-text() {
   gc                                                    clean 的别名
   flush [--yes]                                         清空当前前缀（含 raku-pm 自己），回到
                                                         可重装状态。默认只试算，--yes 才真删
+
+离线模式（--offline，对所有会联网的命令都生效）：
+  --offline                                            等价于环境变量 RAKUPM_OFFLINE=1：本轮不联网，
+                                                       只用本地缓存 / 已装内容 / 本地目录仓库。
+                                                       索引与 git 缓存有就复用（可能不是最新），
+                                                       没有就明确报错 —— 绝不会静默改成联网。
+                                                       用途：网络受限环境、CI 要确定性、离线复现。
+                                                       看当前状态：raku-pm env
 
 装完之后：包在 <前缀>/site/ 里，要让 raku 找得到必须设 RAKULIB；
 <前缀>/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
@@ -404,13 +433,21 @@ sub help-text() {
                        （有硬错误直接拒），再可选跑 Build.pm 构建阶段（--no-build
                        跳过），最后打成 <name>-<version>.tar.gz 源分发（排除
                        .git/blib/.precomp 等；自动排除自身）。是 publish 的输入物
+  publish [路径] [--to=<repo-dir>] [--from=<tar.gz>] [--no-build] [--force] [--dry] [--remote] [--quiet]
+                       部署到本地目录仓库（fez publish 的本地/教学等价物）：把 sdist
+                       解包进 --to 指定的目录仓库（或 RAKUPM_PUBLISH_REPO），使其立
+                       即可被 `raku-pm install` 解析。默认先跑 check + 打包（--from
+                       复用现成包）；同版本目录已存在会被拦（先 bump，或 --force 覆盖）；
+                       --remote 联网查远端生态索引是否已有同名同版；--dry 只试算。
+                       落点 <repo>/<name>-<version>/。真实生态的上传（login）仍待做。
   bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
                        版本编排：按 semver 递增 META6 version（默认 --patch，
                        或 --minor/--major/--to= 精确指定），并在 Changes 顶部加
                        ## X.Y.Z - DATE 版本头；位置参数像版本号时当 --to，否则当目录
 
   等价 mi6 的 `mi6 build`（重生成 provides）+ fez 的 `fez build` 拆出的「打包」半截；
-  构建/发布（生产侧其余环节：login / publish）尚未实现。
+  生产侧已覆盖 new / refresh / check / dist / publish / bump；
+  仅真实生态的上传（login）尚未实现（本地目录仓库发布已实现）。
 
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
@@ -571,6 +608,22 @@ sub MAIN(*@args, *%early) {
         exit 0;
     }
 
+    if $cmd eq 'publish' {
+        # 作者侧部署：把 sdist 解包进本地目录仓库，使其可被 install 解析。
+        # 与 new/refresh/check/dist/bump 同待遇——不构造 Client、不进写锁。
+        my $path = (@positional[0] // '.').IO;
+        my $r = (require RakuPM::Author).publish($path,
+            :to(%opts<to> ~~ Str ?? %opts<to> !! ''),
+            :from(%opts<from> ~~ Str ?? %opts<from> !! ''),
+            :no-build(?%opts<no-build>),
+            :force(?%opts<force>),
+            :dry(?%opts<dry>),
+            :remote(?%opts<remote>),
+            :quiet(?%opts<quiet>),
+        );
+        exit $r<ok> ?? 0 !! 1;
+    }
+
     # 安装前缀：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm
     # （命令行显式指定优先于环境，两级都允许。）解析逻辑只有 RakuPM::Prefix.resolve
     # 一处实现，CLI 与库调用方共用一个事实来源；它还会展开前导 `~` —— **Rakudo
@@ -607,7 +660,7 @@ sub MAIN(*@args, *%early) {
 
     # 自定义前缀时明确说清「这次不碰全局」，并给出该配什么 —— 否则用户以为
     # 装完敲不到命令是自己装错了。只对【会写前缀】的命令提示，读命令保持干净。
-    my %prefix-writer = < install upgrade fetch uninstall autoremove
+    my %prefix-writer = < install upgrade fetch look uninstall autoremove
                           self-upgrade self-remove repos clean gc rollback
                           flush >.SetHash;
     if %prefix-writer{$cmd} && !$promote && !%opts<no-promote-bin> {
@@ -615,6 +668,24 @@ sub MAIN(*@args, *%early) {
         say "    用之前把 {$target.add('bin').absolute} 放到 PATH 最前并设 RAKULIB"
           ~ "（`raku-pm env` 会打印这两行）";
         say "    想要 zef 那种「装完即用」：加 --promote-bin（会写入全局 site/bin）";
+    }
+
+    # ---- 离线模式：--offline 是 RAKUPM_OFFLINE=1 的等价写法 ----
+    # 与 --target / RAKUPM_TARGET 同一套惯例：命令行旗标只是把环境变量固化下来。
+    # 三处网络出口（HTTP 门面 / 生态索引 / git 子进程）读的都是 RakuPM::Net
+    # 那一个来源 —— 所以「怎么进来的」在实现上不是两条路。
+    # 【为什么写进 %*ENV 而不是传参数】git 是子进程、生态索引在别的对象里，
+    # 没有一条能把参数递给所有出口的调用链；环境变量本来就是它们的共同上下文。
+    %*ENV<RAKUPM_OFFLINE> = '1' if %opts<offline>;
+    if offline() {
+        # 只对**可能联网**的命令提示。读命令（version / installed / which /
+        # env / lock …）本来就只碰本地，多一行提示纯属噪声。
+        my %net-cmd = < install upgrade fetch look depends search list
+                        refresh repos self-upgrade check publish >.SetHash;
+        if %net-cmd{$cmd} {
+            say "==> 离线模式：本轮不联网，只用本地缓存 / 已装内容 / 本地目录仓库";
+            say "    要联网：去掉 --offline，或 unset RAKUPM_OFFLINE";
+        }
     }
 
     # 惰性加载模块图：version / help 在更早处已 exit，永远不走这里。
@@ -761,6 +832,36 @@ sub MAIN(*@args, *%early) {
             die "请指定要反查的包（或模块）名，例如：raku-pm rdepends GDBM"
               unless @positional;
             $client.show-rdepends(@positional[0]);
+        }
+        when 'depends' {
+            # 正向依赖树（rdepends 的反面）。也认规格串：depends 'Foo:ver<1.0>'
+            die "请指定要查的模块或包名，例如：raku-pm depends GDBM\n"
+              ~ "  （它只查仓库里的发行版；本地已装的包用 installed / rdepends 看）"
+              unless @positional;
+            my %s = RakuPM::Spec.parse(@positional[0]);
+            $client.show-depends(%s<module>, :constraint(%s<ver>));
+        }
+        when 'test' {
+            # 只跑测试、不安装（对应 zef test .）。默认路径 = 当前目录，
+            # 与 zef 需要显式给 `.` 不同 —— 这个命令的常见用法就是「在当前包里跑」。
+            my $p = @positional.elems ?? @positional[0] !! '.';
+            $client.test-dir($p.IO,
+                :allow-test-failure(?%opts<allow-test-failure>),
+                :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
+                :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0));
+        }
+        when 'build' {
+            my $p = @positional.elems ?? @positional[0] !! '.';
+            $client.build-dir($p.IO);
+        }
+        when 'look' {
+            # 取源码进目录看（对应 zef look）。默认只打印路径，--shell 才进交互 shell。
+            die "请指定要看的模块名，例如：raku-pm look GDBM" unless @positional;
+            my %s = RakuPM::Spec.parse(@positional[0]);
+            $client.look(%s<module>,
+                         :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
+                         :constraint(%s<ver>),
+                         :shell(?%opts<shell>));
         }
         when 'autoremove' {
             guarded("autoremove", {

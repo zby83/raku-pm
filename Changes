@@ -1,5 +1,36 @@
 # Changes
 
+## 0.51.0 - 2026-09-16
+
+新增离线模式 + 四个查询/单阶段命令 + `publish`（生产侧部署）。**新能力 → minor。**
+
+### 离线模式（`--offline` / `RAKUPM_OFFLINE=1`）
+- 唯一判定处 `RakuPM::Net`：三处网络出口（HTTP 门面 / 生态索引 / git 子进程）都读它，
+  于是「这一轮能不能联网」是结构性保证，不是靠每个调用点自觉。
+- 索引无缓存、git 无副本时**明确报错**，绝不静默改成联网。
+- 用途：网络受限环境、CI 要确定性、离线复现。
+
+### 查询 / 单阶段命令
+- `depends <模块>` —— 显示完整正向依赖树（已装 / 待装 / 找不到一眼看清，含环检测）。
+- `test [路径]` —— 只跑测试、不安装（复用 Tester，默认当前目录）。
+- `build [路径]` —— 只跑构建、不安装（默认当前目录）。
+- `look <模块> [--shell]` —— 取源码进 `cache/look/` 目录看；默认只打印路径，
+  `--shell` 才进交互 shell。
+
+### 生产侧：`raku-pm publish`（本地目录仓库的发布）
+- 把 `dist` 打出的 sdist **解包部署**到本地目录仓库（`--to=<repo-dir>` 或
+  `RAKUPM_PUBLISH_REPO`），使其立即可被 `raku-pm install` 解析。
+- 复用 / 重打：`--from=<tar.gz>` 吃现成包；默认复用 `dist` 现打（先跑 check 门禁）。
+- 碰撞检查：`<repo>/<name>-<version>/` 已存在则拦（先 `bump` 或 `--force`）；
+  `--remote` 额外联网查远端生态索引同名同版（离线硬拦）。
+- 作者侧工作流至此闭合：`new → refresh → check → dist → publish`。
+- 真实生态的上传（`login`）仍待做。
+
+### 其它
+- 新增模块 `RakuPM::Net`（零依赖，冷启动无负担）。
+- 作者侧命令（`new`/`refresh`/`check`/`dist`/`bump`/`publish`）在构造 `Client` 之前
+  分发，不进写锁、不碰安装目标。
+
 ## 0.50.0 - 2026-09-16
 
 新增命令 **`raku-pm flush`**：一键清空当前前缀（含 raku-pm 自己的入口），回到
