@@ -1,5 +1,27 @@
 # Changes
 
+## 0.54.0 - 2026-09-16
+
+可提交锁文件（**新能力 → minor**）：把锁文件从「全局前缀内部」挪到「项目可提交」。
+
+之前 `raku-pm.lock` 写在 `target/raku-pm.lock`（默认全局前缀 `~/.raku-pm`），是整机
+共享的一份、没法按项目提交、也不能复现单个项目的依赖闭包。0.54.0 起：
+
+- 默认位置改为**当前工作目录**的 `raku-pm.lock`（仿 Cargo.lock），可随项目提交，
+  实现可复现安装：`git add -f raku-pm.lock` → 队友 `raku-pm install --locked` 装出
+  完全一致的版本（`--locked` 下锁缺失 / 与解析结果不符直接报错）。
+- 新增 `--lock-file=<路径>` 旗标（install / reinstall / self-upgrade / lock 都认），
+  可把锁改到任意位置（CI 常用）。
+- 锁描述的是「项目的依赖闭包」，与安装位置（`--target`）无关：即使包装进独立前缀
+  `.raku-env`，锁仍写在项目根，提交的是锁不是前缀。
+- 库层 `RakuPM::Lock` / `Client` 不变，仍是 `$.lock-path` 注入；CLI 负责推导默认路径
+  （无 `--lock-file` 时取 `$*CWD/raku-pm.lock`）。测试直接构造 `Client` 仍走 target
+  内锁，不污染仓库根。
+- 默认 `.gitignore` 忽略 `raku-pm.lock`（避免开发残留），要提交可复现锁用 `git add -f`
+  或项目内 `!raku-pm.lock` 取消忽略。
+- 文档：`README.md` / `README.en.md` 各加「可提交锁文件」小节，help 文本补
+  `--lock-file` 与锁文件说明。
+
 ## 0.53.0 - 2026-09-16
 
 新增 `reinstall` 与 `update` 两条命令（**新能力 → minor**）。

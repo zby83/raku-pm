@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.53.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.54.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1137,6 +1137,29 @@ write was missed (e.g. interrupted installs, ledger written by old code).
 
 - A normal `install` **updates** the lock automatically;
 - `--locked` turns on **strict mode**: any mismatch aborts. Good for CI.
+
+### Committable lockfile (0.54.0)
+
+The lockfile is written to **`raku-pm.lock` in the current working directory** by
+default (Cargo.lock-style), so it can be committed alongside the project for
+reproducible installs ("same versions on a different machine or a later date"):
+
+```bash
+cd my-project
+raku-pm install JSON            # pins exact versions into ./raku-pm.lock
+git add -f raku-pm.lock         # commit it (-f: .gitignore ignores raku-pm.lock by default)
+# teammate, after cloning:
+raku-pm install --locked        # strictly reuses locked versions; missing/drifted lock aborts
+```
+
+- The lock describes the **project's dependency closure** and is independent of the
+  install location (`--target`): even if packages go into a separate prefix like
+  `.raku-env`, the lock stays in the project root — you commit the lock, not the prefix.
+- `--lock-file=<path>` relocates the lock anywhere (CI often pins it to a fixed repo
+  path). `install` / `reinstall` / `self-upgrade` / `lock` all accept it.
+- `raku-pm lock` shows the current lock contents.
+- Note: `.gitignore` ignores `raku-pm.lock` by default (to avoid dev leftovers); use
+  `git add -f`, or add `!raku-pm.lock` to your project's `.gitignore` to commit it.
 
 ## Concurrency: a cross-process file lock
 

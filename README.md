@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.53.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.54.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -992,6 +992,27 @@ Windows 用 `PATHEXT` 解析，`.EXE` 优先于 `.BAT`，于是 zef 时代留下
 
 - 普通 `install` 会**自动更新**锁；
 - `--locked` 开启**严格模式**：锁与解析结果不符则直接报错，适合 CI。
+
+### 可提交锁文件（0.54.0）
+
+锁文件默认写在**当前工作目录**的 `raku-pm.lock`（仿 Cargo.lock），所以可以随项目
+提交进版本库，实现「换台机器 / 换时间装出完全一样的版本」：
+
+```bash
+cd my-project
+raku-pm install JSON            # 解析后把精确版本钉进 ./raku-pm.lock
+git add -f raku-pm.lock         # 提交（默认被 .gitignore 忽略，需 -f 强制加入）
+# 队友克隆后：
+raku-pm install --locked        # 严格复用锁里的版本；锁缺失 / 漂移直接报错
+```
+
+- 锁描述的是**项目的依赖闭包**，与安装位置（`--target`）无关：即使把包装进
+  `.raku-env` 这种独立前缀，锁仍写在项目根 —— 提交的是锁、不是前缀。
+- `--lock-file=<路径>` 可把锁改到任意位置（CI 里常钉死到仓库固定路径）。
+  `install` / `reinstall` / `self-upgrade` / `lock` 都认这个旗标。
+- `raku-pm lock` 查看当前锁内容。
+- 注意：默认 `.gitignore` 忽略了 `raku-pm.lock`（避免开发残留污染），要提交可复现
+  锁请用 `git add -f`，或在你项目的 `.gitignore` 加 `!raku-pm.lock` 取消忽略。
 
 ## 并发：跨进程文件锁
 

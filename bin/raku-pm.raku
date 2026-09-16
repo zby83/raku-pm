@@ -46,7 +46,8 @@
 #     ├── git-cache/                 git 安装的 clone 缓存
 #     ├── log/<name>/<version>/      测试输出日志（每个测试文件一份，重装覆盖）
 #     ├── installed.json             已安装清单
-#     └── raku-pm.lock               锁文件
+#     └── raku-pm.lock               锁文件（注：CLI 默认把锁写在当前工作目录，见下方「锁文件」段；
+#                                    仅当直接以 target 为锁位置、且不经过 CLI 时落在这里）
 #
 # 注意：包装在 site/ 里，要让 raku 找得到必须设
 #   RAKULIB="inst#$RAKUPM_TARGET/site"      ← 用 `raku-pm env` 生成
@@ -127,7 +128,8 @@ sub allowed-flags(Str $cmd --> SetHash) {
     my %per =
         # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
         'install'      => < locked dry no-test no-build no-test-deps no-native-check
-                            force allow-test-failure test-jobs test-timeout version >,
+                            force allow-test-failure test-jobs test-timeout version
+                            lock-file >,
         'upgrade'      => < dry version only >,
         'fetch'        => < to version >,
         'repos'        => < name >,
@@ -136,7 +138,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
                             no-test-deps no-native-check allow-test-failure
                             test-jobs test-timeout >,
         'autoremove'   => < dry >,
-        'self-upgrade' => < from dry force no-test >,
+        'self-upgrade' => < from dry force no-test lock-file >,
         'self-remove'  => < dry >,
         'clean'        => < all yes force older-than name >,
         'gc'           => < all yes force older-than name >,
@@ -188,8 +190,8 @@ sub help-text() {
 命令：
   version                                              显示 raku-pm 版本号
   version <模块>                                       查该模块已装版本与激活版本（可带：version 'Foo:ver<1.0>'）
-  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
-                                                        安装模块及依赖
+  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N] [--lock-file=路径]
+                                                        安装模块及依赖（锁默认写到当前目录 raku-pm.lock，可提交）
   install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从 git 仓库安装（含依赖）
   install <路径>    [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从本地目录安装，如 install .
   native <本地库>…                                      检查系统本地库是否可用
@@ -233,7 +235,7 @@ sub help-text() {
   store [模块名] [--verify]                              查看本地存储（给模块名只看它，附各版本完整路径）
                                                         模块名可带版本：store 'Foo@1.0'
                                                           --verify 才重算内容指纹（默认不校验：很慢）
-  lock                                                  查看锁文件
+  lock [--lock-file=路径]                               查看锁文件（默认当前目录的 raku-pm.lock）
   generations                                            列出安装世代（每次成功安装留一个，可回滚）
   rollback [世代号]                                       退回上一世代（不给世代号 = 上一个；给 = 指定那个）
   verify [--content] [--fix]                          校验：内容完整性 + 安装一致性
@@ -305,6 +307,17 @@ sub help-text() {
         默认前缀   → 复制（zef 同款：装完命令立即可用，不必改 PATH）
         自定义前缀 → 不复制（免得局部安装污染整机环境、多个前缀互相覆盖）
       想显式覆盖默认就加这两个旗标（互斥）。
+
+锁文件（可提交，0.54.0 起默认落在项目目录）：
+  raku-pm 解析依赖后把「精确版本」钉进锁文件 raku-pm.lock（格式仿 Cargo.lock）。
+  默认位置 = 当前工作目录，所以它能随项目提交进版本库，实现可复现安装：
+    仓库根目录放 raku-pm.lock → git add raku-pm.lock 提交 → 队友 raku-pm install --locked
+    装出的版本与你完全一致（--locked 下锁缺失或与解析结果不符会直接报错）。
+  --lock-file=<路径> 可改位置（CI 常用）；install / reinstall / self-upgrade / lock 都认。
+  锁描述的是「项目的依赖闭包」，与安装位置（--target）无关 —— 即使把包装到
+  .raku-env 这种独立前缀，锁仍写在项目根，提交的是锁、不是前缀。
+  锁文件默认被 .gitignore 忽略（避免开发残留污染），要在项目里提交可复现锁请用
+  `git add -f raku-pm.lock`（或在该项目 .gitignore 加 `!raku-pm.lock` 取消忽略）。
 
 并发保护：
   install / uninstall / upgrade / fetch / self-upgrade / repos 等写命令会先拿一把
@@ -659,6 +672,18 @@ sub MAIN(*@args, *%early) {
         :env(%*ENV<RAKUPM_TARGET> // ''),
     );
 
+    # ---- 锁文件路径（可提交锁文件，0.54.0）----
+    # 默认把锁写到【当前工作目录】的 raku-pm.lock，这样它能随项目一起提交进版本库
+    # （Cargo.lock 同款语义），实现「换台机器 / 换时间装出完全一样的版本」。
+    # 之前锁写在 target/raku-pm.lock（默认全局前缀 ~/.raku-pm）—— 整机共享一份、
+    # 没法按项目提交、也不能复现单个项目的依赖闭包。
+    #   --lock-file=<路径> 可显式指定（CI 里常钉死到仓库固定位置）。
+    # 锁描述的是「项目的依赖闭包」，与安装位置（--target）无关：即使把包装进
+    # .raku-env 这种独立前缀，锁仍写在项目根，提交的是锁、不是前缀。
+    my $lock-path = %opts<lock-file> ~~ Str && %opts<lock-file>.trim.chars
+        ?? native-path(%opts<lock-file>.trim)
+        !! $*CWD.add('raku-pm.lock');
+
     # ---- promote-bin：装完要不要把 wrapper 也复制进 rakudo site/bin ----
     # 那是 zef 用的目录（在 PATH 上，装完命令立即可用、不必改 PATH），但只适合
     # 【默认前缀】：全局 site/bin 是整机共享的，自定义前缀往里写等于让局部安装
@@ -707,7 +732,7 @@ sub MAIN(*@args, *%early) {
     # 惰性加载模块图：version / help 在更早处已 exit，永远不走这里。
     # require 是幂等的：同进程二次 require 只返回已加载的类型对象。
     my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),
-                                              :promote-bin($promote));
+                                              :promote-bin($promote), :lock-path($lock-path));
 
     # 写命令统一包一层跨进程文件锁：两个 raku-pm 同时跑会互相踩 store 与
     # installed.json（详见 RakuPM::FileLock）。--no-lock 可跳过。
