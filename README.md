@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -497,6 +497,39 @@ export PATH="<前缀>/bin:$PATH"        # 命令搜索路径（放最前）
 **为什么 bin 要放 PATH 最前**：跨目录是「PATH 顺序」说了算，只有**同一个目录内部**
 才轮到 PATHEXT 比扩展名。所以把 `<前缀>/bin` 放最前就能赢过 zef 目录里的
 `<命令名>.exe` —— 不必去改别人的文件。
+
+#### 推荐做法：完全不写前缀外的文件（PATH 模式）
+
+上面的默认行为是往全局 `site/bin` 写一份副本（zef 同款）。如果你更希望
+「raku-pm 只在它自己那个目录里留下东西」，把**默认前缀**也切到 PATH 模式：
+
+```bash
+# ① 先把前缀自己的 bin 放到 PATH 最前（写进 shell 配置里长期生效）
+export RAKULIB="inst#$HOME/.raku-pm/site"
+export PATH="$HOME/.raku-pm/bin:$PATH"      # ← 顺序关键，必须在 rakudo site/bin 之前
+
+# ② 以后升级/安装都不再往全局 site/bin 写（self-upgrade 也认这个旗标）
+raku-pm self-upgrade --no-promote-bin
+
+# ③ 可选：清掉此前写进全局 site/bin 的那三份副本
+#    位置：<rakudo>/share/perl6/site/bin/ 下的 raku-pm、raku-pm.bat、raku-pm.ps1
+#    先确认 ① 已生效（`raku-pm env` 列出的 [0] 指向 <前缀>/bin）再删，否则会没有入口。
+```
+
+三个好处：① 前缀外不留任何文件，升级或重装 rakudo 都带不走它；
+② 不必改动别的包管理器留下的文件（0.48.0 的「入口体检」改名只是补救手段）；
+③ 撤销只要改 PATH，不留残渣。代价是自己配一次上面那两行 —— `raku-pm env`
+会按当前前缀直接把这两行打印出来。
+
+**多版本 / 多项目共存**：一份前缀就是一份独立环境，互不干扰：
+
+```bash
+raku-pm --target=./projA/.raku-env install Foo    # A 项目自己的环境
+raku-pm --target=./projB/.raku-env install Foo    # B 项目的，版本可以不同
+```
+
+自定义前缀默认就是 PATH 模式（不写全局 site/bin），且 `<前缀>/bin/` 里的 wrapper
+会把前缀显式传给 CLI —— 敲哪个前缀的 wrapper 就在哪个前缀里干活。
 
 输出示例：
 

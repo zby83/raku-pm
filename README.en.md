@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.1>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -577,6 +577,43 @@ export PATH="<prefix>/bin:$PATH"        # command search path (put it first)
 decides, and only *within* a single directory does PATHEXT get to compare extensions.
 So putting `<prefix>/bin` first beats a `<name>.exe` sitting in zef's directory —
 no need to touch other tools' files.
+
+#### Recommended: write nothing outside the prefix (PATH mode)
+
+The default above copies the wrapper into the global `site/bin` (zef-style). If you'd
+rather have raku-pm leave files **only inside its own directory**, switch the *default*
+prefix to PATH mode too:
+
+```bash
+# 1) put the prefix's own bin first on PATH (add to your shell profile)
+export RAKULIB="inst#$HOME/.raku-pm/site"
+export PATH="$HOME/.raku-pm/bin:$PATH"      # order matters: before rakudo's site/bin
+
+# 2) from now on, never write to the global site/bin (self-upgrade honours it too)
+raku-pm self-upgrade --no-promote-bin
+
+# 3) optional: remove the three copies previously written to the global site/bin
+#    (<rakudo>/share/perl6/site/bin/raku-pm, raku-pm.bat, raku-pm.ps1).
+#    Only do this after step 1 works (`raku-pm env` shows [0] = <prefix>/bin),
+#    otherwise you end up with no entry point at all.
+```
+
+Three upsides: (1) nothing lives outside the prefix, so upgrading or reinstalling
+rakudo cannot take it away; (2) you never modify files left behind by another package
+manager (the 0.48.0 "entry check" rename was only a remedy); (3) undoing it is just a
+PATH edit, with no leftovers. The cost: you configure those two lines once —
+`raku-pm env` prints them for the current prefix.
+
+**Multiple projects / versions side by side**: one prefix is one isolated environment:
+
+```bash
+raku-pm --target=./projA/.raku-env install Foo    # project A's own environment
+raku-pm --target=./projB/.raku-env install Foo    # project B's — versions may differ
+```
+
+A custom prefix is in PATH mode by default (it writes no global site/bin), and the
+wrapper in `<prefix>/bin/` passes its own prefix to the CLI — whichever prefix's
+wrapper you invoke, that's the prefix you operate on.
 
 Output:
 ```
