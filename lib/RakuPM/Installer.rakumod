@@ -745,13 +745,20 @@ method promote-to-site-bin(IO::Path $wrapper, IO::Path :$site-bin? --> Bool) {
 # 公开而非私有：与 promote-to-site-bin 同例 —— 需要能单独测（私有方法外部不可调，
 # `$obj!Pkg::method` 会报 "does not trust the 'GLOBAL' package"），也便于将来
 # 让 CLI 提供「修复入口」这类命令复用。
-method ensure-bin-entry(Str $base, IO::Path :$dir? --> Nil) {
+#
+# :$os 与 :$dir 一样是**注入口**（0.49.2）：透传给 pick-command-file，于是测试能在
+# 任何宿主上分别验「Windows 按 PATHEXT 解析、会认出 .exe」「Unix 只看无扩展名、
+# .exe 根本不参与」两套语义。生产路径不传 → 行为与以前完全一致。
+# 为什么必须能注入：xt/entry-check.t 原先没注入，几条断言写的是 Windows 语义，
+# 于是在 Linux 上「一个都认不出来 → 不接管 → 断言全红」——和 t/bin-path-order.t
+# 是同一次事故的第二个现场（t/ 那个会挡住 install，xt/ 这个只挡你自己跑门禁）。
+method ensure-bin-entry(Str $base, IO::Path :$dir?, Str :$os = '' --> Nil) {
     my $d = $dir // self.global-site-bin-dir;
     return unless $d.defined && $d.Str.chars && $d.d;
     # 自己那份都没写进去（权限不足等）就别接管 —— 否则用户会连命令都没有。
     return unless $d.add($base).e || $d.add($base ~ '.bat').e;
 
-    my $hit = pick-command-file($d, $base);
+    my $hit = pick-command-file($d, $base, $os);
     return unless $hit.defined;
     my $name = $hit.IO.basename;
     my @own = ($base, $base ~ '.bat', $base ~ '.ps1');

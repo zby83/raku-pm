@@ -1,5 +1,63 @@
 # Changes
 
+## 0.49.3 - 2026-09-16
+
+修两个**测试基建**缺陷（产品逻辑无改动）。用户在 WSL 上跑 `raku tools/run-suite.raku`
+一次报了 6 个红：其中 5 个是同一个原因，另 1 个是 0.49.2 同类问题的漏网。
+
+### ① 门禁跑测试时漏传 `-Ilib` —— 5 个红的总因
+
+`tools/run-suite.raku` 的 `run-one` 是
+
+```raku
+run($raku, $rel, :out, :err, :cwd($root));      # ← 没有 -Ilib
+```
+
+（同文件的「编译暂存文件」那处倒是传了 `-Ilib`，所以一直没被注意到。）
+于是**任何没写 `use lib` 的测试都在测「系统里已安装的 RakuPM」，而不是工作树** ——
+`t/author-check.t`、`t/store-lock.t`、`t/store-provides-ext.t`、`xt/repos.t`、
+`xt/http.t` 正好都属于这一类。
+
+**本机实测对照**（`raku -e 'say $*REPO.repo-chain.head.Str'`）：
+
+| 启动方式 | 仓库链首 | 结果 |
+|----------|----------|------|
+| `raku -Ilib …` | `<仓库>/lib` | ✅ 测的是工作树 |
+| `raku …`（无 `-I`） | 用户 `RAKULIB` 目录 | ❌ 本仓库 `lib/` **根本不在链上** |
+
+所以开发机上一直全绿，只因那份已安装副本恰好自洽；用户机器上它与当前代码版本不一致，
+于是**旧版的 bug 被当成当前代码的失败报了出来**。最典型的一条：`xt/repos.t` 报
+`123.foo.example.com → foo`，而 `foo` 正是**修复前**的返回值（同一组里
+`360.zef.pm → zef` 旧版也能过，所以只有 4c 一条红 —— 与旧代码行为完全吻合）。
+
+- `run-one` 改为带 `-I<绝对路径>/lib`；启动参数收敛成**唯一**的 `test-args`
+  （自检与真实运行共用它，否则自检只是自说自话：删掉 `run-one` 里的 `-I` 它照样绿）。
+- 新增**门禁自检** `tests-see-worktree`：跑测试之前，用同一个启动方式验证
+  `$*REPO.repo-chain.head` 就是本仓库的 `lib/`；不是就**直接中止**并说明「再跑下去
+  只会得到测了已安装副本的假绿」。这类「门禁看着绿、其实测的不是这份代码」的假绿，
+  比没有门禁更危险。
+- **变异验证**：把 `-I` 从 `test-args` 去掉 → 自检立刻中止（exit=1，并打印排查命令）；恢复后正常。
+
+**审计（范围扩到 `xt/`）**：0.49.2 只扫了 `t/`，所以漏掉了 `xt/entry-check.t`。这次两边一起扫，
+**共 14 个测试文件没有 `use lib`**（`t/` 9 个：author-check / clean / known-test-failure /
+resolver-core-modules / store-lock / store-precomp / store-provides-ext / test-depends / version；
+`xt/` 5 个：check-preflight / http / new-scaffold / repos / self-upgrade）。
+它们**完全依赖**运行器传 `-Ilib` —— 这正是自检要守的东西。
+
+### ② `xt/entry-check.t` 也是「宿主依赖」（第 6 个红）
+
+与 0.49.2 修的 `t/bin-path-order.t` 是同一次事故的第二个现场：场景 1-5 写的是
+**Windows 语义**（靠 `.exe`/`.bat` 参与命令解析）却没注入平台 —— Linux 上
+`pick-command-file` 只看无扩展名，一个都认不出来 → 不接管 → 断言全红。
+（`t/` 那个会挡住 `install .`；`xt/` 这个只挡自己跑门禁，所以上一轮没暴露。）
+
+- `Installer.ensure-bin-entry` 新增 `Str :$os` 注入口（与 `:@dirs` 同一惯例），
+  透传给 `pick-command-file`；生产路径不传，**行为不变**。
+- `xt/entry-check.t` 的 Windows 场景统一写 `:os('win32')`，并新增场景 6 验 Unix 语义：
+  **Linux 下 `.exe` 根本不参与命令解析**，所以那种外来 `.exe` 不该被改名
+  （改名在 Linux 上毫无意义，还白改别人的文件）。
+- **变异验证**：去掉 `$os` 透传 → 场景 6 两条断言变红（exit=2）；恢复后 10/10 全绿。
+
 ## 0.49.2 - 2026-09-16
 
 修「raku-pm 在 Linux 上装不起来」：`t/bin-path-order.t` 是**只在 Windows 上能过**的测试，

@@ -335,6 +335,21 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ### 测试基建
 
+- **门禁跑测试必须带 `-I<工作树>/lib`**（0.49.3 事故，5 个红的根因）：
+  `tools/run-suite.raku` 的 `run-one` 以前是 `run($raku, $rel, :cwd($root))` —— **没有 `-I`**。
+  于是**任何没写 `use lib` 的测试都在测「系统里已安装的 RakuPM」**。
+  实测对照（`raku -e 'say $*REPO.repo-chain.head.Str'`）：带 `-Ilib` 时链首是本仓库
+  `lib/`；**不带时链首是用户的 `RAKULIB` 目录，本仓库 `lib/` 根本不在链上**。
+  危险之处在于它是**假绿**：开发机上已安装副本恰好自洽，于是看着全绿；用户机器上那份
+  与当前代码版本不一致，就报出「旧版的 bug」，极难往「加载错了代码」上联想
+  （现场指纹：`xt/repos.t` 报 `123.foo.example.com → foo`，正是修复前的返回值）。
+  现在：启动参数收敛成唯一的 `test-args`（自检与真实运行共用），并在跑之前用
+  `tests-see-worktree` 自证「链首 == 本仓库 lib/」，否则**直接中止**而不是继续假绿。
+  **变异验证**：从 `test-args` 拿掉 `-I` → 自检立刻中止（exit=1）。
+  审计：**14 个测试文件没有 `use lib`**，完全依赖运行器传 `-I` —— `t/` 的
+  author-check / clean / known-test-failure / resolver-core-modules / store-lock /
+  store-precomp / store-provides-ext / test-depends / version，`xt/` 的
+  check-preflight / http / new-scaffold / repos / self-upgrade。
 - **`t/` 里的测试【不得依赖宿主平台】**（0.49.2 事故）：`t/bin-path-order.t` 0.48.0
   加进来时把 **Windows 语义当成宿主事实**（断言里放 `.bat`/`.exe`）又没注入平台，
   于是只在 Windows 上过；**Linux 上 `raku-pm install .` 跑到它必红 → 整次安装回滚**，
@@ -346,8 +361,9 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   ② 词法遮蔽 `my $*DISTRO = Distro.new(:name('linux'))`（做法见 `t/md5.t`；函数一律在
      调用时读 `$*DISTRO`，所以能穿透进被调模块）。
   反面参考：`if $*DISTRO.is-win { 断言 A } else { 断言 B }` 只验了宿主那一支，
-  另一支永远是「没跑过的代码」—— 审计方法：`grep -n '\.exe|\.bat|\.ps1|is-win' t/`。
-  本次审计结论：全库只有 `bin-path-order.t` 一处 offender。
+  另一支永远是「没跑过的代码」—— 审计方法：`grep -n '\.exe|\.bat|\.ps1|is-win' t/ xt/`。
+  **审计要同时覆盖 `t/` 与 `xt/`**：0.49.2 只扫了 `t/`（结论「只此一处 offender」），
+  于是漏掉 `xt/entry-check.t`（第二处，Linux 上同样红），到 0.49.3 才修。
 - **失败必须报全，不能死在第一条**：候选数组为空时 `@got[0]<path>` 会**抛异常**而不是
   干净失败，于是文件在第一条断言就中断、后面几条根本不跑（报告只剩半截，还不知道
   别处有没有问题）。取值一律走安全助手（如 `base-at(@got, $i)` 返回 `'<缺>'`）。

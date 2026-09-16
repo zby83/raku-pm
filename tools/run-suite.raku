@@ -37,6 +37,11 @@ use NamedArgCheck;                       # 具名实参静态检查（本目录�
 my IO::Path $root = $*PROGRAM.parent.parent.absolute.IO;
 my $raku = $*EXECUTABLE.Str;
 
+# 测试一律以【工作树】的 lib/ 为准。用绝对路径而不是 `-Ilib`：后者依赖 cwd，一旦 cwd
+# 不是仓库根，链上就没有 lib/，测试会静默改用系统里**已安装**的 RakuPM —— 那正是
+# 0.49.2 在用户 Linux 机上暴露的事故（详见 tests-see-worktree 的注释）。
+my $lib-abs = $root.add('lib').absolute.Str;
+
 my Bool $do-t    = True;
 my Bool $do-xt   = True;
 my Bool $do-docs = True;
@@ -108,6 +113,15 @@ sub norm(Str $p --> Str) { $p.subst('\\', '/', :g) }
 
 sub rel-str(IO::Path $f --> Str) { norm($f.relative($root).Str) }
 
+# 测试子进程的**统一**启动参数。
+#
+# 必须收敛成一个函数：自检（tests-see-worktree）与真正跑测试（run-one）要共用它，
+# 否则自检只是「自说自话」—— 比如有人把 run-one 里的 -I 删了，自检仍然绿。
+# 共用之后，任何一处动了 -I，自检立刻变红。
+sub test-args(Str $target, *@extra --> List) {
+    ($raku, '-I' ~ $lib-abs, $target, |@extra)
+}
+
 sub test-files(Str $dir, Str $filter --> List) {
     my $d = $root.add($dir);
     return () unless $d.d;
@@ -118,10 +132,34 @@ sub test-files(Str $dir, Str $filter --> List) {
     @files.List
 }
 
+# ------------------- 自检：测试必须看到【工作树】的 lib/ -------------------
+#
+# 【为什么必须有这一条】0.49.2 的用户现场：本脚本以前是
+#   run($raku, $rel, :out, :err, :cwd($root));      # ← 没有 -Ilib
+# 于是**任何没有写 `use lib` 的测试文件都在测系统里已安装的 RakuPM，而不是工作树**。
+# Linux 上一口气红了 5 个文件（author-check / store-lock / store-provides-ext /
+# repos / http），而开发机 Windows 上全过 —— 只因那台机器已装的那份 RakuPM 恰好
+# 自洽。这是一类「门禁看着绿、其实测的不是这份代码」的假绿，比没有门禁更危险。
+#
+# 现在测试一律带 `-I<绝对路径>/lib`，并且**跑之前先用同一个启动方式证明它生效**：
+# 链首必须是本仓库的 lib/。判据用 `$*REPO.repo-chain.head`（实测 head 就是 `-I`
+# 那个 FileSystem 仓库），不去解析具体模块 —— 便宜，且不依赖任何模块能否加载。
+# 已实测对照：带 -Ilib 时链首是本仓库 lib/；不带时链首直接是用户的 RAKULIB 目录，
+# 本仓库 lib/ 根本不在链上。
+sub tests-see-worktree(--> Bool) {
+    my $probe = q{my $h = $*REPO.repo-chain.head; say $h.defined ?? $h.Str !! ''};
+    my $p = run(|test-args('-e', $probe), :out, :err, :cwd($root));
+    my $out = $p.out.slurp(:close).trim;
+    $p.err.slurp(:close);
+    return False unless $p.exitcode == 0;
+    # 折大小写：Windows 上同一条路径的大小写形式可能不同；Linux 上两侧同时折也不出错。
+    norm($out).lc eq norm($lib-abs).lc
+}
+
 # ------------------------------- 跑一个测试文件 -------------------------------
 sub run-one(IO::Path $f, Bool $strict --> Hash) {
     my $rel = rel-str($f);
-    my $p = run($raku, $rel, :out, :err, :cwd($root));
+    my $p = run(|test-args($rel), :out, :err, :cwd($root));
     my $out = $p.out.slurp(:close);
     my $err = $p.err.slurp(:close);
     my $code = $p.exitcode;
@@ -321,6 +359,18 @@ sub check-staged-compile(--> List) {
 
 # ---------------------------------- 主流程 ------------------------------------
 my @failed;
+
+# 自证「测试看到的是工作树」——否则后面所有绿灯都不可信，直接中止（不假绿）。
+if $do-t || $do-xt {
+    unless tests-see-worktree() {
+        say "";
+        say "===== 门禁自检失败（中止） =====";
+        say "  测试看不到工作树的 lib/：仓库链首不是 {$lib-abs}。";
+        say "  再跑下去只会得到「测了系统里那份已安装的 RakuPM」的假绿，故不继续。";
+        say "  排查：`raku -I{$lib-abs} -e 'say \$*REPO.repo-chain.head.Str'`";
+        exit 1;
+    }
+}
 
 if $do-t {
     @failed.append(run-suite('t', "单测（zef install 测试阶段跑的就是这一批，强制安静）", True));
