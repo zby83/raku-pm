@@ -296,6 +296,62 @@ method install(Str $module, Str $constraint = '',
     say "✓ 完成。锁文件已更新：{$!lock-path}";
 }
 
+# 重装：把当前已装的某个（或某版本）包卸掉再按【完全相同版本】装回来。
+# 对应 zef 的 `zef reinstall` —— 典型用途：某个包装坏了 / 想重跑它的构建与测试 /
+# 想确保源码与 store 里的快照一致。`uninstall` 缺省会做反向依赖保护（有人依赖就
+# 拦下或 --recursive 一并卸），`reinstall` 直接复用它，所以重装一个被依赖的包
+# 同样会被拦（除非 --force / --recursive），不会静默弄坏依赖链。
+#
+# 语义要点：
+#   · 按【账本里已装的版本】精确钉回（install 传 :version，避免被解析成升级）；
+#   · 完全没装过 → 退化为一次普通 install（对齐 zef reinstall 的宽松语义）；
+#   · 只认【包名 / 它提供的模块名】，不支持 git URL / 本地路径（那种用
+#     uninstall + install-from-git/-dir 即可）。
+#   · --dry：只打印「将重装哪些版本」并预览安装计划（uninstall 无 --dry，故 dry
+#     时跳过卸载，只调 install :dry，不落盘）。
+method reinstall(Str $module, Str $constraint = '',
+                 Str :$version, Str :$auth, Bool :$force = False,
+                 Bool :$recursive = False, Bool :$dry = False,
+                 Bool :$no-test = False, Bool :$no-build = False,
+                 Bool :$no-test-deps = False, Bool :$no-native-check = False,
+                 Bool :$allow-test-failure = False,
+                 Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+    # 找当前已装的版本：按包名或它提供的模块名匹配（兼容 Foo 与 Foo::Bar 两种叫法）
+    my @entries = self.installer.list-installed;
+    my @have = @entries.grep({
+        .<name> eq $module || ($module (elem) (.<provides> // []))
+    }).map(*<version>).unique;
+    if $version.defined && $version.chars {
+        @have = @have.grep({ $_ eq $version });
+    }
+
+    if @have.elems {
+        for @have -> $v {
+            say "==> 重装 {$module}:ver<$v>";
+            # --dry：uninstall 没有 --dry，所以 dry 时只预览安装计划，不真正卸载
+            unless $dry {
+                self.uninstall($module, :version($v), :force($force), :$recursive);
+            }
+            # 装回同一版本：:version 精确钉住，避免被解析成升级；:force 确保即使
+            # 卸载有残留也重走构建/测试/安装。
+            self.install($module, '', :version($v), :auth($auth),
+                         :dry($dry), :no-test($no-test), :no-build($no-build),
+                         :no-test-deps($no-test-deps), :no-native-check($no-native-check),
+                         :force(True), :allow-test-failure($allow-test-failure),
+                         :test-jobs($test-jobs), :test-timeout($test-timeout));
+        }
+        say "✓ 重装完成：{$module}（{@have.elems} 个版本）";
+    }
+    else {
+        note "{$module} 当前未安装 —— 退化为一次全新安装";
+        self.install($module, $constraint, :version($version), :auth($auth),
+                     :dry($dry), :no-test($no-test), :no-build($no-build),
+                     :no-test-deps($no-test-deps), :no-native-check($no-native-check),
+                     :force($force), :allow-test-failure($allow-test-failure),
+                     :test-jobs($test-jobs), :test-timeout($test-timeout));
+    }
+}
+
 # --locked 要求锁文件已存在：没有锁就报错，而不是静默放行。
 # 之前是 `if $locked && $!lock.exists` 才 enforce —— 锁不存在时整段检查被跳过，
 # CI 里锁漏提交、--locked 照样装出非预期版本，等于没有保护。对齐 Cargo 语义：

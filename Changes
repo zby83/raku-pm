@@ -1,5 +1,19 @@
 # Changes
 
+## 0.53.0 - 2026-09-16
+
+新增 `reinstall` 与 `update` 两条命令（**新能力 → minor**）。
+
+- `reinstall <模块名>`：把当前已装版本卸掉再按**完全相同版本**装回（对应 zef
+  `reinstall`）。复用 `uninstall` 的反向依赖保护（被依赖时同样会拒绝，除非
+  `--force`/`--recursive`），`install` 传 `:version` 精确钉回避免被解析成升级；
+  完全没装过退化为一次普通 `install`；`--dry` 只预览（uninstall 无 --dry，故 dry
+  时跳过卸载只调 install :dry）。放在 `RakuPM::Client.reinstall`。
+- `update [仓库名|URL]`：顶层别名，等价于 `repos update`，刷新仓库索引缓存
+  （不加名 = 全部）。进入 `%net-cmd` 离线提示集。注意它与 `upgrade`（升级已装包）
+  语义不同。
+- 同步：META6 / README / README.en / Changes 版本升 0.52.2 → 0.53.0。
+
 ## 0.52.2 - 2026-09-16
 
 修复 `clean` / `gc` 会回收「被保留世代引用的版本」的真实缺口（AI 审查提的 H3）。**修 bug → patch。**

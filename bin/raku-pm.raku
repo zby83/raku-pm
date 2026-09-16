@@ -132,6 +132,9 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'fetch'        => < to version >,
         'repos'        => < name >,
         'uninstall'    => < version force recursive >,
+        'reinstall'    => < version force recursive dry no-test no-build
+                            no-test-deps no-native-check allow-test-failure
+                            test-jobs test-timeout >,
         'autoremove'   => < dry >,
         'self-upgrade' => < from dry force no-test >,
         'self-remove'  => < dry >,
@@ -207,6 +210,9 @@ sub help-text() {
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
   uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
                                                         还有包依赖它时会拒绝，--recursive 一并卸、--force 强卸
+  reinstall <模块名> [--version=X] [--dry]                重装：卸掉再按完全相同版本装回（没装过=退化为 install）
+                                                        --dry 只预览（不卸载）
+  update [仓库名字|URL]                                   刷新仓库索引（= repos update；不加名=全部）
   rdepends <包或模块名>                                   反查谁依赖了它（反向依赖）
   info <包或模块名>                                      显示发行版详情（版本/描述/依赖/源码地址，仿 zef info）
   browse <包或模块名>                                    在浏览器打开主页 / 源码（仿 zef browse）
@@ -689,7 +695,7 @@ sub MAIN(*@args, *%early) {
     if offline() {
         # 只对**可能联网**的命令提示。读命令（version / installed / which /
         # env / lock …）本来就只碰本地，多一行提示纯属噪声。
-        my %net-cmd = < install upgrade fetch look depends search list
+        my %net-cmd = < install upgrade update fetch look depends search list
                         refresh repos self-upgrade check publish
                         info browse smoke >.SetHash;
         if %net-cmd{$cmd} {
@@ -838,6 +844,30 @@ sub MAIN(*@args, *%early) {
                               :recursive(?%opts<recursive>));
             });
         }
+        when 'reinstall' {
+            # 重装已装的包（卸掉再按完全相同版本装回）。只认包名 / 它提供的模块名，
+            # 不认 git URL / 本地路径（那种用 uninstall + install … 即可）。
+            # 完全没装过则退化为一次普通 install。
+            die "请指定要重装的包名，例如：raku-pm reinstall Foo\n"
+              ~ "  只重装某个版本：raku-pm reinstall Foo --version=1.0.0"
+                unless @positional;
+            my %s = RakuPM::Spec.parse(@positional[0]);
+            guarded("reinstall %s<module>", {
+                $client.reinstall(%s<module>, %s<ver>,
+                    :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
+                    :auth(%s<auth>),
+                    :force(?%opts<force>),
+                    :recursive(?%opts<recursive>),
+                    :dry(?%opts<dry>),
+                    :no-test(?%opts<no-test>),
+                    :no-build(?%opts<no-build>),
+                    :no-test-deps(?%opts<no-test-deps>),
+                    :no-native-check(?%opts<no-native-check>),
+                    :allow-test-failure(?%opts<allow-test-failure>),
+                    :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
+                    :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0));
+            });
+        }
         when 'rdepends' | 'rdeps' {
             die "请指定要反查的包（或模块）名，例如：raku-pm rdepends GDBM"
               unless @positional;
@@ -925,6 +955,14 @@ sub MAIN(*@args, *%early) {
             # 卸载 raku-pm 自己（含 store 快照与 bin wrapper）。
             # 想先看会删什么就加 --dry。
             guarded('self-remove', { $client.self-remove(:dry(?%opts<dry>)) });
+        }
+        when 'update' {
+            # 顶层别名：刷新仓库索引（与 `repos update` 同义；无参刷新全部）。
+            # 对应 zef 的 `zef update`（更新包列表），不是升级已装包
+            # （升级用 `upgrade`）。--offline 下会走 %net-cmd 的离线提示分支。
+            guarded('update', {
+                $client.update-repos(@positional[0] // '');
+            });
         }
         when 'repos' {
             my $sub = @positional.shift // 'list';
