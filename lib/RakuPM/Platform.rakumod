@@ -112,9 +112,43 @@ sub path-dirs(--> List) is export {
 
 # ============ 可执行文件 ============
 
-# Windows 上命令要补扩展名才找得到；空串放最前（命令自带扩展名时先按原样试）。
+# 命令名要按什么顺序补扩展名去试。
+#
+# Unix：只有无扩展名那一种（可执行位由文件系统决定）。
+#
+# Windows（0.48.0 修正）：**必须按 PATHEXT 来，且无扩展名要排在最后**。
+# 旧实现写的是 `('', '.exe', '.bat', '.cmd', '.ps1')` —— 把无扩展名排第一，
+# 那是 Unix 语义：cmd.exe / PowerShell 解析命令名时**只查 PATHEXT 里列出的
+# 扩展名**，一个没有扩展名的 `raku-pm` 文件根本不会被执行。于是
+# `raku-pm env` 报「第一个就是实际跑的那份」时指到了 bash wrapper，
+# 而实测真正被执行的是排在它后面的 `raku-pm.exe`（用户现场：升级到 0.47.0
+# 后敲 `raku-pm version` 仍显示 0.46.1）。顺序错 = 自查工具把人引向错答案。
+#
+# PATHEXT 从环境读（用户可能改过，也可能加了 .PS1）；读不到时用 Windows 默认值。
+#
+# 刻意**不**追加无扩展名兜底：cmd.exe / PowerShell 解析命令名时只查 PATHEXT
+# 里列出的扩展名，一个叫 `raku-pm` 的没有扩展名的文件**不会被执行**。把它列成
+# 候选会让「敲这个名字实际会跑哪个文件」的判定变错 —— 而那个判定正被
+# `raku-pm env` 和入口体检当依据（0.48.0 改这里的原因）。
+# Unix 相反：只有无扩展名那一种。
 sub exec-suffixes(Str $os = '' --> List) is export {
-    is-windows($os) ?? ('', '.exe', '.bat', '.cmd', '.ps1').List !! ('',).List
+    return ('',).List unless is-windows($os);
+    my $pathext = (%*ENV<PATHEXT> // '').Str;
+    $pathext.chars
+        ?? $pathext.split(';').map({ .trim.lc }).grep({ .chars && .starts-with('.') }).List
+        !! < .com .exe .bat .cmd >.List
+}
+
+# 在 $dir 里按平台解析规则找出「用户敲这个命令名时，系统实际会执行哪个文件」。
+# 找不到返回未定义的 IO::Path。这是唯一的一处判定，供入口体检与 `env` 共用，
+# 避免两处各写一套、又对不上（0.47.0 的 env 就是这么错的）。
+sub pick-command-file(IO::Path $dir, Str $base, Str $os = '' --> IO::Path) is export {
+    return IO::Path unless $dir.defined && $dir.Str.chars;
+    for exec-suffixes($os) -> $sfx {
+        my $p = $dir.add($base ~ $sfx);
+        return $p if $p.e;
+    }
+    IO::Path
 }
 
 # 在 PATH 里查一个可执行文件，返回它的路径；找不到返回未定义的 IO::Path。

@@ -1,5 +1,60 @@
 # Changes
 
+## 0.48.0 - 2026-09-16
+
+修「self-upgrade 成功了、敲 `raku-pm` 却还是旧版」，并补上「zef 与 raku-pm 都装了
+同一个包时怎么查」的可观测性。**无破坏性变更**（新增 `raku-pm which`；`env` 输出多两节）。
+
+**用户现场**：本机跑 `raku-pm self-upgrade`（0.46.1 → 0.47.0），流程全通 —— 入 store、
+62 个测试文件全绿、三份 wrapper 重写、lock 更新 —— 但升级后敲 `raku-pm version`
+仍显示 **0.46.1**。
+
+根因（已实证）：Windows 用 `PATHEXT` 解析命令名，**`.EXE` 优先于 `.BAT`**，也优先于
+没有扩展名的文件。而 `PATH` 上 rakudo 的全局 `site/bin` 排在自装目录之前，那里留着
+**zef 时代生成的 `raku-pm.exe`** —— 它会一直遮蔽 raku-pm 自己写的 bash/`.bat` wrapper。
+self-upgrade 只维护自写的那三类 wrapper，从不处理这个 `.exe`。
+（把该 `.exe` 临时移开 → 立刻变成 0.47.0；移回 → 0.46.1。）
+
+- **入口体检 + 自动接管**（`Installer.ensure-bin-entry`）：安装/升级结束时按平台解析
+  规则算出用户敲该命令名**实际会执行哪个文件**；若不是 raku-pm 写的那份
+  （`<name>` / `<name>.bat` / `<name>.ps1`），把它改名备份为 `<name>.zef-old`
+  （可逆、不删数据）并打印说明与还原方法。幂等；没有自写 wrapper 时不接管
+  （否则会制造「连命令都没有」，比遮蔽更糟）。判定与 `raku-pm env` 共用
+  `Platform.pick-command-file`，不再两处各写一套。
+- **`exec-suffixes` 改为 PATHEXT 感知**：旧值是 `('', '.exe', '.bat', '.cmd', '.ps1')`
+  —— 把无扩展名排第一（Unix 语义），于是自查工具指错「实际执行的那份」。现在 Windows
+  读真实 `PATHEXT`，且**不把无扩展名列进去**（cmd/PowerShell 根本不会执行无扩展名
+  文件）；Unix 仍是 `('',)`。`find-executable` / `has-executable` 一并受益。
+- **`raku-pm env` 的候选排序改为「模拟系统解析」**：不再依赖 `which`/`where` 的输出
+  顺序（Windows 的 `where` 实测按「无扩展名 → .bat → .exe」列，与系统解析不符）。
+  现在按 PATH 目录顺序 × 目录内 PATHEXT 顺序算 —— 第一个即实际执行的那份；后续标注
+  「被前面那份遮蔽，不会被执行」，并点名「自装 wrapper 被遮蔽了」。
+  顺带：目录顺序**优先于**扩展名优先级（同一个目录内才轮到扩展名说话）。
+- **新增 `raku-pm which [模块名]`**（回答「两个包管理器都有同一个包，程序从哪加载」）：
+  - 不给参数：跨仓库冲突总览 —— 同一发行版存在于多个仓库的全部情况，按仓库链序号
+    标优先级。本机实测 **24 个**（其中 `HTTP::Tiny`/`JSON::Fast`/`MIME::Base64`
+    版本还不一样）。
+  - 给模块名：该模块实际从哪个仓库解析、版本多少；多份时全部列出并标出被遮蔽的。
+    要写**模块名**（如 `JSON::Fast`），不是发行版名。
+- **wrapper 保留用户已有的 `RAKULIB`**（三个平台模板）：旧 wrapper 直接
+  `export RAKULIB="inst#<target>/site"` —— **整条替换**，把用户自己设的仓库
+  （用户机上 `RAKULIB` 指向 `~/raku-modules` 这个 FileSystem 仓库）挤掉，raku-pm
+  会话里那些模块突然看不见。现在：先存原值 → 设 raku-pm 的 site（排最前，保住
+  「raku-pm 装的包优先」）→ 原值非空则**追加在后面**。
+- **promote 目标改为「全局 site/bin」**，并把 `.ps1` 一并推上去：`site-bin-dir` 取的是
+  「链上第一个 basename 为 `site` 的仓库」，而 raku-pm 自己的 `~/.raku-pm/site` 也叫
+  `site` —— 于是通过 raku-pm 的 wrapper（`RAKULIB` 已设）启动时，promote 会把 wrapper
+  写进那个**不在 PATH 上**的目录，用户永远敲不到。新增 `global-site-bin-dir`
+  （显式排除自己的 site），promote 与入口体检都用它。另外 `.ps1` 以前只生成不推广，
+  现在三份一致（输出也不再声称写了三个却只放上去两个）。
+- 回归：新增 `t/wrapper-rakulib.t`(9)、`t/bin-path-order.t`(7)、`xt/entry-check.t`(8)、
+  `xt/wrapper-rakulib-run.t`(5，真跑 Git Bash 验证 RAKULIB 拼接语义)、`t/platform.t`
+  第 8 节（PATHEXT 顺序 + `pick-command-file` 三份并存场景）。
+  **变异验证**：4 个变异（bash 模板退回整条替换 / `exec-suffixes` 退回旧表 / 入口体检
+  去掉 own 判断 / env 目录顺序反转）全部按预期变红，源码逐份复原。
+- 顺带：`tools/NamedArgCheck` 的 `%ALLOWED` 补 `short-name`
+  （`CompUnit::DependencySpecification.new(:short-name<Foo>)` 的核心 API 参数）。
+
 ## 0.47.0 - 2026-09-16
 
 落地审查报告遗留项 **H9（平台分支不可达）**，顺带修掉用户报的 `raku-pm version`

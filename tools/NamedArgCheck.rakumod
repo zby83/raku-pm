@@ -341,6 +341,7 @@ my %ALLOWED = %(
     'prefix'       => 'CompUnit::Repository::Installation.new(:prefix)',
     'precompile'   => 'CUR::Installation.install(:precompile)',
     'meta-file'    => 'Distribution::Path.new(:meta-file)',
+    'short-name'   => '核心：CompUnit::DependencySpecification.new(:short-name<Foo>)（0.48.0 `raku-pm which` 用它按模块名向某个仓库解析）',
     # —— 网络（核心）——
     'localhost'    => 'IO::Socket::INET.new(:localhost)',
     'localport'    => 'IO::Socket::INET.new(:localport)',

@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.47.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.48.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -931,6 +931,44 @@ To diagnose, `raku-pm version Foo` lists the versions installed by *both*
 managers and marks the "active" one — what `use Foo` actually loads when no
 version is specified.
 
+**The direct tool: `raku-pm which` (0.48.0).** "First hit on the chain wins"
+sounds simple, but your machine usually has **more than two repositories** —
+this one has three, measured:
+
+| repo | path | distributions (measured) |
+| --- | --- | --- |
+| home | `~/.raku` | 69 |
+| rakudo's site (zef's) | `<rakudo>/share/perl6/site` | 113 |
+| raku-pm's site | `$RAKUPM_TARGET/site` | 12 |
+
+**24 distributions exist in more than one repository** (and `HTTP::Tiny`,
+`JSON::Fast`, `MIME::Base64` even differ in version). There's also a
+home-beats-site effect: without `RAKULIB`, `use JSON::Fast` resolves to home's
+0.20.1, not site's 0.19.
+
+So don't estimate — ask:
+
+```bash
+raku-pm which JSON::Fast     # where this module actually loads from, and which version; lists shadowed copies
+raku-pm which                # cross-repo conflict overview (which packages live in several repos, at what versions)
+```
+
+`which` takes a **module name** (e.g. `JSON::Fast`), not a distribution name.
+Without an argument it lists all conflicts by repository-chain index — lower
+index wins.
+
+One thing that's easy to conflate: **package name collisions and command name
+collisions are different problems**. The above is the former (one module in
+several repositories). The latter is having multiple `raku-pm` executables on
+`PATH`: Windows resolves via `PATHEXT`, where `.EXE` outranks `.BAT`, so a
+leftover `<rakudo>/site/bin/raku-pm.exe` from the zef era **shadows** the
+bash/`.bat` wrapper raku-pm writes — the symptom being "the upgrade succeeded
+but `raku-pm version` still reports the old version". Since 0.48.0 install and
+upgrade run an **entry check**: it computes which file would actually be
+executed and, if it isn't one raku-pm wrote, renames it to `<name>.zef-old`
+(reversible) and says so. `raku-pm env` also lists the candidates in **system
+resolution order** and marks the one that really runs.
+
 **Design note: why there is no separate "local package index".** Three layers,
 each with a job:
 
@@ -1359,6 +1397,8 @@ raku -Ilib bin/raku-pm.raku store Foo      # just Foo's cached versions and thei
 raku -Ilib bin/raku-pm.raku store Web::App # module name accepted (exact), same as installed
 raku -Ilib bin/raku-pm.raku store 'Foo@1.0'   # @ shorthand likewise; filter cached versions
 raku -Ilib bin/raku-pm.raku version 'Foo:ver<1.0>'  # filter installed versions by the constraint
+raku -Ilib bin/raku-pm.raku which JSON::Fast # where this module actually loads from, and which version (lists shadowed copies)
+raku -Ilib bin/raku-pm.raku which            # cross-repo conflict overview: distributions installed in several repos
 raku -Ilib bin/raku-pm.raku lock           # lockfile contents
 raku -Ilib bin/raku-pm.raku verify         # check installed packages for tampering
 raku -Ilib bin/raku-pm.raku native sqlite3 # is a system library present?

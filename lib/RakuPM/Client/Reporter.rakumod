@@ -7,6 +7,10 @@ use RakuPM::NativeLib;
 use RakuPM::Platform;
 use RakuPM::Repository::Matching;
 
+# `raku-pm which`（不带参数 = 冲突总览）最多列几条。
+# 放在 unit 之前 = 模块作用域常量，不随 role 实例化（role 体内的 `my` 是每实例一份）。
+constant MAX-SHOWN = 15;
+
 # does RakuPM::Repository::Matching：查询命令（search / store / installed）
 # 的「关键词怎么算匹配一个发行版」与仓库层共用同一份实现。search 用
 # match-score（模糊 + 相关度分级），store / installed 用 match-exact
@@ -324,6 +328,134 @@ method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --
 # 打印让 raku 能找到已装包所需的环境变量设置。
 # 多版本解析依赖 CUR::Installation 的元数据，所以必须用 `inst#` 前缀——
 # 少了它，Rakudo 会把目录当普通文件仓库，`:ver<>` 约束就形同虚设。
+# ---------- 跨仓库冲突：同名发行版在多个仓库里都装过 ----------
+#
+# 为什么需要：zef 装到 rakudo 的 site，raku-pm 装到自己的 site，用户还可能手动
+# 设了 home（~/.raku）/ 自己的 RAKULIB 目录 —— 同一台机器上同一个包很容易装好几份。
+# Rakudo 的解析规则是「仓库链上第一个提供的赢」，**同仓库内多版本取最高**；
+# 名字重了不会报错，只会静默用靠前那份。所以「我怎么知道程序加载的是哪一份」
+# 必须能查（`raku-pm which`），否则只能靠猜。
+#
+# 返回 List of Hash：name / variants（不同版本数）/ per（repo 序号 => 版本）。
+# 公开：测试直接调用。
+method repo-conflicts(--> List) {
+    my %by-name;
+    my @inst;
+    for $*REPO.repo-chain -> $r {
+        next unless $r.defined && $r ~~ CompUnit::Repository::Installation;
+        @inst.push($r);
+    }
+    for @inst.kv -> $i, $r {
+        try {
+            for $r.installed -> $d {
+                my $nm = ($d.meta<name> // '').Str;
+                next unless $nm.chars;
+                my $v = ($d.meta<version> // $d.meta<ver> // '0').Str;
+                (%by-name{$nm} //= %{}){$i} = $v;
+            }
+        }
+    }
+    my @out;
+    for %by-name.kv -> $nm, %per {
+        next unless %per.elems >= 2;
+        @out.push: %(
+            :name($nm),
+            :variants(%per.values.unique.elems),
+            :per(%per),
+        );
+    }
+    @out.sort({ -$_.<variants>, $_.<name> }).List
+}
+
+# 仓库链上的 Installation 仓库（按链顺序，即解析优先级）。
+method repo-chain-installations(--> List) {
+    my @out;
+    for $*REPO.repo-chain -> $r {
+        next unless $r.defined && $r ~~ CompUnit::Repository::Installation;
+        @out.push($r);
+    }
+    @out.List
+}
+
+# `raku-pm which [模块名]`
+#   不给名字：列出全部跨仓库冲突（同一发行版装在多个仓库里），并说明谁生效。
+#   给了名字：报出这个**模块**实际从哪个仓库解析、版本多少；多份时全部列出。
+method show-which(Str $name = '' --> Nil) {
+    my @inst = self.repo-chain-installations;
+    if !@inst.elems {
+        say "仓库链上没有 Installation 仓库（RAKULIB = " ~ (%*ENV<RAKULIB> // '(未设)') ~ "）";
+        return;
+    }
+    say "仓库链（按解析优先级，越靠前越先赢）：";
+    for @inst.kv -> $i, $r { say "  [{$i}] {$r}" }
+    say "";
+
+    if $name.chars {
+        self!which-module($name, @inst);
+        return;
+    }
+    self!which-conflicts(@inst);
+}
+
+method !which-module(Str $name, @inst --> Nil) {
+    my @hits;
+    for @inst.kv -> $i, $r {
+        my $cu = try { $r.resolve(CompUnit::DependencySpecification.new(:short-name($name))) };
+        next unless $cu.defined;
+        my $meta = (try { $cu.distribution.meta }) // %();
+        @hits.push: %(
+            :idx($i),
+            :repo($r.Str),
+            :dist(($meta<name> // '?').Str),
+            :ver(($meta<version> // '?').Str),
+        );
+    }
+    if !@hits.elems {
+        say "✗ 仓库链上没有任何仓库提供模块 `{$name}`。";
+        say "  注意这里要写【模块名】（如 JSON::Fast / RakuPM::Version），不是发行版名；";
+        say "  也可能它确实没装（raku-pm search $name 搜生态）。";
+        return;
+    }
+    say "模块 `{$name}` 实际加载：";
+    say "  ✓ {@hits[0]<dist>} {@hits[0]<ver>}   来自 [{@hits[0]<idx>}] {@hits[0]<repo>}";
+    if @hits.elems > 1 {
+        say "";
+        say "⚠  另有 {@hits.elems - 1} 份存在但被遮蔽（链上靠前的赢）：";
+        for @hits.skip(1) -> $h {
+            say "      [{$h<idx>}] {$h<dist>} {$h<ver>}   {$h<repo>}   ← 被上面的遮蔽";
+        }
+        say "    要改用某一份：把它所在的仓库在 RAKULIB 里排到更前面（见 `raku-pm env`）。";
+    }
+}
+
+method !which-conflicts(@inst --> Nil) {
+    my @clash = self.repo-conflicts;
+    if !@clash.elems {
+        say "✓ 没有跨仓库冲突：每个发行版只在一个仓库里。";
+        return;
+    }
+    my $diff = @clash.grep({ .<variants> > 1 }).elems;
+    say "发现 {@clash.elems} 个发行版存在于多个仓库（其中 {$diff} 个版本还不一样）：";
+    say "";
+    for @clash.head(MAX-SHOWN) -> $c {
+        my @parts;
+        # 按仓库序号排序输出（Hash 的 kv 顺序不保证）—— 用户要按这个顺序读优先级。
+        for $c<per>.kv.sort({ .key }) -> $k, $v { @parts.push("[{$k}]={$v}") }
+        my $flag = $c<variants> > 1 ?? '   ← 版本不同，最危险' !! '';
+        say "  {$c<name>}{$flag}";
+        say "      " ~ @parts.join('  ');
+    }
+    if @clash.elems > MAX-SHOWN {
+        say "  … 还有 {@clash.elems - MAX-SHOWN} 个（用 `raku-pm which <模块名>` 单查）";
+    }
+    say "";
+    say "怎么读：中括号里的数字是仓库链序号（见上，越小越优先），值是该仓库里的版本。";
+    say "        Rakudo 只会用**链上靠前**那份，其余静默失效；同一仓库内多版本取最高。";
+    say "怎么处理：① 只走一个包管理器的入口（都走 raku-pm 的 wrapper，或都裸用 raku）；";
+    say "          ② 确认没用之后，用对应管理器卸掉多余那份（raku-pm uninstall / zef uninstall）。";
+}
+
+# 环境自检：给用户 RAKULIB / PATH 该配什么，并报出「敲 raku-pm 实际会跑哪一份」。
 method show-env(--> Nil) {
     my $spec     = self.installer.raku-lib-spec;
     my $bin-path = self.target.add('bin').absolute;
@@ -353,6 +485,8 @@ method show-env(--> Nil) {
 
     # 扫 PATH 中所有 raku-pm 候选：用户装了多个版本后最容易踩这个坑
     self!show-rakupm-on-path();
+    say "";
+    say "想查「某个包实际从哪个仓库加载、有哪些同名包被遮蔽」：raku-pm which [模块名]";
 }
 # 列出 PATH 中所有 raku-pm 候选位置 + 状态。
 # 这是「装了多个版本后哪个 raku-pm 会被敲到」的真相来源 —— 如果最前面
@@ -360,7 +494,7 @@ method show-env(--> Nil) {
 method !show-rakupm-on-path(--> Nil) {
     my @cands = self.detect-bin-on-path('raku-pm');
     return unless @cands;
-    say "PATH 中的 raku-pm 候选（按命中顺序，第一个就是 `raku-pm` 实际跑的那份）：";
+    say "PATH 中的 raku-pm 候选（按系统实际解析顺序 —— [0] 就是敲 `raku-pm` 时执行的那份）：";
     for @cands.kv -> $i, $c {
         my $tag = $c<ours> ?? '  ← 自装的（本次）' !! '';
         # Raku 的 Str **没有 .pad 方法**（那是别的语言的 API）——
@@ -368,55 +502,78 @@ method !show-rakupm-on-path(--> Nil) {
         # 用户跑 `raku-pm env` 时当场炸。左对齐要用 .fmt('%-Ns')。
         # 单独存变量：插值里塞引号+格式化串很容易踩转义坑（踩过多次）。
         my $state = $c<status>.Str.fmt('%-18s');
-        say "  [$i] $state {$c<path>}$tag";
+        my $note  = $c<status> eq 'broken-symlink' ?? '  （断链：不会被命中，建议清理）'
+                  !! $i == 0                        ?? '  ← 实际执行这份'
+                  !!                                   '  （被前面那份遮蔽，不会被执行）';
+        say "  [$i] $state {$c<path>}$tag$note";
     }
     if @cands.first({ !.<ours> && .<status> ~~ any('broken-symlink', 'missing') }) {
         say "";
         say "⚠  有断链 / 不存在的旧 wrapper，请手动删除。";
     }
+    # 多份并存时点名最该处理的那一个：被遮蔽的自装 wrapper 等于没生效，
+    # 用户会以为「升级了却还是旧版」。这与入口体检（Installer.ensure-bin-entry）
+    # 处理的是同一件事，只是这里只报告、不动手。
+    my $shadowed-own = @cands.skip(1).first({ .<ours> });
+    if $shadowed-own.defined {
+        say "";
+        say "⚠  自装的 wrapper 被前面的 {@cands[0]<path>} 遮蔽了 —— 敲 `raku-pm` 跑的不是它。";
+        say "    重装/升级时会自动把遮蔽者改名备份（<名字>.zef-old），也可以手动处理。";
+    }
 }
-# 通用 PATH 候选扫描（按命令名）。简化版：只走 which/where，不碰 cygpath。
-# 返回 List of Hash: path / status / ours。
-#   status = real-file | symlink-ok | broken-symlink | missing
-#   ours   = True 当且仅当 path 解析后等于 self.target/bin/<name>
+# 通用 PATH 候选扫描（按命令名）。返回 List of Hash: path / status / ours，
+# **顺序 = 系统实际的解析顺序**（第一个就是敲这个命令名时会执行的那份）。
+#
+# 为什么不再用 which/where 的输出顺序（0.48.0 修正，用户现场）：
+#   `where raku-pm` 会把同一目录下的候选按它自己的顺序列出来（实测是
+#   无扩展名 → .bat → .exe），而 Windows 解析命令名走 PATHEXT（.EXE 优先于
+#   .BAT，且根本不含无扩展名）。于是 `env` 声称「第一个就是实际跑的那份」，
+#   却指到了 bash wrapper —— 真正被执行的是排在后面的 .exe。本机实测：
+#   self-upgrade 升到 0.47.0 之后敲 `raku-pm version` 仍显示 0.46.1，
+#   而 `raku-pm env` 却说命中的是 bash wrapper。自查工具给错答案比不给更糟。
+#
+# 现在改为自己模拟解析：按 PATH 目录顺序，每个目录用
+# RakuPM::Platform.pick-command-file（PATHEXT 感知）取该目录会命中的文件；
+# 第一个目录的命中即为实际执行的那份。
+#   status = real-file | symlink-ok
+#   ours   = True 当且仅当命中文件位于 self.target/bin/
+# 另外把「存在但断链」的同类文件追加在末尾（它们不会被命中，但值得提示清理）。
 # 公开（去掉 !）：测试要直接调，私有方法外部调不到。
-method detect-bin-on-path(Str $name --> List) {
+# :@dirs 可注入（测试用）；生产路径不传 = 走真实 PATH。
+method detect-bin-on-path(Str $name, :@dirs? --> List) {
     my @out;
-    my %seen;
-    my $own-bin = self.target.add('bin').absolute;
+    my &key = -> $p { $p.absolute.Str.subst('\\', '/', :g).lc };
+    my $own-bin = key(self.target.add('bin'));
+    my @path = @dirs.elems ?? @dirs.List !! path-dirs();
 
-    # which -a (Unix) / where (Windows) 列出所有候选。工具名走 Platform。
-    # 不依赖 cygpath —— Windows 用 where（返回 Windows 原生路径），
-    # Unix/Linux/WSL 用 which（返回原生路径），Raku 都能直接处理。
-    # Windows 的 where 只搜标准可执行扩展名（.exe/.bat/.cmd），
-    # 所以额外搜 <name>.bat 以覆盖 bash wrapper 对应的 .bat 文件。
-    my @cands;
-    if is-windows() {
-        for $name, $name ~ '.bat' -> $query {
-            my $proc = run(which-command(), $query, :out, :err);
-            @cands.append($proc.out.slurp(:close).lines.map(*.trim).grep(*.chars))
-                if $proc.exitcode == 0;
+    for @path -> $dir {
+        my $d = $dir.IO;
+        my $hit = pick-command-file($d, $name);
+        if $hit.defined {
+            my $status = 'real-file';
+            if $hit.l {
+                my $t = try { $hit.resolve.Str } // '';
+                $status = (!$t.chars || !$t.IO.e) ?? 'broken-symlink' !! 'symlink-ok';
+            }
+            @out.push: %(
+                path   => $hit.absolute.Str,
+                status => $status,
+                ours   => key($hit).starts-with($own-bin),
+            );
+            next;
         }
-    }
-    else {
-        my $proc = run(which-command(), '-a', $name, :out, :err);
-        @cands = $proc.out.slurp(:close).lines.map(*.trim).grep(*.chars)
-            if $proc.exitcode == 0;
-    }
-
-    for @cands -> $p {
-        next if %seen{$p}++;
-        my $io = $p.IO;
-        my $status = 'missing';
-        if $io.l {
-            my $target = try { $io.resolve.Str } // '';
-            $status = (!$target.chars || !$target.IO.e) ?? 'broken-symlink' !! 'symlink-ok';
+        # 该目录里没有「会被命中」的文件，但可能有断链的同类文件
+        for exec-suffixes() -> $sfx {
+            my $p = $d.add($name ~ $sfx);
+            next unless $p.l;
+            my $t = try { $p.resolve.Str } // '';
+            next if $t.chars && $t.IO.e;
+            @out.push: %(
+                path   => $p.absolute.Str,
+                status => 'broken-symlink',
+                ours   => key($p).starts-with($own-bin),
+            );
         }
-        elsif $io.e {
-            $status = 'real-file';
-        }
-        my $ours = $p.starts-with($own-bin);
-        @out.push: %( path => $p, status => $status, ours => $ours );
     }
     @out
 }

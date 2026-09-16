@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.47.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.48.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -819,6 +819,38 @@ RAKULIB 里的条目（inst#<target>/site ← raku-pm 的包在这）
 排查用 `raku-pm version Foo`：它把两个管理器装的版本一起列出来，
 并标出「激活」的是哪份（不指定版本时 `use Foo` 实际加载的那个）。
 
+**更直接的工具：`raku-pm which`（0.48.0）。** 上面那句「链上第一个命中」听着简单，
+但你机器上通常**不止两个仓库** —— 实测这台三层都不止：
+
+| 仓库 | 路径 | 发行版数（实测） |
+| --- | --- | --- |
+| home | `~/.raku` | 69 |
+| rakudo 的 site（zef 装的） | `<rakudo>/share/perl6/site` | 113 |
+| raku-pm 的 site | `$RAKUPM_TARGET/site` | 12 |
+
+实测**有 24 个发行版存在于多个仓库**（其中 `HTTP::Tiny`、`JSON::Fast`、`MIME::Base64`
+连版本都不一样）。同时 `PATH` 上还可能有 home 优先于 site 的效应：不设 RAKULIB 时
+`use JSON::Fast` 命中的是 home 的 0.20.1，而不是 site 的 0.19。
+
+所以别靠推算：
+
+```bash
+raku-pm which JSON::Fast     # 这个模块实际从哪加载、版本多少；多份全列出
+raku-pm which                # 跨仓库冲突总览（哪些包在多个仓库里、各自什么版本）
+```
+
+`which` 给【模块名】（如 `JSON::Fast`）而不是发行版名；不带参数时按仓库链序号
+列出全部冲突，序号越小越优先。
+
+一个容易混淆的地方：**「包重名」和「命令重名」是两件事**。上面讲的是前者
+（同一个模块装在多个仓库）。后者是 `PATH` 上有多份 `raku-pm` 可执行文件 ——
+Windows 用 `PATHEXT` 解析，`.EXE` 优先于 `.BAT`，于是 zef 时代留下的
+`<rakudo>/site/bin/raku-pm.exe` 会**遮蔽** raku-pm 自己写的 bash/`.bat` wrapper，
+表现是「升级成功了，敲 `raku-pm version` 还是旧版」。0.48.0 起安装/升级会做
+**入口体检**：算出实际会被执行的那一份，若不是 raku-pm 写的就改名备份为
+`<名字>.zef-old`（可逆），并打印说明。`raku-pm env` 也会把候选按**系统实际解析
+顺序**列出，并标出哪一份真的会被执行。
+
 **设计说明：为什么不需要单独的「本地包索引」**。三层结构各司其职：
 
 1. `installed.json`（账本）——已装包的本地索引：名字、全部版本、provides、
@@ -1191,6 +1223,8 @@ raku -Ilib bin/raku-pm.raku store Foo            # 只看 Foo 的缓存版本与
 raku -Ilib bin/raku-pm.raku store Web::App       # 模块名也认（精确），同 installed
 raku -Ilib bin/raku-pm.raku store 'Foo@1.0'      # @ 简写同款，按约束筛缓存版本
 raku -Ilib bin/raku-pm.raku version 'Foo:ver<1.0>'  # 查已装版本时按约束筛
+raku -Ilib bin/raku-pm.raku which JSON::Fast   # 这个模块实际从哪个仓库加载、版本多少（多份全列出）
+raku -Ilib bin/raku-pm.raku which              # 跨仓库冲突总览：哪些发行版装在多个仓库里
 raku -Ilib bin/raku-pm.raku lock        # 锁文件内容
 raku -Ilib bin/raku-pm.raku verify      # 校验已装包是否被篡改
 ```

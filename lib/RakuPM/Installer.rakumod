@@ -84,6 +84,29 @@ method site-bin-dir(:$chain = $*REPO.repo-chain --> IO::Path) {
     IO::Path.new('')
 }
 
+# 「全局 site/bin」= 仓库链上 basename 为 site、且**不是 raku-pm 自己那个 site** 的
+# 安装仓库的 bin/。这才是真正天然在用户 PATH 上的目录（rakudo 安装时就加好了），
+# 也是 wrapper 要打进去的地方。
+#
+# 为什么不直接用 site-bin-dir：后者取「链上第一个 basename 为 site 的仓库」，而
+# raku-pm 自己的 `~/.raku-pm/site` 也叫 site。于是通过 raku-pm 的 wrapper 启动
+# （RAKULIB=inst#<target>/site，链首就是它）时，promote 会把 wrapper 写进
+# `~/.raku-pm/site/bin` —— 那个目录**不在 PATH 上**，用户永远敲不到（0.48.0 修正；
+# 此前只有从 .exe 启动、链上没有 raku-pm 的 site 时才会落到正确的全局 site/bin，
+# 所以这个偏差一直没被注意）。
+method global-site-bin-dir(:$chain = $*REPO.repo-chain --> IO::Path) {
+    my &key = -> $p { $p.Str.subst('\\', '/', :g).lc };
+    my $own = key($!target.add('site').absolute);
+    for @$chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        my $prefix = (try { $repo.prefix.absolute }) // '';
+        next unless $prefix.Str.chars;
+        next if key($prefix) eq $own;                 # 排除 raku-pm 自己的 site
+        return $prefix.IO.add('bin') if $prefix.IO.basename eq 'site';
+    }
+    IO::Path.new('')
+}
+
 # 从 store 激活某个包到 CUR::Installation。
 # :source 记录包的来源目录（本地目录/git clone 的那份）—— 账本里带上它，
 # `raku-pm installed` 才能告诉用户「这个包的源码在哪」，重装/修改有迹可循。
@@ -656,14 +679,20 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
         # 默认关（$.promote-bin=False），只有 CLI 安装显式开启。
         # 失败（目录只读）就静默 —— target/bin 那份 + `raku-pm env` 提示是兜底。
         self.promote-to-site-bin($dst) if $!promote-bin;
-        # Windows cmd/PowerShell 不执行无后缀 bash 脚本，额外生成 .bat 也 promote
+        # Windows cmd/PowerShell 不执行无后缀 bash 脚本，额外生成的 .bat/.ps1
+        # 也一并 promote。0.48.0 起 .ps1 也推（此前漏了它：三个 wrapper 只有两个
+        # 进得了 site/bin，而输出却声称写了三个）。
         my $bat = $bin-dir.add($base ~ '.bat');
         self.promote-to-site-bin($bat) if $!promote-bin && $bat.e;
+        my $ps1 = $bin-dir.add($base ~ '.ps1');
+        self.promote-to-site-bin($ps1) if $!promote-bin && $ps1.e;
+        # 入口体检：确认用户敲 $base 时命中的是刚 promote 上去的 wrapper，
+        # 而不是 zef/CUR 时代留下的 <base>.exe（Windows 上 .EXE 优先级最高，会遮蔽）。
+        self.ensure-bin-entry($base) if $!promote-bin;
         # P6：事务开着就记下本次新建的 bin，回滚时一并删掉
         if $!tx-depth {
             @!tx-bins.push($dst.absolute);
             @!tx-bins.push($bat.absolute)      if $bat.e;
-            my $ps1 = $bin-dir.add($base ~ '.ps1');
             @!tx-bins.push($ps1.absolute)      if $ps1.e;
         }
     }
@@ -671,9 +700,11 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
 
 # zef 同款：把 target/bin 下的 wrapper 再复制一份到 rakudo 的 site/bin。
 # 返回是否成功（成功 = 用户可以直接敲命令名）。
-# :$site-bin 可注入（测试传假目录）；生产路径不传，自动从仓库链找 site/bin。
+# :$site-bin 可注入（测试传假目录）；生产路径不传，自动找「全局 site/bin」
+# （见 global-site-bin-dir —— 排除 raku-pm 自己的 site，否则会写进一个不在
+# PATH 上的目录，用户敲不到）。
 method promote-to-site-bin(IO::Path $wrapper, IO::Path :$site-bin? --> Bool) {
-    my $site-bin-dir = $site-bin // self.site-bin-dir;
+    my $site-bin-dir = $site-bin // self.global-site-bin-dir;
     return False unless $site-bin-dir.defined && $site-bin-dir.Str.chars;
 
     my $ok = try {
@@ -693,6 +724,54 @@ method promote-to-site-bin(IO::Path $wrapper, IO::Path :$site-bin? --> Bool) {
         say "      把 {$wrapper.IO.parent.absolute} 加进 PATH 即可用 `raku-pm env` 查看）";
     }
     $ok
+}
+
+# 入口体检 + 接管：确保用户敲 `$base` 时实际命中的是 raku-pm 写的 wrapper。
+#
+# 为什么需要（用户现场，Windows）：Windows 用 PATHEXT 解析命令名，`.EXE` 优先于
+# `.BAT`，也优先于没有扩展名的文件。若 site/bin 里留着 zef / CUR 时代生成的
+# `<base>.exe`，它会**永久遮蔽** raku-pm 写的 bash/.bat wrapper —— self-upgrade
+# 明明把新版装进了 store，账本、lock 也都更新了，用户敲 `raku-pm` 跑出来的却还是
+# 旧版（本机实测仍是 0.46.1）。而 raku-pm 此前从不处理这个 `.exe`（它只写自己那
+# 三类 wrapper），所以「升级成功」与「用户用到新版」之间断了一环。
+#
+# 做法：按平台解析规则（RakuPM::Platform.pick-command-file，与 `raku-pm env`
+# 共用同一处判定，避免两边再对不上）算出实际会被执行的文件；若不是 raku-pm 写的
+# （<base> / <base>.bat / <base>.ps1），就**改名备份**——可逆、不删数据——让解析
+# 自然落到我们的 wrapper 上，并打印做了什么、怎么还原。
+#
+# 幂等：接管过一次之后目录里就没有遮蔽者了，重复执行不会做任何事。
+#
+# 公开而非私有：与 promote-to-site-bin 同例 —— 需要能单独测（私有方法外部不可调，
+# `$obj!Pkg::method` 会报 "does not trust the 'GLOBAL' package"），也便于将来
+# 让 CLI 提供「修复入口」这类命令复用。
+method ensure-bin-entry(Str $base, IO::Path :$dir? --> Nil) {
+    my $d = $dir // self.global-site-bin-dir;
+    return unless $d.defined && $d.Str.chars && $d.d;
+    # 自己那份都没写进去（权限不足等）就别接管 —— 否则用户会连命令都没有。
+    return unless $d.add($base).e || $d.add($base ~ '.bat').e;
+
+    my $hit = pick-command-file($d, $base);
+    return unless $hit.defined;
+    my $name = $hit.IO.basename;
+    my @own = ($base, $base ~ '.bat', $base ~ '.ps1');
+    return if @own.first({ $_ eq $name }).defined;
+
+    # rename 到已存在的目标会直接覆盖（实测），无需先删。
+    my $bak-name = $name ~ '.zef-old';
+    my $bak = $d.add($bak-name);
+    my $done = False;
+    try { $done = so $hit.rename($bak) }
+
+    if $done && !$hit.e && $bak.e {
+        say "==> 入口体检：敲 `{$base}` 原本会执行 {$name}（不是 raku-pm 装的，多半是 zef 时代的残留）";
+        say "    已改名为 {$bak-name}，现在会执行 raku-pm 的 wrapper";
+        say "    想还原：把 {$bak-name} 改回 {$name} 即可";
+    }
+    else {
+        say "⚠  入口体检：{$name} 会遮蔽 raku-pm 的 wrapper，但改名失败（权限？）";
+        say "    请手动把 {$d.add($name).absolute} 改名或删除，否则敲 `{$base}` 跑的一直是它";
+    }
 }
 
 # 自装 RakuPM 时写到 target/bin/ 的 wrapper（bash + Windows 下 .bat）。

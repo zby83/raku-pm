@@ -262,6 +262,17 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **cmd 的 `&&` 和 `||` 是绑定的**：`A && B || C` 实际是 `(A && B) || C`，不是 `if A then B else C` —— A 失败时 C 也不执行，wrapper 直接退 A 的退出码、fallback 永远不触发。要真 if/else 用 `if errorlevel N (...)` 块结构。**`where.exe` 不认 Git Bash 风格 POSIX 路径**（`/c/Users/...`），找不到就非 0，别用它做探测。
 - **wrapper 生成**：`.ps1` 模板里裸 `\r\n` 写在双引号字面量中会 Confused（词法器吃 `{\r\n}` 挂掉）→ 先 LF-only 拼、最后再换 CRLF（PS 本身不挑换行符，CRLF 只为与 .bat 对齐）；PS 传参用 `'entry' @args` 安全；要跑 `.ps1` 需 `PATHEXT` 含 `.PS1`（`reg query HKCU\Environment` 用单引号）。**.bat 与 .ps1 都要写**。
 - **wrapper 必须自包含**：子进程（尤其 zef 安装流程里的 bash）不继承 raku 所在目录的 PATH，`exec raku` 直接 exit 127。所以 wrapper 里保留 `RAKUPM_RAKU` 硬编码兜底，别指望用户自己配 PATH。
+- **Windows 解析命令名走 `PATHEXT`：`.EXE` 优先于 `.BAT`，且无扩展名文件根本不会被执行**
+  （0.48.0 实证）。这制造了一类很隐蔽的故障：`<rakudo>/site/bin` 里 zef 时代留下的
+  `raku-pm.exe` 会**永久遮蔽** raku-pm 自己写的 bash/`.bat` wrapper —— self-upgrade 把新版
+  装进 store、账本与 lock 都更新了，用户敲 `raku-pm` 跑的还是旧版。推论：
+  ① 别拿 `which`/`where` 的**输出顺序**当「谁会被执行」（`where raku-pm` 实测按
+  「无扩展名 → .bat → .exe」列，与实际解析正好相反）；一律走 `Platform.pick-command-file`
+  （唯一判定处，`env` 与 `Installer.ensure-bin-entry` 共用）。
+  ② `exec-suffixes` 在 Windows 上读真实 `PATHEXT`，**不含无扩展名**（旧实现把 `''` 排第一
+  = Unix 语义，会让自查工具指错）。
+  ③ **目录顺序优先于扩展名优先级**：靠前目录里的 `.bat` 胜过后一个目录里的 `.exe`；
+  只有**同一目录内**才轮到扩展名说话。
 - **Windows 本地库**：库名一般**不加 `lib` 前缀**；搜索路径第一条是**可执行文件所在目录**（rakudo/bin），已放在 `NativeLib.search-paths` 最前；路径去重必须同时处理 `/` 与 `\`。
 - **`git commit` 超长中文 `-m` 会被 SIGTERM 打断**（文件已 stage 但提交没生效）→ 用 `git commit -F <消息文件>`。
 
@@ -385,6 +396,27 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   插值出 `("A ", " 1.0")` 并喷 `Use of Nil in string context`。造 fixture 一律
   `my @l; @l.push(%(...));`。
 
+### 0.48.0 新增
+
+- **入口体检**（`Installer.ensure-bin-entry`，公开方法以便单测）：安装/升级结束时按平台
+  解析规则算出「敲这个命令名实际会执行哪份」，若不是 raku-pm 写的那三类 wrapper，就改名
+  备份为 `<名字>.zef-old`（可逆、不删数据）。幂等；**自己那份没写进去时绝不接管** ——
+  否则会把唯一入口改名走，用户连命令都没有，比遮蔽更糟。
+- **`Platform.pick-command-file`**：唯一的「命令名 → 实际执行文件」判定，`env` 与入口体检
+  共用（两处各写一套正是 0.47.0 `env` 给出错答案的原因）。
+- **`Installer.global-site-bin-dir`**：promote 的目标必须是**全局 site/bin**。别退回用
+  `site-bin-dir` —— 它取链上第一个 basename 为 `site` 的仓库，而 raku-pm 自己的
+  `~/.raku-pm/site` 也叫 `site`，于是通过 raku-pm 的 wrapper（`RAKULIB` 已设）启动时会把
+  wrapper 写进一个**不在 PATH 上**的目录，用户永远敲不到（`.ps1` 以前也只生成不推广）。
+- **`raku-pm which [模块名]`**：不给参数 = 跨仓库冲突总览；给模块名 = 解析归属 + 被遮蔽的
+  份数。数据层是 `Reporter.repo-conflicts`；`detect-bin-on-path(:@dirs)` 可注入目录以便测试。
+- **wrapper 保留用户已有的 `RAKULIB`**：先存原值 → 设 raku-pm 的 site（排最前，保住
+  「raku-pm 装的包优先」）→ 原值非空则追加。三个平台模板都要改；`xt/wrapper-rakulib-run.t`
+  真跑 Git Bash 验 shell 语义（`t/wrapper-rakulib.t` 只断言文本 —— 那是两层，别只留一层）。
+- **写测试时的两个坑**（都在这轮踩到）：把含 `%*ENV<...>` 的代码当**字符串**写进文件要用
+  `q{}`（双引号会在写文件时就把变量插值掉）；`:dirs($a, $b)` 传给 slurpy 数组要写成
+  `:dirs([$a, $b])`，否则类型检查失败。
+
 ## 项目约定
 
 - **每次改动都要递增 `META6.json` 的版本号**（semver：patch=修 bug / minor=新能力 / major=磁盘布局或行为不兼容变更）。改版本号时同步两份 README 里出现的 `RakuPM:ver<x.y.z>` 示例 —— 这三处 + `Changes` 顶部条目的一致性由 `run-suite.raku` 的文档纪律校验强制。
@@ -444,4 +476,8 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **`Store.put` 的 `:%build` 兼容性**：`put` 新增的是可选具名参数，旧调用点不受影响；
   但**别用 `:%build` 简写去传名字不同的变量**（那就撞上面那条 gotcha 了）——
   调用点一律写 `build => %xxx`。
-- **平台适配层 `RakuPM::Platform`（P1-7 / H9）—— 0.47.0 已落地**（见上）。
+- **入口体检的作用域（0.48.0，两点没做）**：① 它只在**一个目录**（全局 site/bin）里按命令名
+  检查，不处理「用户 PATH 更靠前的**别的目录**里也有同名命令」——那是 PATH 顺序问题；
+  ② 不处理 `~/.raku-pm/site/bin` 里 CUR 自己生成的 `<name>.exe`（该目录默认不在 PATH，但
+  用户若把它加到 PATH 前面，就会出现「同一命令多份、指向不同版本」）。两条都属「改用户
+  环境边界」的事，先登记、不在顺手做的范围内。

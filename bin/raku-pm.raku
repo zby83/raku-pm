@@ -26,7 +26,8 @@
 #   或在代码里写 use Foo:ver<旧版>。
 #   list                                                         仓库可安装的包
 #   installed [模块名]                                           已安装（多版本全列出，可只看一个）
-#   env                                                          打印 RAKULIB 该怎么设
+#   env                                                          打印 RAKULIB 该怎么设（含 wrapper 体检）
+#   which [模块名]                                               查这个包实际从哪个仓库加载 / 跨仓库冲突总览
 #   store [模块名]                                                查看本地存储（可只看一个，附完整路径）
 #   lock                                                         查看锁文件
 #   verify [--content] [--fix]                                    校验：内容完整性 + 安装一致性
@@ -137,6 +138,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'list'         => (),
         'installed'    => (),
         'env'          => (),
+        'which'        => (),
         'lock'         => (),
         'generations'  => (),
         'gens'         => (),
@@ -186,6 +188,10 @@ sub help-text() {
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
                                                         模块名可带版本/作者：installed 'Foo:ver<1.0>'
   env                                                   打印 RAKULIB/PATH 该怎么设
+                                                        （含：敲 raku-pm 实际会跑哪一份 wrapper）
+  which [模块名]                                        查「这个包到底从哪加载」：给模块名 = 实际命中的仓库
+                                                        与版本（多份会全列出）；不给 = 跨仓库冲突总览
+                                                        （zef 与 raku-pm 装了同名包时用它定位）
   store [模块名] [--verify]                              查看本地存储（给模块名只看它，附各版本完整路径）
                                                         模块名可带版本：store 'Foo@1.0'
                                                           --verify 才重算内容指纹（默认不校验：很慢）
@@ -817,6 +823,10 @@ sub MAIN(*@args, *%early) {
                                    :constraint(%s<ver>), :auth(%s<auth>));
         }
         when 'env'       { $client.show-env; }
+        when 'which'     {
+            # 不带参数 = 跨仓库冲突总览；带【模块名】= 这个模块实际从哪个仓库加载
+            $client.show-which(@positional.elems ?? @positional[0] !! '');
+        }
         when 'store'     {
             # 认规格串：store 'Foo:ver<1.0>' 只看满足约束的缓存版本
             my %s = @positional.elems ?? RakuPM::Spec.parse(@positional[0])

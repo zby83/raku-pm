@@ -24,8 +24,9 @@ my @OS = <win32 darwin linux>;
 my %EX =
     win32 => %(
         label    => 'Windows',
+        # exec-suffixes 在 Windows 上按 PATHEXT 算 —— 那是环境变量，用户可改，
+        # 所以不做精确值断言（用下面的结构断言：末位是无扩展名、.exe 先于 .bat）。
         sep      => ';',
-        suffixes => ('', '.exe', '.bat', '.cmd', '.ps1'),
         libs     => ('demo.dll', 'libdemo.dll'),
         win      => True,  mac => False, linux => False,
         which    => 'where',
@@ -37,7 +38,6 @@ my %EX =
     darwin => %(
         label    => 'macOS',
         sep      => ':',
-        suffixes => ('',),
         libs     => ('libdemo.dylib', 'demo.dylib'),
         win      => False, mac => True,  linux => False,
         which    => 'which',
@@ -49,7 +49,6 @@ my %EX =
     linux => %(
         label    => 'Linux/Unix',
         sep      => ':',
-        suffixes => ('',),
         libs     => ('libdemo.so', 'demo.so'),
         win      => False, mac => False, linux => True,
         which    => 'which',
@@ -74,7 +73,17 @@ for @OS -> $os {
 
     is os-label(),            %e<label>,              "[$os] os-label()";
     is path-list-sep(),       %e<sep>,                "[$os] 环境变量目录分隔符";
-    is exec-suffixes(),       %e<suffixes>.List,      "[$os] 可执行文件候选后缀";
+    # exec-suffixes：Windows 走 PATHEXT（.exe 优先、无扩展名不在其列→排末位），
+    # Unix 只有无扩展名。精确顺序由第 8 节用固定场景覆盖，这里断言结构性事实。
+    if %e<win> {
+        my @s = exec-suffixes();
+        ok @s.elems > 1,      "[$os] exec-suffixes 按 PATHEXT 给出多个候选";
+        nok @s.first({ $_ eq '' }).defined,
+            "[$os] exec-suffixes 不含无扩展名（cmd 不会执行这种文件）";
+    }
+    else {
+        is exec-suffixes().List, ('',), "[$os] exec-suffixes 只有无扩展名";
+    }
     is library-file-names('demo'), %e<libs>.List,     "[$os] 通用库文件名规则";
     is is-windows(),          %e<win>,                "[$os] is-windows()";
     is is-macos(),            %e<mac>,                "[$os] is-macos()";
@@ -231,6 +240,57 @@ is os-key(), $real-os, '全部遮蔽块结束后，os-key() 回到本机真实�
         ok $d.candidates($lib).elems > 0, "已知库 $lib 有 darwin 候选";
         ok $l.candidates($lib).elems > 0, "已知库 $lib 有 linux 候选";
     }
+}
+
+# ---------- 8. 命令名解析：exec-suffixes / pick-command-file（PATHEXT 感知）----------
+# 0.48.0 修的正是这里：旧实现把「无扩展名」排在候选第一位（Unix 语义），于是
+# `raku-pm env` 声称「第一个就是实际跑的那份」时指到了 bash wrapper；而 Windows
+# 用 PATHEXT 解析命令名，真正被执行的是排在后面的 .exe（用户现场：升级到 0.47.0
+# 后敲 `raku-pm version` 仍是 0.46.1）。自查工具给出错答案，比不给答案更糟。
+{
+    {
+        my $*DISTRO = Distro.new(:name('mswin32'));
+        my @s = exec-suffixes();
+        ok @s.elems > 1, 'Windows：exec-suffixes 给出多个候选';
+        nok @s.first({ $_ eq '' }).defined,
+            'Windows：候选里【不含】无扩展名（cmd 不会执行这种文件）';
+        my $i-exe = @s.first({ $_ eq '.exe' }, :k) // -1;
+        my $i-bat = @s.first({ $_ eq '.bat' }, :k) // -1;
+        ok $i-exe >= 0 && $i-bat >= 0 && $i-exe < $i-bat,
+           'Windows：.exe 优先于 .bat（按 PATHEXT）';
+    }
+    {
+        my $*DISTRO = Distro.new(:name('linux'));
+        is exec-suffixes().List, ('',), 'Unix：只有无扩展名一种候选';
+    }
+
+    # pick-command-file：三种同名文件并存 —— 正是用户现场的样子
+    # （raku-pm 自己的 bash wrapper + 它写的 .bat + zef 时代残留的 .exe）
+    my $d = $*TMPDIR.add("rakupm-pick-{$*PID}");
+    $d.mkdir;
+    $d.add('cmd-a').spurt('x');
+    $d.add('cmd-a.bat').spurt('x');
+    $d.add('cmd-a.exe').spurt('x');
+    {
+        my $*DISTRO = Distro.new(:name('mswin32'));
+        is pick-command-file($d, 'cmd-a').IO.basename, 'cmd-a.exe',
+           'Windows：三份并存时选 .exe（这解释「升级了却还是旧版」）';
+    }
+    {
+        my $*DISTRO = Distro.new(:name('linux'));
+        is pick-command-file($d, 'cmd-a').IO.basename, 'cmd-a',
+           'Unix：选无扩展名那份（bash wrapper）';
+    }
+    $d.add('cmd-a.exe').unlink;
+    {
+        my $*DISTRO = Distro.new(:name('mswin32'));
+        is pick-command-file($d, 'cmd-a').IO.basename, 'cmd-a.bat',
+           'Windows：没有 .exe 时落到 .bat';
+    }
+    # 收尾（不依赖 Fs，保持本文件只测 Platform）
+    for $d.dir { .unlink }
+    $d.rmdir;
+    ok !$d.e, '临时目录已清理';
 }
 
 done-testing;
