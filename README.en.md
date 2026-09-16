@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.51.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.52.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -2007,7 +2007,13 @@ which version, so you can see at a glance which side to pin),
 version / fetch all understand `Foo:ver<1.2+>` / `Foo@1.2.3` / `:auth<>`; the
 parser is the zero-dependency `RakuPM::Spec`, shared by install and the
 queries; an invalid constraint falls back to treating the whole input as a
-keyword).
+keyword),
+**four distribution-metadata query commands** (aligned with zef): `info <pkg>` prints
+version / description / dependencies / source URL and more; `browse <pkg>` opens the
+project homepage or source URL in the default browser; `locate <module>` reports the
+real on-disk file path of a module (resolved through the repo chain, flagging shadowed
+copies when several exist); `smoke [pkgs…]` fetches source and runs tests (with no
+spec it smokes every installed distribution, which can be slow).
 
 **Not implemented** (real zef still does these):
 

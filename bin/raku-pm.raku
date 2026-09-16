@@ -147,6 +147,10 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'rdepends'     => (),
         'rdeps'        => (),
         'depends'      => (),
+        'info'         => (),
+        'browse'       => (),
+        'locate'       => (),
+        'smoke'        => < allow-test-failure test-jobs test-timeout >,
         'list'         => (),
         'installed'    => (),
         'env'          => (),
@@ -204,6 +208,11 @@ sub help-text() {
   uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
                                                         还有包依赖它时会拒绝，--recursive 一并卸、--force 强卸
   rdepends <包或模块名>                                   反查谁依赖了它（反向依赖）
+  info <包或模块名>                                      显示发行版详情（版本/描述/依赖/源码地址，仿 zef info）
+  browse <包或模块名>                                    在浏览器打开主页 / 源码（仿 zef browse）
+  locate <模块名>                                        定位模块在磁盘上的真实文件位置（仿 zef locate）
+  smoke [包或模块名…] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
+                                                        冒烟测试：取源码并跑测试（不给规格 = 测全部已装，可能很慢）
   autoremove [--dry]                                      回收不再被依赖的包（当初作为依赖装进来的那些）
   self-upgrade [--from=<git-url>] [--dry] [--force] [--no-test]  升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库；--force 强制重装；--no-test 升级时不跑测试）。self-upgrade 默认跳过运行时本地库检查（raku-pm 是纯 Raku、无 native 依赖，且其文档样例会被旧扫描器误报）
   self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
@@ -681,7 +690,8 @@ sub MAIN(*@args, *%early) {
         # 只对**可能联网**的命令提示。读命令（version / installed / which /
         # env / lock …）本来就只碰本地，多一行提示纯属噪声。
         my %net-cmd = < install upgrade fetch look depends search list
-                        refresh repos self-upgrade check publish >.SetHash;
+                        refresh repos self-upgrade check publish
+                        info browse smoke >.SetHash;
         if %net-cmd{$cmd} {
             say "==> 离线模式：本轮不联网，只用本地缓存 / 已装内容 / 本地目录仓库";
             say "    要联网：去掉 --offline，或 unset RAKUPM_OFFLINE";
@@ -862,6 +872,31 @@ sub MAIN(*@args, *%early) {
                          :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
                          :constraint(%s<ver>),
                          :shell(?%opts<shell>));
+        }
+        when 'info' {
+            # 显示发行版详情（仿 zef info）。仓库里没有的本地包退回到已装账本。
+            die "请指定要查的包名，例如：raku-pm info JSON::Fast\n" unless @positional;
+            my %s = RakuPM::Spec.parse(@positional[0]);
+            $client.show-info(@positional[0], :constraint(%s<ver>));
+        }
+        when 'browse' {
+            # 在浏览器打开发行版主页 / 源码（仿 zef browse）。
+            die "请指定要打开主页的包名，例如：raku-pm browse JSON::Fast\n" unless @positional;
+            my %s = RakuPM::Spec.parse(@positional[0]);
+            $client.browse(@positional[0], :constraint(%s<ver>));
+        }
+        when 'locate' {
+            # 定位模块在磁盘上的真实位置（仿 zef locate）。
+            die "请指定要定位的【模块名】，例如：raku-pm locate JSON::Fast\n" unless @positional;
+            $client.locate(@positional[0]);
+        }
+        when 'smoke' {
+            # 冒烟测试：取源码并跑测试（仿 zef smoke）。不给规格则测全部已装。
+            my @specs = @positional.map(*.Str);
+            $client.smoke(|@specs,
+                :allow-test-failure(?%opts<allow-test-failure>),
+                :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
+                :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0));
         }
         when 'autoremove' {
             guarded("autoremove", {

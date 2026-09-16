@@ -390,3 +390,25 @@ sub package-key(Str :$os = '', Str :$name = '', Str :$desc = '' --> Str) is expo
     my $d = $name.chars ?? $desc !! distro-desc();   # 显式给了 name 就不再拿本机 desc 兜底
     linux-family($n, $d)
 }
+
+# 在默认浏览器里打开一个 URL（browse 命令用）。
+# 平台分支集中在这里（t/platform-centralized.t 的纪律）：
+#   Windows → `cmd /c start "" <url>`（start 是 cmd 内建，不能直接 run；
+#            第一个空串参数是 start 的「窗口标题」位，不能省，否则带空格的
+#            URL 会被当成标题而打不开）；
+#   macOS   → `open <url>`；
+#   Linux   → `xdg-open <url>`。
+# 浏览器是独立进程，打开即返回；exitcode 不可靠（start 总返回 0），这里只认
+# 「命令本身能起动」—— 起动失败（系统没默认浏览器 / 命令不存在）返回 False。
+# :$os 可注入，便于测试在任意宿主上验三套语义。
+sub open-url(Str $url, Str $os = '' --> Bool) is export {
+    my $proc = try {
+        is-windows($os)
+            ?? run('cmd', '/c', 'start', '', $url, :out, :err)
+            !! run(is-macos($os) ?? 'open' !! 'xdg-open', $url, :out, :err)
+    };
+    return False unless $proc.defined;
+    try { $proc.out.slurp(:close) } if $proc.out.?opened;
+    try { $proc.err.slurp(:close) } if $proc.err.?opened;
+    return $proc.exitcode == 0;
+}

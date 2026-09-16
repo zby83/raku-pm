@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.51.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.52.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -1765,7 +1765,11 @@ wrapper 供 cmd/PowerShell 用；macOS 的 BSD `sort` 无 `-V` 时自动退回�
 site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**多版本激活按 semver 取最高**（不是字符串字典序）、
 **查询/取源码命令也认安装规格串**（search / installed / store / version / fetch
 都能写 `Foo:ver<1.2+>` / `Foo@1.2.3` / `:auth<>`，解析器抽成零依赖的
-`RakuPM::Spec`，install 与查询共用；非法约束整串当关键词兜底）。
+`RakuPM::Spec`，install 与查询共用；非法约束整串当关键词兜底）、
+**发行版元信息查询四条命令**（与 zef 对齐）：`info <包>` 显示版本/描述/依赖/
+源码地址等详情；`browse <包>` 在浏览器打开主页或源码地址；`locate <模块>` 定位
+模块在磁盘上的真实文件位置（走仓库链解析，多份共存时指出被遮蔽的那些）；
+`smoke [包…]` 取源码并跑测试（不给规格则测全部已装，可能很慢）。
 
 在 `CompUnit::Repository::Installation`（zef 装包用的就是它）里装包，多版本可并存，
 `use Foo:ver<1.2.3>` 由 Rakudo 自己解析。

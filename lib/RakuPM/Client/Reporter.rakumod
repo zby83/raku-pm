@@ -1165,3 +1165,184 @@ method module-version(Str $name, Str :$constraint = '' --> Nil) {
     say "激活 = 不指定版本时 `use {$name}` 实际加载的那份；";
     say "多版本精确选：`use {$name}:ver<x.y.z>`（RAKULIB：{self.installer.raku-lib-spec}）。";
 }
+
+# ============ P7：info / browse / locate（发行版元信息查询） ============
+
+# 在已装账本里找一个发行版条目（按发行版名或它提供的模块名匹配）。
+# 仓库里查不到的本地包（如 raku-pm 自己）退回这里，info/browse 才能看到它。
+method !installed-entry-for(Str $spec --> Hash) {
+    for self.installer.list-installed -> %e {
+        return %e if (%e<name> // '') eq $spec;
+        return %e if $spec (elem) @(%e<provides> // []);
+    }
+    return %();
+}
+
+# 跨仓库取某个发行版名对应的「生态索引原始行」—— 含 source-url / support /
+# license 这些 Distribution 模型不收的字段（info / browse 要用）。
+# 不传版本取最高版本；传了版本优先精确匹配。仓库里没有就返回空 Hash。
+method !raw-row-for(Str $name, Str $version = '' --> Hash) {
+    my @hits;
+    for self.repos -> $repo {
+        next unless $repo.can('search-rows');
+        for $repo.search-rows($name) -> %r {
+            next unless %r<name> eq $name;
+            @hits.push(%r);
+        }
+    }
+    return %() unless @hits.elems;
+    if $version.chars {
+        my $exact = @hits.first({ ($_<version> // '').Str eq $version.Str });
+        return $exact if $exact.defined;
+    }
+    my @vs = @hits.map({ .<version> // '' }).grep(*.chars).unique;
+    return %() unless @vs.elems;
+    my $best = RakuPM::Version.new.pick-best('', @vs);
+    return @hits.first({ ($_<version> // '').Str eq $best.Str }) // @hits[0];
+}
+
+method !fmt-list(@items, Str $label --> Nil) {
+    return unless @items.elems;
+    say "{$label}：";
+    for @items.sort -> $x { say "  · $x" }
+}
+
+# 显示发行版详情（仿 zef info）。
+# 优先从仓库解析（能拿到 description / depends / source-url 全套）；仓库里没有的
+# 本地包（如 raku-pm 自己）退回到已装账本，至少给出名字/版本/提供的模块。
+method show-info(Str $spec = '', Str :$constraint = '' --> Nil) {
+    unless $spec.chars {
+        note "请指定要查的包（或模块）名，例如：raku-pm info JSON::Fast";
+        return;
+    }
+    my $dist;
+    my %root;
+    my $ok = try { %root = self!resolve-dist-for-spec($spec, $constraint); True };
+    if $ok.defined && %root<dist>.defined {
+        $dist = %root<dist>;
+    }
+    else {
+        my %e = self!installed-entry-for($spec);
+        unless %e<name>.defined {
+            note "在已配置的仓库与已装包里都找不到「{$spec}」。";
+            note "  若它是本地目录里的包：raku-pm fetch {$spec} 先看能不能取到源码。";
+            return;
+        }
+        $dist = RakuPM::Distribution.new(
+            :name(%e<name>), :version(%e<version> // '0.0.0'),
+            :auth(%e<auth> // 'unknown'),
+            :provides(@(%e<provides> // [])),
+            :depends({}));
+    }
+
+    say "{$dist.identity}";
+    say "描述：{$dist.description}" if $dist.description.chars;
+    say "作者：{$dist.auth}";
+
+    self!fmt-list($dist.provides.sort,         '提供模块');
+    self!fmt-list($dist.depends.keys.sort,      '运行时依赖');
+    self!fmt-list($dist.build-depends.keys.sort, '构建依赖');
+    self!fmt-list($dist.test-depends.keys.sort,  '测试依赖');
+    self!fmt-list($dist.native-libs,           '本地库依赖');
+    self!fmt-list($dist.external-deps,         '外部命令依赖');
+    self!fmt-list($dist.git-deps,             'git 依赖');
+    self!fmt-list($dist.resources,            '资源文件');
+
+    # source-url / license / support 来自生态索引原始行（离线时可能取不到）
+    my %row = self!raw-row-for($dist.name, $dist.version);
+    if %row<source-url>.defined && %row<source-url>.chars {
+        say "源码地址：{%row<source-url>}";
+    }
+    if %row<license>.defined && %row<license>.chars {
+        say "许可证：{%row<license>}";
+    }
+    if %row<support> ~~ Hash && (%row<support><source> // '').chars {
+        say "项目主页：{%row<support><source>}";
+    }
+    say "";
+    say "（要看源码目录：raku-pm look {$dist.name}；要开浏览器：raku-pm browse {$dist.name}）";
+}
+
+# 在默认浏览器打开发行版主页 / 源码地址（仿 zef browse）。
+# 地址优先级：META6 的 support.source > 索引行的 source-url；都没有就明说
+# 无法打开（而不是静默什么都不做）。
+method browse(Str $spec = '', Str :$constraint = '' --> Nil) {
+    unless $spec.chars {
+        note "请指定要打开主页的包名，例如：raku-pm browse JSON::Fast";
+        return;
+    }
+    my $dist;
+    my $ok = try {
+        my %root = self!resolve-dist-for-spec($spec, $constraint);
+        $dist = %root<dist>;
+        True;
+    };
+    unless $ok.defined && $dist.defined {
+        my %e = self!installed-entry-for($spec);
+        unless %e<name>.defined {
+            note "在仓库与已装包里都找不到「{$spec}」—— 无法浏览。";
+            return;
+        }
+        $dist = RakuPM::Distribution.new(:name(%e<name>), :version(%e<version> // '0.0.0'));
+    }
+    my %row = self!raw-row-for($dist.name, $dist.version);
+    my $url = (%row<support> ~~ Hash ?? (%row<support><source> // '') !! '')
+            || (%row<source-url> // '');
+    unless $url.chars {
+        note "「{$dist.name}」没有记录主页 / 源码地址（META6 缺 source-url / "
+           ~ "support.source），无法打开浏览器。";
+        return;
+    }
+    say "==> 在默认浏览器打开：{$url}";
+    unless open-url($url) {
+        note "⚠  打开浏览器失败（可能系统没有默认浏览器，或命令不可用）。";
+    }
+}
+
+# 定位一个【模块】在磁盘上的真实位置（仿 zef locate）。
+# 走仓库链解析（与 show-which 同一套），打印实际加载的那份 .rakumod/.pm6 文件路径；
+# 多份共存时只报链上靠前的（被遮蔽的也列出来，避免「我装的到底用哪份」的困惑）。
+method locate(Str $module = '' --> Nil) {
+    unless $module.chars {
+        note "请指定要定位的【模块名】，例如：raku-pm locate JSON::Fast";
+        return;
+    }
+    my @inst = self.repo-chain-installations;
+    unless @inst.elems {
+        note "仓库链上没有 Installation 仓库（RAKULIB = " ~ (%*ENV<RAKULIB> // '(未设)') ~ "）";
+        return;
+    }
+    my @hits;
+    for @inst.kv -> $i, $r {
+        my $cu = try { $r.resolve(CompUnit::DependencySpecification.new(:short-name($module))) };
+        next unless $cu.defined;
+        my $meta = (try { $cu.distribution.meta }) // %();
+        my $name = ($meta<name> // '?').Str;
+        my $ver  = ($meta<version> // $meta<ver> // '?').Str;
+        my $prefix = try { $r.prefix.absolute } // '';
+        @hits.push: %(:idx($i), :repo($r.Str), :dist($name), :ver($ver), :prefix($prefix));
+    }
+    unless @hits.elems {
+        note "✗ 仓库链上没有任何仓库提供模块 `{$module}`。";
+        note "  注意这里要写【模块名】（如 JSON::Fast），不是发行版名；也可能它没装。";
+        return;
+    }
+    say "模块 `{$module}` 实际加载：";
+    my %top = @hits[0];
+    my $rel = 'lib/' ~ $module.subst('::', '/', :g);
+    my $file = '';
+    for '.rakumod', '.pm6' -> $ext {
+        my $cand = (%top<prefix> // '').IO.add($rel ~ $ext);
+        if $cand.e { $file = $cand.absolute; last }
+    }
+    say "  ✓ {%top<dist>} {%top<ver>}";
+    say "    文件：{$file}" if $file.chars;
+    say "    仓库：[{%top<idx>}] {%top<repo>}";
+    if @hits.elems > 1 {
+        say "";
+        say "⚠  另有 {@hits.elems - 1} 份存在但被遮蔽（链上靠前的赢）：";
+        for @hits.skip(1) -> %h {
+            say "      [{%h<idx>}] {%h<dist>} {%h<ver>}  {%h<repo>}  ← 被上面的遮蔽";
+        }
+    }
+}

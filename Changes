@@ -1,8 +1,25 @@
 # Changes
 
-## 0.51.0 - 2026-09-16
+## 0.52.0 - 2026-09-16
 
-新增离线模式 + 四个查询/单阶段命令 + `publish`（生产侧部署）。**新能力 → minor。**
+补齐与 zef 对齐的元信息查询四条命令（`info` / `browse` / `locate` / `smoke`）。**新能力 → minor。**
+
+### 发行版元信息查询（对齐 zef）
+- `info <包>` —— 显示发行版详情：身份（name:ver:auth）、描述、作者、提供的模块、
+  运行时/构建/测试依赖、本地库依赖、外部命令依赖、git 依赖、资源文件，以及
+  生态索引里的源码地址 / 许可证 / 项目主页。仓库里查不到的本地包（如 raku-pm 自身）
+  退回到已装账本也能看到。
+- `browse <包>` —— 在默认浏览器打开主页或源码地址（地址优先级：META6 的
+  `support.source` > 索引行的 `source-url`；都没有则明确说无法打开）。平台分支集中在
+  新增的 `RakuPM::Platform.open-url`（Windows `start` / macOS `open` / Linux `xdg-open`）。
+- `locate <模块>` —— 走仓库链解析模块，打印实际加载的那份 `.rakumod`/`.pm6` 文件路径；
+  多份共存时指出被遮蔽的那些（与 `which` 同源口径）。
+- `smoke [包…]` —— 取源码并跑测试（复用 `test-dir`），统计通过/失败/跳过；
+  不给规格则测全部已装（best-effort，离线或取不到源码的会跳过，可能很慢）。
+
+### 其它
+- `RakuPM::Platform` 新增 `open-url`（集中浏览器打开的平台分支，可被测试遮蔽）。
+- 版本纪律：META6 0.51.0→0.52.0；两份 README 示例同步；此条目已加（门禁 --docs-only 全过）。
 
 ### 离线模式（`--offline` / `RAKUPM_OFFLINE=1`）
 - 唯一判定处 `RakuPM::Net`：三处网络出口（HTTP 门面 / 生态索引 / git 子进程）都读它，

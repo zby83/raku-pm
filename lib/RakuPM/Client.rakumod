@@ -1034,6 +1034,53 @@ method build-dir(IO::Path $dir --> Nil) {
     say "✓ 构建成功：{$dist.name} {$dist.version}";
 }
 
+# 冒烟测试：取源码并跑测试（仿 zef smoke）。
+# 给定规格 → 逐个取源码（走 !source-dir-for，带缓存）后跑 test-dir，统计通过/失败/跳过；
+# 不给规格 → 对所有已装发行版逐一尝试（best-effort，离线或取不到源码的会跳过），
+# 这与 `zef smoke` 默认测全部已装一致，但可能很慢，按需使用。
+# !source-dir-for 对生态发行版要联网下载（离线会被 try 兜住 → 计为跳过）。
+method smoke(*@specs, Bool :$allow-test-failure = False,
+             Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+    my @targets = @specs.elems
+        ?? @specs.map(*.Str).unique.List
+        !! self.installer.list-installed.map(*<name>).unique.List;
+    unless @targets.elems {
+        say "没有可冒烟测试的包（也没指定要测的包）。";
+        return;
+    }
+    self.set-test-jobs($test-jobs)    if $test-jobs    > 0;
+    self.set-test-timeout($test-timeout) if $test-timeout > 0;
+
+    my ($pass, $fail, $skip) = 0, 0, 0;
+    for @targets -> $spec {
+        my %root;
+        my $ok = try { %root = self!resolve-dist-for-spec($spec, ''); True };
+        unless $ok.defined && %root<dist>.defined {
+            note "  ⊘ 跳过 {$spec}（仓库里找不到，无法取源码）";
+            $skip++; next;
+        }
+        my $dist = %root<dist>;
+        my $dir = try { self!source-dir-for($dist) };
+        unless $dir.defined && $dir.d {
+            note "  ⊘ 跳过 {$dist.name} {$dist.version}（无法取得源码目录，可能离线）";
+            $skip++; next;
+        }
+        # test-dir 默认「任一用例失败即 die」→ 被 try 兜住计为失败；
+        # --allow-test-failure 时它不 die，正常结束计为通过。
+        my $res = try { self.test-dir($dir, :$allow-test-failure); True };
+        if $res.defined {
+            say "  ✓ {$dist.name} {$dist.version}";
+            $pass++;
+        }
+        else {
+            note "  ✗ {$dist.name} {$dist.version} 测试失败";
+            $fail++;
+        }
+    }
+    say "";
+    say "冒烟测试完成：{$pass} 通过 / {$fail} 失败 / {$skip} 跳过（共 {@targets.elems} 个）";
+}
+
 # ============ 缓存回收（raku-pm clean / gc）============
 #
 # store 只增不减：self-upgrade 每次留一份快照、升级留下的旧版本、卸载后
