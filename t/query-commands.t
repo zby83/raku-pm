@@ -27,8 +27,10 @@ END {
     }
 }
 
-# 造一个带依赖 + 带测试目录的本地发行版
-sub make-dist($dir, :$name, :$version, :$desc, :@provides, :%depends, :$test) {
+# 造一个带依赖 + 带测试目录的本地发行版。license / source-url / support 可选，
+# 用来验证 info 把 META6 里的「主页 / 许可证」类字段也打出来（走 Local.raw-row）。
+sub make-dist($dir, :$name, :$version, :$desc, :@provides, :%depends, :$test,
+              :$license = '', :$source-url = '', :%support = %()) {
     $dir.mkdir;
     $dir.add('lib').mkdir;
     for @provides -> $mod {
@@ -44,10 +46,12 @@ sub make-dist($dir, :$name, :$version, :$desc, :@provides, :%depends, :$test) {
             ok True, '$name 基本测试通过';
             TEST
     }
-    $dir.add('META6.json').spurt(to-json({
-        name => $name, version => $version, auth => 'demo:raku',
-        description => $desc, provides => @provides, depends => %depends,
-    }, :sorted-keys));
+    my %meta = name => $name, version => $version, auth => 'demo:raku',
+               description => $desc, provides => @provides, depends => %depends;
+    %meta<license>    = $license    if $license.chars;
+    %meta<source-url> = $source-url if $source-url.chars;
+    %meta<support>    = %support    if %support;
+    $dir.add('META6.json').spurt(to-json(%meta, :sorted-keys));
 }
 
 my %demo-depends = runtime => { requires => ['JSON::Fast'] };
@@ -57,11 +61,17 @@ make-dist($base.add('Demo-Pkg'), :name('Demo-Pkg'), :version('1.0.0'),
 # 一个【没有 source-url / support】的包，专门验 browse 的「无法打开」分支
 make-dist($base.add('NoUrl'), :name('NoUrl'), :version('0.1.0'),
           :desc('没有主页地址的包'), :provides(['NoUrl']), :test);
+# 一个【带 license / source-url / support】的包，专门验 info 把主页/许可证打出来
+make-dist($base.add('MetaPkg'), :name('MetaPkg'), :version('2.3.4'),
+          :desc('带元数据的包'), :provides(['Meta::Pkg']), :test,
+          :license('Artistic-2.0'),
+          :source-url('https://example.com/MetaPkg.tar.gz'),
+          :support({ source => 'https://example.com/MetaPkg.git' }));
 
 my $repo = RakuPM::Repository::Local.new(:root($base));
 my $client = RakuPM::Client.new(:target($base.add('target')), :repos([$repo]));
 
-plan 10;
+plan 14;
 
 # ---- info：解析本地包并打印元数据 ----
 {
@@ -82,6 +92,22 @@ plan 10;
     ok $cap.contains('Demo::Pkg'), 'info 打印提供的模块';
     ok $cap.contains('运行时依赖'), 'info 打印依赖段';
     ok $cap.contains('JSON::Fast'), 'info 打印具体依赖 JSON::Fast';
+}
+
+# info 必须把 META6 里的 license / source-url / support 也打出来（走 Local.raw-row，
+# 绕过 search-rows 的精简行）—— 这是 0.52.1 修的真·生态联调暴露的坑。
+{
+    my $fh = open($base.add('info-meta.out'), :w);
+    {
+        my $*OUT = $fh;
+        $client.show-info('MetaPkg');
+    }
+    $fh.close;
+    my $cap = $base.add('info-meta.out').slurp;
+    ok $cap.contains('MetaPkg:ver<2.3.4>:auth<demo:raku>'), 'info(MetaPkg) 打印身份';
+    ok $cap.contains('Artistic-2.0'), 'info 打印许可证（来自 raw-row）';
+    ok $cap.contains('https://example.com/MetaPkg.tar.gz'), 'info 打印 source-url（来自 raw-row）';
+    ok $cap.contains('https://example.com/MetaPkg.git'), 'info 打印 support.source（来自 raw-row）';
 }
 
 # ---- browse：仓库行缺 source-url 时必须明确说无法打开（不崩）----

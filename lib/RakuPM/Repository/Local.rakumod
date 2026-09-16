@@ -5,6 +5,7 @@
 
 use RakuPM::Distribution;
 use RakuPM::Repository;
+use JSON::Fast;
 
 unit class RakuPM::Repository::Local does RakuPM::Repository;
 
@@ -160,6 +161,31 @@ method search-rows(Str $q --> List) {
         }
     }
     @out.List
+}
+
+# 完整 META6 行（含 RakuPM::Distribution 模型不收的 source-url / license / support）—— info / browse 用。
+# 直接回源 META6.json 文件，因为只有那里才有这些字段。
+# 不传版本取最高版本；传了版本精确匹配；找不到返回安全空 Hash（非 Nil）。
+method raw-row(Str $name, Str $version = '' --> Hash) {
+    my %idx = self!index;
+    return {} unless %idx<metas>{$name}:exists;
+    my @metas = @(%idx<metas>{$name});
+    my $d;
+    if $version.chars {
+        $d = @metas.first({ .version eq $version });
+    }
+    else {
+        my @vs = @metas.map(*.version).grep(*.chars).unique;
+        return {} unless @vs.elems;
+        my $best = RakuPM::Version.new.pick-best('', @vs);
+        $d = @metas.first({ .version eq $best });
+    }
+    return {} unless $d.defined;
+    my $dir = %idx<source-dirs>{"$name\0{$d.version}"};
+    my $meta = $dir.defined ?? $dir.add('META6.json') !! IO::Path;
+    return {} unless $meta.defined && $meta.e;
+    my %m = try { from-json($meta.slurp) } // {};
+    return %m;
 }
 
 method available-versions(Str $name --> List) {

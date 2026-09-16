@@ -1,5 +1,18 @@
 # Changes
 
+## 0.52.1 - 2026-09-16
+
+修复 `info` / `browse` 拿不到许可证与主页地址的真·生态联调问题（对 360.zef.pm 实测暴露）。**修 bug → patch。**
+
+- `RakuPM::Repository::Ecosystem` / `RakuPM::Repository::Local` 新增 `raw-row($name, $version = '')`：
+  返回完整索引行 / META6（含 `source-url` / `license` / `support`），不再被 `search-rows`
+  的精简显示裁掉。找不到返回安全空 Hash（非 Nil）。
+- `RakuPM::Client::Reporter.!raw-row-for` 改用 `raw-row` 取行（老仓库类型无 `raw-row` 时
+  退回 `search-rows` 精简行兜底）。
+- 实测：`raku-pm info JSON::Fast` 现在显示「许可证：Artistic-2.0」「项目主页：git://github.com/timo/json_fast.git」；
+  `browse JSON::Fast` 打印并在默认浏览器打开该地址；`smoke JSON::Fast` 拉源码跑完 14 个测试文件全过。
+- 新增 `t/query-commands.t` 中 MetaPkg 用例，离线锁定「info 把 license / source-url / support 打出来」。
+
 ## 0.52.0 - 2026-09-16
 
 补齐与 zef 对齐的元信息查询四条命令（`info` / `browse` / `locate` / `smoke`）。**新能力 → minor。**

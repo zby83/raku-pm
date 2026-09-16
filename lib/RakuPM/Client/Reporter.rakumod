@@ -1182,23 +1182,24 @@ method !installed-entry-for(Str $spec --> Hash) {
 # license 这些 Distribution 模型不收的字段（info / browse 要用）。
 # 不传版本取最高版本；传了版本优先精确匹配。仓库里没有就返回空 Hash。
 method !raw-row-for(Str $name, Str $version = '' --> Hash) {
-    my @hits;
+    # 优先用仓库的「完整行」访问器 raw-row（含 source-url / license / support 这些
+    # search-rows 为精简显示而丢弃的字段）；取第一个能提供该发行版的仓库的行即可。
+    for self.repos -> $repo {
+        next unless $repo.can('raw-row');
+        my %r = $repo.raw-row($name, $version);
+        return %r if %r && %r<name>.defined;
+    }
+    # 兜底：老仓库类型没有 raw-row，退回 search-rows 的精简行（拿不到 license/support，
+    # 但至少 identity 类字段有）。
     for self.repos -> $repo {
         next unless $repo.can('search-rows');
         for $repo.search-rows($name) -> %r {
             next unless %r<name> eq $name;
-            @hits.push(%r);
+            return %r if $version.chars ?? (%r<version> // '').Str eq $version.Str
+                           !! True;
         }
     }
-    return %() unless @hits.elems;
-    if $version.chars {
-        my $exact = @hits.first({ ($_<version> // '').Str eq $version.Str });
-        return $exact if $exact.defined;
-    }
-    my @vs = @hits.map({ .<version> // '' }).grep(*.chars).unique;
-    return %() unless @vs.elems;
-    my $best = RakuPM::Version.new.pick-best('', @vs);
-    return @hits.first({ ($_<version> // '').Str eq $best.Str }) // @hits[0];
+    return %();
 }
 
 method !fmt-list(@items, Str $label --> Nil) {

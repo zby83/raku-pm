@@ -467,6 +467,21 @@ method search-rows(Str $q --> List) {
     }).grep(*.defined).List
 }
 
+# 返回某个发行版的【完整索引行】—— 含 source-url / license / support / path 这些
+# search-rows 为精简显示而丢弃的字段。info / browse 靠它拿主页与许可证信息。
+# 不传版本取最高版本；传了版本精确匹配；仓库里没有则返回安全空 Hash（非 Nil）。
+method raw-row(Str $name, Str $version = '' --> Hash) {
+    self.refresh unless $!loaded;
+    return {} unless %!by-nv{$name}:exists;
+    if $version.chars {
+        return %!by-nv{$name}{$version}:exists ?? %!by-nv{$name}{$version} !! {};
+    }
+    my @vs = %!by-nv{$name}.keys.grep(*.chars).unique;
+    return {} unless @vs.elems;
+    my $best = RakuPM::Version.new.pick-best('', @vs);
+    return %!by-nv{$name}{$best} // {};
+}
+
 # 下载 tar 包并解压，返回含 META6.json / lib 的源码目录。
 # 已存在则直接复用（缓存命中，不重复下载）。
 method source-dir-for(Str $name, Str $version --> IO::Path) {
