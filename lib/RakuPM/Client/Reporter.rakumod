@@ -540,7 +540,14 @@ method !show-rakupm-on-path(--> Nil) {
 # 另外把「存在但断链」的同类文件追加在末尾（它们不会被命中，但值得提示清理）。
 # 公开（去掉 !）：测试要直接调，私有方法外部调不到。
 # :@dirs 可注入（测试用）；生产路径不传 = 走真实 PATH。
-method detect-bin-on-path(Str $name, :@dirs? --> List) {
+# :$os 同样可注入，并透传给 pick-command-file / exec-suffixes —— 于是测试能在
+# **任何宿主**上分别验「Windows 按 PATHEXT 解析」与「Unix 只看无扩展名」两套语义。
+#
+# 【为什么必须能注入平台】0.49.1 的用户现场：t/bin-path-order.t 原本没注入平台，
+# 那几条断言写的是 Windows 语义（目录里放 .bat/.exe），于是**只在 Windows 上过**；
+# Linux 上 `raku-pm install .` 跑 t/ 时它必红、把整次安装回滚。判定逻辑（唯一出处
+# 在 Platform.pick-command-file）本来是对的，错的是测试把宿主当成了被验对象。
+method detect-bin-on-path(Str $name, :@dirs?, Str :$os = '' --> List) {
     my @out;
     my &key = -> $p { $p.absolute.Str.subst('\\', '/', :g).lc };
     my $own-bin = key(self.target.add('bin'));
@@ -548,7 +555,7 @@ method detect-bin-on-path(Str $name, :@dirs? --> List) {
 
     for @path -> $dir {
         my $d = $dir.IO;
-        my $hit = pick-command-file($d, $name);
+        my $hit = pick-command-file($d, $name, $os);
         if $hit.defined {
             my $status = 'real-file';
             if $hit.l {
@@ -563,7 +570,7 @@ method detect-bin-on-path(Str $name, :@dirs? --> List) {
             next;
         }
         # 该目录里没有「会被命中」的文件，但可能有断链的同类文件
-        for exec-suffixes() -> $sfx {
+        for exec-suffixes($os) -> $sfx {
             my $p = $d.add($name ~ $sfx);
             next unless $p.l;
             my $t = try { $p.resolve.Str } // '';

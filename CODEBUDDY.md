@@ -335,6 +335,25 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ### 测试基建
 
+- **`t/` 里的测试【不得依赖宿主平台】**（0.49.2 事故）：`t/bin-path-order.t` 0.48.0
+  加进来时把 **Windows 语义当成宿主事实**（断言里放 `.bat`/`.exe`）又没注入平台，
+  于是只在 Windows 上过；**Linux 上 `raku-pm install .` 跑到它必红 → 整次安装回滚**，
+  用户装不起来。两种正确写法：
+  ① **注入平台**（首选）：把 `$os` 做成可传参数往下透传
+     （`detect-bin-on-path(:$os)` → `pick-command-file($d,$name,$os)` /
+     `exec-suffixes($os)`），测试里 `:os('win32')` / `:os('linux')` 各验一套 ——
+     好处是**任何宿主上都能验两个方向**，Windows 分支不再只能靠「恰好在这台机器上」。
+  ② 词法遮蔽 `my $*DISTRO = Distro.new(:name('linux'))`（做法见 `t/md5.t`；函数一律在
+     调用时读 `$*DISTRO`，所以能穿透进被调模块）。
+  反面参考：`if $*DISTRO.is-win { 断言 A } else { 断言 B }` 只验了宿主那一支，
+  另一支永远是「没跑过的代码」—— 审计方法：`grep -n '\.exe|\.bat|\.ps1|is-win' t/`。
+  本次审计结论：全库只有 `bin-path-order.t` 一处 offender。
+- **失败必须报全，不能死在第一条**：候选数组为空时 `@got[0]<path>` 会**抛异常**而不是
+  干净失败，于是文件在第一条断言就中断、后面几条根本不跑（报告只剩半截，还不知道
+  别处有没有问题）。取值一律走安全助手（如 `base-at(@got, $i)` 返回 `'<缺>'`）。
+  写这个助手时又踩一次 Raku 陷阱：**`A && B` 短路求值成 `False`，而 `False` 是
+  defined 的** → `(... ) // '<缺>'` 兜不住 → 返回值是 Bool → `--> Str` 当场类型检查
+  失败（`//` 只兜未定义，和 `try` 那条约同一类坑）。
 - **`prove6` 的退出码不可信**（会把无害的 subtest-plan 解析告警当失败）；判成败用 `raku -Ilib <file>.t` 的退出码。
 - **`t/` 必须安静**：喷 `⚠` / `[RakuPM]` 生产级警告的测试一律移到 `xt/`。审计方法：逐个 `raku t/<x>.t 2>&1` 后 grep `HTTP 请求失败|你正在自装 raku-pm 自身|另一个 raku-pm 正在写入|安装未全部成功，正在回滚|索引拉取失败|⚠|\[RakuPM\]`，命中的移走；移完用 `prove6 t/` 复查。
 - **`t/` 个别文件没有 `use lib` 是良性的**（如 `t/resolver-core-modules.t`）：`prove6` 默认带 `-Ilib` 能编译，裸 `raku t/<x>.t` 会误判为回归。一律用 `raku -Ilib t/<x>.t` 判。
@@ -441,6 +460,15 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 按「别留半成品」的原则登记在这里，而不是塞一个不合格的实现进去。
 
+- **`Reporter.detect-bin-on-path` 的 `&key` 无条件折小写（Linux 上不严谨）**：
+  `my &key = -> $p { $p.absolute.Str.subst('\\','/',:g).lc }` —— 小写折叠只在
+  Windows/macOS（大小写不敏感）上正确；Linux 上 `${prefix}/bin` 与 `/Home/Zby/.../bin`
+  这类只差大小写的路径会被误判成同一处，于是 `raku-pm env` 可能把别处的候选标成
+  「← 自装的（本次）」。**后果纯属显示层**（不影响解析与安装），且要触发得先在 PATH 上
+  真的存在只差大小写的两个目录，所以一直没碰。真要修就照 `RakuPM::Prefix.canonical`
+  的做法**按平台折叠**（`is-windows()` 决定折不折），并补一条「遮蔽成 linux 时
+  大小写不同**不算**同一处」的测试。
+
 - **在真 Linux 上跑一次完整 `t/` + `xt/`（0.47.0 之后的第一优先）**：开发机是 Windows，
   而本轮新收进 Platform 的非 Windows 分支虽然都有遮蔽断言，但**有几件事遮蔽验不了**：
   ① `kill-tree` 在 Unix 上 `SIGKILL` 的**真实效果**（`t/platform.t` 的「真杀一次」用的是
@@ -449,6 +477,14 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   会自动建父目录，本机无法区分）；④ `native-path` 的「不做 MSYS 转换」在 Linux 上是否真的
   不误伤。**用户环境是 WSL/Linux，这条最容易在那里结掉** —— 跑 `raku tools/run-suite.raku`
   即可（结果里 `xt/` 若有失败，先按「与基线树对照」的办法区分环境问题与真回归）。
+  **进度（0.49.2）**：用户在 WSL 上跑 `bin/raku-pm.raku install .`，**等价于在真 Linux 上
+  完整跑了一遍 `t/`** —— 66 个用例里 65 过、1 红（`bin-path-order.t`，宿主依赖，已修）。
+  其中 `t/platform.t` 那条「真杀一次」没有 `skip`，所以 ① 确实拿到了真实 Linux 覆盖且通过；
+  ②③④ 相关的测试也都在这一轮跑过并通过。**仍未做**：`xt/` 在 Linux 上没跑过
+  （`install .` 只跑 `t/`）；以及「`md5-file` 在 Linux 上到底调用了系统 `md5sum` 还是走了
+  回退」这类「走的是哪条分支」的逐条确认（现测试只断言结果一致，不保证路径）。
+  **教训**：这次能一次命中，靠的正是「发布物必须在真目标平台上跑一遍」——
+  `install .` 会跑 `t/`，等于把测试套件变成了发布前的最后一道真实平台闸门。
 
 - **具名实参名的全域静态检查** —— 0.44.0 未做成，**0.46.0 已落地**
   （`tools/NamedArgCheck.rakumod` + `tools/check-named-args.raku`，已接入门禁）。
