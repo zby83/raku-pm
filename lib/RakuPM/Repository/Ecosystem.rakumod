@@ -35,6 +35,12 @@ has %!by-nv;              # name => version => row   （O(1) 按「名+版本」
 has %!provides;           # module => [dist-names]   （O(1) 反向查 provides）
 has Bool $!loaded;
 
+# 本次索引是「降级」拿到的吗？（0.49.5）—— 三种正常之外的来路：用了过期旧缓存、
+# 或拉取失败且无缓存（按空索引处理）。**公开属性**，理由与 Client.did-self-shadow-warn
+# 同款：警告要能被测试**断言**，而不是让测试去 grep stderr（那种写法一改文案就假绿）。
+# 将来若要汇总「本次结果可能不完整」，也从这里取数。
+has Bool $.degraded = False;
+
 submethod BUILD(:$!index-url!, :$!cache-root!, :$!name = '', :$!refresh = False,
                 :$!proxy = '', :$!http,
                 :$!base-url = self!derive-base($!index-url)) {
@@ -272,12 +278,29 @@ method !refetch-index(IO::Path $cache --> Nil) {
         my @r = self!load-rows($cache);
         if @r {
             self!build-index(@r);
+            $!degraded = True;
             note "⚠ 索引拉取失败，暂用本地旧缓存（{$!name}）：可能已过期，跑 `raku-pm repos update` 可强制刷新";
             $!loaded = True;
             return;
         }
     }
-    die "生态索引拉取失败且本地无缓存（{$!index-url}）";
+    # 拉取失败**且无任何缓存** → 本次按【空索引】处理，不 die（0.49.5 改）。
+    #
+    # 【为什么不能 die】这是多索引里的**一环**，而解析器会把每个仓库都问一遍。
+    # 只要有一个索引在本次不可达、又恰好没缓存过，整条命令就崩 —— 哪怕答案本来
+    # 就在可达的仓库里（本地目录仓库，或 zef 索引）。用户现场（国内网络）：
+    #   # You planned 8 tests, but ran 0
+    #   生态索引拉取失败且本地无缓存（https://raw.githubusercontent.com/Raku/REA/main/META.json）
+    # 那次解析的 `Lib::A` 明明在本地仓库里，却因为 REA 不可达而整条命令失败。
+    # 这与本文件上方写下的原则「单点网络抖动不应升级成安装失败」直接矛盾 ——
+    # 那条原则原先只在「有旧缓存」时兑现，现在补全。
+    #
+    # 【为什么不是静默降级】note 一行 ⚠，点名索引与 URL；并且置 $!degraded 供测试断言。
+    # 若最终「在所有已配置的仓库里都找不到模块」，这条 ⚠ 就紧挨在上面，足以定位。
+    $!degraded = True;
+    note "⚠ 索引拉取失败且本地无缓存（{$!name}：{$!index-url}）：本次按空索引处理，结果可能不完整";
+    self!build-index(());
+    $!loaded = True;
 }
 
 # 304 命中后只刷新 _rakupm_t 时间戳，不改动 rows（避免重下 / 重解析网络内容）。

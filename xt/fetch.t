@@ -1,6 +1,7 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
+use RakuPM::Repository::Local;
 use JSON::Fast;
 
 # fetch：把发行版源码取到指定目录（不安装），用来搭建本地目录仓库。
@@ -8,7 +9,15 @@ use JSON::Fast;
 # 离线、确定性：源用【本地目录仓库】模拟（把本项目的 t 固件目录当源仓库），
 # 不去网络。取来的目录应当符合 Local 仓库的布局要求
 # （<目录>/<发行版>/{META6.json, lib/...}），加进仓库后就能按名安装。
-
+#
+# 【0.49.5 修：它以前并不离线】本文件声称「不去网络」，但构造 Client 时只传了
+# `:repo-root`、**没传 `:repos`** → Client 会去读 repositories.json / RAKUPM_ECOSYSTEM
+# 并挂上 zef+cpan+rea 三个**远程索引**。于是解析 `Lib::A` 之前先要拉三个网络索引，
+# 其中任一不可达且无缓存就整条命令崩 —— 用户现场（国内网络）：
+#   # You planned 8 tests, but ran 0
+#   生态索引拉取失败且本地无缓存（https://raw.githubusercontent.com/Raku/REA/main/META.json）
+# 而答案其实就在本地仓库里，跟网络毫无关系。现在显式只挂源仓库，注释与行为一致，
+# 门禁也不再随网络抖动变红。
 my $base = $*TMPDIR.add("rakupm-fetch-{$*PID}-" ~ now.floor);
 $base.mkdir;
 END {
@@ -43,7 +52,9 @@ make-dist($src-repo.add('App-B'), :name('App-B'), :version('2.0.0'),
           :provides(['App::B']), :depends({ 'Lib::A' => '>= 1.0.0' }));
 
 my $target = $base.add('target');
+# :repos 显式只挂源仓库 —— 这是「离线」的关键；不传就会挂上远程生态索引（见顶部说明）。
 my $client = RakuPM::Client.new(:repo-root($src-repo), :target($target),
+                                :repos([RakuPM::Repository::Local.new(:root($src-repo))]),
                                 :promote-bin(False));
 
 plan 8;

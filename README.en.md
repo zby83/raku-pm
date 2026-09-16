@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.4>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.5>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -503,6 +503,24 @@ raku -Ilib bin/raku-pm.raku repos remove rea
 # or point at several indexes without touching disk
 RAKUPM_ECOSYSTEM='https://360.zef.pm,rea' raku -Ilib bin/raku-pm.raku install ADT
 ```
+
+**When one index cannot be fetched** (since 0.49.5: degrade + warn, never abort the
+whole command): the resolver asks *every* repository, so a single unreachable index
+used to break the entire command — even when the answer was sitting in a reachable
+repository (a local directory repo, or the `zef` index). Both cases now continue:
+
+| Situation | Behaviour |
+|-----------|-----------|
+| Fetch failed, an old cache exists | reuse the cache, warn "may be stale, run `raku-pm repos update`" |
+| Fetch failed, never cached | treat it as an **empty index**, warn "results may be incomplete" |
+
+Either way one `⚠` line names the index and the URL. So if a "module not found"
+appears **right below** a few index `⚠` lines, that means "it may exist, I just
+cannot see it right now" — fix the network/proxy and retry, or `raku-pm repos remove`
+the index you don't need. It never degrades *silently*: an extra warning line beats
+letting you believe the package really does not exist. (A common case in mainland
+China: `cpan` / `rea` on `raw.githubusercontent.com` are unreachable while the primary
+index `360.zef.pm` works fine — you can still install anything that index has.)
 
 ### Local directory repos (no index file needed)
 

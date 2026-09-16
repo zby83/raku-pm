@@ -151,4 +151,28 @@ sub fake-http(--> Mu) {
     lives-ok { $eco2.refresh }, '拉取失败但有旧缓存时不抛错（韧性兜底）';
 }
 
+# 7d) 拉取失败且【无任何缓存】→ 不再抛错，按空索引处理并标记降级（0.49.5）
+#
+# 用户现场（国内网络）：raw.githubusercontent.com 上的 cpan/rea 索引不可达、且从未
+# 缓存过 → 以前这里直接 die，于是**「答案本来就在本地仓库里」的命令也整条失败**
+# （`xt/fetch.t` 就是这样红的：它解析的 Lib::A 就在本地仓库，却因为 REA 拉不到而崩）。
+# 这与 Ecosystem 里写下的原则「单点网络抖动不应升级成安装失败」直接矛盾 —— 那条原则
+# 原先只在「有旧缓存」时兑现（7c 那条），现在补全。
+{
+    temp %*ENV<RAKUPM_INDEX_TTL> = '86400';
+    my $dir = ($*TMPDIR // '/tmp').add('rakupm-ttl-' ~ $*PID ~ '-d');
+    $dir.mkdir;
+    LEAVE { $dir.dir.map: { .unlink if .f; .rmdir if .d }; try $dir.rmdir }
+    my $fh = fake-http; $fh.boom = True;     # 一上来就失败，且 cache-root 里没有任何缓存
+    # 刻意用 rmtree 之外的手段确认目录是空的：这条测试的前提就是「无缓存」
+    is $dir.dir.elems, 0, '前提：cache-root 里确实没有任何索引缓存';
+
+    my $eco = RakuPM::Repository::Ecosystem.new(
+        :name('rea'), :index-url('http://example.test/rea'),
+        :cache-root($dir), :http($fh));
+    lives-ok { $eco.refresh }, '拉取失败且无缓存时不再抛错（不升级成命令失败）';
+    ok $eco.degraded, '标记为降级 —— 上层据此能如实告知「结果可能不完整」';
+    is $eco.find-providers('Anything').elems, 0, '按空索引处理：查不到提供者，但也不炸';
+}
+
 done-testing;

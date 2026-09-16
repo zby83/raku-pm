@@ -304,6 +304,21 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ### 仓库 / 索引 / 解析
 
+- **索引拉取失败的韧性：任何情形都不许让整条命令失败**（0.49.5）：解析器会把**每个**
+  仓库都问一遍，所以只要一个索引不可达，整条 `install` / `fetch` / `search` 就崩 ——
+  哪怕答案本来就在可达的仓库里（本地目录仓库、或 zef 索引）。`Ecosystem.!refetch-index`
+  原先只在「有旧缓存」时兜底，「无缓存」时直接 `die`，与本文件自己写的原则
+  「单点网络抖动不应升级成安装失败」矛盾。现在两种情形统一为**降级 + 一行 `⚠`**：
+  用旧缓存（可能过期）/ 按空索引（结果可能不完整），并置公开属性 `Ecosystem.degraded`
+  供测试断言 —— **警告要能被断言，别让测试 grep stderr**（一改文案就假绿，
+  这与 `Client.did-self-shadow-warn` 同一手法）。
+  现场指纹：国内网络下 `raw.githubusercontent.com` 上的 cpan/rea 不可达 →
+  整条命令崩在「生态索引拉取失败且本地无缓存」，而报错里要装的那个包其实在本地仓库里。
+- **测试自称「离线」就必须真的离线**（0.49.5）：`xt/fetch.t` 注释写着「不去网络」，
+  但 `Client.new` 只传了 `:repo-root`、没传 `:repos` → Client 照样按
+  `repositories.json` > `RAKUPM_ECOSYSTEM` > 默认三索引的顺序挂上远程索引，
+  于是离线环境必红、门禁随网络抖动。**写「离线/确定性」的测试时要把传染路径一节节查完**，
+  不显式注入 `:repos` 就一定会碰网络。现在显式 `:repos([Local…])`。
 - **读内存索引的公共方法必须带自加载守卫**（`self.refresh unless $!loaded`）。0.36.12 根因：`search-rows` / `find-providers` 直接读 `%!by-nv` / `%!provides` 却没守卫，在上游没先 refresh 的调用方（如 `Reporter.search`、`search` 子命令）下索引永远空、静默返回空；install/解析链因为 `Repositories` 开头统一 refresh 过才没暴露。新增任何读内存索引的公共方法都要加同款守卫。
 - **默认索引覆盖不足 ≠ 解析代码回归**（0.36.8）：默认挂 **zef + cpan + rea** + local；`Terminal::Spinners` 只在 cpan/REA 有，zef 里查不到。首次多下 cpan(~2.6M)/rea(~18M) 是**一次性**的，但慢机器上可能撞上 `max-time=120s` 超时（看着像失败，实际只是慢）。用户可 `repos remove cpan|rea` 精简或用 `RAKUPM_ECOSYSTEM` 覆盖。
 - **索引字段差异**：tar 地址优先用 `source-url`（zef 给的是相对 `path` 要拼主机）；REA 有些记录顶层无 `auth`，身份写在 `dist` 串里（`ADT:ver<0.5>:auth<github:timo>`），`!auth-of` 要回退解析。**索引缓存与解压目录按仓库名隔离**（rea/cpan 同在 `raw.githubusercontent.com`，按 host 命名会互相覆盖）。

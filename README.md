@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.4>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.5>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -576,6 +576,22 @@ raku-pm uninstall RakuPM --version=0.36.14   # 确定不要的旧版再逐个摘
     · 用 `raku-pm repos list` 看当前挂了哪些仓库；
     · 用 `raku-pm repos add rea` 加上 Raku 生态存档（收录更全，含历史版本）；
 ```
+
+**某个索引拉不动时怎么办**（0.49.5 起统一为「降级 + 告警」，不再整条命令失败）：
+解析器会把每个仓库都问一遍，所以只要有一个索引不可达，**以前就会让整条命令崩** ——
+哪怕答案本来就在可达的仓库里（比如本地目录仓库）。现在分两种情形处理，都不阻断：
+
+| 情形 | 行为 |
+|------|------|
+| 拉取失败，但本地有旧缓存 | 用旧缓存继续，提示「可能已过期，跑 `raku-pm repos update` 可强制刷新」 |
+| 拉取失败，且从未缓存过 | 本次把它当**空索引**继续，提示「结果可能不完整」 |
+
+两种情形都会打印一行 `⚠`，点明是哪个索引、哪个 URL。所以如果你看到
+「找不到模块」**紧挨着**几行索引 ⚠，那就是「不是没有，是我这次看不到」——
+配好网络/代理后重试，或 `raku-pm repos remove` 掉用不到的索引。
+**它不会静默降级**：宁可多打一行警告，也不让你以为「真的没有这个包」。
+（国内网络常见：`raw.githubusercontent.com` 上的 `cpan` / `rea` 连不上，
+主索引 `360.zef.pm` 正常 —— 这时仍能正常安装 zef 索引里的包。）
 
 ### 各索引的字段差异
 
