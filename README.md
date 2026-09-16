@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.5>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.50.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -1111,6 +1111,42 @@ raku-pm clean --name=RakuPM   # 只看某一个发行版
 
 删文件不可撤销，所以**默认是试算**；执行时逐项删，某一项被占用（Windows 上
 常见）不会中断整轮，最后汇总说明哪几项没删掉。
+
+## 从零重来：`raku-pm flush`
+
+`clean` 是**有保护**的回收（每条规则都是「什么不能删」）。要「整个推倒重装」时用
+`flush`：它清掉当前前缀里 raku-pm 装过的一切，**连它自己的入口一起**。
+
+```bash
+raku-pm flush          # 试算：列出会删什么（默认一个字节都不删）
+raku-pm flush --yes    # 真删
+```
+
+清的：前缀内的 `store/` `site/` `git-cache/` `cache/` `log/` `generations/` `stage/`
+`bin/` `installed.json` `raku-pm.lock`，以及**前缀外**那几份自装入口
+（`<rakudo>/share/perl6/site/bin` 下的 `raku-pm` / `.bat` / `.ps1`）。
+
+**两道护栏**（这是全删命令，护栏比功能重要）：
+
+1. 目录必须**看起来就是一份 raku-pm 前缀**（`store/`、`site/`、`installed.json`
+   至少有一个），且**不是家目录本身、不是文件系统根** —— 否则直接拒绝执行。
+   `--target` / `RAKUPM_TARGET` 打错一个字符时，这一条能兜住。
+2. 只删**认得的条目名**，前缀里别的东西一律不动（会列出来给你看）。
+   所以即使前缀跟别的文件共处一个目录，也不会误伤。
+
+**不去动别人的东西**：zef 装的 RakuPM 不在本前缀内（要清就 `zef uninstall RakuPM`），
+`<名>.exe.zef-old`（zef 入口的唯一备份）也只提示不删。
+
+⚠ **入口会被一起清掉，所以 flush 之后就没有 `raku-pm` 命令了**。装回来：
+
+```bash
+zef install <raku-pm 仓库路径>                     # zef 装一份，它会写好入口
+raku <仓库路径>/bin/raku-pm.raku install .         # 或直接用仓库里的脚本，它自己会写入口
+```
+
+`flush` 与相邻命令的分工：`clean` = 能安全回收的；`self-remove` = 只卸 raku-pm 自己；
+**`flush` = 全清，为了从零重来**。刻意分成三个而不是合成一个 —— 免得有人把
+`flush` 当成 `clean` 的加强版顺手敲出去。
 
 ## 与 zef 的对应关系
 

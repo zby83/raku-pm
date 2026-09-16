@@ -98,6 +98,30 @@ sub is-default-target(IO::Path $target --> Bool) is export {
     canonical($target.Str) eq canonical(default-target().Str);
 }
 
+# 这个路径是文件系统根吗（`/`、`C:`、`C:/` 这类）？
+#
+# 抽成公开谓词而不是埋在 `flush` 的护栏里，是为了它**能被测试直接触发** ——
+# 那个护栏是「全删」命令的保护，而根路径没法在测试里当参数构造出来（临时目录的
+# canonical 形式不可能是根）。项目规矩：新增的分支必须有人为触发它的测试。
+#
+# 【盘符那一支必须在 normalize 之前判】`C:` / `C:\` 在 normalize 里会被
+# `IO::Path.new(...).absolute` 当成**相对**路径，前缀上当前目录变成 `<cwd>/C:`
+# （实测），于是永远匹配不到「根」。所以先在原始串上认一次盘符 ——
+# 且**不按平台门控**：Linux 上把 `C:` 当根只是让护栏更严一点（没人会把前缀
+# 命名成 `C:`），比漏掉一个真根安全得多。
+sub is-fs-root(Str $p --> Bool) is export {
+    my $raw = $p.trim.subst("\x5C", '/', :g);
+    # 注意字符类要写 <[A..Za..z]> 而不是 <[a..Z]> —— 后者是**倒序区间**（a=97 > Z=90），
+    # 编译期直接报 "Illegal reversed character range in regex: a..Z"。
+    return True if $raw ~~ /^ <[A..Za..z]> ':' '/'? $/;
+    my $c = canonical($p);
+    return True if $c eq '' || $c eq '/';
+    # 必须用 so(...) 把整个布尔表达式收成 Bool：`a || b || $x ~~ /re/` 里的
+    # `~~` 求值出的是 **Match 对象**，而 `||` 返回的是「第一个真值」——
+    # 于是子例程会返回 Match，撞上 `--> Bool` 当场类型检查失败。
+    so $c ~~ /^ <[a..z]> ':' $/;
+}
+
 # 装完是否把 bin wrapper 也复制进「全局 site/bin」（<rakudo>/share/perl6/site/bin，
 # zef 统一用的那个目录）。
 #

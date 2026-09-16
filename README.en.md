@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.5>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.50.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1278,6 +1278,50 @@ One more guardrail: only paths inside `$RAKUPM_TARGET` are ever deleted.
 Deleting files is irreversible, so **the default is a dry run**. Deletions run
 item by item; one busy entry (common on Windows) does not abort the round —
 failures are summarized at the end.
+
+## Starting over: `raku-pm flush`
+
+`clean` is **protective** reclamation (every rule says what must NOT be deleted). To
+nuke and reinstall, use `flush`: it wipes everything raku-pm installed in the current
+prefix — **including its own entry points**.
+
+```bash
+raku-pm flush          # dry run: lists what would go (deletes nothing by default)
+raku-pm flush --yes    # actually delete
+```
+
+Removed: inside the prefix, `store/` `site/` `git-cache/` `cache/` `log/`
+`generations/` `stage/` `bin/` `installed.json` `raku-pm.lock`; plus the **self-installed
+entry points outside** the prefix (`raku-pm` / `.bat` / `.ps1` under
+`<rakudo>/share/perl6/site/bin`).
+
+**Two guardrails** (for a delete-everything command, the guardrails matter more than
+the feature):
+
+1. The directory must **look like a raku-pm prefix** (`store/`, `site/` or
+   `installed.json` present) and must **not be the home directory itself** nor a
+   filesystem root — otherwise it refuses to run. This is what catches a mistyped
+   `--target` / `RAKUPM_TARGET`.
+2. Only **recognised entry names** are deleted; everything else in the prefix is left
+   alone (and listed for you). So a prefix sharing a directory with other files
+   cannot cause collateral damage.
+
+**It never touches other tools**: a zef-installed RakuPM does not live in this prefix
+(clean it with `zef uninstall RakuPM`), and `<name>.exe.zef-old` (the only backup of
+zef's entry point) is only reported, never deleted.
+
+⚠ **The entry points go too, so after a `flush` there is no `raku-pm` command left.**
+To bring it back:
+
+```bash
+zef install <path-to-raku-pm-repo>                 # zef installs it and writes the entry
+raku <repo>/bin/raku-pm.raku install .             # or use the repo script; it writes the entry itself
+```
+
+How the three related commands divide up: `clean` = what can be safely reclaimed;
+`self-remove` = remove raku-pm itself only; **`flush` = wipe everything, start over**.
+They are deliberately kept separate rather than merged — so nobody fires off `flush`
+thinking it is an upgraded `clean`.
 
 ## Mapping onto zef
 

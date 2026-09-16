@@ -128,6 +128,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'self-remove'  => < dry >,
         'clean'        => < all yes force older-than name >,
         'gc'           => < all yes force older-than name >,
+        'flush'        => < yes force >,
         'native'       => < os distro installed paths >,
         'store'        => < verify >,
         'verify'       => < content fix >,
@@ -203,6 +204,8 @@ sub help-text() {
                                                       （账本 / CUR / store / resources 是否对得上）
   clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
   gc                                                    clean 的别名
+  flush [--yes]                                         清空当前前缀（含 raku-pm 自己），回到
+                                                        可重装状态。默认只试算，--yes 才真删
 
 装完之后：包在 <前缀>/site/ 里，要让 raku 找得到必须设 RAKULIB；
 <前缀>/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
@@ -288,6 +291,19 @@ sub help-text() {
     · raku-pm.lock 锁定的版本。
   site/ 里已装的内容不受影响（它跟 store 是两份拷贝），删掉 store 条目
   最坏的结果是下次重装时重新下载，不会让已装好的包失效。
+
+从零重来（flush）：
+  clean 是**有保护**的回收（每条规则都是「什么不能删」）；要从零重来用 flush：
+    raku-pm flush           试算：列出会删什么（默认不做任何删除）
+    raku-pm flush --yes     真删
+  它清掉前缀里 raku-pm 装过的一切（store/ site/ 缓存 日志 世代 账本 锁文件 bin/），
+  以及【自装入口】—— 全局 site/bin 下 raku-pm 自己写的那几份 wrapper。
+  两道保险：
+    · 目录必须「看起来就是 raku-pm 前缀」（store/ 、site/ 、installed.json 至少有一个），
+      且不是家目录本身、不是文件系统根 —— 否则拒绝执行（--target 打错时能兜住）；
+    · 只删【认得的】条目名，前缀里别的东西一律不动（会列出来给你看）。
+  它**不动**别的包管理器：zef 装的 RakuPM 不在本前缀内（要清就 `zef uninstall RakuPM`），
+  也不删 `<名>.exe.zef-old`（那是 zef 入口的唯一备份）—— 都只提示，不动手。
 
 说明：
   install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
@@ -592,7 +608,8 @@ sub MAIN(*@args, *%early) {
     # 自定义前缀时明确说清「这次不碰全局」，并给出该配什么 —— 否则用户以为
     # 装完敲不到命令是自己装错了。只对【会写前缀】的命令提示，读命令保持干净。
     my %prefix-writer = < install upgrade fetch uninstall autoremove
-                          self-upgrade self-remove repos clean gc rollback >.SetHash;
+                          self-upgrade self-remove repos clean gc rollback
+                          flush >.SetHash;
     if %prefix-writer{$cmd} && !$promote && !%opts<no-promote-bin> {
         say "==> 前缀：{$target.absolute}（非默认）—— 装包只写入这里，不动全局 site/bin";
         say "    用之前把 {$target.add('bin').absolute} 放到 PATH 最前并设 RAKULIB"
@@ -814,6 +831,16 @@ sub MAIN(*@args, *%early) {
                     :older-than(%opts<older-than> ~~ Str ?? %opts<older-than>.Int !! 0),
                     :name(%opts<name> ~~ Str ?? %opts<name> !! ''),
                 );
+            });
+        }
+        when 'flush' {
+            # 全清：清掉当前前缀里 raku-pm 装过的一切（含它自己的入口），
+            # 回到「可以重新安装」的状态。与 clean 的区别：
+            #   clean = 有保护的回收（只动没被引用的版本，默认还留着索引/克隆缓存）
+            #   flush = 无保护的清空（整个前缀 + 自装入口），只为「从零重来」
+            # 删文件不可撤销 → 默认只试算，--yes 才真删（与 clean 同一约定）。
+            guarded('flush', {
+                $client.flush(:yes(?(%opts<yes> // %opts<force>)));
             });
         }
         when 'native' {

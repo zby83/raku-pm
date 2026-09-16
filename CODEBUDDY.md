@@ -385,6 +385,22 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
   写这个助手时又踩一次 Raku 陷阱：**`A && B` 短路求值成 `False`，而 `False` 是
   defined 的** → `(... ) // '<缺>'` 兜不住 → 返回值是 Bool → `--> Str` 当场类型检查
   失败（`//` 只兜未定义，和 `try` 那条约同一类坑）。
+- **`try { … } CATCH { … }` 里的 CATCH 是死代码**（0.50.0 踩到）：`try` 会把异常
+  **吞掉**（返回 Nil），所以后面那个 `CATCH` 永远不会执行 —— 于是「捕获消息」的变量
+  恒为空串，断言假红且极难看出原因。要拿异常消息就**只用 `CATCH`**（放在同一个块里：
+  `{ …危险调用…; CATCH { default { $err = .message } } }`）。
+- **`||` 链里夹着 `~~` 时，返回值可能是 Match 而不是 Bool**（0.50.0 踩到）：
+  `$a eq 'x' || $b eq '/' || $c ~~ /re/` 里 `~~` 求值出 **Match 对象**，而 `||` 返回
+  「第一个真值」→ 子例程返回 Match，撞上 `--> Bool` 报
+  `Type check failed for return value; expected Bool but got Match`。修法：整个表达式套 `so(...)`。
+  （同族：`A && B` 短路时返回 `False` —— 是 defined 的，`//` 兜不住。）
+- **`Seq.sort({ … })` 会把 Seq 本身喂给比较块**（0.50.0 踩到）：
+  `$dir.dir.sort({ .basename })` 报 `No such method 'basename' for invocant of type 'Seq'`。
+  先急切收进数组再排：`my @e = $dir.dir; @e .= sort({ .basename });`
+  —— 这一步在「马上要 rmdir 这个目录」的场景里本来也必须做（Windows 目录句柄）。
+- **字符类区间不能倒序**（0.50.0 踩到）：`<[a..Z]>` 报
+  `Illegal reversed character range in regex: a..Z`（`a`=97 > `Z`=90）。
+  大小写都要就写 `<[A..Za..z]>`。
 - **`prove6` 的退出码不可信**（会把无害的 subtest-plan 解析告警当失败）；判成败用 `raku -Ilib <file>.t` 的退出码。
 - **`t/` 必须安静**：喷 `⚠` / `[RakuPM]` 生产级警告的测试一律移到 `xt/`。审计方法：逐个 `raku t/<x>.t 2>&1` 后 grep `HTTP 请求失败|你正在自装 raku-pm 自身|另一个 raku-pm 正在写入|安装未全部成功，正在回滚|索引拉取失败|⚠|\[RakuPM\]`，命中的移走；移完用 `prove6 t/` 复查。
 - **`t/` 个别文件没有 `use lib` 是良性的**（如 `t/resolver-core-modules.t`）：`prove6` 默认带 `-Ilib` 能编译，裸 `raku t/<x>.t` 会误判为回归。一律用 `raku -Ilib t/<x>.t` 判。

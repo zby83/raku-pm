@@ -17,7 +17,7 @@ use RakuPM::Fs;
 # `raku-pm --target=~/myenv install Foo` 会在当前目录下建一个字面叫 `~` 的目录。
 # 这条既钉 Prefix 的实现，也钉住「入口必须展开」这个行为契约。
 
-plan 16;
+plan 21;
 
 my $home = $*HOME.add('.raku-pm');
 my $tmp  = $*TMPDIR.add("rakupm-prefix-{$*PID}");
@@ -86,3 +86,14 @@ nok default-promote-bin($tmp),
 # ---------- 6. canonical 只用于比较 ----------
 is canonical($home.absolute.Str ~ '//'), canonical($home.absolute.Str),
    'canonical 折掉多余与尾部斜杠';
+
+# ---------- 7. 文件系统根判定（`flush` 的护栏用它）----------
+# 抽成公开谓词就是为了这几条能被直接触发：根路径没法在测试里当 `flush` 的参数
+# 构造出来（临时目录的 canonical 形式不可能是根）。
+# 这几条**刻意不按平台分叉**：`C:` 那类在 Linux 上被认成根只是让护栏更严一点
+# （没人会把前缀命名成 `C:`），而漏掉一个真根才是危险的。
+ok is-fs-root('/'), '根 / 被认出';
+ok is-fs-root('///'), '多个斜杠同样认作根（canonical 折叠后是 /）';
+ok is-fs-root('C:\\'), 'Windows 盘根 C:\ 被认出';
+ok is-fs-root('c:'), '裸盘符 c: 被认出 —— 必须在 normalize 之前判，否则会被绝对化成 <cwd>/c: 而漏掉';
+nok is-fs-root($home.absolute.Str), '正常前缀目录不是根';

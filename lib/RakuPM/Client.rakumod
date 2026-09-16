@@ -25,13 +25,15 @@ use RakuPM::Client::SelfManager;
 use RakuPM::Client::Tester;
 use RakuPM::Client::Git;
 use RakuPM::Client::Reporter;
+use RakuPM::Client::Flusher;
 use RakuPM::Cleaner;
 
 unit class RakuPM::Client
     does RakuPM::Client::SelfManager
     does RakuPM::Client::Tester
     does RakuPM::Client::Git
-    does RakuPM::Client::Reporter;
+    does RakuPM::Client::Reporter
+    does RakuPM::Client::Flusher;
 
 has RakuPM::Repository @.repos;
 has RakuPM::Repositories $.repositories;
