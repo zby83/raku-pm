@@ -67,6 +67,7 @@ use RakuPM::Platform;  # --os 的取值校验（零依赖，冷启动无负担�
 use RakuPM::Spec;      # 规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）—— 零依赖，冷启动无负担
 use RakuPM::Prefix;    # 前缀解析（--target / RAKUPM_TARGET / 默认）—— 零依赖，同上
 use RakuPM::Net;       # 离线开关（--offline / RAKUPM_OFFLINE）—— 零依赖，同上
+use RakuPM::CliCheck;   # H11 冷启动自检（RAKULIB 遮蔽）—— 零依赖，同上
 use JSON::Fast;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
@@ -490,6 +491,11 @@ HELP
 }
 
 sub MAIN(*@args, *%early) {
+    # H11（2026-09-17）：冷启动第一件事 —— 加载链上若有多个不同版本的 RakuPM，
+    # 提示用户（典型坑：RAKULIB / 多个 site 指向旧版，跑着旧版却以为新版）。
+    # 纯警告，零代价，不拖 Client 模块图；必须在 `require RakuPM::Client` 之前跑。
+    check-rakulib-shadowing();
+
     # 【为什么要 *%early】Raku 的 MAIN 会把【命令位之前】的 `--flag` 当成命名参数：
     #   · 不声明 *% 的话，`raku-pm --target=/x install Foo` 会被 Raku 判成 USAGE；
     #   · 更糟的是某些形态（`--help-`、任意未知长旗标）会直接抛一句莫名的内部错误

@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.54.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.54.1>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -651,7 +651,11 @@ Three habits that keep you safe:
   (no false green);
 - Run a single file as `raku -Ilib t/<x>.t` (`-I` always comes before `RAKULIB`);
 - To see which copy plain `raku` would use: `raku-pm which RakuPM::Version`
-  (it also lists the shadowed ones).
+  (it also lists the shadowed ones);
+- raku-pm **now self-checks on startup too**: when multiple distinct RakuPM versions
+  appear on the load chain it prints `⚠  multiple RakuPM versions detected on the load
+  chain` to stderr, warning that the loaded copy may not be the one you expect
+  (since 0.54.1; a pure warning, zero-cost, does not change loading behavior).
 
 To clean up stale RakuPM copies in the prefix (use the command, **do not delete files
 by hand**):

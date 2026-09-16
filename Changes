@@ -1,5 +1,18 @@
 # Changes
 
+## 0.54.1 - 2026-09-17
+
+CLI 冷启动自检 RAKULIB 遮蔽（**硬伤/H11 修复 → patch**）
+
+加载链（`$*REPO.repo-chain`）上若出现【多个不同版本】的 RakuPM，raku-pm 启动时
+会在 stderr 打印警告，提示用户「实际加载的未必是以为的那份」—— 典型坑：全局
+RAKULIB / 多个 site（cur/home/vendor）指向旧版 raku-pm，导致跑着旧版却以为新版。
+
+- 新增零依赖模块 `RakuPM::CliCheck`（承载 `check-rakulib-shadowing`）；
+- 只在「响应 `.installed` 的安装型仓库」上查，开发期 `use lib` 前置的 FileSystem
+  仓库自动排除，**开发期不误报**；单一版本（哪怕散落多仓库）静默，只有多版本才打扰；
+- 纯警告、零代价，置于 MAIN 入口、`require RakuPM::Client` 之前，不拖 Client 模块图。
+
 ## 0.54.0 - 2026-09-16
 
 可提交锁文件（**新能力 → minor**）：把锁文件从「全局前缀内部」挪到「项目可提交」。

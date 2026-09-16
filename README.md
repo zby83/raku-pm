@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.54.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.54.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -545,7 +545,10 @@ raku-pm --target=./projB/.raku-env install Foo    # B 项目的，版本可以�
   并在跑之前**自检**链首确实是工作树，不是就**直接中止**（不产生假绿）；
 - 单独跑某个文件用 `raku -Ilib t/<x>.t`（`-I` 永远排在 `RAKULIB` 之前）；
 - 想知道「此刻裸 `raku` 会用哪一份」：`raku-pm which RakuPM::Version`
-  （链上多份时会把被遮蔽的都列出来）。
+  （链上多份时会把被遮蔽的都列出来）；
+- raku-pm **自己启动也会自检**：加载链上出现多个不同版本的 RakuPM 时，会在
+  stderr 打印 `⚠ 加载链上检测到多个 RakuPM 版本`，提示实际加载的未必是以为的那份
+  （0.54.1 起；纯警告、零代价，不影响加载行为）。
 
 清掉前缀里那些过期的 RakuPM（**用命令、别手删**）：
 
