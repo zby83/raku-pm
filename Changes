@@ -1,5 +1,32 @@
 # Changes
 
+## 0.49.4 - 2026-09-16
+
+文档补充（无代码改动）：补上「**全局 `RAKULIB` 对「开发 raku-pm 本身」是个陷阱**」的警告
+—— README 的 PATH 模式一节本来就建议把 `RAKULIB` 写进 shell 配置，却没说清副作用。
+
+**触发它的真实数据**（用户 WSL，裸 `raku` 的仓库链）：
+
+| 链序 | 仓库 | `RakuPM::Version` |
+|------|------|-------------------|
+| [0] | `/home/zby/.raku-pm/site` | **0.36.14** ← 过期副本，且排在最前 |
+| [1] | `/home/zby/.raku` | 0.46.1 |
+| [2] | `/home/zby/rakudo/share/perl6/site` | 0.46.1 |
+
+后果是**逐模块的版本混用**，比整份旧版更难认：`RakuPM::Author` 在 0.36.14 里还不存在
+（作者侧是 0.41.0 才加的），于是 `use RakuPM::Author` 落到 [1] 的 0.46.1
+（它第 57 行会调 `scan-provides`），而 `RakuPM::Distribution` 从 [0] 的 0.36.14 拿到
+（那时还没这个方法）→
+`No such method 'scan-provides' for invocant of type 'RakuPM::Distribution'`。
+这与 0.49.3 修的那个假绿是同一件事的两面：**测的都不是工作树**。
+
+- README（中/英）在「安装前缀」下新增小节：说清副作用、给三条自保办法
+  （只用 `raku tools/run-suite.raku`；单跑用 `raku -Ilib t/<x>.t`；用
+  `raku-pm which RakuPM::Version` 看此刻裸 `raku` 会加载哪一份），
+  以及清理过期副本的**命令**步骤（`installed` → `self-upgrade` →
+  `uninstall --version=`，**别手删**）。
+- CODEBUDDY 把这条症状写进排查清单：**「旧版的 bug 被当成当前代码的失败」先查链首**。
+
 ## 0.49.3 - 2026-09-16
 
 修两个**测试基建**缺陷（产品逻辑无改动）。用户在 WSL 上跑 `raku tools/run-suite.raku`

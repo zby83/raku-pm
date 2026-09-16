@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.3>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.4>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -614,6 +614,35 @@ raku-pm --target=./projB/.raku-env install Foo    # project B's — versions may
 A custom prefix is in PATH mode by default (it writes no global site/bin), and the
 wrapper in `<prefix>/bin/` passes its own prefix to the CLI — whichever prefix's
 wrapper you invoke, that's the prefix you operate on.
+
+#### ⚠ A global `RAKULIB` is a trap when developing raku-pm itself
+
+Exporting `RAKULIB` from your shell profile (as suggested above) is right for
+*consuming* packages — plain `raku` can then `use Foo` too. But note the side effect:
+**plain `raku` will also load raku-pm's own copy of RakuPM from `<prefix>/site`.**
+If that copy is old, running tests or scripts inside the repo makes you think you are
+testing the working tree when you are actually testing the stale copy. The symptom is
+that **old bugs get reported as failures of the current code**, sending you in the
+wrong direction entirely (0.49.3 cost a long debugging session for exactly this; it
+affects `t/` and `xt/` files that do not `use lib`).
+
+Three habits that keep you safe:
+
+- Run tests only via `raku tools/run-suite.raku`: it passes `-I<worktree>/lib` to every
+  test and **self-checks** that the chain head really is the worktree, aborting if not
+  (no false green);
+- Run a single file as `raku -Ilib t/<x>.t` (`-I` always comes before `RAKULIB`);
+- To see which copy plain `raku` would use: `raku-pm which RakuPM::Version`
+  (it also lists the shadowed ones).
+
+To clean up stale RakuPM copies in the prefix (use the command, **do not delete files
+by hand**):
+
+```bash
+raku-pm installed RakuPM              # versions in the prefix; * = the one `use` picks
+raku-pm self-upgrade                  # make the prefix current (highest version is preferred)
+raku-pm uninstall RakuPM --version=0.36.14   # then shed the old ones you no longer want
+```
 
 Output:
 ```

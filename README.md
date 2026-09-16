@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.3>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.4>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -530,6 +530,30 @@ raku-pm --target=./projB/.raku-env install Foo    # B 项目的，版本可以�
 
 自定义前缀默认就是 PATH 模式（不写全局 site/bin），且 `<前缀>/bin/` 里的 wrapper
 会把前缀显式传给 CLI —— 敲哪个前缀的 wrapper 就在哪个前缀里干活。
+
+#### ⚠ 全局 `RAKULIB` 对「开发 raku-pm 本身」是个陷阱
+
+上面建议把 `RAKULIB` 写进 shell 配置 —— 对**用**包是对的（裸 `raku` 也能 `use Foo`）。
+但请注意它的副作用：**裸 `raku` 从此也会加载 `<前缀>/site` 里那份 RakuPM 自己**。
+如果那份是旧的，你在仓库里跑测试或脚本时就会「以为测的是工作树、其实测的是旧版」——
+症状是**旧版的 bug 被当成当前代码的失败报出来**，方向完全跑偏
+（0.49.3 就是因为这个查了半天；`t/` 与 `xt/` 里没写 `use lib` 的文件会这样）。
+
+自保三条：
+
+- 跑测试只用 `raku tools/run-suite.raku`：它给每个测试传 `-I<工作树>/lib`，
+  并在跑之前**自检**链首确实是工作树，不是就**直接中止**（不产生假绿）；
+- 单独跑某个文件用 `raku -Ilib t/<x>.t`（`-I` 永远排在 `RAKULIB` 之前）；
+- 想知道「此刻裸 `raku` 会用哪一份」：`raku-pm which RakuPM::Version`
+  （链上多份时会把被遮蔽的都列出来）。
+
+清掉前缀里那些过期的 RakuPM（**用命令、别手删**）：
+
+```bash
+raku-pm installed RakuPM              # 看前缀里有哪些版本，* 是不指定版本时 use 拿到的那个
+raku-pm self-upgrade                  # 让前缀里有一份当前的（最高版本会被优先选中）
+raku-pm uninstall RakuPM --version=0.36.14   # 确定不要的旧版再逐个摘掉
+```
 
 输出示例：
 
