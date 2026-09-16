@@ -220,8 +220,12 @@ sub bash-is-wsl(--> Bool) {
         # .bat 里不再用 %TARGET%\store\... 手写拼接。
         my $entry-abs = $client.target.add('store','RakuPM','0.99','bin','raku-pm.raku').absolute;
         ok $bat-body.contains('raku-pm.raku'), '.bat 指向真正入口脚本';
-        ok $bat-body.contains('raku "' ~ $entry-abs ~ '" %*'),
+        ok $bat-body.contains('raku "' ~ $entry-abs ~ '"'),
            '.bat 直接调 raku（入口是 IO::Path 算出的绝对路径，不靠 where 探测）';
+        # 0.49.0：wrapper 必须把前缀显式传给 CLI —— 否则 CLI 回落到默认前缀，
+        # 而 .bat 设的 RAKULIB 指向自己那份 site（命令装进 A、模块从 B 找）。
+        ok $bat-body.contains('"--target=' ~ $client.target.absolute ~ '"'),
+           '.bat 把前缀显式传给 CLI（wrapper 属于哪个前缀就在哪个前缀里干活）';
         ok $bat-body.contains('if errorlevel 1'),
            '.bat 用 errorlevel 兜底（避免 cmd 的 && || 链陷阱）';
         ok $bat-body.contains('RAKUPM_RAKU='),
@@ -233,8 +237,8 @@ sub bash-is-wsl(--> Bool) {
         # （错误形态是 `""%RAKUPM_RAKU%" ... %*"` —— 前导/尾随各多一个引号，
         # cmd 里是语法错误）。contains 抓不到这种多余引号（子串仍匹配），
         # 所以：正向 contains + 两个 nok 负向抓多余引号，最直白不易错。
-        ok $bat-body.contains('"%RAKUPM_RAKU%" "' ~ $entry-abs ~ '" %*'),
-           '.bat fallback 主体正确（"%RAKUPM_RAKU%" 引号包裹 + 绝对路径 + %* 透传）';
+        ok $bat-body.contains('"%RAKUPM_RAKU%" "' ~ $entry-abs ~ '" "--target='),
+           '.bat fallback 主体正确（"%RAKUPM_RAKU%" 引号包裹 + 绝对路径 + 前缀 + %* 透传）';
         nok $bat-body.contains('""%RAKUPM_RAKU%'),
            '.bat fallback 无多余前导引号（不会出现 ""%VAR%"）';
         nok $bat-body.contains('%*"'),

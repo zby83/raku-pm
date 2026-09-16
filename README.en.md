@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.48.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.49.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -214,6 +214,12 @@ RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)
         │   │                           (id allocation / before / meta / manifest / current / prune)
         │   └── RakuPM::Installer::ShellTemplates  the three platform shell templates
         │                               (bash / cmd .bat / PowerShell .ps1 — pure string functions)
+        │
+        ├── RakuPM::Prefix          the ONLY source of the *install prefix*
+        │                           default prefix / prefix resolution /
+        │                           "is this the default prefix?" / promote default.
+        │                           Zero-dependency — the CLI must know the prefix
+        │                           BEFORE requiring Client (cold-start path).
         │
         ├── RakuPM::Platform        the ONLY source of platform differences (H9)
         │                           OS detection / path-list separator / executable
@@ -527,15 +533,50 @@ Two things worth keeping apart:
   A repo pays off for **several** local packages you want to install by name and have
   resolved as dependencies.
 
-### Install location
+### Install prefix
 
-`--target=<path>` chooses where packages go (overrides the `RAKUPM_TARGET` env var,
-default `~/.raku-pm`). Like every other option it must come **after** the command
-(Raku's MAIN swallows it as a named argument otherwise):
+`--target=<path>` sets the **install prefix** (one prefix = one self-contained package
+environment). It overrides the `RAKUPM_TARGET` env var and defaults to `~/.raku-pm`.
+It works **before or after** the command — both positions are equivalent:
 
 ```bash
 raku -Ilib bin/raku-pm.raku install Foo --target=./vendor
+raku -Ilib bin/raku-pm.raku --target=./vendor install Foo    # same thing
 ```
+
+A leading `~` is expanded: `--target=~/myenv` means `myenv` in your **home directory**,
+not a literal directory named `~` under the current one. (Rakudo itself does *not*
+expand `~` inside an `IO::Path`; raku-pm does that at the entry point.)
+
+**The prefix is self-consistent**: the wrapper in `<prefix>/bin/` passes its own prefix
+to the CLI explicitly — whichever prefix's wrapper you invoke, that's the prefix you
+operate on. Same semantics as `<venv>/bin/python`.
+
+**Whether to write the global `site/bin`**: after installing, raku-pm copies the wrapper
+into `<rakudo>/share/perl6/site/bin` (the directory zef uses, already on your PATH) so
+the command works immediately. That default applies **only to the default prefix**;
+a custom prefix never writes there — the global `site/bin` is shared machine-wide, so a
+local install writing into it pollutes the global environment, and multiple prefixes
+would overwrite each other:
+
+| Prefix | Default | Override with |
+|--------|---------|---------------|
+| default `~/.raku-pm` | writes global `site/bin` (zef-like: usable right away) | `--no-promote-bin` |
+| custom `<path>` | writes nothing outside the prefix | `--promote-bin` |
+
+With a custom prefix, the install prints exactly what you need to configure:
+
+```bash
+export RAKULIB="inst#<prefix>/site"     # module search path (the inst# prefix is required)
+export PATH="<prefix>/bin:$PATH"        # command search path (put it first)
+```
+
+`raku-pm env` prints these two lines for the current prefix.
+
+**Why `bin` must come first on PATH**: across directories it is **PATH order** that
+decides, and only *within* a single directory does PATHEXT get to compare extensions.
+So putting `<prefix>/bin` first beats a `<name>.exe` sitting in zef's directory —
+no need to touch other tools' files.
 
 Output:
 ```

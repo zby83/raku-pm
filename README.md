@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.48.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.49.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -174,6 +174,11 @@ RakuPM::Client            编排器（仿 Zef::Client，只负责协调）
         │   │                           （id 分配 / before / meta / manifest / current / 裁剪）
         │   └── RakuPM::Installer::ShellTemplates   bin wrapper 的三段平台 shell 模板
         │                                （bash / cmd .bat / PowerShell .ps1，纯字符串函数）
+        │
+        ├── RakuPM::Prefix          安装前缀的【唯一】出处
+        │                           默认前缀 / 前缀解析 / 「是不是默认前缀」/
+        │                           promote 默认值。零依赖 —— CLI 要在
+        │                           require Client 之前就知道前缀（冷启动）
         │
         ├── RakuPM::Platform        平台差异的【唯一】出处（H9）
         │                           系统判别 / 路径分隔符 / 可执行后缀 / MSYS 路径 /
@@ -452,14 +457,46 @@ raku -Ilib bin/raku-pm.raku repos remove ~/my-dists      # 按目录/名字都�
 - 单个正在开发的包**不必**建仓库，直接 `raku-pm install ./my-pkg` 即可（会自动装依赖）。
   建仓库的价值在于「多个本地包 + 按名安装 + 依赖能被自动解析」。
 
-### 安装位置
+### 安装前缀
 
-`--target=<路径>` 可指定安装到哪（优先于环境变量 `RAKUPM_TARGET`，默认 `~/.raku-pm`）。
-注意它跟其它选项一样要**写在命令后面**（写在命令前会被 Raku 的 MAIN 当命名参数拦掉）：
+`--target=<路径>` 指定**安装前缀**（一个前缀 = 一份独立的包环境），优先于环境变量
+`RAKUPM_TARGET`，默认 `~/.raku-pm`。写在命令**前或后**都行，两种位置等价：
 
 ```bash
 raku -Ilib bin/raku-pm.raku install Foo --target=./vendor
+raku -Ilib bin/raku-pm.raku --target=./vendor install Foo    # 等价
 ```
+
+路径里的前导 `~` 会被展开：`--target=~/myenv` 是**家目录**下的 `myenv`，
+不是当前目录下一个叫 `~` 的目录。（Rakudo 自己不展开 `IO::Path` 里的 `~`，
+这一步是 raku-pm 补上的。）
+
+**前缀自洽**：`<前缀>/bin/` 里的 wrapper 会把前缀显式传给 CLI —— 敲哪个前缀的
+wrapper 就在哪个前缀里干活，跟 venv 的 `<venv>/bin/python` 是同一个语义。
+所以「用哪个环境」= 「用哪个 wrapper」/「PATH 里哪个 bin 排在前面」。
+
+**要不要写全局 `site/bin`**：装完默认会把 wrapper 也复制进
+`<rakudo>/share/perl6/site/bin`（zef 用的那个目录、天然在 PATH 上），这样装完命令
+立刻能用。但这个默认**只对默认前缀生效**；自定义前缀不写 —— 全局 `site/bin` 是整机
+共享的，局部安装写进去会污染全局环境，多个前缀之间还会互相覆盖：
+
+| 前缀 | 默认行为 | 想改用 |
+|------|----------|--------|
+| 默认 `~/.raku-pm` | 写全局 `site/bin`（zef 同款：装完即用） | `--no-promote-bin` |
+| 自定义 `<路径>` | 不写（只动前缀内部） | `--promote-bin` |
+
+自定义前缀下装完会明确提示该配什么。要让它生效就是两行：
+
+```bash
+export RAKULIB="inst#<前缀>/site"     # 模块搜索路径（inst# 前缀不能省）
+export PATH="<前缀>/bin:$PATH"        # 命令搜索路径（放最前）
+```
+
+`raku-pm env` 会按当前前缀直接把这两行打印出来。
+
+**为什么 bin 要放 PATH 最前**：跨目录是「PATH 顺序」说了算，只有**同一个目录内部**
+才轮到 PATHEXT 比扩展名。所以把 `<前缀>/bin` 放最前就能赢过 zef 目录里的
+`<命令名>.exe` —— 不必去改别人的文件。
 
 输出示例：
 

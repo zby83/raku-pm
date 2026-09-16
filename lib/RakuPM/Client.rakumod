@@ -20,6 +20,7 @@ use RakuPM::Distribution;
 use RakuPM::Version;
 use RakuPM::InstallOptions;
 use RakuPM::Platform;
+use RakuPM::Prefix;
 use RakuPM::Client::SelfManager;
 use RakuPM::Client::Tester;
 use RakuPM::Client::Git;
@@ -42,8 +43,13 @@ has RakuPM::Installer $.installer;
 has RakuPM::Builder   $.builder;
 has RakuPM::Lock      $.lock;
 # 装完把 bin wrapper 也复制进 rakudo site/bin（zef 同款：装完即用）。
-# 默认 False（库调用方/测试不该动系统目录）；CLI（bin/raku-pm.raku）显式开。
-has Bool $.promote-bin = False;
+#
+# 【刻意不写默认值 —— 不写就是「未指定」】未显式传入时由 TWEAK 按**前缀**自动决定
+# （见 RakuPM::Prefix.default-promote-bin）：默认前缀 → True；自定义前缀 → False。
+# 为什么不能写 `= False`：那样就没法区分「调用方没传」与「调用方显式要求关」，
+# 自动策略只能推给每个调用方自己算，于是「什么算默认前缀」又多出若干份实现。
+# `has Bool $.x;` 读出的是未定义的 Bool（实测），正好当「未指定」用。
+has Bool $.promote-bin;
 # 测试并发度（0 = auto = 串行，对齐 zef；--test-jobs=N 可显式并行加速）；
 # CLI --test-jobs / 环境变量 RAKUPM_TEST_JOBS 可覆盖。测试是进程隔离的，
 # 串行保证任意包都能像 zef 一样稳定装过；并行仅加速、但会引入预编译竞态等假失败。
@@ -106,6 +112,11 @@ submethod TWEAK(:$repo-root) {
     $!lock-path  //= $!target.add('raku-pm.lock');
 
     $!store     = RakuPM::Store.new(:root($!store-root));
+
+    # promote-bin 未显式指定 → 按前缀自动决定（默认前缀才写全局 site/bin）。
+    # 必须放在构造 Installer 之前：Installer 只认这个布尔值。
+    $!promote-bin = default-promote-bin($!target) unless $!promote-bin.defined;
+
     $!installer = RakuPM::Installer.new(:target($!target), :store($!store),
                                         :promote-bin($!promote-bin));
     $!builder   = RakuPM::Builder.new;

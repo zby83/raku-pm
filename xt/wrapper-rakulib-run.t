@@ -39,19 +39,22 @@ unless $bash.defined {
     exit 0;
 }
 
-plan 5;
+plan 6;
 
 my $root = $*TMPDIR.add("rakupm-wrap-run-{$*PID}");
 LEAVE { rm-tree($root) if $root.defined && $root.e }
 
-# 最小 store：store/RakuPM/0.9.0/bin/raku-pm.raku —— 只打印它看到的 RAKULIB
+# 最小 store：store/RakuPM/0.9.0/bin/raku-pm.raku —— 打印它看到的 RAKULIB 与参数
 my $store = $root.add('store', 'RakuPM');
 my $entry = $store.add('0.9.0', 'bin', 'raku-pm.raku');
 mkdir-p($entry.parent);
 # 注意用 q{} 而不是双引号：双引号里 `%*ENV<RAKULIB>` 会在**写文件时**就被本进程
 # 插值成当前值，写进去的就不是 Raku 代码了（第一次写这条测试就踩了：假入口变成
 # `say 'SEEN=' ~ (C:\Users\...\raku-modules // ...)` → 子进程编译 "Confused"）。
-$entry.spurt(q{say 'SEEN=' ~ (%*ENV<RAKULIB> // '(none)');} ~ "\n");
+# 第二行打印收到的参数 —— 用来验「wrapper 把前缀显式传下去了」（0.49.0）。
+$entry.spurt(
+    q{say 'SEEN=' ~ (%*ENV<RAKULIB> // '(none)');} ~ "\n" ~
+    q{say 'ARGS=' ~ @*ARGS.join('|');} ~ "\n");
 
 my &fwd = -> $p { $p.absolute.Str.subst('\\', '/', :g) };
 my $site = fwd($root.add('site'));
@@ -85,13 +88,19 @@ sub run-wrapper(Str $pre --> List) {
 {
     my ($rc, $out, $err) = run-wrapper('unset RAKULIB');
     is $rc, 0, '不带 RAKULIB 时正常退出' or diag $err;
-    is $out.trim, "SEEN=inst#{$site}", '不带 RAKULIB 时 = 只有 raku-pm 的 site（没有多余逗号）';
+    is $out.lines[0].trim, "SEEN=inst#{$site}",
+       '不带 RAKULIB 时 = 只有 raku-pm 的 site（没有多余逗号）';
 }
 
 # 3) 用户设有 RAKULIB → 追加保留，且 raku-pm 的 site 仍在最前
 {
     my ($rc, $out, $err) = run-wrapper("RAKULIB='/tmp/user-own-repo'");
     is $rc, 0, '带原 RAKULIB 时正常退出' or diag $err;
-    is $out.trim, "SEEN=inst#{$site},/tmp/user-own-repo",
+    is $out.lines[0].trim, "SEEN=inst#{$site},/tmp/user-own-repo",
        '原 RAKULIB 被追加在 raku-pm 的 site 之后（不是整条替换）';
+
+    # 4) 前缀必须被显式传给 CLI（0.49.0）—— 这是「前缀自洽」的执行侧证据。
+    # 只断言生成文本不够：变量拼接、引号、参数顺序都可能在 shell 里变样。
+    is $out.lines[1].trim, "ARGS=--target={fwd($root)}",
+       'wrapper 真的把 --target=<自己的前缀> 传给了子进程';
 }

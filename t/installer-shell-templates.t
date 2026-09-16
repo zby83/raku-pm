@@ -21,8 +21,13 @@ ok $bash.contains('sort | tail -1'), 'bash：BSD sort 没有 -V 时退回字典�
 ok $bash.contains('command -v raku'), 'bash：优先用 PATH 上的 raku（跟系统更新走）';
 ok $bash.contains("/opt/raku/bin/raku"),
     'bash：PATH 找不到 raku 时兜底到安装时的绝对路径（zef install 场景实测 exit 127）';
+# 0.49.0：三段模板都必须把前缀显式传给 CLI —— 否则 CLI 回落到默认前缀，
+# 而 wrapper 设的 RAKULIB 指向自己那份 site（命令装进 A、模块从 B 找）。
+# 用 q{} 而不是 %Q{}：断言串里含 `$SRC`，双引号系会当场把它插值掉（写测试踩过）。
+ok $bash.contains(q{exec raku "$SRC" '--target=/tgt'}),
+    'bash：显式把前缀传给 CLI（--target），wrapper 属于哪个前缀就动哪个前缀';
 
-my $bat = win-bat-body('1.2.3', 'C:/tgt/site', 'C:/raku/bin/raku.exe',
+my $bat = win-bat-body('1.2.3', 'C:/tgt', 'C:/tgt/site', 'C:/raku/bin/raku.exe',
                        'C:/tgt/store/RakuPM/1.2.3/bin/raku-pm.raku');
 
 ok $bat.contains("\r\n"), '.bat：用 CRLF（cmd 的传统行尾）';
@@ -33,8 +38,10 @@ ok $bat.contains('C:/tgt/store/RakuPM/1.2.3/bin/raku-pm.raku'),
 ok $bat.contains('if errorlevel 1'), '.bat：有 fallback 分支（raku 不在 PATH 时用绝对路径）';
 ok $bat.contains('rem 不要在前面探测'),
     '.bat：注释明确禁止在前面用 where 探测（where 不认 Git Bash 的 /c/... 路径，会误判找不到）';
+ok $bat.contains('"--target=C:/tgt"'),
+    '.bat：显式传前缀（整段加双引号，带空格的路径才传得完整）';
 
-my $ps1 = win-ps1-body('1.2.3', 'C:/tgt/site', 'C:/raku/bin/raku.exe',
+my $ps1 = win-ps1-body('1.2.3', 'C:/tgt', 'C:/tgt/site', 'C:/raku/bin/raku.exe',
                        'C:/tgt/store/RakuPM/1.2.3/bin/raku-pm.raku');
 
 ok $ps1.contains("\r\n"), '.ps1：CRLF（仅为与 .bat 对齐，PowerShell 本身不挑）';
@@ -43,5 +50,7 @@ ok $ps1.contains('@args'), '.ps1：用 @args 传参（绕开 cmd 的二次解析
 ok $ps1.contains('try {'), '.ps1：有 try 块';
 ok $ps1.contains('Win32Exception'),
     '.ps1：捕获 Win32Exception —— raku 不在 PATH 时 & 抛的就是它';
+ok $ps1.contains("'--target=C:/tgt'"),
+    '.ps1：显式传前缀（单引号串，不做插值）';
 
 done-testing;

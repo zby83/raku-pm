@@ -12,13 +12,13 @@ use RakuPM::Installer::ShellTemplates;
 #
 # 这里只断言生成文本（快、无环境依赖）；「真的执行一遍」在 xt/wrapper-rakulib-run.t。
 
-plan 9;
+plan 12;
 
 my $site = 'C:/tgt/site';
 my $bash = bash-wrapper-body('C:/tgt', 'C:/tgt/store/RakuPM', $site, 'C:/rakudo/bin/raku.exe');
-my $bat  = win-bat-body('9.9.9', $site, 'C:/rakudo/bin/raku.exe',
+my $bat  = win-bat-body('9.9.9', 'C:/tgt', $site, 'C:/rakudo/bin/raku.exe',
                         'C:/tgt/store/RakuPM/9.9.9/bin/raku-pm.raku');
-my $ps1  = win-ps1-body('9.9.9', $site, 'C:/rakudo/bin/raku.exe',
+my $ps1  = win-ps1-body('9.9.9', 'C:/tgt', $site, 'C:/rakudo/bin/raku.exe',
                         'C:/tgt/store/RakuPM/9.9.9/bin/raku-pm.raku');
 
 # --- bash ---
@@ -35,6 +35,13 @@ ok $bat.contains('if defined RAKUPM_PREV_LIB'), 'bat：原值非空才追加';
 # --- ps1 ---
 ok $ps1.contains('$env:RAKUPM_PREV_LIB = $env:RAKULIB'), 'ps1：先存原值';
 ok $ps1.contains('if ($env:RAKUPM_PREV_LIB)'), 'ps1：原值非空才追加';
+
+# --- 三段都要把前缀显式传给 CLI（0.49.0）---
+# 这是「前缀自洽」的另一半：RAKULIB 指向自己那份 site，CLI 也必须知道自己该动
+# 哪个前缀。缺了它，自定义前缀下命令装进 A、模块却从 B 找（已实测确认）。
+ok $bash.contains(q{'--target=C:/tgt'}), 'bash：显式传前缀（wrapper 属于哪个前缀就动哪个）';
+ok $bat.contains('"--target=C:/tgt"'),  'bat：显式传前缀';
+ok $ps1.contains(q{'--target=C:/tgt'}), 'ps1：显式传前缀';
 
 # 顺序不变式：raku-pm 的 site 必须仍在最前（否则「raku-pm 装的包优先于 zef 的」
 # 这条设计就失效了 —— 见 README 的仓库解析说明）。

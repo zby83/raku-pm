@@ -60,6 +60,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::NativeLib;
 use RakuPM::Platform;  # --os 的取值校验（零依赖，冷启动无负担）
 use RakuPM::Spec;      # 规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）—— 零依赖，冷启动无负担
+use RakuPM::Prefix;    # 前缀解析（--target / RAKUPM_TARGET / 默认）—— 零依赖，同上
 use JSON::Fast;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
@@ -111,9 +112,9 @@ sub looks-like-path(Str $s --> Bool) {
 
 # 每个命令允许的命名选项。选项是「开放式」接收的（任何 --key 都进 %opts），
 # 所以必须有一份白名单来挡拼错的旗标 —— 见 MAIN 里的校验。
-# 新增命令/选项时在这里登记；`target` 与 `no-lock` 是所有写命令的公共项。
+# 新增命令/选项时在这里登记；`target` / `no-lock` / `promote-bin` 是所有命令的公共项。
 sub allowed-flags(Str $cmd --> SetHash) {
-    my @base = < target no-lock >;
+    my @base = < target no-lock promote-bin no-promote-bin >;
     my %per =
         # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
         'install'      => < locked dry no-test no-build no-test-deps no-native-check
@@ -203,13 +204,18 @@ sub help-text() {
   clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
   gc                                                    clean 的别名
 
-装完之后：包在 $RAKUPM_TARGET/site/ 里，要让 raku 找得到必须设 RAKULIB；
-$RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
+装完之后：包在 <前缀>/site/ 里，要让 raku 找得到必须设 RAKULIB；
+<前缀>/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
   raku-pm env                      打印下面这两行（直接复制执行即可）
-  export RAKULIB="inst#$RAKUPM_TARGET/site"
-  export PATH="$RAKUPM_TARGET/bin:$PATH"
-  # 提示：要把 target/bin 放到 PATH 最前，在 rakudo site/bin 之前 —— 否则旧版
+  export RAKULIB="inst#<前缀>/site"
+  export PATH="<前缀>/bin:$PATH"
+  # 提示：要把 <前缀>/bin 放到 PATH 最前，在 rakudo site/bin 之前 —— 否则旧版
   # zef 装的 raku-pm wrapper 可能排在前面让你敲到错的版本。
+  # 这一条在 Windows 上同样是关键：跨目录是「PATH 顺序」说了算，只有同一个
+  # 目录内部才轮到 PATHEXT 比扩展名 —— 所以 bin 排最前就能赢过 zef 目录里的
+  # <命令名>.exe，不必去改别人的文件（早先的入口体检改名只是在补救）。
+  # 另一条路是完全不写全局 site/bin（--no-promote-bin）：不在前缀外留任何
+  # 文件，升级/重装 rakudo 也不会被清掉，代价是自己配一次 PATH。
 
   `inst#` 前缀不能省 —— 少了它 Rakudo 会把 site/ 当普通目录，
   多版本元数据就读不出来，use Foo:ver<1.2.3> 也就失效了。
@@ -236,9 +242,22 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   注意：本地仓库是【源码来源】，不是已安装的包 —— 已装的在 $RAKUPM_TARGET/site/。
   单个正在开发的包不必建仓库，直接 raku-pm install ./my-pkg 即可（会自动装依赖）。
 
-安装位置：
-  --target=<路径> 可指定安装到哪（优先于环境变量 RAKUPM_TARGET，默认 ~/.raku-pm）。
-  RAKUPM_TARGET 仍是环境变量形式的等价写法。
+安装位置（前缀）：
+  --target=<路径> 指定安装前缀（优先于环境变量 RAKUPM_TARGET，默认 ~/.raku-pm）。
+  RAKUPM_TARGET 是等价的环境变量写法。路径里的前导 `~` 会被展开。
+  ★ 一个前缀就是一份独立的包环境：--target=<项目>/.raku-env 之后，装进来的
+    东西只属于这个前缀，不跟别的项目或系统里的包串味（RAKULIB 指向它、
+    <前缀>/bin 放在 PATH 最前即可）。
+  ★ 前缀自洽：<前缀>/bin 里的 wrapper 会把前缀显式传给 CLI —— 敲哪个前缀的
+    wrapper 就在哪个前缀里干活，跟 venv 的 <venv>/bin/python 同一语义。
+    所以「用哪个环境」= 「用哪个 wrapper」/「PATH 里哪个 bin 排在前面」。
+
+  --promote-bin / --no-promote-bin
+      装完要不要把 wrapper 也复制进全局 site/bin（<rakudo>/share/perl6/site/bin，
+      zef 用的那个目录，在 PATH 上）：
+        默认前缀   → 复制（zef 同款：装完命令立即可用，不必改 PATH）
+        自定义前缀 → 不复制（免得局部安装污染整机环境、多个前缀互相覆盖）
+      想显式覆盖默认就加这两个旗标（互斥）。
 
 并发保护：
   install / uninstall / upgrade / fetch / self-upgrade / repos 等写命令会先拿一把
@@ -381,8 +400,8 @@ $RAKUPM_TARGET/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直�
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
   RAKUPM_REPO        本地仓库根（扫描其下 META6.json）    默认: 当前目录
                      ※ 调用级设置，会覆盖 repositories.json 里存的本地路径
-  RAKUPM_TARGET      安装目标根                         默认: ~/.raku-pm
-                     （store/ + site/ + git-cache/ + 锁文件）
+  RAKUPM_TARGET      安装前缀（等价于 --target=）          默认: ~/.raku-pm
+                     （store/ + site/ + bin/ + git-cache/ + 锁文件）
 
   RAKULIB            ★ 要让 raku 找得到装好的包，得把它设成
                      inst#<RAKUPM_TARGET>/site    （用 `raku-pm env` 生成）
@@ -536,28 +555,55 @@ sub MAIN(*@args, *%early) {
         exit 0;
     }
 
-    # 安装目标根：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm
-    # （命令行显式指定优先于环境，两级都允许。）
-    # $*HOME 是 Raku 内置变量，类型就是 IO::Path：Windows 上给 C:\Users\...、
-    # Unix 上给 /home/...，配合 .add 自动用对分隔符 —— 不需要自己判断系统。
-    # （外层 .IO 是给 RAKUPM_TARGET 那个字符串兜的，不是给 $*HOME 的。）
+    # 安装前缀：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm
+    # （命令行显式指定优先于环境，两级都允许。）解析逻辑只有 RakuPM::Prefix.resolve
+    # 一处实现，CLI 与库调用方共用一个事实来源；它还会展开前导 `~` —— **Rakudo
+    # 自己不展开**（'~/.raku-pm'.IO.absolute 得到的是 <当前目录>/~/.raku-pm），
+    # 不展开的话 `--target=~/myenv` 会静默装到当前目录下一个字面叫 `~` 的目录里。
     # 注意：--target= 写在命令【前】或【后】都可以（MAIN 用 *%early 接住命令位
     # 之前的旗标再并入 %opts）。早期版本必须写在命令后面，否则会被 Raku MAIN
     # 当成命名参数拦掉 —— 那个限制已消除。
-    my $target = do {
-        my $t = (%opts<target> ~~ Str && %opts<target>.trim.chars)
-            ?? %opts<target>.trim
-            !! '';
-        $t.chars ?? $t.IO
-                 !! (%*ENV<RAKUPM_TARGET> // $*HOME.add('.raku-pm')).IO;
-    };
+    if %opts<target>:exists && !(%opts<target> ~~ Str && %opts<target>.trim.chars) {
+        die "--target 要带路径，写成 --target=<目录>（现在给的是「{%opts<target>}」）";
+    }
+    # 注意：这里必须用 use 导进来的【词法名】resolve，不能写
+    # `RakuPM::Prefix.resolve(...)` —— 那是方法调用语法，会报
+    # "No such method 'resolve' for invocant of type 'RakuPM::Prefix'"。
+    # （`is export` 的 sub 用全限定名同样不行，见 Platform 里的同类注释。）
+    my $target = resolve(
+        :flag(%opts<target> ~~ Str ?? %opts<target> !! ''),
+        :env(%*ENV<RAKUPM_TARGET> // ''),
+    );
 
-    # :promote-bin —— zef 同款：装完把 wrapper 也放进 rakudo site/bin（在 PATH 上），
-    # 这样 `raku-pm install .` 装完命令立即可用，不用手动改 PATH。
+    # ---- promote-bin：装完要不要把 wrapper 也复制进 rakudo site/bin ----
+    # 那是 zef 用的目录（在 PATH 上，装完命令立即可用、不必改 PATH），但只适合
+    # 【默认前缀】：全局 site/bin 是整机共享的，自定义前缀往里写等于让局部安装
+    # 污染全局环境，而且多个前缀会互相覆盖 —— 最后 PATH 上那份指向哪个前缀只看
+    # 装包顺序（0.47.0 开发时就这样被自己的临时 target 接管过一次）。
+    # 所以默认值按前缀算（RakuPM::Prefix.default-promote-bin），两个旗标可显式覆盖。
+    if %opts<promote-bin> && %opts<no-promote-bin> {
+        die "--promote-bin 与 --no-promote-bin 互斥，只能给一个";
+    }
+    my $promote;
+    if      %opts<promote-bin>    { $promote = True }
+    elsif   %opts<no-promote-bin> { $promote = False }
+    else                          { $promote = default-promote-bin($target) }
+
+    # 自定义前缀时明确说清「这次不碰全局」，并给出该配什么 —— 否则用户以为
+    # 装完敲不到命令是自己装错了。只对【会写前缀】的命令提示，读命令保持干净。
+    my %prefix-writer = < install upgrade fetch uninstall autoremove
+                          self-upgrade self-remove repos clean gc rollback >.SetHash;
+    if %prefix-writer{$cmd} && !$promote && !%opts<no-promote-bin> {
+        say "==> 前缀：{$target.absolute}（非默认）—— 装包只写入这里，不动全局 site/bin";
+        say "    用之前把 {$target.add('bin').absolute} 放到 PATH 最前并设 RAKULIB"
+          ~ "（`raku-pm env` 会打印这两行）";
+        say "    想要 zef 那种「装完即用」：加 --promote-bin（会写入全局 site/bin）";
+    }
+
     # 惰性加载模块图：version / help 在更早处已 exit，永远不走这里。
     # require 是幂等的：同进程二次 require 只返回已加载的类型对象。
     my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),
-                                              :promote-bin(True));
+                                              :promote-bin($promote));
 
     # 写命令统一包一层跨进程文件锁：两个 raku-pm 同时跑会互相踩 store 与
     # installed.json（详见 RakuPM::FileLock）。--no-lock 可跳过。

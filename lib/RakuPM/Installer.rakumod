@@ -835,12 +835,14 @@ method !write-bash-wrapper(IO::Path $dst, Str :$version --> Nil) {
 # 把 PATHEXT 加上 .PS1 后就会优先选 .ps1。
 method !write-win-wrappers(IO::Path $dst, Str :$version, :$target-abs, :$raku-abs, :$site-abs, :$entry-abs --> Nil) {
     # 模板在 RakuPM::Installer::ShellTemplates（.ps1 的 LF->CRLF 也在那边做）。
+    # 三段模板都要拿到 target-abs：wrapper 会把前缀显式传给 CLI（--target），
+    # 这样「敲哪个前缀的 wrapper 就在哪个前缀里干活」（见 ShellTemplates 顶部说明）。
     my $bat = $dst.IO.parent.add($dst.IO.basename ~ '.bat');
-    $bat.spurt(win-bat-body($version, $site-abs, $raku-abs, $entry-abs));
+    $bat.spurt(win-bat-body($version, $target-abs, $site-abs, $raku-abs, $entry-abs));
     say "==> bin/{$bat.IO.basename} ← Windows .bat wrapper（version={$version}）";
 
     my $ps1 = $dst.IO.parent.add($dst.IO.basename ~ '.ps1');
-    $ps1.spurt(win-ps1-body($version, $site-abs, $raku-abs, $entry-abs));
+    $ps1.spurt(win-ps1-body($version, $target-abs, $site-abs, $raku-abs, $entry-abs));
     say "==> bin/{$ps1.IO.basename} ← Windows PowerShell .ps1 wrapper（version={$version}）";
 }
 

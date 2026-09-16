@@ -1,5 +1,62 @@
 # Changes
 
+## 0.49.0 - 2026-09-16
+
+把 `--target` 从「一个能传但会漏的开关」变成**真正的安装前缀**（插座），并让
+`promote-bin` 的默认值随前缀走。**行为变更**：自定义前缀下不再默认往全局
+`site/bin` 写 wrapper（要保留旧行为就加 `--promote-bin`）。
+
+**为什么值得单独一版**：`--target` 与 `RAKUPM_TARGET` 一直都在，但插座是**断的** ——
+
+1. 三份 wrapper（bash / `.bat` / `.ps1`）都**没有把前缀传给 CLI**，只设了 `RAKULIB`。
+   于是 `<前缀>/bin/raku-pm` 设的 RAKULIB 指向自己的 site，而 CLI 回落到默认前缀
+   `~/.raku-pm` —— **命令装进 A、模块却从 B 找**。实测：直接跑 store 里的 CLI，
+   `raku-pm env` 一律打印 `C:\Users\...\.raku-pm`，与 wrapper 所在前缀无关。
+2. `promote-bin` 在 CLI 里**无条件为真** → 自定义前缀也会往全局 `site/bin`
+   （zef 用的那个、天然在 PATH 上的目录）写 wrapper。0.47.0 开发时用
+   `--target=_h9repro/target` 装了一次，全局 `raku-pm` 就被指向了那个临时目录。
+
+- **新增 `RakuPM::Prefix`**：「默认前缀」的唯一出处。CLI 要在 `require RakuPM::Client`
+  **之前**就知道前缀（`version` / `help` 要零模块图冷启动），而 Client 又要按前缀决定
+  promote —— 两边各写一遍 `~/.raku-pm` 就是两个事实来源。零依赖，含 `default-target` /
+  `resolve` / `canonical` / `is-default-target` / `default-promote-bin`。
+- **顺手修掉一个真实缺陷：`~` 不展开。** 实测 Rakudo **不会**展开 `IO::Path` 里的前导
+  `~` —— `'~/.raku-pm'.IO.absolute` 得到的是 `<当前目录>/~/.raku-pm`。所以修复前
+  `raku-pm --target=~/myenv install Foo` 会真的在当前目录下建一个字面叫 `~` 的目录。
+  现在在入口统一展开（认 `~/x` 与 `~\x`；不认 `~user`，跨平台语义不一致不猜）。
+- **前缀自洽**：三份 wrapper 都把 `--target=<自己的前缀>` 传给 CLI —— 敲哪个前缀的
+  wrapper 就在哪个前缀里干活，与 venv 的 `<venv>/bin/python` 同一语义。
+- **`promote-bin` 的默认值按前缀算**（`Prefix.default-promote-bin`）：
+  默认前缀 → 写全局 site/bin（保持 zef 同款「装完即用」）；
+  自定义前缀 → 不写（局部安装不该污染整机环境，多个前缀还会互相覆盖）。
+  新增 `--promote-bin` / `--no-promote-bin` 显式覆盖（互斥，同时给会报错）。
+  `Client.promote-bin` 改为**不写默认值**，用「未定义 = 未指定」区分「没传」与
+  「显式要求关」，于是自动策略只有一处实现。
+- **自定义前缀下如实告知**：会写前缀的命令打印说明（前缀路径 + 该把哪个 bin 放进 PATH
+  + 想回 zef 行为加什么旗标）。显式给了 `--no-promote-bin` / `--promote-bin` 时不再重复。
+- **`--target` 不带值不再静默回落默认前缀**（以前会被当成「没给」，用户以为指定了）。
+- **「是不是默认前缀」按路径值判**（不是按「有没有写 --target」）：把
+  `RAKUPM_TARGET=~/.raku-pm` 写进 shell 配置的人，意图就是默认前缀；Windows 上折大小写。
+
+**测试**：新增 `t/prefix.t`（16 例，前缀解析/判定的纯函数）、`t/prefix-isolation.t`
+（20 例 = CLI 策略 14 + Client 策略 3 + **真装一次**并断言前缀外零写入 2）。
+`t/installer-shell-templates.t` / `t/wrapper-rakulib.t` 补「显式传前缀」断言（3 处）；
+`xt/wrapper-rakulib-run.t` 真跑 Git Bash，断言 `--target` 确实落到了子进程。
+
+**变异验证 4 个全红**：拿掉 bash 的 `--target`（3 处断言红）、拿掉 `.bat`/`.ps1` 的
+（2 处红）、Client 改回无条件 promote（4 处红）、CLI 改回无条件 promote（3 处提示断言红）。
+其中「Client 改回无条件 promote」那一次让 `t/prefix-isolation.t` 的泄漏断言真的变红 ——
+它确实往全局 `site/bin` 写了探针文件，事后已清理并核对目录回到基线（也正因此，
+「自定义前缀不污染全局」这条不是纸面承诺而是被测试守住的）。
+
+**层3 的测试刻意带正控**：先断言「bin 确实落进了自己的前缀」，再断言「全局 site/bin 里
+没有」—— 否则 `!install-bin` 根本没跑也会绿（假绿高发区，本项目反复踩过）。
+
+**顺带记录两个 Raku 事实**（都实测确认）：
+`IO::Path.absolute` 返回的是 **Str** 而不是 IO::Path（`--> IO::Path` 会当场断言失败）；
+`Bool` 是原生类型 —— 属性**省略**是「未指定」，但显式传一个未定义的 `Any` 会直接类型
+检查失败（`has Bool $.x;` + `:$x` 透传时要注意）。
+
 ## 0.48.0 - 2026-09-16
 
 修「self-upgrade 成功了、敲 `raku-pm` 却还是旧版」，并补上「zef 与 raku-pm 都装了
