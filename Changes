@@ -1,5 +1,17 @@
 # Changes
 
+## 0.54.2 - 2026-09-17
+
+Windows 已知测试失败豁免名单外置为 JSON（**硬伤/H6 修复 → patch**）
+
+`Tester.is-known-windows-test-failure` 里写死的 `Log::Async` 专属逻辑改为查表：
+规则数据放在 `lib/RakuPM/Client/known-windows-test-failures.json`（JSON 数组），
+社区无需改代码即可贡献新规则。每条规则字段：`name`（包名精确匹配）、
+`test-starts-with` / `test-contains`（测试文件过滤，可选）、`contains`（失败输出
+子串列表，任一命中即匹配）。判定仍够窄（具体包+测试文件+失败特征+Windows），
+真 bug 不会被掩盖；JSON 缺失/解析失败退化为「无已知规则」，不写死任何包名。
+可用 `RAKUPM_KNOWN_FAILURES_JSON` 覆盖数据文件路径（测试/高级用户用）。
+
 ## 0.54.1 - 2026-09-17
 
 CLI 冷启动自检 RAKULIB 遮蔽（**硬伤/H11 修复 → patch**）

@@ -8,29 +8,66 @@ use RakuPM::Platform;
 # 识别「Windows 平台上的已知上游测试失败」。
 # 这类失败与 raku-pm 无关、也不影响包的实际使用，安装时在 Windows 上自动软通过
 # （见 Tester.!run-tests），不让一个上游 bug 阻断 Windows 上的安装。
-# 判定必须够窄：具体「包名 + 测试文件名 + 失败特征 + Windows」，绝不泛化，
-# 避免真 bug 被静默掩盖。
+#
+# 判定规则外置在 lib/RakuPM/Client/known-windows-test-failures.json（JSON 数组），
+# 社区无需改代码即可贡献新规则；每条规则字段：
+#   name             : 包名（精确匹配，如 "Log::Async"）
+#   test-starts-with : 测试文件名前缀（可选，如 "12-context"）
+#   test-contains    : 测试文件名子串（可选，与上面二选一）
+#   contains         : 失败输出里需出现的子串列表（任一命中即匹配失败特征；必填）
+# 判定必须够窄（具体包 + 测试文件 + 失败特征 + Windows），绝不泛化，避免真 bug
+# 被静默掩盖。JSON 缺失/解析失败时退化为「无已知规则」（不写死任何包名），
+# 保证行为可预期、易审计、易扩展。可用 RAKUPM_KNOWN_FAILURES_JSON 覆盖路径
+# （测试 / 高级用户用）。
+my @KNOWN-WINDOWS-FAILURES := do {
+    my @rules;
+    my $path = (%*ENV<RAKUPM_KNOWN_FAILURES_JSON> // '').chars
+        ?? %*ENV<RAKUPM_KNOWN_FAILURES_JSON>.IO
+        !! $?FILE.IO.sibling('known-windows-test-failures.json');
+    if $path.e && $path.r {
+        try {
+            my @raw = from-json($path.slurp);
+            for @raw -> %r {
+                next unless %r ~~ Hash;
+                @rules.push(%r);
+            }
+        }
+    }
+    @rules;
+};
+
 sub is-known-windows-test-failure(Str $dist-name, Str $test-basename, Str $output --> Bool) is export {
     # 仅 Windows 需要识别（Linux/macOS 上这些用例本就通过）。
     return False unless is-windows();
-    # Log::Async 0.0.17 的 t/12-context.rakutest：Context.generate 用
-    # .contains('Log/Async') 过滤自己的调用帧，Windows 路径是 Log\Async
-    # （反斜杠），正斜杠子串匹配不上 → 把模块自己的帧当 caller 返回，
-    # 测试期望拿到调用方测试文件（t/12-context.rakutest）却拿到
-    # lib/Log/Async.rakumod (Log::Async)。纯上游 Windows bug。
-    return False unless $dist-name eq 'Log::Async';
-    return False unless $test-basename ~~ /^ '12-context' /;
-    # 二次确认失败特征：输出里出现「实际拿到 Log::Async 模块帧」的反斜杠/正斜杠形态。
-    # 关键陷阱（0.36.17 修复）：失败输出来自上游 is-deeply 的 diag，Raku 测试框架
-    # 会把反斜杠转义渲染成 \\（双反斜杠）；而我们要匹配的是 Windows 实际路径里的
-    # 单反斜杠 Log\Async.rakumod。若不先把双反斜杠还原成单反斜杠，实测会漏匹配 →
-    # 该软通过的没软通过、安装被无辜回滚（t/known-test-failure.t 的夹具已改用真实
-    # 双反斜杠形态，专抓这个回归）。
+    return False unless @KNOWN-WINDOWS-FAILURES.elems;
+    # 二次确认失败特征前，先把 Raku 测试框架转义的双反斜杠还原成单反斜杠。
+    # 关键陷阱（0.36.17 修复）：失败输出来自上游 is-deeply 的 diag，Raku 会把
+    # 反斜杠转义渲染成 \\（双反斜杠）；而我们要匹配的是 Windows 实际路径里的单
+    # 反斜杠。若不先还原，实测会漏匹配 → 该软通过的没软通过、安装被无辜回滚
+    # （t/known-test-failure.t 的夹具已改用真实双反斜杠形态，专抓这个回归）。
     my $norm = $output.subst(:global, '\\\\', '\\');
-    return $norm.contains('Log\Async.rakumod') || $norm.contains('Log/Async.rakumod');
+    for @KNOWN-WINDOWS-FAILURES -> %r {
+        # ① 包名精确匹配
+        next unless (%r<name> // '') eq $dist-name;
+        # ② 测试文件名过滤（可选）
+        if %r<test-starts-with>:exists && (%r<test-starts-with> // '').Str.chars {
+            next unless $test-basename.starts-with(%r<test-starts-with>.Str);
+        }
+        if %r<test-contains>:exists && (%r<test-contains> // '').Str.chars {
+            next unless $test-basename.contains(%r<test-contains>.Str);
+        }
+        # ③ 失败特征：contains 列表里任一子串出现在归一化输出即命中
+        my @needles = %r<contains> ~~ Array ?? %r<contains>.list !! ();
+        next unless @needles.elems;
+        for @needles -> $n {
+            return True if $norm.contains($n.Str);
+        }
+    }
+    return False;
 }
 
 use RakuPM::Fs;
+use JSON::Fast;
 unit role RakuPM::Client::Tester;
 # 在源码目录上运行 t/ 下的测试（用 raku -I 同时加载源码 lib 与已装依赖）。
 # 任一测试失败即中止安装（除非调用方已传 :no-test 跳过，或 :allow-test-failure

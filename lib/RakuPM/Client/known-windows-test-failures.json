@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Log::Async",
+    "test-starts-with": "12-context",
+    "contains": [
+      "Log\\Async.rakumod",
+      "Log/Async.rakumod"
+    ]
+  }
+]
