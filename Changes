@@ -1,5 +1,16 @@
 # Changes
 
+## 0.54.3 - 2026-09-17
+
+install 期主动读 build.json 提示构建问题（**硬伤/H10 修复 → patch**）
+
+`Installer.install` 装完会把 store 的 build.json 旁车读一遍，遇到「构建没跑成功 /
+被 `--no-build` 跳过 / 声明了 resources 却没生成」这类【事后才暴露、运行期才崩】
+的问题，立即在 stderr 打 `⚠ 构建痕迹：…` 提示（纯警告、不中断安装）。
+原本这类只在 `raku-pm verify` 才查得到，现在安装时就前置暴露。
+抽取 `!build-issues-for($name,$v)` 供 `consistency-issues` 与 `install` 共用，
+行为不变、单一事实来源。
+
 ## 0.54.2 - 2026-09-17
 
 Windows 已知测试失败豁免名单外置为 JSON（**硬伤/H6 修复 → patch**）
