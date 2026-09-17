@@ -46,39 +46,26 @@ is RakuPM::Author.resolve-api-key, 'abc123secret', '场景2：resolve-api-key �
 # 场景3：环境变量 RAKUPM_API_KEY 优先于凭据文件
 %*ENV<RAKUPM_API_KEY> = 'envkey999';
 is RakuPM::Author.resolve-api-key, 'envkey999', '场景3：RAKUPM_API_KEY 优先于文件';
+%*ENV<RAKUPM_API_KEY>:delete;
 
-# 场景4：login --username/--password 是 M2 延迟路径（只记 username，不存密码）
-{
-    my $r = RakuPM::Author.login(:username('bob'), :password('hunter2'), :quiet(True));
-    ok $r<ok>, '场景4：login --username/--password 返回 ok（M2 延迟路径）';
-    is $r<stored>, 'username', '场景4：仅存储 username（不存密码）';
-}
-
-# 场景5：publish --remote --dry 构造请求、不发网络、不本地部署
+# 场景4：publish --remote --dry 构造请求、不发网络、不本地部署
 {
     my $d = make-dist('remote-dry');
     my $r = RakuPM::Author.publish($d, :remote, :dry, :quiet(True));
-    ok $r<ok>, '场景5：publish --remote --dry 返回 ok';
-    ok $r<remote>, '场景5：--remote 标记为真';
-    is $r<endpoint>, 'https://42.zef.pm/upload', '场景5：endpoint 为规范上传端点';
+    ok $r<ok>, '场景4：publish --remote --dry 返回 ok';
+    ok $r<remote>, '场景4：--remote 标记为真';
+    is $r<endpoint>, 'https://42.zef.pm/upload', '场景4：endpoint 为规范上传端点';
     nok ?$tmp.dir.first({ .d && .basename eq 'Dist-Sample-0.1.0' }),
-        '场景5：remote --dry 未部署任何本地目录';
+        '场景4：remote --dry 未部署任何本地目录';
 }
 
-# 场景6：publish --remote（非 dry）在 M2 明确报错、延后到 M3（绝不静默发网络）
+# 场景5：publish --remote --dry 缺凭据直接报错（预览也需要凭据以打印认证头）
 {
-    my $d = make-dist('remote-live');
-    dies-ok { RakuPM::Author.publish($d, :remote, :quiet(True)) },
-        '场景6：publish --remote 非 dry 报错（真实上传在 M3）';
-}
-
-# 场景7：publish --remote --dry 缺凭据直接报错
-{
-    %*ENV<RAKUPM_API_KEY>:delete;
     $tmp.add('credentials.json').unlink if $tmp.add('credentials.json').e;
+    %*ENV<RAKUPM_API_KEY>:delete;
     my $d = make-dist('remote-nocred');
     dies-ok { RakuPM::Author.publish($d, :remote, :dry, :quiet(True)) },
-        '场景7：publish --remote 缺凭据报错';
+        '场景5：publish --remote 缺凭据报错';
 }
 
 done-testing;

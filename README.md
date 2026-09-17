@@ -131,7 +131,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.56.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.57.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -1504,11 +1504,13 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 - `raku-pm dist [路径]` —— 打包 sdist（见下，发布前必需）
 - `raku-pm bump [路径]` —— 版本编排（见下，递增版本 + 写 Changes）
 - `raku-pm publish [路径]` —— 部署到本地目录仓库（见下，发布前必需先 dist）
-- `raku-pm login [--api-key=<key>]` —— 生产侧凭据管理（见下，把生态 api-key 存本地）
+- `raku-pm login [--api-key=<key>]` —— 生产侧凭据管理（见下，把生态 api-key 存本地；也可 `--username/--password` 联网登录换 key）
 
-登录 / 发布：本地目录仓库的发布（`publish`）已实现；真实生态的上传在 M2 落地了
-`login`（凭据管理）+ `publish --remote --dry`（构造请求 + 预览），真实 multipart
-PUT 在 M3 实现（需 RakuPM::Net 补上传能力）。眼下真正的上传仍可由 `fez` 承担。
+登录 / 发布：本地目录仓库的发布（`publish`）已实现；真实生态的上传在 0.57.0 完整
+落地——`login`（凭据管理，含用户名+密码联网登录换 key）+ `publish --remote`
+（multipart PUT 到 `42.zef.pm/upload`，与 `fez upload` 同端点同形态）。默认上传
+端点 `42.zef.pm`（规范的 fez/zef 上传后端；raku-pm 默认用的 `360.zef.pm` 只是只读
+镜像，无上传 API）。注：`42.zef.pm` 上传后端是私有服务，能否用取决于该生态服务端。
 
 ### 创建骨架：raku-pm new
 
@@ -1652,7 +1654,9 @@ raku-pm publish --to=../my-dists # 解包进指定本地仓库
 raku-pm publish --from=../out/Foo-1.0.0.tar.gz --to=../my-dists  # 复用现成包
 raku-pm publish --dry           # 只打印落点，不写文件
 raku-pm login --api-key=<key>   # 把生态 api-key 存到 ~/.raku-pm/credentials.json
-raku-pm publish --remote --dry  # 预览真实生态上传请求（M2：构造请求；真实 PUT 在 M3）
+raku-pm login --username=me --password=secret   # 联网登录 42.zef.pm/login 换 key 并保存
+raku-pm publish --remote --dry  # 预览真实生态上传请求（不联网）
+raku-pm publish --remote        # 真实上传到 42.zef.pm/upload（需先 login 或 RAKUPM_API_KEY）
 ```
 
 发布之后，别的机器 `raku-pm repos add <repo>` 即可 `raku-pm install <name>` 拿到
@@ -1825,7 +1829,7 @@ site/bin 只读时就回落到 `~/.raku-pm/bin/` + `raku-pm env` 提示）、**�
 | 版本与变更编排（bump / `Changes`） | ✅ `raku-pm bump`（0.41.0） | `mi6 release` |
 | 上架前预检 | ✅ `raku-pm check`（0.40.0） | `fez review` |
 | 上传凭据管理（login） | ✅ `raku-pm login`（0.56.0） | `fez login` |
-| 上传到生态 | 🟡 M2：请求构造 + `--dry` 预览；真实 multipart PUT 在 M3 | `fez upload` |
+| 上传到生态 | ✅ `raku-pm publish --remote`（0.57.0，multipart PUT 到 42.zef.pm） | `fez upload` |
 
 > 设计取向：发布走**同协议直连生态 API**（不 wrap `fez`），保证 raku-pm 发的包
 > `fez`/`zef` 都能看到、都能管；`publish` 会坚持 dry-run 优先 + 二次确认，

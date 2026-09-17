@@ -150,6 +150,82 @@ method get-text-conditional(Str $url, Str :$if-none-match = ''
     die "所有 HTTP 后端都失败，无法条件获取：$url";
 }
 
+# 上行请求（raku-pm 唯一的上行路径，其余都是 GET）：multipart/form POST。
+#
+# 为什么用 curl 而不是 HTTP::Tinyish 后端：下载走 HTTP::Tinyish（底层 curl）没问题，
+# 但【multipart 文件上传】HTTP::Tinyish/HTTP::Tiny 都不原生支持（要手工拼 body），
+# 而 fez/zef 服务端 42.zef.pm/upload 期望的正好是 curl `-F "dist=@<file>"` 那种
+# multipart 表单。raku-pm 已依赖 curl（tar 也用），直接复用最稳、最贴合服务端。
+#
+# 与已删除的旧 Curl.rakumod（常驻管道、句柄泄漏挂死）不同，这里是【一次性子进程】：
+# run 之后必须 slurp(:close) 关掉 :out/:err 两条管道（见 RakuPM::Fs 记忆——不关会
+# Windows 句柄泄漏、子进程不退出）。用 -o 落响应体、-w '%{http_code}' 拿状态码，
+# 这样既能拿到服务端 JSON 错误体，又能精确判 HTTP 状态（不靠 curl 退出码近似）。
+# 离线时 assert-online 直接硬拦（与三个 GET 出口一致）。
+method upload-multipart(Str $url, IO::Path $file, Str :$auth = '' --> Hash) {
+    # dist 字段值带前导 @ → curl 当作「上传该文件」（与 fez 一致）。
+    # 注意：@ 必须字面拼接，不能写进双引号插值（@{} 会被当数组插值而报编译错）。
+    my $dist-field = '@' ~ $file.absolute.Str;
+    self.post-form($url, :fields(%('dist' => $dist-field)), :$auth);
+}
+
+# 通用 multipart POST（login / upload 共用）。:%fields 的「值」若以 @ 开头，curl
+# 会当作文件上传（upload 的 dist 字段就是这种）；其余按普通表单字段发送。
+# 返回 %{ ok, status, body, error }：ok 看 HTTP 2xx；error 仅在失败时填 stderr。
+method post-form(Str $url, :%fields, Str :$auth = '' --> Hash) {
+    assert-online("POST {$url}");
+    # RAKUPM_CURL 默认是系统 curl；测试时指向一个 .raku/.rakumod 脚本（「假 curl」）。
+    # 若指向 raku 脚本，则用当前解释器 $*EXECUTABLE 直接运行它——这同时绕开了 Windows 上
+    # run()→cmd /c→.bat 对含空格实参（如 -H "Authorization: Zef <key>"）的引号错位，
+    # 否则带空格的字段会让 .bat 启动失败、整个上传链路拿不到响应。
+    my $curl = %*ENV<RAKUPM_CURL> // 'curl';
+    my @curl-cmd = do {
+        if $curl ~~ / '.raku' $ / || $curl ~~ / '.rakumod' $ / {
+            ($*EXECUTABLE.absolute.Str, $curl)
+        }
+        else {
+            ($curl,)
+        }
+    };
+    my $body-file = ($*TMPDIR // '/tmp'.IO)
+        .add("rakupm-post-{($*PID)}-{now.to-posix[0].Int}.body");
+    my @args = |@curl-cmd, '-S', '-s', '-o', self!http-path($body-file.absolute.Str),
+               '-w', '%{http_code}';
+    for %fields.kv -> $k, $v {
+        @args.push('-F', "{$k}={$v}");
+    }
+    @args.push('-H', "Authorization: Zef {$auth}") if $auth.chars;
+    @args.push(self!http-path($url));
+
+    my $p = run(|@args, :out, :err);
+    # 子进程 stdout / stderr 按二进制读回，再 utf-8 解码；解码失败时退回 latin-1。
+    # 关键：Windows 上子进程（含 .bat 包装）的 stderr 可能是系统代码页（如 GBK）文本，
+    # 严格 utf-8 解码会抛「Malformed UTF-8」直接炸掉整个上传链路 —— 这里宽容处理，
+    # 保证「服务端/网络报错」能被正常捕获成 error 文本，而不是让上传崩溃。
+    my $code-s = self!lenient-decode($p.out.slurp(:bin));
+    my $err    = self!lenient-decode($p.err.slurp(:bin));
+    my $code   = $code-s ~~ /^ <[0..9]>+ $/ ?? $code-s.Int !! $p.exitcode;
+    my $body   = $body-file.e ?? $body-file.slurp(:bin) !! Buf[uint8].new;
+    $body-file.unlink;
+    my $body-str = $body ~~ Blob ?? self!lenient-decode($body) !! $body.Str;
+    my $ok = $code ~~ 200..299;
+    return %( ok => $ok, status => $code, body => $body-str,
+              error => ($ok ?? '' !! $err.trim) );
+}
+
+# 给 curl 用的路径：Windows 上 curl 是原生程序，收原生 C:/…（不要 MSYS /c/…）。
+# 这里不像 tar 那样探测 GNU/BSD，因为 curl 本就是 fez 用的那支、原生形态即可。
+method !http-path(Str $p --> Str) { $p.subst('\\', '/', :g) }
+
+# 把子进程管道读回的 Buf 解码成 Str：先试 utf-8（绝大多数情况），失败退回 latin-1
+# （逐字节可逆，绝不会抛「Malformed UTF-8」）。避免 Windows 上子进程 stderr 是系统
+# 代码页（GBK 等）时，严格 utf-8 解码直接炸掉调用方（见 post-form）。
+method !lenient-decode(Blob $buf --> Str) {
+    return '' unless $buf.defined && $buf.elems;
+    my $s = try $buf.decode('utf-8');
+    return $s.defined ?? $s !! $buf.decode('latin-1');
+}
+
 # 指数退避重试：第 i 次失败后等 base*2**i 秒（带 ±25% 抖动，避免多进程同步重试），
 # 最多 attempts 次；最后一次失败把原异常抛出。
 method !with-retry(&op) {

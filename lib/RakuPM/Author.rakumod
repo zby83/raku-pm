@@ -13,7 +13,8 @@
 use RakuPM::Distribution;
 use RakuPM::Fs;
 use RakuPM::Platform;            # is-windows（凭据文件权限收紧的跨平台判断入口）
-use RakuPM::Net;                 # assert-online（M3 真实上传离线硬拦时复用；M2 仅本地构造请求）
+use RakuPM::Net;                 # assert-online（真实上传/登录离线硬拦时复用）
+use RakuPM::HTTP;                # post-form / upload-multipart（M3 真实上行：curl -F）
 use JSON::Fast;
 
 unit class RakuPM::Author;
@@ -21,7 +22,8 @@ unit class RakuPM::Author;
 # 真实生态上传端点（M1 调研确认，来自 fez 的 resources/config.json `host` 字段）：
 #   https://42.zef.pm   ——  规范的 fez/zef 上传后端（POST /upload，multipart 字段 dist）
 # 注意：raku-pm 默认用的 360.zef.pm 只是【只读索引镜像】，没有上传 API，
-# 所以真实上传必须打 42.zef.pm。M2 只「构造请求 + 本地校验」，真实 PUT 在 M3。
+# 所以真实上传必须打 42.zef.pm。M2 负责「构造请求 + 本地校验」，M3 接通真实
+# multipart 上传（curl -F）与用户名+密码登录换 key。
 our $ECO-UPLOAD-HOST = 'https://42.zef.pm';
 
 # raku-pm refresh [路径] —— 以【磁盘】为准重建发行版 META6.json 的 provides。
@@ -475,7 +477,8 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
 #                 [--force] [--dry] [--remote] [--quiet]
 #   —— 把打包好的发行版【部署】到本地目录仓库，使 `raku-pm install` 能从该仓库
 #   解析并装上它。这是 fez publish 在「本地 / 教学」场景下的等价物：真实生态是
-#   把 sdist 上传到远端索引服务器（需要服务端支持 + 账号登录，暂未实现），本地
+#   把 sdist 上传到远端索引服务器（42.zef.pm/upload，multipart 字段 dist，带
+#   Authorization: Zef <key>），本地
 #   场景则是把源码放进一个目录仓库（已用 `repos add` 登记的目录），别人或 CI 就能
 #   从那里装。闭合作者侧工作流：new → refresh → check → dist → publish。
 #
@@ -544,14 +547,14 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
         unless $quiet { say "==> 已构建 sdist：{$tar}" }
     }
 
-    # 3.5) --remote：真实生态上传路径（M2：构造请求 + --dry 预览；真实 PUT 在 M3）。
+    # 3.5) --remote：真实生态上传路径（M3：POST 42.zef.pm/upload，字段 dist=@<tar>）。
     #   放在本地部署（step 4 需要 --to）【之前】短路 —— 这样 `publish --remote` 不要求
-    #   配置本地目录仓库，纯预览 / 报错即可。sdist 已在 step 3 备好（$tar 可用）。
+    #   配置本地目录仓库，纯上传 / 预览即可。sdist 已在 step 3 备好（$tar 可用）。
     if $remote {
         # 凭据：环境变量 RAKUPM_API_KEY > ~/.raku-pm/credentials.json 的 api-key。
         my $key = self.resolve-api-key;
         unless $key.chars {
-            die "缺少上传凭据：先 `raku-pm login --api-key=<key>`，"
+            die "缺少上传凭据：先 `raku-pm login --api-key=<key>`（或用 --username/--password 登录），"
               ~ "或设环境变量 RAKUPM_API_KEY。\n"
               ~ "  （raku-pm 默认上传端点是 {$ECO-UPLOAD-HOST}，需要该生态的 api-key；"
               ~ "与 fez 共用同一把 key）";
@@ -567,10 +570,27 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
                        name => $name, version => $version,
                        endpoint => "{$ECO-UPLOAD-HOST}/upload" );
         }
-        # 非 dry 的真实上传（multipart PUT）在 M3 实现：RakuPM::Net 目前只覆盖 GET
-        # 类请求，没有 multipart 上传能力；M2 只负责把请求结构构造好并校验凭据。
-        die "真实生态上传（POST {$ECO-UPLOAD-HOST}/upload）将在 M3 实现；"
-          ~ "\n  本次已构造请求并校验凭据。预览用 --dry；本地发布仍用 `raku-pm publish`（不带 --remote）。";
+        # 非 dry：真实上传（multipart POST，字段 dist=@<tar>，Authorization: Zef <key>）。
+        # 离线时 post-form 内的 assert-online 会硬拦，不会静默联网；失败给出含
+        # 「同版本已存在 / auth 不匹配」提示的友好报错，由服务端强制校验。
+        my $resp = RakuPM::HTTP.new.upload-multipart("{self!upload-host}/upload", $tar, :auth($key));
+        unless $resp<ok> {
+            die "上传失败（HTTP {$resp<status>}）：{$resp<error> || $resp<body>}\n"
+              ~ "  （服务端可能因「同版本已存在」「auth 不匹配上传者」或网络问题拒绝；"
+              ~ "先用 `raku-pm check --remote` 确认版本未发布、auth 与账号一致）";
+        }
+        unless $quiet {
+            say "==> 已上传到真实生态：{$ECO-UPLOAD-HOST}/upload";
+            say "    文件：{$tar.absolute}  版本：{$name}:ver<{$version}>";
+            if $resp<body>.trim.chars {
+                say "    服务端响应：{$resp<body>.trim.substr(0, 200)}";
+            }
+        }
+        # 内部构建的临时 tar 不再需要（用户用 --from 给的不动）
+        try $tar.unlink if $built-internally;
+        return %( ok => True, file => $tar.absolute.Str, remote => True,
+                   name => $name, version => $version,
+                   endpoint => "{$ECO-UPLOAD-HOST}/upload", status => $resp<status> );
     }
 
     # 4) 发布目标目录：--to= > RAKUPM_PUBLISH_REPO > 报错让用户显式给
@@ -701,12 +721,14 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
 }
 
 # raku-pm login [--api-key=<key>] [--username=<u> --password=<p>]
-#   —— 生产侧凭据管理（M2：本地凭据读写；真实账号登录换 key 在 M3）。
-#   fez/zef 生态的上传用一把 api-key 认证（请求头 Authorization: Zef <key>），
-#   这把 key 由服务端账号登录取得（fez login）。raku-pm 的 M2 让作者把已取得的
-#   key 存到本地凭据文件，后续 publish --remote 自动读取；M3 再补上「用户名+密码
-#   实时换 key」的登录。凭据文件权限收紧到仅属主可读（类 ssh key），避免别处读到
-#   api-key。返回结构化结果 %{ ok, stored, host }。
+#   —— 生产侧凭据管理：把 fez/zef 生态的上传 api-key 存到本地凭据文件
+#   （~/.raku-pm/credentials.json，权限仅属主可读，类 ssh key），后续
+#   publish --remote 自动读取。两种取得 key 的方式：
+#     · --api-key=<key>        直接导入一把已有 key（最常见的路径：用 fez login
+#       取得的同一把 key，或 RAKUPM_API_KEY 环境变量）；
+#     · --username=<u> --password=<p>  真实联网登录 42.zef.pm/login 换 key
+#       （密码不落盘，只存服务端发的 key；与 fez 一致）。
+#   api-key 认证形态：请求头 Authorization: Zef <key>。返回 %{ ok, stored, host }。
 method login(Str :$api-key = '', Str :$username = '', Str :$password = '',
              Bool :$quiet = False --> Hash) {
     my %creds = self.load-credentials;
@@ -721,19 +743,19 @@ method login(Str :$api-key = '', Str :$username = '', Str :$password = '',
     }
     elsif ($username.defined && $username.trim.chars)
           && ($password.defined && $password.trim.chars) {
-        # M2 的「识别到的延迟路径」：真实换 key 需联网登录（M3）。不存密码、
-        # 只记 username 供 M3 复用；明确告诉用户延迟到 M3。
+        # M3：真实联网登录 42.zef.pm/login，用服务端返回的 api-key 存凭据。
+        # 密码不落盘（与 fez 一致，只存服务端发的 key）。
+        my $key = self!login-remote($username.trim, $password.trim);
+        %creds<api-key> = $key;
         %creds<username> = $username.trim;
-        $stored = 'username';
+        $stored = 'api-key';
         unless $quiet {
-            say "==> 注意：用户名+密码实时换 api-key 将在 M3 实现（需联网登录）。";
-            say "    现在请改用 `fez login` 取得 key，再 `raku-pm login --api-key=<key>` 导入；";
-            say "    或直接从 RAKUPM_API_KEY 环境变量读取（无需 login）。";
+            say "==> 已用账号 {$username.trim} 登录 {$ECO-UPLOAD-HOST}，取得 api-key 并保存";
         }
     }
     else {
         die "login 需要 --api-key=<key>（导入一把已有 key），"
-          ~ "或 --username=<u> --password=<p>（M3 才会联网换 key）。\n"
+          ~ "或 --username=<u> --password=<p>（联网登录换取 api-key）。\n"
           ~ "  也可不设凭据、直接 `RAKUPM_API_KEY=<key> raku-pm publish --remote --dry` 预览。";
     }
     %creds<host> = $ECO-UPLOAD-HOST;
@@ -785,6 +807,41 @@ method resolve-api-key(--> Str) {
     }
     my %c = self.load-credentials;
     return (%c<api-key> // '').Str.trim;
+}
+
+# 真实上传端点：默认 $ECO-UPLOAD-HOST（42.zef.pm），可被 RAKUPM_UPLOAD_HOST 覆盖
+# （测试指向本地 mock；高级用户也可指向自建/镜像的上传后端）。
+method !upload-host(--> Str) {
+    my $h = %*ENV<RAKUPM_UPLOAD_HOST>;
+    return ($h.defined && $h.chars) ?? $h.trim !! $ECO-UPLOAD-HOST;
+}
+
+# 真实联网登录：POST 42.zef.pm/login（multipart 字段 username / password），
+# 从响应里健壮抽取 api-key 返回。响应形状随服务端，按 JSON 解析取 key/api-key/
+# api_key/token，取不到再退化成「整个响应体就是裸 key」。登录失败或取不到 key 都 die。
+method !login-remote(Str $username, Str $password --> Str) {
+    my $resp = RakuPM::HTTP.new.post-form(
+        "{self!upload-host}/login",
+        :fields(%('username' => $username, 'password' => $password)),
+    );
+    unless $resp<ok> {
+        die "登录 {$ECO-UPLOAD-HOST}/login 失败（HTTP {$resp<status>}）：{$resp<error> || $resp<body>}";
+    }
+    my $body = $resp<body>;
+    my $key  = '';
+    my $parsed = try from-json($body);
+    if $parsed ~~ Associative {
+        for <key api-key api_key token> -> $k {
+            my $v = ($parsed{$k} // '').Str.trim;
+            if $v.chars { $key = $v; last }
+        }
+    }
+    elsif $parsed ~~ Str {
+        $key = $parsed.trim;
+    }
+    $key ||= $body.trim;
+    die "登录成功，但响应里找不到 api-key（响应前 200 字：{$body.substr(0,200)}）" unless $key.chars;
+    return $key;
 }
 
 # 打印预检报告（✗ 错误 / ! 警告）。空结果给一句「就绪」。

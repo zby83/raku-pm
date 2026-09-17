@@ -475,13 +475,15 @@ sub help-text() {
                        解包进 --to 指定的目录仓库（或 RAKUPM_PUBLISH_REPO），使其立
                        即可被 `raku-pm install` 解析。默认先跑 check + 打包（--from
                        复用现成包）；同版本目录已存在会被拦（先 bump，或 --force 覆盖）；
-                       --remote 走真实生态上传（M2：构造请求 + --dry 预览；真实 PUT 在 M3），
-                       --dry 只试算。落点 <repo>/<name>-<version>/。
+                       --remote 走真实生态上传（multipart PUT 到 42.zef.pm/upload，
+                       需先 login 或设 RAKUPM_API_KEY），--dry 只预览不发网。落点
+                       <repo>/<name>-<version>/（仅不带 --remote 时生效，--remote 只上传）。
   login [--api-key=<key>] [--username=<u> --password=<p>]
                        生产侧凭据管理：把生态 api-key 存到 ~/.raku-pm/credentials.json
                        （仅属主可读），供 publish --remote 自动读取。--api-key 直接导入
-                       一把已有 key（与 fez 共用同一把）；--username/--password 实时换 key
-                       将在 M3 实现。也可不设凭据、直接 RAKUPM_API_KEY 环境变量读取。
+                       一把已有 key（与 fez 共用同一把）；--username/--password 真实联网
+                       登录 42.zef.pm/login 换 key（密码不落盘）。也可不设凭据、直接
+                       RAKUPM_API_KEY 环境变量读取。
   bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
                        版本编排：按 semver 递增 META6 version（默认 --patch，
                        或 --minor/--major/--to= 精确指定），并在 Changes 顶部加
@@ -489,7 +491,7 @@ sub help-text() {
 
   等价 mi6 的 `mi6 build`（重生成 provides）+ fez 的 `fez build` 拆出的「打包」半截；
   生产侧已覆盖 new / refresh / check / dist / publish / bump / login；
-  login 已落地（凭据管理）；真实生态上传（multipart PUT）在 M3 实现（publish --remote --dry 可预览请求）。
+  真实生态上传（publish --remote，multipart PUT 到 42.zef.pm/upload）已落地（0.57.0）。
 
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm

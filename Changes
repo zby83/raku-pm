@@ -19,11 +19,53 @@
 | H4 | native 一行两 heredoc 只跟踪第一个 | ⬜ 不修（刻意边界） | 宁可漏报不误报，误报会让安装自锁死 |
 | H5 | 版本排序非数字 → 0 | ⬜ 不修（刻意边界） | `pick-best` 返回原始串，选择时不混为同版本 |
 | H8 | 缺显式 `--pin` | ⬜ 已用 `--only` 缓解 | 有 3 级警告，缺文档建议的显式 pin |
-| H9 | 无真实上传到远端索引 | ⬜ 不修（生产侧空缺） | `Author.publish` 仅落本地目录仓库，需服务端 + 登录 |
+| H9 | 无真实上传到远端索引 | ✅ 已修 | 0.57.0（`publish --remote` multipart PUT 到 `42.zef.pm/upload`；`login --username/--password` 联网换 key） |
 | H12 | `.ps1` 优先于 `.bat` | ⬜ 部分缓解 | cmd 行为改不动；`.bat` 仍生成、`.ps1` 优先 |
 
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
+
+## 0.57.0 - 2026-09-17
+
+真实生态上传（**H9 修复的收尾里程碑 M3 → minor**）
+
+把 M2 已构造好的上传请求真正发出去，并把账号登录换 key 也补上，H9 至此闭合：
+
+- 新增 `RakuPM::HTTP.upload-multipart` / `post-form`：raku-pm 唯一的上行路径。
+  用系统 curl 的 `curl -F "dist=@<tar>" -H "Authorization: Zef <key>" <url>` 形态
+  （与 fez/zef 服务端 `42.zef.pm/upload` 期望完全一致；HTTP::Tinyish 不原生支持
+  multipart 文件上传，故上行走 curl，下载仍走 HTTP::Tinyish 后端）。run 后
+  `slurp(:close)` 关掉两条管道（防 Windows 句柄泄漏），用 `-o`/`-w '%{http_code}'`
+  精确拿 HTTP 状态与响应体。首行 `assert-online` 离线硬拦。
+- `login --username=<u> --password=<p>`：真实联网 `POST 42.zef.pm/login` 换 api-key
+  并存入 `~/.raku-pm/credentials.json`（密码不落盘，与 fez 一致）；响应里健壮抽取
+  key（key / api-key / api_key / token，或裸串）。`--api-key` 仍是直接导入已有 key。
+- `publish --remote`（非 `--dry`）：先校验 api-key（环境变量 `RAKUPM_API_KEY` >
+  凭据文件），再 `upload-multipart` 真实上传；成功打印确认，失败给出含「同版本已
+  存在 / auth 不匹配」提示的友好报错，由服务端强制校验。`--dry` 仍只预览不发网。
+- 版本纪律：META6 / 两份 README 示例 / Changes 顶部一致到 0.57.0；README 生产侧
+  「发布到生态」由 🟡 改为 ✅；H1–H12 总览表 H9 行由「不修」改为「已修」。
+- `post-form` 韧性加固：子进程（curl）的 stdout / stderr 按二进制读回，先试 utf-8
+  解码、失败退回 latin-1。修复 Windows 上子进程 stderr 可能是系统代码页（GBK）文本、
+  严格 utf-8 解码直接抛「Malformed UTF-8」炸掉整个上传链路的真实缺陷（见 `t/author-upload.t`
+  的 mock curl 测试：本环境 `IO::Socket::INET :listen` 抛 "Invalid port (Int)"、
+  `IO::Socket::Async` 第 3 连接数据 Supply 不触发，本地 mock 服务器起不来，故用替换
+  curl 二进制的方式离线验证 wire 契约）。
+
+### 测试夹具 `t/mock-curl.raku` 的最终收口（本环境 Rakudo/Windows 专属坑）
+
+上传路径带 `-H "Authorization: Zef <key>"`（含空格）与 `-F "dist=@<path>"`，本环境
+rakudo 的 `run()` 会把 `.bat` 参数包进 `cmd /c` 并**错引含空格的参数** → `.bat` 起不来 →
+mock 根本没跑 → `post-form` 收到 exit 1（Windows `ERROR_INVALID_NAME`）。login 那条
+只传 `-F username=… -F password=…`（无 `-H`、无 `@` 字段）所以能过，正好佐证是
+空格参数引述问题。最终收口方式（向后兼容）：`post-form` 检测 `RAKUPM_CURL` 以
+`.raku` / `.rakumod` 结尾时，直接用 `$*EXECUTABLE`（真实 `.exe`，不经 `cmd /c`）
+跑 `$*EXECUTABLE <mock>.raku …`；其它 curl 仍按原样直接调用。mock 自身三处加固：
+① 日志目录保持 `IO::Path`（本环境 `IO::Path.absolute` 返回 **Str**，在其上 `.add`
+会抛 "No such method 'add' for string"、让 mock 在启动期就崩）；② 文件内容按二进制
+读回（`slurp(:bin)` + `try .decode('utf-8') // .decode('latin-1')`）—— sdist 是真实
+二进制 tar.gz，默认 UTF-8 `slurp` 会抛 "Malformed UTF-8 near byte …"；③ 用 `.raku`
+取代已弃用的 `.perl`，避免弃用告警污染 stderr 被 `post-form` 当成错误。
 
 ## 0.56.0 - 2026-09-17
 

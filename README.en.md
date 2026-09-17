@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.56.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.57.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1884,7 +1884,9 @@ raku-pm publish --to=../my-dists # extract into the named local repo
 raku-pm publish --from=../out/Foo-1.0.0.tar.gz --to=../my-dists  # reuse an existing package
 raku-pm publish --dry            # preview the drop location only, write nothing
 raku-pm login --api-key=<key>   # store the ecosystem api-key in ~/.raku-pm/credentials.json
-raku-pm publish --remote --dry  # preview the real-ecosystem upload request (M2; real PUT in M3)
+raku-pm login --username=me --password=secret  # online login to 42.zef.pm/login, get key, store it
+raku-pm publish --remote --dry  # preview the real-ecosystem upload request (no network)
+raku-pm publish --remote        # actually upload to 42.zef.pm/upload (needs login or RAKUPM_API_KEY first)
 ```
 
 After publishing, another machine does `raku-pm repos add <repo>` and can
@@ -2074,7 +2076,7 @@ consumer side above:
 | Version & changelog orchestration | ✅ `raku-pm bump` (0.41.0) | `mi6 release` |
 | Pre-flight check before publishing | ✅ `raku-pm check` (0.40.0) | `fez review` |
 | Upload credential management (`login`) | ✅ `raku-pm login` (0.56.0) | `fez login` |
-| Upload to the ecosystem | 🟡 M2: request build + `--dry` preview; real multipart PUT in M3 | `fez upload` |
+| Upload to the ecosystem | ✅ `raku-pm publish --remote` (0.57.0, multipart PUT to 42.zef.pm) | `fez upload` |
 
 > Design stance: publishing will talk to the ecosystem API **directly over the
 > same protocol** (not wrap `fez`), so packages published by raku-pm remain
