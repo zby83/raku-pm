@@ -466,6 +466,9 @@ method show-env(--> Nil) {
     say "# 否则 zef 装的旧 raku-pm wrapper（断链/过期）会排在前面让你敲错版本。";
     say "export PATH=\"$bin-path:\$PATH\"";
     say "";
+    say "# 嫌复制麻烦？直接灌进当前 shell（可 eval，自动识别 shell 类型）：";
+    say "eval \"\$(raku-pm shell)\"";
+    say "";
     say "# PowerShell：";
     say "\$env:RAKULIB = \"$spec\"";
     say "\$env:PATH = \"$bin-path;\$env:PATH\"";
@@ -499,6 +502,55 @@ method show-env(--> Nil) {
     else {
         say "# 离线模式：未开启（加 --offline 或设 RAKUPM_OFFLINE=1 可强制只走本地缓存）";
     }
+}
+
+# 只输出「可 eval 的环境赋值」，把 raku-pm 环境灌进【当前交互式 shell】。
+# 子进程改不了父进程环境，只能把赋值打印出来让用户 eval —— 与 opam / conda 同款：
+#   bash / zsh / Git Bash / sh：  eval "$(raku-pm shell)"
+#   PowerShell：                  raku-pm shell --shell=pwsh | Invoke-Expression
+#   fish：                       raku-pm shell --shell=fish | source
+#   cmd.exe：                    raku-pm shell --shell=cmd
+# 与 show-env（带说明、给人看）不同，本方法【只打印赋值、无注释、无多余输出】，
+# 这样才能安全 eval 进 shell。:$shell 强制格式；不给则按 $*SHELL / COMSPEC 自动判断，
+# 回退 bash。
+method shell-env(Str :$shell = '' --> Nil) {
+    my $spec     = self.installer.raku-lib-spec;
+    my $bin-path = self.target.add('bin').absolute;
+    my $fmt = $shell.trim.lc || self!detect-shell;
+    given $fmt {
+        when 'fish' {
+            say qq{set -gx RAKULIB "$spec"};
+            say qq{set -gx PATH "$bin-path" \$PATH};
+        }
+        when 'pwsh' | 'powershell' {
+            say qq{\$env:RAKULIB = "$spec"};
+            say qq{\$env:PATH = "$bin-path;\$env:PATH"};
+        }
+        when 'cmd' {
+            # cmd 里 set 不需要转义，直接给原路径即可（RAKULIB/PATH 用反斜杠或
+            # 正斜杠 Rakudo 都认）；不要对反斜杠做翻倍，否则 set 进去的是双反斜杠。
+            my $w = $spec;
+            my $b = $bin-path;
+            say 'set RAKULIB=' ~ $w;
+            say 'set PATH=' ~ $b ~ ';%PATH%';
+        }
+        default {  # bash / zsh / sh / Git Bash
+            say qq{export RAKULIB="$spec"};
+            say qq{export PATH="$bin-path:\$PATH"};
+        }
+    }
+}
+
+# 按宿主自动判断 shell 格式。顺序：SHELL → COMSPEC → 回退 bash。
+method !detect-shell(--> Str) {
+    my $shell = %*ENV<SHELL> // '';
+    return 'fish'      if $shell ~~ /fish/;
+    return 'pwsh'      if $shell ~~ / 'pwsh' | 'powershell' /;
+    return 'bash'      if $shell ~~ / 'bash' | 'zsh' | 'sh' /;
+    my $comspec = %*ENV<COMSPEC> // '';
+    return 'pwsh'      if $comspec ~~ / 'pwsh' /;
+    return 'cmd'       if $comspec ~~ / 'cmd'  /;
+    return 'bash';
 }
 # 列出 PATH 中所有 raku-pm 候选位置 + 状态。
 # 这是「装了多个版本后哪个 raku-pm 会被敲到」的真相来源 —— 如果最前面

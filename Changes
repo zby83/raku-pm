@@ -25,6 +25,16 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.55.0 - 2026-09-17
+
+新增 `shell` 命令：只打印可 eval 的环境赋值，把 raku-pm 环境灌进当前交互式 shell
+（**缺口补齐：以前只有 `env` 打印、`look --shell` 看源码，没有真正注入环境的命令**）
+
+- `raku-pm shell` → 打印 `export RAKULIB=…` / `export PATH=…`（bash/zsh/sh/Git Bash 默认）
+- 自动识别 shell 类型，也支持 `--shell=fish|pwsh|cmd` 强制格式
+- 与 `env`（带说明、给人看）不同，`shell` 只输出赋值、无注释，可直接 `eval` 安全生效
+- `env` 输出里加了一句提示：`eval "$(raku-pm shell)"`
+
 ## 0.54.3 - 2026-09-17
 
 install 期主动读 build.json 提示构建问题（**硬伤/H10 修复 → patch**）

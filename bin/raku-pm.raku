@@ -160,6 +160,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'list'         => (),
         'installed'    => (),
         'env'          => (),
+        'shell'        => < shell >,
         'which'        => (),
         'lock'         => (),
         'generations'  => (),
@@ -230,6 +231,7 @@ sub help-text() {
                                                         模块名可带版本/作者：installed 'Foo:ver<1.0>'
   env                                                   打印 RAKULIB/PATH 该怎么设
                                                         （含：敲 raku-pm 实际会跑哪一份 wrapper）
+  shell [--shell=bash|fish|pwsh|cmd]                    只打印可 eval 的环境赋值，灌进当前 shell（eval "$(raku-pm shell)"）
   which [模块名]                                        查「这个包到底从哪加载」：给模块名 = 实际命中的仓库
                                                         与版本（多份会全列出）；不给 = 跨仓库冲突总览
                                                         （zef 与 raku-pm 装了同名包时用它定位）
@@ -259,6 +261,11 @@ sub help-text() {
   raku-pm env                      打印下面这两行（直接复制执行即可）
   export RAKULIB="inst#<前缀>/site"
   export PATH="<前缀>/bin:$PATH"
+  # 嫌复制麻烦？直接灌进当前 shell（自动识别 shell 类型，可 eval）：
+  raku-pm shell                    # → 打印 export RAKULIB=… / export PATH=…
+  eval "$(raku-pm shell)"          # bash / zsh / Git Bash / sh 立刻生效
+  raku-pm shell --shell=pwsh | Invoke-Expression   # PowerShell
+  raku-pm shell --shell=fish | source              # fish
   # 提示：要把 <前缀>/bin 放到 PATH 最前，在 rakudo site/bin 之前 —— 否则旧版
   # zef 装的 raku-pm wrapper 可能排在前面让你敲到错的版本。
   # 这一条在 Windows 上同样是关键：跨目录是「PATH 顺序」说了算，只有同一个
@@ -1101,6 +1108,7 @@ sub MAIN(*@args, *%early) {
                                    :constraint(%s<ver>), :auth(%s<auth>));
         }
         when 'env'       { $client.show-env; }
+        when 'shell'     { $client.shell-env(:shell(%opts<shell> // '')); }
         when 'which'     {
             # 不带参数 = 跨仓库冲突总览；带【模块名】= 这个模块实际从哪个仓库加载
             $client.show-which(@positional.elems ?? @positional[0] !! '');
