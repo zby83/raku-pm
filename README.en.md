@@ -156,7 +156,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.55.0>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.56.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -1713,8 +1713,10 @@ ships these producer commands itself:
 - `raku-pm publish [path]` — deploy to a local directory repo (see below; requires `dist` first)
 
 Login / publishing: deploying to a **local directory repo** (`publish`) is
-implemented; uploading to a real ecosystem (`login`) is still pending and is
-covered today by `fez`.
+implemented. M2 ships producer-side credential management (`login`) plus
+`publish --remote --dry` (build the request + preview); the real multipart PUT
+upload lands in M3 (needs `RakuPM::Net` to grow an upload capability). Today the
+actual upload can still be done with `fez`.
 
 ### Scaffold: raku-pm new
 
@@ -1848,9 +1850,11 @@ raku-pm dist --to=../out     # place it under ../out
 `publish` **deploys** the sdist built by `dist` into a local directory repo, so
 that other machines / CI can `raku-pm install` from there. This is the local /
 teaching equivalent of `fez publish`: a real ecosystem uploads the sdist to a
-remote index server (needs server support + account login, not implemented yet),
-while the local case drops the source into a directory repo (one already
-registered via `raku-pm repos add`).
+remote index server (`42.zef.pm`, needs server support + account login), where
+**credential management (`login`) + request construction (`publish --remote --dry`
+preview) already landed in M2** and the **real multipart PUT upload lands in M3**;
+the local case drops the source into a directory repo (one already registered via
+`raku-pm repos add`).
 
 - **Target directory**: `--to=<repo-dir>` first; else the env var
   `RAKUPM_PUBLISH_REPO`; else it errors asking you to specify one. The target
@@ -1864,9 +1868,9 @@ registered via `raku-pm repos add`).
   package and skips repackaging.
 - **Collision check**: if the drop directory already exists it refuses (same
   version cannot be re-uploaded) — `raku-pm bump` first, or `--force` to
-  overwrite. `--remote` also checks online whether a same-name same-version
-  exists in the configured remote ecosystem index (offline mode hard-blocks it,
-  never silently proceeds).
+overwrite. `--remote` takes the real-ecosystem upload path (M2: build the
+request + `--dry` preview; the real PUT lands in M3); without `--dry` it errors
+explicitly and defers to M3 — never silently sends anything over the network.
 - **Not dry-run by default** — `publish` deploys immediately (extracts into the
   directory); use `--dry` to preview the drop location only. Deleting is
   irreversible, but publishing only *adds a directory* to the repo, so on a
@@ -1879,7 +1883,8 @@ raku-pm publish                  # package cwd and extract into RAKUPM_PUBLISH_R
 raku-pm publish --to=../my-dists # extract into the named local repo
 raku-pm publish --from=../out/Foo-1.0.0.tar.gz --to=../my-dists  # reuse an existing package
 raku-pm publish --dry            # preview the drop location only, write nothing
-raku-pm publish --remote         # before publishing, also check online that no same-name same-version exists
+raku-pm login --api-key=<key>   # store the ecosystem api-key in ~/.raku-pm/credentials.json
+raku-pm publish --remote --dry  # preview the real-ecosystem upload request (M2; real PUT in M3)
 ```
 
 After publishing, another machine does `raku-pm repos add <repo>` and can
@@ -2068,7 +2073,8 @@ consumer side above:
 | Build & package (sdist) | ✅ `raku-pm dist` (0.41.0, Build.pm inlined) | `mi6 build` + `dist.ini` plugins |
 | Version & changelog orchestration | ✅ `raku-pm bump` (0.41.0) | `mi6 release` |
 | Pre-flight check before publishing | ✅ `raku-pm check` (0.40.0) | `fez review` |
-| Publish to the ecosystem | ⬜ not yet | `fez upload` |
+| Upload credential management (`login`) | ✅ `raku-pm login` (0.56.0) | `fez login` |
+| Upload to the ecosystem | 🟡 M2: request build + `--dry` preview; real multipart PUT in M3 | `fez upload` |
 
 > Design stance: publishing will talk to the ecosystem API **directly over the
 > same protocol** (not wrap `fez`), so packages published by raku-pm remain

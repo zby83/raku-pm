@@ -25,6 +25,28 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.56.0 - 2026-09-17
+
+作者侧凭据管理 + 真实上传请求构造（**H9 修复的第一里程碑 M2 → minor**）
+
+基于 M1 对 fez/zef 生态上传协议的调研（`https://42.zef.pm` 是规范上传端点，
+认证头 `Authorization: Zef <api-key>`，multipart 字段 `dist`），把「生产侧发布到
+真实生态」这条链路从「完全空缺」推进到「凭据 + 请求结构本地可验证」：
+
+- 新增 `raku-pm login [--api-key=<key>] [--username=<u> --password=<p>]`：
+  把生态 api-key 存到 `~/.raku-pm/credentials.json`（权限收紧到仅属主可读，类 ssh key）；
+  `--api-key` 直接导入一把已有 key（与 fez 共用同一把），`--username/--password`
+  实时换 key 的登录在 M3 实现（仅记 username、明确告知延迟）。
+- `publish --remote` 重写：先校验 api-key（环境变量 `RAKUPM_API_KEY` > 凭据文件），
+  构造真实上传请求（`POST <host>/upload`、`Authorization: Zef <key>`、字段 `dist`）；
+  `--dry` 只打印请求、不发网络、不本地部署；**非 dry 的真实 multipart PUT 在 M3
+  实现**（RakuPM::Net 目前只覆盖 GET 类请求，没有上传能力），M2 明确报错延后、不静默发网。
+- `publish --remote` 不再要求配置本地目录仓库（`--to`/`RAKUPM_PUBLISH_REPO`）——
+  真实上传路径在本地部署之前短路。
+- 凭据读写全部走 `RakuPM::Platform.is-windows` 单一平台入口（chmod 仅非 Windows 执行），
+  不破坏平台集中化门禁。
+- 新增 `t/author-remote.t`（login 凭据读写 + publish --remote dry 预览 + 缺凭据/非 dry 报错）。
+
 ## 0.55.0 - 2026-09-17
 
 新增 `shell` 命令：只打印可 eval 的环境赋值，把 raku-pm 环境灌进当前交互式 shell

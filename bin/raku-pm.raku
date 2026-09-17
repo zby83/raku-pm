@@ -178,6 +178,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'dist'         => < to no-build dry >,
         'bump'         => < to major minor date dry >,
         'publish'      => < to from no-build force dry remote quiet >,
+        'login'        => < api-key username password quiet >,
     ;
     my %out;
     %out{$_} = True for @base;
@@ -474,16 +475,21 @@ sub help-text() {
                        解包进 --to 指定的目录仓库（或 RAKUPM_PUBLISH_REPO），使其立
                        即可被 `raku-pm install` 解析。默认先跑 check + 打包（--from
                        复用现成包）；同版本目录已存在会被拦（先 bump，或 --force 覆盖）；
-                       --remote 联网查远端生态索引是否已有同名同版；--dry 只试算。
-                       落点 <repo>/<name>-<version>/。真实生态的上传（login）仍待做。
+                       --remote 走真实生态上传（M2：构造请求 + --dry 预览；真实 PUT 在 M3），
+                       --dry 只试算。落点 <repo>/<name>-<version>/。
+  login [--api-key=<key>] [--username=<u> --password=<p>]
+                       生产侧凭据管理：把生态 api-key 存到 ~/.raku-pm/credentials.json
+                       （仅属主可读），供 publish --remote 自动读取。--api-key 直接导入
+                       一把已有 key（与 fez 共用同一把）；--username/--password 实时换 key
+                       将在 M3 实现。也可不设凭据、直接 RAKUPM_API_KEY 环境变量读取。
   bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
                        版本编排：按 semver 递增 META6 version（默认 --patch，
                        或 --minor/--major/--to= 精确指定），并在 Changes 顶部加
                        ## X.Y.Z - DATE 版本头；位置参数像版本号时当 --to，否则当目录
 
   等价 mi6 的 `mi6 build`（重生成 provides）+ fez 的 `fez build` 拆出的「打包」半截；
-  生产侧已覆盖 new / refresh / check / dist / publish / bump；
-  仅真实生态的上传（login）尚未实现（本地目录仓库发布已实现）。
+  生产侧已覆盖 new / refresh / check / dist / publish / bump / login；
+  login 已落地（凭据管理）；真实生态上传（multipart PUT）在 M3 实现（publish --remote --dry 可预览请求）。
 
 环境变量：
   RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
@@ -494,6 +500,8 @@ sub help-text() {
 
   RAKULIB            ★ 要让 raku 找得到装好的包，得把它设成
                      inst#<RAKUPM_TARGET>/site    （用 `raku-pm env` 生成）
+  RAKUPM_API_KEY     真实生态上传用的 api-key（login 也可写入本地凭据文件）  默认: 空
+                     ※ publish --remote 用它或 ~/.raku-pm/credentials.json 里的 key
 HELP
 }
 
@@ -647,6 +655,19 @@ sub MAIN(*@args, *%early) {
             :dry(?%opts<dry>),
         );
         exit 0;
+    }
+
+    if $cmd eq 'login' {
+        # 生产侧凭据管理：与安装目标无关，不构造 Client、不进写锁。
+        # 选项值是开放式接收的：--api-key=XYZ 收到 Str，裸 --api-key 收到 Bool(True)
+        # （无值），后者按「未给」处理、交给 login 报错。
+        my $r = (require RakuPM::Author).login(
+            :api-key(%opts<api-key> ~~ Str ?? %opts<api-key> !! ''),
+            :username(%opts<username> ~~ Str ?? %opts<username> !! ''),
+            :password(%opts<password> ~~ Str ?? %opts<password> !! ''),
+            :quiet(?%opts<quiet>),
+        );
+        exit $r<ok> ?? 0 !! 1;
     }
 
     if $cmd eq 'publish' {

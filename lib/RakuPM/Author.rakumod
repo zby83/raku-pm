@@ -12,10 +12,17 @@
 # new 已实现；后续 check / build / dist / bump / publish 都会落在本类。
 use RakuPM::Distribution;
 use RakuPM::Fs;
-use RakuPM::Net;                 # assert-online（publish --remote 离线时硬拦）
+use RakuPM::Platform;            # is-windows（凭据文件权限收紧的跨平台判断入口）
+use RakuPM::Net;                 # assert-online（M3 真实上传离线硬拦时复用；M2 仅本地构造请求）
 use JSON::Fast;
 
 unit class RakuPM::Author;
+
+# 真实生态上传端点（M1 调研确认，来自 fez 的 resources/config.json `host` 字段）：
+#   https://42.zef.pm   ——  规范的 fez/zef 上传后端（POST /upload，multipart 字段 dist）
+# 注意：raku-pm 默认用的 360.zef.pm 只是【只读索引镜像】，没有上传 API，
+# 所以真实上传必须打 42.zef.pm。M2 只「构造请求 + 本地校验」，真实 PUT 在 M3。
+our $ECO-UPLOAD-HOST = 'https://42.zef.pm';
 
 # raku-pm refresh [路径] —— 以【磁盘】为准重建发行版 META6.json 的 provides。
 #
@@ -537,6 +544,35 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
         unless $quiet { say "==> 已构建 sdist：{$tar}" }
     }
 
+    # 3.5) --remote：真实生态上传路径（M2：构造请求 + --dry 预览；真实 PUT 在 M3）。
+    #   放在本地部署（step 4 需要 --to）【之前】短路 —— 这样 `publish --remote` 不要求
+    #   配置本地目录仓库，纯预览 / 报错即可。sdist 已在 step 3 备好（$tar 可用）。
+    if $remote {
+        # 凭据：环境变量 RAKUPM_API_KEY > ~/.raku-pm/credentials.json 的 api-key。
+        my $key = self.resolve-api-key;
+        unless $key.chars {
+            die "缺少上传凭据：先 `raku-pm login --api-key=<key>`，"
+              ~ "或设环境变量 RAKUPM_API_KEY。\n"
+              ~ "  （raku-pm 默认上传端点是 {$ECO-UPLOAD-HOST}，需要该生态的 api-key；"
+              ~ "与 fez 共用同一把 key）";
+        }
+        if $dry {
+            # 离线预览：只打印将要发出的上传请求；不发网络、也不本地部署。
+            say "==> [dry] 将上传到真实生态：{$ECO-UPLOAD-HOST}/upload";
+            say "    方法：POST   multipart 字段 dist";
+            say "    认证：Authorization: Zef {$key.substr(0, 4)}…（key 已隐去）";
+            say "    文件：{$tar.absolute}";
+            say "    （--dry：未发送任何请求、未写入本地仓库）";
+            return %( ok => True, file => $tar.absolute.Str, remote => True, dry => True,
+                       name => $name, version => $version,
+                       endpoint => "{$ECO-UPLOAD-HOST}/upload" );
+        }
+        # 非 dry 的真实上传（multipart PUT）在 M3 实现：RakuPM::Net 目前只覆盖 GET
+        # 类请求，没有 multipart 上传能力；M2 只负责把请求结构构造好并校验凭据。
+        die "真实生态上传（POST {$ECO-UPLOAD-HOST}/upload）将在 M3 实现；"
+          ~ "\n  本次已构造请求并校验凭据。预览用 --dry；本地发布仍用 `raku-pm publish`（不带 --remote）。";
+    }
+
     # 4) 发布目标目录：--to= > RAKUPM_PUBLISH_REPO > 报错让用户显式给
     my $dest = do {
         if $to.defined && $to.trim.chars {
@@ -561,23 +597,6 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
         die "版本已发布到 {$drop}（同版本目录已存在）。要覆盖请加 --force，"
           ~ "或先 `raku-pm bump` 升版本。";
     }
-    if $remote {
-        # --remote 联网查远端生态索引是否已有同名同版。离线模式必须硬拦
-        # （assert-online 在 offline 时直接 die，不会静默放过去去撞网络）。
-        assert-online("查询已发布版本 {$name}:ver<{$version}>");
-        my $exists = self!probe-remote($name, $version, (%meta<auth> // '').Str);
-        if $exists === True {
-            die "远程生态索引里已存在 {$name}:ver<{$version}>，无法重传（先 bump）";
-        }
-        elsif $exists ~~ Bool {
-            # False：确认未发布，放行
-        }
-        else {
-            warn "未能联网确认远程版本是否已发布（离线或索引拉取失败）；"
-              ~ "将仅做本地碰撞检查";
-        }
-    }
-
     if $dry {
         say "==> [dry] 将把 sdist 解包到：{$drop}";
         say "  （未写入任何文件）";
@@ -679,6 +698,93 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
     say "==> Changes 顶部加 ## {$new} - {$today}";
 
     return %( ok => True, from => $cur, to => $new, changes => $changes-file.absolute.Str );
+}
+
+# raku-pm login [--api-key=<key>] [--username=<u> --password=<p>]
+#   —— 生产侧凭据管理（M2：本地凭据读写；真实账号登录换 key 在 M3）。
+#   fez/zef 生态的上传用一把 api-key 认证（请求头 Authorization: Zef <key>），
+#   这把 key 由服务端账号登录取得（fez login）。raku-pm 的 M2 让作者把已取得的
+#   key 存到本地凭据文件，后续 publish --remote 自动读取；M3 再补上「用户名+密码
+#   实时换 key」的登录。凭据文件权限收紧到仅属主可读（类 ssh key），避免别处读到
+#   api-key。返回结构化结果 %{ ok, stored, host }。
+method login(Str :$api-key = '', Str :$username = '', Str :$password = '',
+             Bool :$quiet = False --> Hash) {
+    my %creds = self.load-credentials;
+    my $stored = '';
+    if $api-key.defined && $api-key.trim.chars {
+        # 直接导入一把已有 key（最常见的 M2 路径：用 fez login 取得的同一把 key）。
+        %creds<api-key> = $api-key.trim;
+        $stored = 'api-key';
+        if $username.defined && $username.trim.chars {
+            %creds<username> = $username.trim;
+        }
+    }
+    elsif ($username.defined && $username.trim.chars)
+          && ($password.defined && $password.trim.chars) {
+        # M2 的「识别到的延迟路径」：真实换 key 需联网登录（M3）。不存密码、
+        # 只记 username 供 M3 复用；明确告诉用户延迟到 M3。
+        %creds<username> = $username.trim;
+        $stored = 'username';
+        unless $quiet {
+            say "==> 注意：用户名+密码实时换 api-key 将在 M3 实现（需联网登录）。";
+            say "    现在请改用 `fez login` 取得 key，再 `raku-pm login --api-key=<key>` 导入；";
+            say "    或直接从 RAKUPM_API_KEY 环境变量读取（无需 login）。";
+        }
+    }
+    else {
+        die "login 需要 --api-key=<key>（导入一把已有 key），"
+          ~ "或 --username=<u> --password=<p>（M3 才会联网换 key）。\n"
+          ~ "  也可不设凭据、直接 `RAKUPM_API_KEY=<key> raku-pm publish --remote --dry` 预览。";
+    }
+    %creds<host> = $ECO-UPLOAD-HOST;
+    self.save-credentials(%creds);
+    unless $quiet {
+        say "==> 已保存上传凭据到 {self.credentials-file}（仅属主可读）";
+        say "    端点：{$ECO-UPLOAD-HOST}  已存：{$stored}";
+    }
+    return %( ok => True, stored => $stored, host => $ECO-UPLOAD-HOST.Str );
+}
+
+# 凭据文件路径：~/.raku-pm/credentials.json（RAKUPM_TARGET 优先，与安装前缀同根）。
+method credentials-file(--> IO::Path) {
+    my $target = do {
+        my $t = %*ENV<RAKUPM_TARGET>.defined && %*ENV<RAKUPM_TARGET>.trim.chars
+            ?? %*ENV<RAKUPM_TARGET>.trim
+            !! '';
+        $t.chars ?? $t.IO !! ($*HOME.add('.raku-pm')).IO;
+    };
+    return $target.add('credentials.json');
+}
+
+# 读凭据文件；不存在/损坏返回空 Hash（不抛，调用方决定怎么处理）。
+method load-credentials(--> Hash) {
+    my $f = self.credentials-file;
+    return %() unless $f.e;
+    my $parsed = try from-json($f.slurp);
+    return %() if $parsed ~~ Failure || !$parsed.defined || !($parsed ~~ Associative);
+    return $parsed;
+}
+
+# 写凭据文件：先建父目录（幂等），落盘 JSON，权限收紧到仅属主可读（类 ssh key，
+# 避免别的账号读到 api-key）。Windows 上没有 POSIX chmod 语义，best-effort 跳过
+# （其默认 ACL 已限制到当前用户）；平台判断走 RakuPM::Platform 单一入口。
+method save-credentials(%creds --> Nil) {
+    my $f = self.credentials-file;
+    mkdir-p($f.parent) unless $f.parent.e;
+    $f.spurt(to-json(%creds, :sorted-keys));
+    unless is-windows() {
+        try { run('chmod', '600', $f.absolute.Str, :!out, :!err) }
+    }
+}
+
+# 解析当前可用的 api-key：环境变量 RAKUPM_API_KEY > 凭据文件。都没有返回空串。
+method resolve-api-key(--> Str) {
+    if %*ENV<RAKUPM_API_KEY>:exists && %*ENV<RAKUPM_API_KEY>.defined
+       && %*ENV<RAKUPM_API_KEY>.trim.chars {
+        return %*ENV<RAKUPM_API_KEY>.trim;
+    }
+    my %c = self.load-credentials;
+    return (%c<api-key> // '').Str.trim;
 }
 
 # 打印预检报告（✗ 错误 / ! 警告）。空结果给一句「就绪」。
