@@ -809,6 +809,27 @@ method resolve-api-key(--> Str) {
     return (%c<api-key> // '').Str.trim;
 }
 
+# 注销：删除本地凭据文件（~/.raku-pm/credentials.json 或 RAKUPM_TARGET 下的），
+# 与 login 配对 —— 凭据是 api-key，一旦泄露或不再需要就该能删掉。文件本来就不存在
+# 也算成功（但 existed/deleted 为 False，表示「本就没东西可删」）。
+# 返回 %( ok, existed, deleted, path, error? ) 供 CLI 打印不同文案。
+method logout(--> Hash) {
+    my $f = self.credentials-file;
+    my $existed = $f.e;
+    if $existed {
+        try {
+            $f.unlink;
+            CATCH {
+                return %( ok => False, existed => True, deleted => False,
+                          path => $f.absolute.Str,
+                          error => "删除凭据失败：{.message}" );
+            }
+        }
+    }
+    return %( ok => True, existed => $existed, deleted => $existed,
+              path => $f.absolute.Str );
+}
+
 # 真实上传端点：默认 $ECO-UPLOAD-HOST（42.zef.pm），可被 RAKUPM_UPLOAD_HOST 覆盖
 # （测试指向本地 mock；高级用户也可指向自建/镜像的上传后端）。
 method !upload-host(--> Str) {

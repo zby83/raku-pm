@@ -130,14 +130,14 @@ sub allowed-flags(Str $cmd --> SetHash) {
         # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
         'install'      => < locked dry no-test no-build no-test-deps no-native-check
                             force allow-test-failure test-jobs test-timeout version
-                            lock-file >,
+                            lock-file pin >,
         'upgrade'      => < dry version only >,
         'fetch'        => < to version >,
         'repos'        => < name >,
         'uninstall'    => < version force recursive >,
         'reinstall'    => < version force recursive dry no-test no-build
                             no-test-deps no-native-check allow-test-failure
-                            test-jobs test-timeout >,
+                            test-jobs test-timeout pin >,
         'autoremove'   => < dry >,
         'self-upgrade' => < from dry force no-test lock-file >,
         'self-remove'  => < dry >,
@@ -179,6 +179,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
         'bump'         => < to major minor date dry >,
         'publish'      => < to from no-build force dry remote quiet >,
         'login'        => < api-key username password quiet >,
+        'logout'       => (),
     ;
     my %out;
     %out{$_} = True for @base;
@@ -193,7 +194,7 @@ sub help-text() {
 命令：
   version                                              显示 raku-pm 版本号
   version <模块>                                       查该模块已装版本与激活版本（可带：version 'Foo:ver<1.0>'）
-  install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N] [--lock-file=路径]
+  install <模块> [约束] [--version=X] [--pin=Mod@ver] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N] [--lock-file=路径]
                                                         安装模块及依赖（锁默认写到当前目录 raku-pm.lock，可提交）
   install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从 git 仓库安装（含依赖）
   install <路径>    [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从本地目录安装，如 install .
@@ -484,13 +485,15 @@ sub help-text() {
                        一把已有 key（与 fez 共用同一把）；--username/--password 真实联网
                        登录 42.zef.pm/login 换 key（密码不落盘）。也可不设凭据、直接
                        RAKUPM_API_KEY 环境变量读取。
+  logout                                              注销：删除本地凭据文件（与 login 配对）。
+                       本来就没凭据文件时只提示「没有已登录的会话」，不报错。
   bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
                        版本编排：按 semver 递增 META6 version（默认 --patch，
                        或 --minor/--major/--to= 精确指定），并在 Changes 顶部加
                        ## X.Y.Z - DATE 版本头；位置参数像版本号时当 --to，否则当目录
 
   等价 mi6 的 `mi6 build`（重生成 provides）+ fez 的 `fez build` 拆出的「打包」半截；
-  生产侧已覆盖 new / refresh / check / dist / publish / bump / login；
+  生产侧已覆盖 new / refresh / check / dist / publish / bump / login / logout；
   真实生态上传（publish --remote，multipart PUT 到 42.zef.pm/upload）已落地（0.57.0）。
 
 环境变量：
@@ -672,6 +675,25 @@ sub MAIN(*@args, *%early) {
         exit $r<ok> ?? 0 !! 1;
     }
 
+    if $cmd eq 'logout' {
+        # 作者侧凭据管理：删掉本地保存的 api-key（与 login 配对）。
+        # 与安装目标无关 —— 凭据文件由 RakuPM::Author.credentials-file 自己按
+        # RAKUPM_TARGET / ~/.raku-pm 决定位置，不构造 Client、不进写锁。
+        my $r = (require RakuPM::Author).logout();
+        if $r<ok> {
+            if $r<deleted> {
+                say "==> 已注销：删除了本地凭据文件 {$r<path>}";
+            }
+            else {
+                say "==> 本地本来就没有凭据文件（没有已登录的会话）";
+            }
+        }
+        else {
+            note "注销失败：{$r<error>}";
+        }
+        exit $r<ok> ?? 0 !! 1;
+    }
+
     if $cmd eq 'publish' {
         # 作者侧部署：把 sdist 解包进本地目录仓库，使其可被 install 解析。
         # 与 new/refresh/check/dist/bump 同待遇——不构造 Client、不进写锁。
@@ -770,6 +792,20 @@ sub MAIN(*@args, *%early) {
     my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),
                                               :promote-bin($promote), :lock-path($lock-path));
 
+    # --pin=Mod@ver[,Mod2@ver2]：把钉版规格解析成 模块名 => 版本 的哈希，透传给
+    # 解析器（见 RakuPM::Resolver 的 %!pins）。钉版会覆盖依赖方提出的任何约束，
+    # 优先级最高；多个用逗号分隔，例如 --pin=JSON::Fast@0.10,URI@0.5。
+    my %pins;
+    if %opts<pin> ~~ Str && %opts<pin>.trim.chars {
+        for %opts<pin>.split(',') -> $pair {
+            my ($m, $v) = $pair.split('@', 2);
+            unless $m.defined && $v.defined && $m.trim.chars && $v.trim.chars {
+                die "无效的 --pin 写法「{$pair.trim}」：应为 Mod\@ver（多个用逗号分隔）";
+            }
+            %pins{$m.trim} = $v.trim;
+        }
+    }
+
     # 写命令统一包一层跨进程文件锁：两个 raku-pm 同时跑会互相踩 store 与
     # installed.json（详见 RakuPM::FileLock）。--no-lock 可跳过。
     sub guarded(Str $what, &block) {
@@ -797,6 +833,7 @@ sub MAIN(*@args, *%early) {
                     :allow-test-failure(?%opts<allow-test-failure>),
                     :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
+                    :%pins,
                 );
                 });
             }
@@ -815,6 +852,7 @@ sub MAIN(*@args, *%early) {
                     :allow-test-failure(?%opts<allow-test-failure>),
                     :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
+                    :%pins,
                 );
                 });
             }
@@ -845,6 +883,7 @@ sub MAIN(*@args, *%early) {
                     :allow-test-failure(?%opts<allow-test-failure>),
                     :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
+                    :%pins,
                 );
                 });
             }
@@ -926,7 +965,8 @@ sub MAIN(*@args, *%early) {
                     :no-native-check(?%opts<no-native-check>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                     :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
-                    :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0));
+                    :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
+                    :%pins);
             });
         }
         when 'rdepends' | 'rdeps' {

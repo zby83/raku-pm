@@ -31,6 +31,10 @@ has @!cycles;
 # 冲突重试时已经试过的版本：module => SetHash[version]。
 # 防止「改选 → 新版本的依赖又冲突 → 再改选」来回震荡。
 has %!retried;
+# 钉版：模块名 => 版本字符串。用户用 --pin 显式指定的版本，解析时覆盖任何来路
+# 的约束（依赖方提出的、CLI 位置参数给的都算），用精确匹配（=）锁定。用于固定
+# 某个（哪怕只是传递的）依赖版本，避免解析器挑到不兼容的新版。
+has %!pins;
 
 # 供调用方（Client）在解析后读取，用于打印提示
 method cycles(--> List) { @!cycles.List }
@@ -44,13 +48,13 @@ method chosen(--> Hash) {
 
 # 入口：解析一个模块名 + 可选版本约束，返回拓扑排序后的发行版列表
 # :auth 用于 zef 风格的 `Foo:ver<1.0>:auth<zef:x>` —— 只在候选里挑 auth 匹配的那份
-method resolve(Str $module, Str $constraint = '', Str :$auth = '' --> List) {
+method resolve(Str $module, Str $constraint = '', Str :$auth = '', :%pins --> List) {
     # 注意：不能写成 `resolve-all([%( module => ..., constraint => ... )])`。
     # `[ ... ]` 会把 %() 展平成【两个独立的 Pair】，于是 resolve-all 收到的是
     # 两个「哈希」而不是一个含一个哈希的数组，%s<module> 拿到 Nil。
     # 用 `(%spec,)` 这种尾逗号写法才能构造出「单元素列表里的一个哈希」。
     my %spec = %( module => $module, constraint => $constraint, auth => $auth );
-    self.resolve-all((%spec,));
+    self.resolve-all((%spec,), :%pins);
 }
 
 # 同时解析多个根模块。每项形如 %( module => 'Foo', constraint => '1.0+' )。
@@ -63,12 +67,13 @@ method resolve(Str $module, Str $constraint = '', Str :$auth = '' --> List) {
 #   · 跨依赖的版本冲突能被检出（A 要 Foo>=2，B 要 Foo<2 会报冲突）；
 #   · 拓扑排序一次完成，安装顺序是自底向上的全局顺序。
 # git 安装就是典型场景：目标包的依赖是一组根，而不是单个根。
-method resolve-all(@specs --> List) {
+method resolve-all(@specs, :%pins --> List) {
     %!chosen = Hash.new;
     %!wanted = Hash.new;
     @!stack  = ();
     @!cycles = ();
     %!retried = Hash.new;
+    %!pins = %pins;
     for @specs -> %s {
         self!resolve-one(%s<module>, %s<constraint> // '', %s<auth> // '');
     }
@@ -78,7 +83,7 @@ method resolve-all(@specs --> List) {
 # 递归解析单个模块
 # $requester 是谁因为什么要把这个模块装上 —— 用于冲突时报错定位
 # （顶层的 resolve 传 ''，递归时传当前正在解析的发行版名）
-method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester = '') {
+method !resolve-one(Str $module, Str $constraint is copy, Str $auth = '', Str $requester = '') {
     # Raku 编译器本身：生态里有些发行版写 "Rakudo:ver<2026.07>" 来表达
     # 「需要 Raku 编译器 >= 某版本」。它不是一个可安装的包 —— 编译器已经在跑了，
     # 也没有 tarball 可下载。zef 同样是直接跳过。
@@ -103,6 +108,14 @@ method !resolve-one(Str $module, Str $constraint, Str $auth = '', Str $requester
     # 无论是否已选、是否冲突，都把这次请求记下来 —— 冲突时要从这里取完整链路
     %!wanted{$module} //= [];
     %!wanted{$module}.push: { requester => $requester, version => $constraint };
+
+    # 钉版（--pin）：用户显式指定了这个模块的版本，用精确约束覆盖任何来路的约束
+    # （依赖方提出的、CLI 位置参数给的都算）。钉版与下面的冲突检测共用同一个
+    # $constraint 变量，所以钉版优先级最高 —— 即便某依赖要求别的版本，仍以用户
+    # 钉的为准；若二者无法同时满足，冲突报错里会把这条钉版也列出来，便于定位。
+    if %!pins{$module}:exists {
+        $constraint = "= {%!pins{$module}}";
+    }
 
     # 【顺序很重要】先判「已选好」，再判环。
     # 生态里确实存在互相依赖的发行版，若先判环就会把它们全部误杀：

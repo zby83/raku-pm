@@ -18,12 +18,29 @@
 | H2 | HTTP 超时悬挂线程杀不掉 | ⬜ 不修（语言级） | Raku 无线程取消原语；超时闸已加，仅无法回收线程 |
 | H4 | native 一行两 heredoc 只跟踪第一个 | ⬜ 不修（刻意边界） | 宁可漏报不误报，误报会让安装自锁死 |
 | H5 | 版本排序非数字 → 0 | ⬜ 不修（刻意边界） | `pick-best` 返回原始串，选择时不混为同版本 |
-| H8 | 缺显式 `--pin` | ⬜ 已用 `--only` 缓解 | 有 3 级警告，缺文档建议的显式 pin |
+| H8 | 缺显式 `--pin` | ✅ 已修 | 0.58.0（`install`/`reinstall` 支持 `--pin=Mod@ver[,Mod2@ver2]`，解析器按精确匹配钉版，优先级高于依赖方约束） |
 | H9 | 无真实上传到远端索引 | ✅ 已修 | 0.57.0（`publish --remote` multipart PUT 到 `42.zef.pm/upload`；`login --username/--password` 联网换 key） |
 | H12 | `.ps1` 优先于 `.bat` | ⬜ 部分缓解 | cmd 行为改不动；`.bat` 仍生成、`.ps1` 优先 |
 
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
+
+## 0.58.0 - 2026-09-17
+
+H8 收尾 + 凭据管理闭环（minor：新增 `--pin` / `logout` 两个能力）
+
+- **`--pin` 依赖钉版**（H8 正式修复）：`install` / `reinstall` 支持
+  `--pin=Mod@ver[,Mod2@ver2]`，把指定模块（含传递依赖）精确钉到某个版本。
+  解析器在 `RakuPM::Resolver` 里新增 `%!pins`，`!resolve-one` 命中钉版时用
+  精确约束 `= ver` 覆盖任何来路约束（依赖方提出的、CLI 位置参数给的），优先级最高；
+  若钉版与某依赖约束无法同时满足，冲突报错仍会把钉版列进请求链，便于定位。
+  钉版沿 `install → !resolve → Resolver` 以及 git/本地目录路径的 `resolve-deps-of`、
+  构建/测试相依赖、`!ensure-git-deps` 全链路透传（`%pins` 命名参数）。
+- **`logout` 命令**：与 `login` 配对，删除本地凭据文件
+  `~/.raku-pm/credentials.json`（或 `RAKUPM_TARGET` 下的）。凭据文件本来不存在时
+  只提示「没有已登录的会话」、不报错。返回结构 `(ok, existed, deleted, path, error?)`。
+- 文档：两份 README 的 `RakuPM:ver<>` 示例同步到 0.58.0；Changes 总览表 H8 由
+  「已用 --only 缓解」改为「✅ 已修」。
 
 ## 0.57.0 - 2026-09-17
 

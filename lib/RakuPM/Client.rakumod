@@ -237,7 +237,7 @@ method install(Str $module, Str $constraint = '',
                Bool :$no-test-deps = False,
                Bool :$no-native-check = False, Bool :$force = False,
                Bool :$allow-test-failure = False,
-               Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+               Int :$test-jobs = 0, Int :$test-timeout = 0, :%pins --> Nil) {
 
     # CLI 显式给了并发度 / 超时则覆盖环境变量里的值（0 = 用默认 / 用环境变量）
     $!test-jobs    = $test-jobs    if $test-jobs    > 0;
@@ -263,7 +263,13 @@ method install(Str $module, Str $constraint = '',
         return;
     }
 
-    my @order = self!resolve($module, $effective, $auth);
+    # 钉版提示：把用户 --pin 的模块列出来，让用户确认解析器在按他钉的版本装。
+    if %pins.elems {
+        my @p = %pins.sort.map({ "{.key}" ~ '@' ~ "{.value}" });
+        say "==> 钉版（--pin）：{@p.join(', ')}";
+    }
+
+    my @order = self!resolve($module, $effective, $auth, :%pins);
 
     if @order.elems == 0 {
         note "没有需要安装的内容";
@@ -289,7 +295,7 @@ method install(Str $module, Str $constraint = '',
     }
 
     # 逐包：构建 → 入 store → 跑测试 → 激活到 site
-    self!install-chain(@order, {}, %(), $opts);
+    self!install-chain(@order, {}, %(), $opts, :%pins);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
@@ -315,7 +321,7 @@ method reinstall(Str $module, Str $constraint = '',
                  Bool :$no-test = False, Bool :$no-build = False,
                  Bool :$no-test-deps = False, Bool :$no-native-check = False,
                  Bool :$allow-test-failure = False,
-                 Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+                 Int :$test-jobs = 0, Int :$test-timeout = 0, :%pins --> Nil) {
     # 找当前已装的版本：按包名或它提供的模块名匹配（兼容 Foo 与 Foo::Bar 两种叫法）
     my @entries = self.installer.list-installed;
     my @have = @entries.grep({
@@ -338,7 +344,7 @@ method reinstall(Str $module, Str $constraint = '',
                          :dry($dry), :no-test($no-test), :no-build($no-build),
                          :no-test-deps($no-test-deps), :no-native-check($no-native-check),
                          :force(True), :allow-test-failure($allow-test-failure),
-                         :test-jobs($test-jobs), :test-timeout($test-timeout));
+                         :test-jobs($test-jobs), :test-timeout($test-timeout), :%pins);
         }
         say "✓ 重装完成：{$module}（{@have.elems} 个版本）";
     }
@@ -348,7 +354,7 @@ method reinstall(Str $module, Str $constraint = '',
                      :dry($dry), :no-test($no-test), :no-build($no-build),
                      :no-test-deps($no-test-deps), :no-native-check($no-native-check),
                      :force($force), :allow-test-failure($allow-test-failure),
-                     :test-jobs($test-jobs), :test-timeout($test-timeout));
+                     :test-jobs($test-jobs), :test-timeout($test-timeout), :%pins);
     }
 }
 
@@ -382,7 +388,7 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 # 签名里各抄一遍，漏抄一处就「开关传了但不起作用」（!ensure-git-deps /
 # !ensure-phase-deps 就真漏过）。见 RakuPM::InstallOptions。
 method !install-chain(@order, %source-override, %build-guard,
-                      RakuPM::InstallOptions $opts) {
+                      RakuPM::InstallOptions $opts, :%pins) {
     # ---- P6 原子安装：整条链当一个事务 ----
     # 任何一个包失败（构建/测试/激活/写账本），都把 target 恢复成本次操作前的
     # 样子，而不是留下「装了一半」的坏状态。成功则落一个世代，可 `raku-pm rollback`
@@ -390,7 +396,7 @@ method !install-chain(@order, %source-override, %build-guard,
     $!installer.begin-transaction();
     my $failure;
     {
-        self!install-chain-inner(@order, %source-override, %build-guard, $opts);
+        self!install-chain-inner(@order, %source-override, %build-guard, $opts, :%pins);
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
@@ -409,7 +415,7 @@ method !install-chain(@order, %source-override, %build-guard,
 }
 
 method !install-chain-inner(@order, %source-override, %build-guard,
-                      RakuPM::InstallOptions $opts) {
+                      RakuPM::InstallOptions $opts, :%pins) {
     for @order -> $dist {
         my $key = "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
@@ -472,8 +478,8 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             # git URL 依赖先进场：构建脚本可能要 use 它们。
             # 【调用时机与原实现逐字一致】：只在「确实要构建」时调（--no-build
             # 跳过构建时不装 git 依赖）。
-            self!ensure-git-deps($dist, $opts) if $needs-build && !$opts.no-build;
-            %build = self!build-phase($dist, $source, %build-guard, $opts);
+            self!ensure-git-deps($dist, $opts, :%pins) if $needs-build && !$opts.no-build;
+            %build = self!build-phase($dist, $source, %build-guard, $opts, :%pins);
             if $readmit {
                 my $digest = $!store.put($dist, $source, build => %build);
                 say "==> 重新入库完成：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
@@ -485,13 +491,13 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         }
         else {
             # git URL 依赖先进场：build 与 test 都可能要 use 它们（Draku 案例）
-            self!ensure-git-deps($dist, $opts);
+            self!ensure-git-deps($dist, $opts, :%pins);
 
             # 构建阶段（zef 的顺序：build 在 test 之前 —— 测试可能要用构建产物）。
             # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
             # 唯一的实现处见 !build-phase（此前这里与上面的 readmit 分支各写一遍，
             # 加一个字段就要改两处 —— 项目最高产的漏传模式）。
-            %build = self!build-phase($dist, $source, %build-guard, $opts);
+            %build = self!build-phase($dist, $source, %build-guard, $opts, :%pins);
 
             my $digest = $!store.put($dist, $source, build => %build);
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
@@ -524,7 +530,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
                 # 只在测试期被 use，装完即可回收。与 build-depends 同思路——自底向上，
                 # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
                 # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
-                self!ensure-phase-deps($dist, %build-guard, 'test', $opts);
+                self!ensure-phase-deps($dist, %build-guard, 'test', $opts, :%pins);
                 self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure),
                                :$stage-spec);
             }
@@ -596,14 +602,14 @@ method is-installed(RakuPM::Distribution $dist,
 # 注意：本方法【只做构建】。ensure-git-deps 的调用时机在两处原有差异
 # （分支 A 仅在确实要构建时调、分支 B 无条件先调），刻意留在调用方不动。
 method !build-phase(RakuPM::Distribution $dist, IO::Path $source, %build-guard,
-                    RakuPM::InstallOptions $opts --> Hash) {
+                    RakuPM::InstallOptions $opts, :%pins --> Hash) {
     return $!builder.facts($source, $dist, :mode('not-needed'))
         unless $!builder.needs-build($source, $dist);
     if $opts.no-build {
         say "==> 跳过构建（--no-build）：{$dist.name} {$dist.version}";
         return $!builder.facts($source, $dist, :mode('skipped-no-build'));
     }
-    self!ensure-phase-deps($dist, %build-guard, 'build', $opts);
+    self!ensure-phase-deps($dist, %build-guard, 'build', $opts, :%pins);
     my $ok = $!builder.run($dist, $source, :repo-spec($!installer.raku-lib-spec));
     die "构建失败：{$dist.name} {$dist.version}（--no-build 可跳过构建阶段）"
         unless $ok;
@@ -617,7 +623,7 @@ method !build-phase(RakuPM::Distribution $dist, IO::Path $source, %build-guard,
 # 当普通发行版走完整安装链（install-from-git 内部会递归处理它自己的依赖）。
 # 与 !ensure-phase-deps 同一思路；$!git-seen 记 URL 防环（A→B→A 死循环）。
 method !ensure-git-deps(RakuPM::Distribution $dist,
-                        RakuPM::InstallOptions $opts --> Nil) {
+                        RakuPM::InstallOptions $opts, :%pins --> Nil) {
     my @urls = $dist.git-deps;
     return unless @urls.elems;
 
@@ -632,7 +638,8 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
         # 库检查，缺库就 die，把整条链回滚 —— 用户明明关了检查却照样被拦。
         # 收成一个对象后这类漏传在结构上不可能再发生。
         # :mark-explicit(False)：git 依赖是「为了别人才装的」，不该标 explicit。
-        self.install-from-git($url, :opts($opts.with(:mark-explicit(False))));
+        # :%pins：把用户钉的版本也带进 git 依赖的子链解析。
+        self.install-from-git($url, :opts($opts.with(:mark-explicit(False))), :%pins);
     }
 }
 
@@ -643,7 +650,7 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
 # build/test 归一永远同步，注释也不会漂移。
 # 自底向上原则同样适用：这些依赖必须在构建/测试开始前可用。
 method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
-                          RakuPM::InstallOptions $opts --> Nil) {
+                          RakuPM::InstallOptions $opts, :%pins --> Nil) {
     return if $phase eq 'test' && $opts.no-test-deps;   # 仅 test 相支持跳过
     # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
     my %deps = $phase eq 'test' ?? $dist.test-depends !! $dist.build-depends;
@@ -657,7 +664,7 @@ method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
     return unless @specs;
 
     my $resolver = RakuPM::Resolver.new(:repos(@!repos));
-    my @order = $resolver.resolve-all(@specs);
+    my @order = $resolver.resolve-all(@specs, :%pins);
     self!report-cycles($resolver.cycles);
     # 已被主链处理过（或正在处理）的跳过，防重复
     @order = @order.grep({ !%build-guard{"{.name}\0{.version}"} });
@@ -977,7 +984,7 @@ method !resolve-dist-for-spec(Str $spec, Str $eff = '' --> Hash) {
     die "无法从仓库读取 {$name} {$ver} 的元数据";
 }
 
-method resolve-deps-of(RakuPM::Distribution $dist --> List) {
+method resolve-deps-of(RakuPM::Distribution $dist, :%pins --> List) {
     my @specs;
     for $dist.depends.kv -> $module, $constraint {
         # 自己提供的模块不算外部依赖（有些包的 META6 会把自己提供的模块也写进 depends）
@@ -991,7 +998,7 @@ method resolve-deps-of(RakuPM::Distribution $dist --> List) {
     return () unless @specs;
 
     my $resolver = RakuPM::Resolver.new(:repos(@!repos));
-    my @order = $resolver.resolve-all(@specs);
+    my @order = $resolver.resolve-all(@specs, :%pins);
     self!report-cycles($resolver.cycles);
 
     # 目标包自己也提供某些模块。若依赖树里出现了另一个「提供同一模块」的发行版，
@@ -1153,9 +1160,9 @@ method clean(Bool :$all = False, Bool :$yes = False,
 
 # ============ 内部 ============
 
-method !resolve(Str $module, Str $constraint, Str $auth = '' --> List) {
+method !resolve(Str $module, Str $constraint, Str $auth = '', :%pins --> List) {
     my $resolver = RakuPM::Resolver.new(:repos(@!repos));
-    my @order = $resolver.resolve($module, $constraint, :auth($auth));
+    my @order = $resolver.resolve($module, $constraint, :auth($auth), :%pins);
     self!report-cycles($resolver.cycles);
     @order.List
 }

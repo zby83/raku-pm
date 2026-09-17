@@ -22,7 +22,7 @@ method install-from-git(Str $url,
                         Bool :$preserve-version = False,
                         Bool :$allow-test-failure = False,
                         Int :$test-jobs = 0, Int :$test-timeout = 0,
-                        RakuPM::InstallOptions :$opts --> Nil) {
+                        RakuPM::InstallOptions :$opts, :%pins --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
     # CLI 显式给了并发度 / 超时则覆盖环境变量里的值
@@ -41,7 +41,7 @@ method install-from-git(Str $url,
     my $cache-dir = self!ensure-git-clone($url);
     my $dist      = self!distribution-from-git($url, $cache-dir, :$preserve-version);
 
-    self!install-local-dist($dist, $cache-dir, "   ← git: $url", $o);
+    self!install-local-dist($dist, $cache-dir, "   ← git: $url", $o, :%pins);
 
     # 记录安装时对应的 git 提交号：self-upgrade 的「同版本不同内容」检测靠它
     # 判断「版本号没变但上游被强推 / 改写历史」—— 此时版本相同、内容已不同。
@@ -72,7 +72,7 @@ method install-from-dir(IO::Path $dir,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$allow-test-failure = False,
                         Int :$test-jobs = 0, Int :$test-timeout = 0,
-                        RakuPM::InstallOptions :$opts --> Nil) {
+                        RakuPM::InstallOptions :$opts, :%pins --> Nil) {
     my $path = $dir.absolute.IO;
     die "目录不存在：{$path}" unless $path.d;
 
@@ -89,7 +89,7 @@ method install-from-dir(IO::Path $dir,
         unless $meta.defined;
 
     my $dist = RakuPM::Distribution.from-meta-file($meta);
-    self!install-local-dist($dist, $path, "   ← 本地目录: {$path}", $o);
+    self!install-local-dist($dist, $path, "   ← 本地目录: {$path}", $o, :%pins);
 
     # 本地目录若是 git 工作树（开发者 `install .` 自装），记录 HEAD 提交号。
     # 这样 self-upgrade 能走「提交号一致即跳过」的快路径，而不是退化成
@@ -115,12 +115,12 @@ method !find-meta-file(IO::Path $dir --> IO::Path) {
 # $dist 是目标包，$source 是它的源码目录（clone 目录或本地目录），
 # $tag 只是打印时标注一下来源。
 method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $tag,
-                           RakuPM::InstallOptions $opts --> Nil) {
+                           RakuPM::InstallOptions $opts, :%pins --> Nil) {
     # --locked 要求锁文件已存在：没有锁直接报错（git / 本地目录安装同样受保护）。
     self!assert-lock-exists($opts.locked);
 
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
-    my @deps  = self.resolve-deps-of($dist);
+    my @deps  = self.resolve-deps-of($dist, :%pins);
     # 目标包接在最后 —— 它不在仓库里，Resolver 看不见它
     my @order = (|@deps, $dist);
 
@@ -145,7 +145,7 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
     # 目标包的源码目录不在仓库里，用调用方给的这份
     my %override = "{ $dist.name }\0{ $dist.version }" => $source;
     # 注意这里显式传 %()：目标包自己要走完整构建/测试，不是「已在主链处理过」。
-    self!install-chain(@order, %override, %(), $opts);
+    self!install-chain(@order, %override, %(), $opts, :%pins);
 
     self.lock.write(@order, :store(self.store));
     say "✓ 完成。锁文件已更新：{self.lock-path}";
