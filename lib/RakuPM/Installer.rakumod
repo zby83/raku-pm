@@ -52,6 +52,15 @@ has      %!tx;               # 当前事务：{ id, dir, label, before(账本快
 has      @!tx-installed;     # 本次事务装进 CUR 的 { name, version }
 has      @!tx-bins;          # 本次事务新建的 bin 文件（回滚时删掉）
 
+# ---- 整树事务化：单一整树暂存 CUR（target/stage/pending）----
+# 安装链期间，所有包先装进这一个【共享】暂存 CUR，测试也在这里跑；
+# 整条链全过之后，才由 promote-pending 原子晋升到真实 CUR（target/site）。
+# 这样：① 测试失败 / 进程中断时，真实 CUR 与账本【自始未被触碰】，无需逐个回滚；
+#        ② 晋升只在「全部通过」后发生，天然全有或全无。
+has $!pending;          # 暂存 CUR（惰性创建）
+has Str $!pending-spec; # 暂存 CUR 的 inst# 前缀串
+has @!pending;          # 暂存清单：%( dist => RakuPM::Distribution, source => Str )
+
 # ============ 对外接口 ============
 
 # Raku 侧的仓库目录，也是用户要加进 RAKULIB 的那个路径
@@ -60,7 +69,21 @@ method repo-prefix(--> IO::Path) { $!target.add('site') }
 # 用户要把这个串加进 RAKULIB 才能 use 到装好的包。
 # `inst#` 前缀是必须的：它告诉 Rakudo「按 Installation 仓库解析这个目录」，
 # 否则会被当成普通文件仓库，多版本元数据就读不出来了。
-method raku-lib-spec(--> Str) { 'inst#' ~ self.repo-prefix.absolute }
+#
+# 用户要把这个串加进 RAKULIB 才能 use 到装好的包。它【始终只返回真实 CUR】——
+# 整树事务化期间也不例外：构建 / 测试子进程需要的「暂存 CUR」由独立的
+# pending-lib-spec 另给，绝不与本串拼接（Rakudo 不会把含空格的 -I 参数拆成两条
+# 包含路径，0.60.0 修复：早先空格拼接导致暂存 CUR 从未生效）。standalone 的
+# `raku-pm build / test .` 不开启事务，pending 未激活，pending-lib-spec 返回空串。
+method raku-lib-spec(--> Str) {
+    'inst#' ~ self.repo-prefix.absolute
+}
+
+# 整树事务化期间（pending CUR 已激活）返回【暂存 CUR 的 inst# 前缀】，
+# 否则空串。Builder 与 Tester 把它作为【独立 -I】注入子进程——构建 / 测试
+# 期间，新装进暂存的依赖（尚未晋升到真实 CUR）才能被解析到，且本包（native
+# 包）的 %?RESOURCES 也只在从 CUR 加载时才被填充。
+method pending-lib-spec(--> Str) { $!pending-spec // '' }
 
 # zef 同款 bin 目录：仓库链上 basename 为 site 的 Installation 仓库的 bin/。
 # zef 装包时把 bin wrapper 放进 <rakudo>/share/perl6/site/bin/ —— 这个目录在
@@ -238,6 +261,88 @@ method stage(RakuPM::Distribution $dist --> Str) {
 method cleanup-stage(RakuPM::Distribution $dist --> Nil) {
     my $sp = $!target.add('stage').add("{$dist.name}-{$dist.version}");
     rm-tree($sp);
+}
+
+# ============ 整树事务化：暂存 CUR 与原子晋升 ============
+#
+# 设计（区别于 0.59.0 的逐包即时激活）：安装链期间所有包只进「整树暂存 CUR」
+# target/stage/pending，测试也在那里跑；整条链全过之后，promote-pending 才把
+# 它们逐个正式 install 到真实 CUR + 账本 + bin。好处：
+#   · 失败 / 进程中断 → 真实 CUR 与 installed.json 自始未被触碰，只需丢弃暂存，
+#     无需逐个回滚（0.59.0 的失败路径因缺 cleanup-stage-all 直接崩、且从不回滚）。
+#   · 晋升只在「全部通过」后发生，天然全有或全无（P6 原子语义的真正落地）。
+
+# 当前事务嵌套深度（0 = 没有打开的事务）。Client 用它判断自己是「最外层」还是
+# 「内层复用」，从而决定晋升 / 清理只由最外层执行一次。
+method transaction-depth(--> Int) { $!tx-depth }
+
+# 整树暂存 CUR 的 inst# 前缀串，惰性创建该 CUR。安装链上第一个 install-pending
+# 之前就可能需要它（测试 @inc 要引用），所以这里确保目录与 CUR 已就绪；
+# 每次安装开新暂存（先清空旧目录，避免上一轮 / 上次崩溃留下的半截 CUR 干扰）。
+method pending-cur-spec(--> Str) {
+    unless $!pending-spec.defined {
+        my $dir = $!target.add('stage').add('pending');
+        try rm-tree($dir);
+        mkdir-p($dir);
+        $!pending = CompUnit::Repository::Installation.new(prefix => $dir.absolute);
+        $!pending-spec = 'inst#' ~ $dir.absolute;
+    }
+    $!pending-spec
+}
+
+# 把包装进【整树暂存 CUR】，不写账本、不装 bin、不进 @!tx-installed（晋升时才做）。
+# 整条链测试通过后才由 promote-pending 晋升到真实 CUR。同一 (name,version) 只
+# 暂存一次（跨嵌套子链去重，避免重复晋升）。
+method install-pending(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
+    return unless $!store.has($dist.name, $dist.version);
+    my $key = "{$dist.name}\0{$dist.version}";
+    return if @!pending.first({ "{.<dist>.name}\0{.<dist>.version}" eq $key });
+    my $dir  = $!store.path-for($dist.name, $dist.version);
+    my $meta = $dir.add('META6.json');
+    return unless $meta.e;
+    # 确保暂存 CUR 已创建（顺便拿到 $!pending）
+    my $cur = self.pending-cur-spec;
+    # 同版本重暂存前先摘掉暂存 CUR 里的旧条目（--force 重装场景）
+    for $!pending.installed.grep({
+            (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
+    }) -> $old {
+        try $!pending.uninstall($old);
+    }
+    my $d6 = Distribution::Path.new($dir, :meta-file($meta));
+    $!pending.install($d6, :force, :precompile(False));
+    @!pending.push(%( dist => $dist, source => $source ));
+}
+
+# 原子晋升：把整树暂存里的所有包，逐个用正式 install 落到真实 CUR + 账本 + bin。
+# 只在「整条链测试全过」后由最外层事务调用一次。若中途失败，调用方会触发
+# rollback-transaction 把已写入真实 CUR 的部分摘掉（install 会记 @!tx-installed）。
+method promote-pending(--> Nil) {
+    return unless @!pending.elems;
+    for @!pending -> %e {
+        self.install(%e<dist>, :source(%e<source> // ''));
+    }
+    @!pending = ();
+}
+
+# 清空整个 target/stage/（含整树暂存 CUR pending 与历史遗留的 per-package 暂存），
+# 并复位暂存状态。成功晋升后、以及任何失败路径都会调用——保证暂存目录不论
+# 成败都被清干净（0.59.0 漏定义此方法，失败路径会先因「找不到方法」崩溃，且从未
+# 真正回滚；0.60.0 与整树事务化一并补上）。
+method cleanup-stage-all(--> Nil) {
+    self!reset-pending;
+    try rm-tree($!target.add('stage'));
+}
+
+# 仅丢弃整树暂存 CUR（失败路径用）：真实 CUR 自始未动，只需把 pending 删掉。
+method discard-pending(--> Nil) {
+    self!reset-pending;
+    try rm-tree($!target.add('stage').add('pending'));
+}
+
+method !reset-pending(--> Nil) {
+    $!pending      = Nil;
+    $!pending-spec = Str;
+    @!pending      = ();
 }
 
 # 注：递归删除 / 复制 / 遍历已统一到 RakuPM::Fs（原先本类私有一份，

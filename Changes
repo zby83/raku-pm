@@ -25,6 +25,23 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.60.0 - 2026-09-18
+
+彻底事务化安装 + 修复整树暂存 CUR 未被注册为包含路径（minor：改变安装期间的落盘时序，对外行为等价）
+
+- **整树事务化安装落地**：安装链期间所有包只装进共享的「整树暂存 CUR」（`target/stage/pending`），
+  测试也在那里跑；整条链全部通过后才由 `promote-pending` 一次性原子晋升到真实 CUR + 账本 + bin。
+  失败 / 进程中断时真实 CUR 与 `installed.json` 自始未被触碰，只需丢弃暂存（`discard-pending`），
+  无需逐个回滚——原子「全有或全无」语义真正落地（与 0.59.0 的逐包即时激活对比）。
+- **修复 P0：`cleanup-stage-all` 从未定义**：0.59.0 的失败路径会因「找不到方法」先崩溃、且从不回滚。
+  0.60.0 补齐 `cleanup-stage-all` 等整树暂存方法（`pending-cur-spec` / `install-pending` /
+  `promote-pending` / `discard-pending` / `!reset-pending`），保证暂存目录不论成败都被清干净。
+- **修复构建/测试子进程找不到暂存依赖**：原先把暂存 CUR 与真实 CUR 用空格拼成一个串塞进
+  `raku-lib-spec`，但 `Builder` 与 `Tester` 把它当【单条】`-I` 传入，Rakudo 不会拆分空格串，
+  导致暂存 CUR 从未生效——构建期 `use` 不到刚暂存的 `build-depends`（`t/build.t` 必现回归）。
+  现改为 `raku-lib-spec` 恒返回真实 CUR，新增独立的 `pending-lib-spec`，由 Builder / Tester
+  注入为【独立 `-I`】（排在真实 site 之前）。`t/build.t` 由此恢复全绿。
+
 ## 0.59.0 - 2026-09-18
 
 安装健壮性与缓存回收（minor：改变清理/回收语义，无破坏性接口变更）

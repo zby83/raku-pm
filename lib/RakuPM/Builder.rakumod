@@ -82,18 +82,25 @@ method facts(IO::Path $source, RakuPM::Distribution $dist,
 # :repo-spec 传 Installer.raku-lib-spec（inst#<target>/site）——
 # Build 脚本里 use 的依赖（如 LibraryMake）从这里加载：自底向上安装保证了
 # 该包的 runtime 依赖此刻已经装好。
+# :pending-spec 传 Installer.pending-lib-spec（整树事务化期间的暂存 CUR）——
+# 它必须作为【独立的 -I】注入，排在真实 site 之前：构建依赖（build-depends）
+# 此刻只装进了暂存 CUR、尚未晋升，若不单独给这条 -I，构建脚本 `use` 不到它
+#（0.60.0 修复：早先把它与 repo-spec 用空格拼成一个串，Rakudo 不会拆分，
+# 导致暂存依赖在构建子进程里解析不到）。
 method run(RakuPM::Distribution $dist, IO::Path $source,
-           Str :$repo-spec = '', Bool :$quiet = False --> Bool) {
+           Str :$repo-spec = '', Str :$pending-spec = '',
+           Bool :$quiet = False --> Bool) {
 
     my $bf = self.build-file($source);
     my $bn = self.builder-name($dist);
     return True unless $bf.defined || $bn ne '';
     die "构建目标目录不存在：{$source}" unless $source.d;
 
-    # -I 搜索路径：包自己的 lib + 已装依赖所在的 site 仓库
+    # -I 搜索路径：包自己的 lib + 暂存 CUR（构建依赖所在）+ 已装依赖所在的 site 仓库
     my $lib = $source.add('lib');
     my @inc;
     @inc.push('-I', $lib.Str) if $lib.d;
+    @inc.push('-I', $pending-spec) if $pending-spec ne '';
     @inc.push('-I', $repo-spec) if $repo-spec ne '';
 
     my ($cmd, $label);

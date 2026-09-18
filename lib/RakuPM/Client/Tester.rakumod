@@ -73,7 +73,7 @@ unit role RakuPM::Client::Tester;
 # 任一测试失败即中止安装（除非调用方已传 :no-test 跳过，或 :allow-test-failure
 # 软通过 —— 后者只打 warning 不中断，给已知平台 bug 留逃生口）。
 method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
-                  Bool :$allow-test-failure = False, Str :$stage-spec = '' --> Nil) {
+                  Bool :$allow-test-failure = False --> Nil) {
     my @tests = self.test-files($source);
     return unless @tests.elems;
 
@@ -94,15 +94,20 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     my $lib       = $source.add('lib');
     # 依赖从 CUR::Installation 里加载（inst# 前缀不可省，否则读不到多版本元数据）
     my $repo-spec = self.installer.raku-lib-spec;
+    # 整树事务化期间的暂存 CUR：构建/测试期间所有包（含其依赖）都只装进它、
+    # 尚未晋升到真实 site。必须把它的 inst# 前缀作为【独立 -I】放在最前——
+    # ① 本包（native 包）只有从 CUR 加载时 %?RESOURCES 才被填充，平铺 -I lib
+    #    加载时 %?RESOURCES 是 Nil，native 包 is native(Nil) 会报
+    #    "expected IO::Path but got Slip (Empty)"（GDBM 现场）；② 本包的运行时/
+    #    测试依赖若此刻只在暂存 CUR 里（尚未晋升），也必须从这里解析。
+    # 事务未开启（standalone `raku-pm test .`）时 pending 为空串，不注入，
+    # 退回原 -I lib + 真实 site 行为（零行为变化）。
+    my $pending   = self.installer.pending-lib-spec;
 
-    # @inc 顺序很关键：若传入了 stage-spec（包已被暂存进一个 CUR），必须把
-    # `inst#<stage>` 放在【最前】，让测试用例里的 `use <本包>` 优先从 CUR 解析
-    # —— 只有这样 %?RESOURCES 才会被填充。平铺 `-I lib` 加载时 %?RESOURCES 是
-    # Nil，native 包 `is native(Nil)` 在调用时报 "expected IO::Path but got
-    # Slip (Empty)"（正是 GDBM 现场）。zef 也是先把包装进 CUR 再跑测试。
-    # 其余路径保持原样：源码 lib、t/lib、最终 target CUR（inst#）。
+    # @inc 顺序很关键：pending CUR（若有）放在【最前】，让 `use <本包>` 与依赖都
+    # 优先从暂存 CUR 解析；其余路径保持原样：源码 lib、t/lib、最终 target CUR（inst#）。
     my @inc;
-    @inc.push('-I', $stage-spec) if $stage-spec.chars;
+    @inc.push('-I', $pending) if $pending.chars;
     @inc.push('-I', $lib.Str);
     @inc.push('-I', $source.add('t/lib').Str) if $source.add('t/lib').d;
     @inc.push('-I', $repo-spec);

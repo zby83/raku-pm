@@ -389,10 +389,14 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 # !ensure-phase-deps 就真漏过）。见 RakuPM::InstallOptions。
 method !install-chain(@order, %source-override, %build-guard,
                       RakuPM::InstallOptions $opts, :%pins) {
-    # ---- P6 原子安装：整条链当一个事务 ----
-    # 任何一个包失败（构建/测试/激活/写账本），都把 target 恢复成本次操作前的
-    # 样子，而不是留下「装了一半」的坏状态。成功则落一个世代，可 `raku-pm rollback`
-    # 退回。事务可嵌套：链上装 git 依赖时会递归回到这里，只有最外层那次真正开世代。
+    # ---- P6 原子安装 + 整树事务化 ----
+    # 整条链先把所有包装进【整树暂存 CUR】（target/stage/pending），测试也在
+    # 那里跑；只有【全部通过】后才由 promote-pending 一次性原子晋升到真实
+    # CUR + 账本 + bin。期间真实 CUR / installed.json 【自始未被触碰】—— 任一包
+    # 失败或进程中断，直接丢弃暂存即可，无需逐个回滚（崩溃-safe）。成功则落一个
+    # 世代，可 `raku-pm rollback` 退回。事务可嵌套：最外层那次才真正开世代 /
+    # 晋升 / 清理，内层复用外层事务。
+    my $outer = $!installer.transaction-depth == 0;
     $!installer.begin-transaction();
     my $failure;
     {
@@ -400,17 +404,29 @@ method !install-chain(@order, %source-override, %build-guard,
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
-        $!installer.cleanup-stage-all;   # 不论成败，暂存 CUR 必须清干净
+        # 失败：真实 CUR 未被触碰，只需丢弃暂存；rollback 仅清事务状态
+        #（无真实改动可撤，但会丢弃本次的世代目录、复位账本快照）。
+        $!installer.discard-pending;
         $!installer.rollback-transaction();
         $failure.rethrow;
+    }
+    # 整树全过 → 原子晋升到真实 CUR（仅最外层执行一次；内层复用外层事务）。
+    if $outer {
+        try {
+            $!installer.promote-pending;
+            CATCH { default { $failure = $_ } }
+        }
+        if $failure.defined {
+            # 晋升中途失败：已写入真实 CUR 的部分由 rollback 摘掉。
+            $!installer.discard-pending;
+            $!installer.rollback-transaction();
+            $failure.rethrow;
+        }
+        $!installer.cleanup-stage-all;   # 晋升完成，清暂存目录
     }
     # 自底向上的顺序里最后一个就是本次的【目标包】（依赖都在它前面）。
     # 把它标成 explicit —— 用户点名要的；其余保持 dependency（依赖拉进来的）。
     # 卸载时的依赖回收靠这个区分：只回收 dependency 且已无人依赖的孤儿。
-    #
-    # 依赖子链的 mark-explicit 见 !ensure-phase-deps / !ensure-git-deps：
-    # 那边传 $opts.with(:mark-explicit(False))，因为 MakeFromJSON 这类包是
-    # 「为了构建别人才装」的，标成 explicit 会导致卸掉 GDBM 之后它永远回收不掉。
     $!installer.mark-explicit(@order[*-1].name) if @order.elems && $opts.mark-explicit;
     $!installer.commit-transaction();
 }
@@ -469,7 +485,6 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         # ---- 跳过规则 2：store 里已有完整条目 → 跳过构建与测试 ----
         # 入库的前提就是构建和测试都通过了，再来一遍纯属浪费时间。
         # （--force 时照常全跑，用于「我就是想重验一遍」。）
-        my $stage-spec = '';   # 测试用暂存 CUR 的 inst# 前缀（见下面 else 分支）
         # 构建事实：交给 Store.put 落成条目的 build.json 旁车（见 RakuPM::Builder.facts）
         my %build = %();
         if $readmit || !$opts.force && $!store.has($dist.name, $dist.version) {
@@ -489,6 +504,10 @@ method !install-chain-inner(@order, %source-override, %build-guard,
                 say "==> 已在存储中：{$dist.name} {$dist.version}"
                   ~ "（跳过构建与测试，--force 强制重跑）";
             }
+            # 整树事务化：即便本分支跳过构建与测试，也要把包装进整树暂存 CUR，
+            # 否则整链通过后晋升会漏掉它（与「即时 install 到真实 CUR」的旧行为
+            # 在最终落地结果上一致，只是推迟到晋升阶段）。
+            $!installer.install-pending($dist, :source($source.absolute));
         }
         else {
             # git URL 依赖先进场：build 与 test 都可能要 use 它们（Draku 案例）
@@ -510,39 +529,29 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             # :from<native> 检查同一开关）。
             self!check-runtime-native-libs($dist, $source) unless $opts.no-native-check;
 
-            # 测试前把包暂存进一个【临时 CUR】：native 包靠 %?RESOURCES 找动态库，
-            # 而 %?RESOURCES 只在模块从 CUR 加载时才被填充（平铺 -I lib 加载时
-            # 它是 Nil → is native(Nil) 在调用时报 Slip (Empty)，正是 GDBM 现场）。
-            # zef 也是先把包装进 CUR 再跑测试，这里照做。仅对声明了 resources /
-            # native-libs 的包做（其余包走原 -I lib 路径，零行为变化）。
-            # 暂存失败则退回 -I lib 旧行为（best-effort，不影响非 native 包）。
-            if $dist.resources || $dist.native-libs {
-                # 测试前先摘掉 site 里同名同版的旧副本：那份可能是上一轮留下的
-                # 半截状态（sources 在、dist 丢了），会被 `use` 解析到、让
-                # %?RESOURCES 指向不存在的 site/dist/<id>。摘掉后测试才会打到
-                # 我们刚建好的暂存 CUR 上；装完会重新写回（install 里也有一次清理）。
-                $!installer.purge-cur-entry($dist);
-                $stage-spec = $!installer.stage($dist);
-            }
+            # 整树事务化：本包装进【整树暂存 CUR】（target/stage/pending），不写
+            # 真实 CUR / 账本。测试从暂存 CUR 加载（native 包才能拿到
+            # %?RESOURCES），依赖也优先从暂存 CUR 解析——二者由 Tester 通过独立的
+            # pending-lib-spec（pending 激活时恒非空）注入 @inc 最前实现，不再依赖
+            # 把 pending 拼进 raku-lib-spec（那会被 Rakudo 当单条 -I 吞掉，0.60.0 修复）。
+            # 整条链全过后才由 promote-pending 原子晋升到真实 CUR。
+            $!installer.install-pending($dist, :source($source.absolute));
 
-            # 测试：在源码目录上跑 t/，但本包优先从暂存 CUR 加载（见 Tester @inc 顺序）
+            # 测试：在源码目录上跑 t/，本包与依赖都优先从暂存 CUR 加载（见 Tester @inc 顺序）
             unless $opts.no-test {
                 # 测试依赖（test-depends）必须在跑测试前可用：典型如 Test::META，
                 # 只在测试期被 use，装完即可回收。与 build-depends 同思路——自底向上，
                 # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
                 # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
                 self!ensure-phase-deps($dist, %build-guard, 'test', $opts, :%pins);
-                self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure),
-                               :$stage-spec);
+                self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure));
             }
         }
 
-        # 激活：交给 CUR::Installation 装进 target/site。
-        # 它 install 时默认 :precompile，预编译由 Rakudo 自己管，
-        # 不需要我们再跑一次 `raku -M<mod>`（那是平铺 lib/ 时代的土办法）。
-        $!installer.install($dist, :source($source.absolute));
-        $!installer.cleanup-stage($dist) if $stage-spec.chars;
-        say "==> 已激活 {$dist.name} {$dist.version}";
+        # 事务化激活：本包已装进整树暂存 CUR（install-pending），不再直接写真实
+        # CUR / 账本——失败时真实 CUR 自始未被触碰，无需逐个回滚。整链全过后由
+        # promote-pending 一次性原子晋升到真实 CUR。
+        say "==> 已暂存 {$dist.name} {$dist.version}（待整链通过后晋升）";
     }
 }
 
@@ -611,7 +620,9 @@ method !build-phase(RakuPM::Distribution $dist, IO::Path $source, %build-guard,
         return $!builder.facts($source, $dist, :mode('skipped-no-build'));
     }
     self!ensure-phase-deps($dist, %build-guard, 'build', $opts, :%pins);
-    my $ok = $!builder.run($dist, $source, :repo-spec($!installer.raku-lib-spec));
+    my $ok = $!builder.run($dist, $source,
+                           :repo-spec($!installer.raku-lib-spec),
+                           :pending-spec($!installer.pending-lib-spec));
     die "构建失败：{$dist.name} {$dist.version}（--no-build 可跳过构建阶段）"
         unless $ok;
     $!builder.facts($source, $dist, :mode('built'), :ran, :ok($ok));
@@ -1093,7 +1104,8 @@ method build-dir(IO::Path $dir --> Nil) {
     # repo-spec 传 inst#<target>/site：Build 脚本里 use 的依赖（LibraryMake 这类）
     # 从已装的 CUR 里加载 —— 与安装链里跑构建时用的是同一个规格串。
     my $ok = self.builder.run($dist, $path,
-                              :repo-spec(self.installer.raku-lib-spec));
+                              :repo-spec(self.installer.raku-lib-spec),
+                              :pending-spec(self.installer.pending-lib-spec));
     die "构建失败：{$dist.name} {$dist.version}（细节见上方输出）" unless $ok;
     say "✓ 构建成功：{$dist.name} {$dist.version}";
 }
