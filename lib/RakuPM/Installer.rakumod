@@ -332,8 +332,8 @@ method rollback-transaction(--> Nil) {
 # 账本里有、但 CUR 里没有的版本 → 从 store 装回（best-effort）。
 #
 # 【只补「激活版本」，绝不按 versions[] 逐个补】
-# 账本的 versions[] 是「这个包装过的所有版本」的【历史】，里面很多版本早就不在
-# CUR 里了 —— 最典型的就是 raku-pm 自己：每次 self-upgrade 都往里加一条。
+# 账本的 versions[] 现在只镜像 CUR 的【当前激活集】（不再存历史，见 !record），
+# 所以这里本就只会碰到激活版本；按它装回不会把历史版本重装一遍。
 # 若按 versions[] 逐个装回，就会把历史上每个版本都重装一遍：
 #   · 每装一次就重写一遍 bin wrapper（自包含 wrapper 带版本号）→ 输出刷屏，
 #     看着像死循环（zby 的 LibXML 现场：构建失败后回滚，刷了几十行

@@ -400,6 +400,7 @@ method !install-chain(@order, %source-override, %build-guard,
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
+        $!installer.cleanup-stage-all;   # 不论成败，暂存 CUR 必须清干净
         $!installer.rollback-transaction();
         $failure.rethrow;
     }
