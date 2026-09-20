@@ -924,6 +924,111 @@ method verify-all(Bool :$content-only = False, Bool :$fix = False --> Nil) {
            ~ "其余需重装对应包（raku-pm install <包> --force）" if $fixable;
     }
 }
+
+# `raku-pm doctor` —— 一次性体检：把「装了却 use 不到 / 敲到旧版」这类隐晦排障
+# 收敛成一条命令。只读、不改任何东西，纯检查 + 给修复建议。教学价值高：
+# 它把 RAKULIB / PATH 顺序 / 残留 mock / 账本-CUR 一致性 / rakudo 版本这些散落
+# 的知识点显式串成一份清单。
+method doctor(--> Nil) {
+    my $spec     = self.installer.raku-lib-spec;   # 期望的 inst#<target>/site
+    my $bin-path = self.target.add('bin').absolute;
+    my @issues;                                    # 收集问题，最后给总评
+
+    # ---- 1. RAKULIB 是否指向我们的 site ----
+    say "〔1/5〕RAKULIB（让 raku 找得到已装包）";
+    my $rakulib = %*ENV<RAKULIB> // '';
+    if !$rakulib.chars {
+        say "  ✗ 未设置 RAKULIB —— 已装的包 raku 一个都找不到";
+        say "      修复：raku-pm env  然后按提示设置（或 eval \"\$(raku-pm shell)\"）";
+        @issues.push('RAKULIB 未设置');
+    }
+    elsif $rakulib !~~ / $spec / {
+        say "  ⚠ RAKULIB 已设，但不含本前缀的 site：{$rakulib}";
+        say "      期望包含：$spec";
+        say "      修复：raku-pm env  重新设置";
+        @issues.push('RAKULIB 未指向本前缀');
+    }
+    else {
+        say "  ✓ RAKULIB 已正确指向本前缀 site";
+    }
+
+    # ---- 2. PATH 顺序（<target>/bin 是否排在 rakudo site/bin 之前）----
+    say "";
+    say "〔2/5〕PATH（敲 raku-pm 实际跑哪一份）";
+    my @cands = self.detect-bin-on-path('raku-pm');
+    if !@cands.elems {
+        say "  ⚠ PATH 里没有 raku-pm —— 敲 `raku-pm` 会找不到命令";
+        say "      修复：把 $bin-path 加到 PATH 最前（raku-pm env）";
+        @issues.push('PATH 缺 raku-pm');
+    }
+    else {
+        my $first = @cands[0];
+        if $first<ours> {
+            say "  ✓ 实际执行的是本前缀的 raku-pm（{$first<path>}）";
+        }
+        else {
+            say "  ⚠ 实际执行的是【别的】副本（被它遮蔽）：{$first<path>}";
+            say "      本前缀的 wrapper 在：$bin-path（需把它放到 PATH 最前）";
+            @issues.push('raku-pm 被别的副本遮蔽');
+        }
+        # 断链 / 不存在的旧 wrapper
+        for @cands.grep({ !.<ours> && .<status> ~~ any('broken-symlink','missing') }) -> %c {
+            say "  ⚠ 有断链 / 不存在的旧 wrapper：{%c<path>}（建议手动删除）";
+            @issues.push('存在断链的旧 wrapper');
+        }
+    }
+
+    # ---- 3. 残留 mock（target/stage 是否非空）----
+    say "";
+    say "〔3/5〕残留暂存（中断的安装遗留）";
+    my $stage = self.target.add('stage');
+    my $stage-kids = ($stage.e ?? try { $stage.dir.elems } !! 0) // 0;
+    if $stage-kids > 0 {
+        say "  ⚠ target/stage 存在且非空（{$stage-kids} 个条目）—— 多半是上次安装中断遗留";
+        say "      正常安装结束后它会自动清空；残留说明某次安装没干净收尾。";
+        say "      修复：raku-pm clean  或手动删除 {$stage.absolute}";
+        @issues.push('target/stage 残留');
+    }
+    else {
+        say "  ✓ 没有残留暂存（target/stage 不存在或为空）";
+    }
+
+    # ---- 4. 账本 ↔ CUR 一致性 ----
+    say "";
+    say "〔4/5〕账本 ↔ CUR 一致性";
+    my @consistency = self.installer.consistency-issues;
+    if !@consistency.elems {
+        say "  ✓ 账本与 site 里的 CUR 完全一致";
+    }
+    else {
+        my $f = @consistency.grep({ .<fixable> }).elems;
+        say "  ✗ 发现 {@consistency.elems} 处不一致（其中 {$f} 处 --fix 可自动修）";
+        for @consistency.head(5) -> %i {
+            say "      · {%i<name>} {%i<version>}：{%i<detail>}";
+        }
+        say "      修复：raku-pm verify --fix   （其余需 raku-pm install <包> --force）";
+        @issues.push('账本/CUR 不一致');
+    }
+
+    # ---- 5. rakudo / 编译器版本 ----
+    say "";
+    say "〔5/5〕运行环境";
+    say "  · rakudo：{$*RAKU.version}";
+    say "  · 编译器：{$*RAKU.compiler.version}（{$*RAKU.compiler.name}）";
+    say "  · 虚拟机：{$*VM.name} {$*VM.version}";
+    say "  · 平台：{kernel-name()} / {distro-name()}";
+    say "  · 离线模式：{ offline() ?? '已开启（--offline / RAKUPM_OFFLINE）' !! '未开启' }";
+
+    # ---- 总评 ----
+    say "";
+    if @issues.elems {
+        say "总评：发现 {@issues.elems} 项需关注 —— { @issues.join('、') }";
+        say "（以上均为本地检查，未做任何修改；逐项按提示修复即可）";
+    }
+    else {
+        say "总评：✓ 一切正常，环境健康。";
+    }
+}
 # :$version 为空 → 整包卸载（所有版本）；指定 → 只卸那一个版本，其余保留。
 # :$force     明知道还有包依赖它也照卸（会留下坏掉的依赖，自己负责）。
 # :$recursive 把依赖它的包也一并卸掉。

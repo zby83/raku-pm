@@ -854,6 +854,61 @@ method upgrade-all(Bool :$dry = False --> Nil) {
     }
 }
 
+# `raku-pm outdated` —— 列出已装包中可升级的（当前激活版本 → 生态里的最新版本）。
+# 只读：不联网安装、不改账本、不进写锁；纯对比，对应 `npm outdated` /
+# `apt list --upgradable`。离线或生态里找不到某包的版本时跳过并说明，不报错。
+method outdated(--> Nil) {
+    # 直接读账本（不经过 reconcile-installed，避免这个只读命令顺手改写账本）
+    my @entries = $!installer.list-installed;
+    my @names   = @entries.map({ $_<name> }).unique.sort;
+
+    unless @names.elems {
+        say "还没有通过 raku-pm 安装任何包。";
+        return;
+    }
+
+    my (@rows, @skipped);
+    for @names -> $n {
+        my $e = @entries.first({ $_<name> eq $n });
+        # 源码 / git 装的包不在任何仓库里，无从判断「最新版本」——跳过
+        if $e && ($e<source> // '').chars {
+            @skipped.push($n);
+            next;
+        }
+        my $current = $!installer.installed-version($n);
+        # 生态里的最新版本：离线 / 索引未刷新 / 名字不在任何仓库时都会失败，
+        # 这些都不是 outdated 的错，静默跳过（不污染「可升级」列表）。
+        my $latest;
+        try { $latest = self!latest-version-of($n) }
+        if $!.defined || !$latest.defined {
+            @skipped.push($n);
+            next;
+        }
+        my $cmp = RakuPM::Version.from-string($latest).cmp(
+                      RakuPM::Version.from-string($current));
+        if $cmp == More {
+            @rows.push: %(:name($n), :current($current), :latest($latest));
+        }
+    }
+
+    if @rows.elems {
+        say "可升级的包（{@rows.elems} 个）：";
+        for @rows.sort(*<name>) -> %r {
+            # 用 %-Ns 左对齐（Raku 字符串无 .pad 方法，踩过）
+            say "  {%r<name>.fmt('%-28s')} {%r<current>.fmt('%-12s')} → {%r<latest>}";
+        }
+        say "";
+        say "升级全部：raku-pm upgrade";
+        say "升级单个：raku-pm upgrade <包名>";
+    }
+    else {
+        say "全部已是最新（raku-pm 管理的包）。";
+    }
+    if @skipped.elems {
+        say "（跳过 {@skipped.elems} 个：源码安装 / 生态里找不到，可 `raku-pm upgrade` 看详情）";
+    }
+}
+
 # 该包已装的、比 $version 更高的版本（降级时要处理的对象）
 method !installed-higher-than(Str $name, Str $version --> List) {
     my $t = RakuPM::Version.from-string($version);

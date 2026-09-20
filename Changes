@@ -25,6 +25,25 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.60.2 - 2026-09-18
+
+新增三个只读命令（均不进写锁、不改账本、不改 CUR；patch：纯能力扩展，对外事务化核心不变）
+
+- **`outdated`**：列出 raku-pm 管理的、生态里有更高版本的已装包（`当前 → 最新`），
+  并标注「源码安装 / 生态里找不到」的跳过项。刻意**绕过** `reconcile-installed`
+  直接读账本，避免只读命令顺手改写账本。
+- **`doctor`**：综合体检 5 小节——RAKULIB 指向、PATH 中 raku-pm 是否被遮蔽、
+  `target/stage` 残留暂存、账本↔CUR 一致性（`consistency-issues`）、运行环境
+  （Rakudo/VM/平台），最后给总评。契合「教学型」定位，排障友好。
+- **`completions`**：生成 bash / zsh / fish / PowerShell 的补全脚本并打到 stdout
+  （`raku-pm completions <shell>`，或 `--shell=<shell>`），可直接 `eval` 或落地到
+  shell 的 completion 目录。
+
+**命令清单 / 旗标单一事实来源重构**：把原来散落在 `allowed-flags` 内的局部
+`%per` 提升为文件级 `my %CMD_FLAGS`（命令→旗标白名单的唯一来源）；`allowed-flags`
+改为从它读取；新增命令/选项只需改 `%CMD_FLAGS` 一处，`completions` 自动同步。
+顺手修掉 bash 补全公共旗标重复追加的 bug。
+
 ## 0.60.1 - 2026-09-20
 
 收敛旧的每包独立暂存进整树事务化路径（patch：内部清理，对外行为不变）
