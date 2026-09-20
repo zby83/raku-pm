@@ -79,9 +79,10 @@ method modify-existing(Str $name, &fn --> Bool) {
 }
 
 # 删条目：$version 为空 → 该发行版整条移除（所有版本）；
-# 指定版本 → 只去掉那一个版本，其余保留（多版本共存下这是常见需求：
-# 只想清掉某个出问题的版本，而不是把整个包连根拔起）。
-# 版本比较走 semver：用户写 `:ver<1.0>` 应匹配已装的 1.0.0，字符串 ne 会漏掉。
+# 指定版本/范围 → 只去掉满足约束的版本，其余保留（多版本共存下这是常见需求：
+# 只想清掉某个出问题的版本，而不是把整个包连根拔起；范围则一次清一批）。
+# 版本比较走 semver 约束（RakuPM::Version.satisfies）：精确串退化为单版本匹配，
+# "<1.0" / "^1.0" / "~1.2" 这类范围会摘掉所有满足的版本。
 method remove(Str $name, Str :$version = '' --> Nil) {
     my $ver = $version.trim;
     my @remaining;
@@ -92,8 +93,7 @@ method remove(Str $name, Str :$version = '' --> Nil) {
         }
         next unless $ver.chars;             # 目标包 + 整包卸载 → 这条直接丢弃
         my @vs = self.versions-of(%e)
-                     .grep({ RakuPM::Version.from-string($_)
-                                .cmp(RakuPM::Version.from-string($ver)) != Same });
+                     .grep({ !RakuPM::Version.from-string($_).satisfies($ver) });
         if @vs.elems {
             my %kept = %e;
             %kept<versions> = @vs.List;

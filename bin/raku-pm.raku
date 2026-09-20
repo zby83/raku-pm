@@ -1130,6 +1130,8 @@ sub MAIN(*@args, *%early) {
             # 属于破坏性的隐式行为。要卸自己就显式写出名字。
             die "请指定要卸载的模块名，例如：raku-pm uninstall Foo\n"
               ~ "  只卸某个版本：raku-pm uninstall Foo --version=0.1\n"
+              ~ "  卸一批（semver 范围）：raku-pm uninstall Foo --version='<1.0'\n"
+              ~ "    （也支持区间 >=1.0,<2.0、通配 *、以及 npm 风格糖语法 ^1.0 / ~1.2）\n"
               ~ "  默认连 store 源码快照一起清（不用再 clean）；保留快照供秒级重装加 --keep-store\n"
               ~ "  卸载 raku-pm 自身：raku-pm uninstall RakuPM（需显式写出名字）"
               unless @positional;

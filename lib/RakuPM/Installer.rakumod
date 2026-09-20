@@ -937,32 +937,33 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 method uninstall(Str $name, Str :$version = '', Bool :$keep-store = False --> Nil) {
     my $ver = $version.trim;
 
-    # CUR 侧
+    # CUR 侧：版本筛选走 semver 约束（RakuPM::Version.satisfies）。
+    # 给精确版本（"1.0.0" / "1.0"）时退化为单版本匹配；给范围（"<1.0" /
+    # ">=1.0, <2.0" / "^1.0" / "~1.2"）时卸载所有满足的版本——这就是
+    # 「uninstall 支持 semver 范围」的承载点。
     for self!repo.installed.grep({ (.meta<name> // '') eq $name }) -> $d {
-        # 版本比较走 semver（E 修复）：用户写 `:ver<1.0>` 应匹配已装的 1.0.0，
-        # 字符串 ne 会漏掉（"1.0" ne "1.0.0" → 整包被卸载）。
         next if $ver.chars
-            && RakuPM::Version.from-string($d.meta<version> // '')
-               .cmp(RakuPM::Version.from-string($ver)) != Same;
+            && !RakuPM::Version.from-string($d.meta<version> // '').satisfies($ver);
         self!repo.uninstall($d);
     }
 
     # store 侧：uninstall 默认把【被卸版本的源码快照】一并清掉。普通用户心智里
-    # 「卸了就该没了」，不该再留个占盘的缓存逼人家卸完再跑一次 clean。只认被卸
-    # 的那些版本（整包卸 → 账本里记的全部版本；按 --version 卸 → 仅那一版），不
-    # 碰别的包。--keep-store 才保留快照（给「秒级离线重装」这类高级场景；raku-pm
+    # 「卸了就该没了」，不该再留个占盘的缓存逼人家卸完再跑一次 clean。范围卸载时
+    # 只清「满足约束的那些版本」（从已装清单筛），不碰不满足约束的版本；整包卸
+    # 才清全部。--keep-store 才保留快照（给「秒级离线重装」这类高级场景；raku-pm
     # 自身 self-upgrade 走 prune-other-versions，不在这里）。
     unless $keep-store {
         my @store-versions = $ver.chars
-            ?? ($ver,)
+            ?? self.installed-versions($name)
+                 .grep({ RakuPM::Version.from-string($_).satisfies($ver) })
             !! self.installed-versions($name);
         for @store-versions.grep(*.chars) -> $v {
             try $!store.remove($name, $v) if $!store.has($name, $v);
         }
     }
 
-    # 账本侧：整段交给 RakuPM::Ledger.remove（版本比较走 semver、激活版本回落、
-    # :sorted-keys 序列化都在那里统一实现）。账本文件不存在就什么都不做 ——
+    # 账本侧：整段交给 RakuPM::Ledger.remove（版本比较也走 satisfies，同样支持
+    # 范围）。账本文件不存在就什么都不做 ——
     # 不能因为一次卸载就在 target 里凭空造出一个空账本。
     self!ledger.remove($name, :version($ver)) if self!ledger.exists;
 }

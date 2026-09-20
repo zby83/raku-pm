@@ -1,5 +1,15 @@
 # Changes
 
+## 0.64.5 - 2026-09-21
+
+- **uninstall 支持 semver 版本范围**：`--version` 的版本筛选从「精确匹配」升级为「semver 约束匹配」，
+  除精确版本外，现支持区间（`<1.0`、`>=1.0, <2.0`）、通配（`*`）与 zef 风格 `0.2+`；并新增
+  npm/cargo 风格的 `^` / `~` 糖语法（`^1.0` → `>=1.0.0, <2.0.0`、`~1.2` → `>=1.2.0, <1.3.0`），
+  加进 `RakuPM::Version` 后依赖解析同样可用。承载点：`Installer.uninstall` 的 CUR/store 筛选与
+  `Ledger.remove` 的版本过滤统一走 `RakuPM::Version.satisfies`；`Reporter.uninstall` 的反向依赖守卫
+  改为「范围删光全部已装版本时」才拦截（单版本/部分范围跳过，与原整包语义一致）。向后兼容：
+  精确版本串行为不变。
+
 ### 针对外部审计文档（HARDWARE_FIX_SUGGESTIONS，H1–H12）的修复总览
 
 某份第三方审计文档基于 **v0.52.1**（commit `55a3f83`）扫描 raku-pm，列了 H1–H12 共 12

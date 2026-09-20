@@ -97,4 +97,27 @@ is RakuPM::Version.new.pick-best("0.2+", <0.1 0.2 0.3>), "0.3",
     is RakuPM::Version.new.sort-versions([]).elems, 0, '空输入返回空列表';
 }
 
+# ===== ^ / ~ 糖语法与范围（uninstall --version 范围卸载）=====
+ok RakuPM::Version.from-string("1.5.0").satisfies("^1.0"),  '^1.0 兼容区间：含 1.5.0';
+ok RakuPM::Version.from-string("1.0.0").satisfies("^1.0"),  '^1.0 含下界 1.0.0';
+nok RakuPM::Version.from-string("2.0.0").satisfies("^1.0"), '^1.0 不含 2.0.0（上界开）';
+nok RakuPM::Version.from-string("0.9.0").satisfies("^1.0"), '^1.0 不含 0.9.0';
+ok RakuPM::Version.from-string("0.2.5").satisfies("^0.2.3"), '^0.2.3 锁 minor：含 0.2.5';
+nok RakuPM::Version.from-string("0.3.0").satisfies("^0.2.3"), '^0.2.3 不含 0.3.0';
+ok RakuPM::Version.from-string("0.0.3").satisfies("^0.0.3"), '^0.0.3 锁 patch：含 0.0.3';
+nok RakuPM::Version.from-string("0.0.4").satisfies("^0.0.3"), '^0.0.3 不含 0.0.4（上界开）';
+
+ok RakuPM::Version.from-string("1.2.3").satisfies("~1.2.3"), '~1.2.3 含下界';
+ok RakuPM::Version.from-string("1.2.9").satisfies("~1.2.3"), '~1.2.3 含 1.2.9';
+nok RakuPM::Version.from-string("1.3.0").satisfies("~1.2.3"), '~1.2.3 不含 1.3.0';
+ok RakuPM::Version.from-string("1.2.5").satisfies("~1.2"),   '~1.2 含 1.2.5';
+ok RakuPM::Version.from-string("1.5.0").satisfies("~1"),     '~1 锁 major：含 1.5.0';
+nok RakuPM::Version.from-string("2.0.0").satisfies("~1"),     '~1 不含 2.0.0';
+
+# 区间 / 范围（卸载一批）
+ok RakuPM::Version.from-string("0.9.0").satisfies("<1.0"),       '<1.0 含 0.9.0';
+nok RakuPM::Version.from-string("1.0.0").satisfies("<1.0"),       '<1.0 不含 1.0.0（开区间）';
+ok RakuPM::Version.from-string("1.2.0").satisfies(">=1.0, <2.0"), '区间 >=1.0,<2.0 含 1.2.0';
+nok RakuPM::Version.from-string("2.0.0").satisfies(">=1.0, <2.0"), '区间不含上界 2.0.0';
+
 done-testing;

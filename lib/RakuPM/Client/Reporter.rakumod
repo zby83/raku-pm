@@ -1067,8 +1067,15 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
     my $ver = $version.trim;
 
     # ---- 卸载前：反向依赖检查 ----
-    # 只在【整包卸载】时检查：只卸某个版本的话，别的版本还在，未必会弄坏谁。
-    unless $ver.chars {
+    # 只在【会删光该包全部已装版本】时检查：只卸某个版本 / 范围只卸一部分时，
+    # 剩余版本还在，未必会弄坏依赖方。范围（如 "<1.0"）若删掉最后一个版本，
+    # 等价于整包卸载，同样要拦。
+    my $whole = do {
+        my @all = self.installer.installed-versions($name);
+        @all.elems
+          && @all.grep({ RakuPM::Version.from-string($_).satisfies($ver) }).elems == @all.elems;
+    };
+    unless $whole {
         my @rdeps = self.installer.reverse-dependencies($name);
         if @rdeps.elems {
             my @names = @rdeps.map(*<name>).unique.sort;

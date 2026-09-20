@@ -54,8 +54,12 @@ multi sub infix:«<ver»(RakuPM::Version $a, RakuPM::Version $b --> Bool) { $a.c
 method satisfies(Str $constraint --> Bool) {
     return True if $constraint.trim eq '' or $constraint.trim eq '*';
 
+    # 先把 npm/cargo 风格的 ^ / ~ 糖语法展开成 >= / < 比较器对，再走下面的通用解析。
+    # 只处理「符号后跟版本字符」的情形，不会误伤本项目已有的其它写法。
+    my $c = self.expand-sugar($constraint);
+
     # 用逗号拆成多个子约束，必须「全部」满足（AND 关系）
-    for $constraint.split(',') -> $part {
+    for $c.split(',') -> $part {
         my $p = $part.trim;
         next if $p eq '';
 
@@ -96,6 +100,41 @@ method parse-constraint-part(Str $p --> List) {
     }
     # 没有运算符，视为精确匹配
     return ('=', $p);
+}
+
+# ============ ^ / ~ 糖语法展开（npm / cargo 风格）============
+# 把 ^（caret，兼容区间）与 ~（tilde，近似区间）展开成项目统一的 >= / < 比较器对，
+# 再交给 parse-constraint-part 解析。展开产物里不含 ^ / ~，不会二次展开。
+#   ^1.2.3 → >=1.2.3, <2.0.0      ^0.2.3 → >=0.2.3, <0.3.0
+#   ^0.0.3 → >=0.0.3, <0.0.4      ^1    → >=1.0.0, <2.0.0
+#   ~1.2.3 → >=1.2.3, <1.3.0      ~1.2  → >=1.2.0, <1.3.0
+#   ~1     → >=1.0.0, <2.0.0
+method expand-sugar(Str $c is copy --> Str) {
+    # 只认「符号后跟版本字符（数字 / v / . / x / *）」，其余写法原样保留
+    $c = $c.subst(:g, / \^ \s* (<[ \d v V . x X * ]>+) /,
+        -> $/ { ">= $0, <" ~ self!caret-upper(~$0) ~ ">" });
+    $c = $c.subst(:g, / \~ \s* (<[ \d v V . x X * ]>+) /,
+        -> $/ { ">= $0, <" ~ self!tilde-upper(~$0) ~ ">" });
+    $c
+}
+
+# caret 上界：左起第一个非零位 +1、其余清零；全零则按「最后指定的位」+1。
+method !caret-upper(Str $v --> Str) {
+    my $p = RakuPM::Version.from-string($v);
+    my $n = ($v.subst(/^<[vV]>/, '')).trim.comb('.').elems;  # 用户给了几位：1 / 2 / 3
+    return "{$p.major + 1}.0.0" if $p.major > 0;
+    return "0.{$p.minor + 1}.0" if $p.minor > 0;
+    return "0.0.{$p.patch + 1}" if $p.patch > 0;
+    # 全零：按最后指定的位 +1（^0 → 1.0.0；^0.0 → 0.1.0；^0.0.0 → 0.0.1）
+    return $n >= 3 ?? "0.0.1" !! ($n == 2 ?? "0.1.0" !! "1.0.0");
+}
+
+# tilde 上界：给了 minor（>= 2 位）就锁 minor（+1、patch 归零）；只给 major 就锁 major（+1）。
+method !tilde-upper(Str $v --> Str) {
+    my $p = RakuPM::Version.from-string($v);
+    my $n = ($v.subst(/^<[vV]>/, '')).trim.comb('.').elems;
+    return "{$p.major}.{$p.minor + 1}.0" if $n >= 2;
+    "{$p.major + 1}.0.0"
 }
 
 # 从一组可用版本里挑出「满足约束的最高版本」（返回版本字符串或空串）
