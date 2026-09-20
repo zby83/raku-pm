@@ -7,7 +7,7 @@ use Test;
 use JSON::Fast;
 use RakuPM::Author;
 
-plan 15;
+plan 17;
 
 my $base = ($*TMPDIR // '/tmp'.IO).add('author-check-' ~ $*PID);
 $base.mkdir;
@@ -71,6 +71,15 @@ sub set-meta(IO::Path $d, %m) { $d.add('META6.json').spurt(to-json(%m, :sorted-k
     ok %r<ok>, '同版本未发布（缝=False）时通过';
 }
 
+# 10. 联网未能确认（缝返回 Nil，等价真实网络不可达）→ 警告但不阻断
+{
+    my %r = RakuPM::Author.check($dist, :quiet,
+                                 :version-exists(-> $n, $v, $a { Nil }));
+    ok %r<ok>, '联网未能确认（缝=Nil）时仍通过';
+    ok (%r<warnings>.first(*.contains('未能联网确认')).defined),
+       '未能确认警告含「未能联网确认」';
+}
+
 # 10-11. 声明了磁盘上不存在的模块 → 错误
 {
     my %m = meta-of($dist);
@@ -88,7 +97,7 @@ sub set-meta(IO::Path $d, %m) { $d.add('META6.json').spurt(to-json(%m, :sorted-k
     set-meta($dist, %m);
 }
 
-# 12-13. bin 文件缺失 → 错误
+# 11-12. bin 文件缺失 → 错误
 {
     my %m = meta-of($dist);
     %m<bin> = ['bin/missing.raku'];
@@ -105,7 +114,7 @@ sub set-meta(IO::Path $d, %m) { $d.add('META6.json').spurt(to-json(%m, :sorted-k
     set-meta($dist, %m);
 }
 
-# 14-15. license 缺失 → 警告但不阻断
+# 13-14. license 缺失 → 警告但不阻断
 {
     my %m = meta-of($dist);
     %m<license>:delete;

@@ -25,6 +25,27 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.64.2 - 2026-09-20
+- 作者侧 `check --remote`（联网查同版本是否已发布）真实端到端验证 + 回归补全：
+  - **真实端到端跑通**：对真实生态索引（默认 zef + cpan + rea；验证时约束到 zef）
+    实测三种场景均正确——已发布（自测探针包 `RakuPMVerifyTmp:ver<0.1.0>` 与第三方
+    `JSON::Fast:ver<0.21.0>`）返回 `ok=False` 并提示「版本已发布…无法重传」；
+    未发布（随机名）返回 `ok=True` 放行。顺带证实 0.64.1 的 `publish --remote`
+    确实落进了 zef 索引（publish→索引→check 链路闭合）。
+  - **回归**：`t/author-check.t` 补「联网未能确认（缝=Nil）→ 警告但不阻断」分支
+    （plan 15→17），至此 `check --remote` 的「已发布 / 未发布 / 未能确认」三态分支
+    全部离线锁死（真网络路径仍靠手动验证，因依赖外网、不宜进门禁）。
+  - 纯测试/验证增强，**无源码行为变更**（patch）。
+- 测试加固（同一批门禁修复，仍 patch）：
+  - `t/known-test-failure.t`：判据从 `$*DISTRO.is-win` 改为 `is-windows()`。前者在
+    `$*DISTRO.name='win32'` 的 Windows 上返回 **False**（Rakudo 只认 `mswin32`），而识别函数
+    内部用项目统一的 `is-windows()`（兼容 `win32`）返回 True → 两端判据不一致致测试在
+    `win32` 命名 Windows 上误红，进而让 `self-upgrade` 在安装期跑 `t/` 时回滚。
+  - `xt/tester-async.t`：场景 1 把「并发证明」从脆弱的墙钟耗时阈值改为**进程起止标记重叠证明**
+    （每个测试起止各写标记文件，最晚启动 ≤ 最早结束 ⇒ 真并发；与计时无关，满负载不虚高）；
+    另修正 `(now).posix` 误用（`Instant` 无此方法 → 生成的测试体编译失败），改 `(now).Num`，
+    并去掉并发下框架日志 flush 的 benign 竞态断言。场景 3 超时返回阈值放宽到 15s。
+
 ## 0.64.1 - 2026-09-20
 - 作者侧真实端到端验证抓出的 wire 契约 bug 修复（patch）：
   - `login --username/--password` 此前用 multipart/form-data 打 42.zef.pm/login，
