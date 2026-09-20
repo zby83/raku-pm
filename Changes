@@ -25,6 +25,20 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.60.1 - 2026-09-20
+
+收敛旧的每包独立暂存进整树事务化路径（patch：内部清理，对外行为不变）
+
+- **删除 per-package 暂存方法** `Installer.stage` / `cleanup-stage` / `purge-cur-entry`
+  （各自在 `target/stage/<name>-<ver>` 建一个独立 CUR）。它们的职责已被
+  `install-pending`（写共享整树暂存 CUR `target/stage/pending`）+ `pending-cur-spec`
+  + `raku-lib-spec`/`pending-lib-spec`（注入子进程 `-I`）完整覆盖；清理由
+  `cleanup-stage-all`（成功晋升后）与 `discard-pending`（失败路径）统一负责。
+- 同版本重装的「去旧」逻辑改由 `install-pending` 内部对暂存 CUR 做 `uninstall`、
+  以及 `install()` 对真实 CUR 做 `uninstall` 承担——`purge-cur-entry`（针对真实
+  site 的整份摘除）已无调用方。
+- 同步更新 `lib/RakuPM/Fs.rakumod` 与 `CODEBUDDY.md` 里对 `Installer.stage` 的引用。
+
 ## 0.60.0 - 2026-09-18
 
 彻底事务化安装 + 修复整树暂存 CUR 未被注册为包含路径（minor：改变安装期间的落盘时序，对外行为等价）

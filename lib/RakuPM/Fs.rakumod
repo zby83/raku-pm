@@ -96,7 +96,8 @@ sub walk-files(IO::Path $path,
 }
 
 # 递归复制目录树。$dest 不存在则创建；已存在则**合并**（不删除 $dest 里多余的文件）。
-# 调用方通常先 rm-tree 清空再 copy（保证结果可复现），见 Installer.stage。
+# 调用方通常先 rm-tree 清空再 copy（保证结果可复现），见 Installer.pending-cur-spec
+# / cleanup-stage-all（整树事务化暂存路径）。
 #
 # 【防呆】目标若位于源目录内部，`$dest.mkdir` 之后 `$src.dir` 就已经包含 $dest，
 # 递归会自我复制到路径长度爆炸（实测报 "Failed to mkdir: name too long" 并把

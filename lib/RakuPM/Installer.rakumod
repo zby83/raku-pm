@@ -197,74 +197,21 @@ method mark-explicit(Str $name --> Nil) {
     self!ledger.modify-existing($name, -> %e { %e<reason> = 'explicit' });
 }
 
-# 测试用「暂存安装」：把包装进一个【临时 CUR】（target/stage/<name>-<ver>），
-# 返回它的 inst# 前缀串。目的：让测试用例能像 zef 那样从 CUR 加载模块，
-# 于是 %?RESOURCES 被填充，native 包才能找到 resources/libraries/* 下的动态库。
-# 平铺 -I lib 加载时 %?RESOURCES 是 Nil → is native(Nil) 在调用时报
-# Slip (Empty)。这是 GDBM 在 raku-pm 下测试崩溃的根因，zef 靠「先装 CUR 再测」
-# 绕开。本方法只装 CUR、不写账本、不装 bin、不进锁；装失败返回空串（调用方
-# best-effort 退回 -I lib 旧行为，非 native 包完全不受影响）。
-# 摘掉 CUR 里【同名同版】的旧条目。返回是否真摘掉了东西。
-#
-# 为什么要在「测试之前」就摘：site 里可能留着上一轮的半截副本
-#（sources/<hash> 在、dist/<id> 已丢，或资源根本没生成）。那份会被 `use`
-# 解析到，于是 %?RESOURCES 指向已经不存在的 site/dist/<id> —— 报
-# "Failed to open file .../site/dist/<id>"，而实际上我们刚建好的暂存 CUR 里
-# 那份是好的（zby 的 GDBM 现场）。先摘掉旧副本，测试才会打到新装的这份上。
-# 只摘同版本，不影响多版本共存。装着再写回（install 里还有一次同款清理）。
-method purge-cur-entry(RakuPM::Distribution $dist --> Bool) {
-    my $n = 0;
-    for self!repo.installed.grep({
-            (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
-    }) -> $old {
-        try { self!repo.uninstall($old); $n++ }
-    }
-    $n > 0
-}
-
-method stage(RakuPM::Distribution $dist --> Str) {
-    return '' unless $!store.has($dist.name, $dist.version);
-    my $dir  = $!store.path-for($dist.name, $dist.version);
-    my $meta = $dir.add('META6.json');
-    return '' unless $meta.e;
-
-    my $stage-prefix = $!target.add('stage').add("{$dist.name}-{$dist.version}");
-    # 【每次都从空目录重建】上一轮可能留下半截的 CUR（cleanup-stage 没删干净、
-    # 或上次进程被中断）。CUR::Installation 在残缺目录上 new + install 会抛，
-    # 抛了就被下面的 try 吞掉、返回空串 → 调用方退回 -I lib → native 包的资源
-    # 又取不到，甚至解析到 site 里那份老的、坏的副本上去（GDBM 在 zby 的
-    # 0.31.9 现场就是这样：明明 stage 上一版还好用，这一版却加载了
-    # site/sources/… 并报 site/dist/<id> 不存在）。先清空可让结果可复现。
-    try rm-tree($stage-prefix);
-    try {
-        mkdir-p($stage-prefix);
-        my $cur = CompUnit::Repository::Installation.new(prefix => $stage-prefix.absolute);
-        my $d6  = Distribution::Path.new($dir, :meta-file($meta));
-        # :precompile(False) —— 与 install 同款理由（CUR 预编译缺 core 链会
-        # 让 native 包 use NativeCall 在预编译期崩）。懒预编译即可。
-        $cur.install($d6, :force, :precompile(False));
-        # 自检：暂存 CUR 里必须真有这个发行版。「spec 给了、里面却没有」会让
-        # 测试静默打到 site 的旧副本上 —— 那是最难查的一类问题。
-        return 'inst#' ~ $stage-prefix.absolute
-            if $cur.installed.first({ (.meta<name> // '')    eq $dist.name
-                                   && (.meta<version> // '') eq $dist.version });
-    }
-    # 暂存失败：best-effort 退回 -I lib 旧行为。但【必须】说出来 —— 静默失败
-    # 会让 native 包的报错指向完全不相干的地方（比如 site 里那份旧副本），
-    # 排查成本极高。
-    note "  ⚠ 无法为 {$dist.name} 建立暂存 CUR，测试将退回 -I lib"
-       ~ "（声明了 resources/native-libs 的包可能取不到资源）";
-    return '';
-}
-
-# 删掉某包的暂存 CUR（测试跑完、最终也装好了之后清理，避免 target/stage 累积）。
-method cleanup-stage(RakuPM::Distribution $dist --> Nil) {
-    my $sp = $!target.add('stage').add("{$dist.name}-{$dist.version}");
-    rm-tree($sp);
-}
-
 # ============ 整树事务化：暂存 CUR 与原子晋升 ============
 #
+# 【旧每包独立暂存已收敛进本路径（0.60.1）】
+# 早先的 per-package 暂存（Installer.stage / cleanup-stage / purge-cur-entry，
+# 各自在 target/stage/<name>-<ver> 建一个独立 CUR）已全部删除：
+#   · 它们的职责已被 install-pending（写整树共享暂存 CUR target/stage/pending）
+#     + pending-cur-spec（+ raku-lib-spec / pending-lib-spec 注入子进程 -I）
+#     完整覆盖；
+#   · 清理由 cleanup-stage-all（成功晋升后）与 discard-pending（失败路径）统一
+#     负责，不再有「逐包删自己那个暂存目录」的散落逻辑；
+#   · 同版本重装的去旧逻辑改由 install-pending 内部对暂存 CUR 做 uninstall、
+#     以及 install() 对真实 CUR 做 uninstall 承担，purge-cur-entry（针对真实
+#     site 的整份摘除）已无调用方。
+# 详见下方「整树事务化：暂存 CUR 与原子晋升」一节。
+
 # 设计（区别于 0.59.0 的逐包即时激活）：安装链期间所有包只进「整树暂存 CUR」
 # target/stage/pending，测试也在那里跑；整条链全过之后，promote-pending 才把
 # 它们逐个正式 install 到真实 CUR + 账本 + bin。好处：

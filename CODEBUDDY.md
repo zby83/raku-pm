@@ -337,7 +337,7 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 ### 安装 / 资源 / 世代
 
-- **`%?RESOURCES` 只在 CUR 加载（或源码目录已预编译）时才填充**，`-I lib` 平铺首次加载时为 Nil → native 包 `use NativeCall` 拿不到资源。测试前必须 `Installer.stage($dist)` 进临时 CUR，并把 `inst#<stage>` 放到 `@inc` 最前（让 `use <本包>` 优先从 CUR 解析）。**门控**：只对声明了 resources/native-libs 的包生效，暂存失败静默退回 `-I lib` 旧行为 —— 不让 native 的坑连累普通包。报错时看 traceback 路径定位：stage/ 正常、site/ = 暂存未生效（多半是 site 里上一轮留下的半截包被 `use` 命中）、cache/dist/ = `-I lib` 平铺、`libresources.so` = 资源键不存在回退成 resources 目录。
+- **`%?RESOURCES` 只在 CUR 加载（或源码目录已预编译）时才填充**，`-I lib` 平铺首次加载时为 Nil → native 包 `use NativeCall` 拿不到资源。安装链事务进行中，包先经 `Installer.install-pending` 进【整树共享暂存 CUR】`target/stage/pending`，`Builder`/`Tester` 把 `pending-lib-spec`（=`inst#<pending>`）放到 `@inc` 最前（让 `use <本包>` 与依赖优先从暂存 CUR 解析），`raku-lib-spec`（=`inst#<site>` 真实 CUR）紧随其后。事务未开启（standalone `build/test .`）时 pending 为空串、不注入 —— 不让 native 的坑连累普通包。报错时看 traceback 路径定位：pending/ 正常、site/ = 暂存未生效（多半是 site 里上一轮留下的半截包被 `use` 命中）、cache/dist/ = `-I lib` 平铺、`libresources.so` = 资源键不存在回退成 resources 目录。**注意 `raku-lib-spec` 与 `pending-lib-spec` 必须是【两条独立 `-I`】，绝不能空格拼成一个串**（Rakudo 不会把含空格的 `-I` 拆成两条路径，0.60.0 踩过）。
 - **CUR::Installation 预编译缺 core 链**：装 native 包报 `Could not find NativeCall`（清空 site/store/precomp 仍现，是真 bug）→ 用 `install($d6, :force, :precompile(False))` 跳过。它是**内置类型不能 `use`**（写了报 "is a builtin type"）。
 - **store 里的 META6.json 要额外写一份标准格式**：CUR::Installation 只认它，且 `provides` 是「模块名 => 相对路径」，而 `RakuPM::Distribution.provides` 只有模块名（路径在解析生态索引时就丢了）→ 入库时**扫 lib/ 反推路径**（Foo::Bar → lib/Foo/Bar.rakumod，兼容 .pm6/.rakudoc），**统一正斜杠**（Windows 的 `\` 会让 Distribution::Path 拼错），文件不存在的模块跳过。**必须在算 `.digest` 之前写**（指纹覆盖目录下所有文件）。
 - **`.precomp` 必须从指纹里排除**：`!copy-tree` 收进 store 时跳过 `.precomp`，但 `!fingerprint` 没跳过 → 包被加载后 Rakudo 在 store 目录重新生成 `.precomp` → 指纹变了 → 复用同名版本时 `verify` 报「内容已被修改」（只在 WSL 复现，Windows 没暴露，`t/store-verify.t` 锁死）。
@@ -346,7 +346,7 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **`adopt-from-cur` 默认用【自己这个 CUR】，不能用 `$*REPO.repo-chain`**（会把 zef 的 site/home/vendor 全收养进来）；只有显式传 `:$chain` 时才按前缀只认自家 site。
 - **`install .`（install-from-dir）不记录 git 提交号**（只有 install-from-git 记）→ 账本里 RakuPM 的 git-shas 为空，导致「已是最新版却仍提示重装」。
 - **测试文件 `.t` 与 `.rakutest` 都要收**（zef 生态新包主流是 `.rakutest`，只认 `.t` 会导致测试静默不跑）。
-- **`stage()` 签名踩过类型不符**：写了 `Str :$source = ''` 而调用方传 `IO::Path` → 类型检查失败挂掉两个测试；既然参数根本没用，正确做法是**删掉参数并改调用点**，而不是改类型。
+- **`stage()` 旧每包独立暂存已被收敛进整树事务化路径**：原先 `Installer.stage` 写 `Str :$source = ''` 而调用方传 `IO::Path` → 类型检查失败挂掉两个测试（参数根本没用）；0.60.1 已把 per-package 的 `stage`/`cleanup-stage`/`purge-cur-entry` 整段删除，暂存统一走 `install-pending` + `pending-cur-spec`（共享 `target/stage/pending` 一个 CUR），清理走 `cleanup-stage-all`/`discard-pending`。教训沿用：**用不上的参数就删，别硬改类型去迁就**。
 
 ### 测试基建
 
