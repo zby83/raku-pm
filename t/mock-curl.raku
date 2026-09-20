@@ -55,6 +55,7 @@ try {
     my @a = @*ARGS;
     my $body-out;
     my @fields;
+    my @json-body;
     my @headers;
     my $url;
     my $i = 0;
@@ -63,6 +64,7 @@ try {
         my $x = @a[$i];
         if $x eq '-o'      { $body-out = @a[$i+1]; $i += 2; @trace.push("o:$body-out") }
         elsif $x eq '-F'   { @fields.push(@a[$i+1]); $i += 2; @trace.push("F:@fields[*-1]") }
+        elsif $x eq '-d'   { @json-body.push(@a[$i+1]); $i += 2; @trace.push("D:[@json-body[*-1]]") }
         elsif $x eq '-H'   { @headers.push(@a[$i+1]); $i += 2; @trace.push("H:@headers[*-1]") }
         elsif $x eq '-w'   { $i += 2 }
         elsif $x eq '-S' | $x eq '-s' { $i += 1 }
@@ -98,6 +100,12 @@ try {
             my ($n, $v) = $f.split('=', 2);
             $cap ~= "  name=\"$n\" value=\"$v\"\n";
         }
+    }
+    # JSON POST 体（-d，login 专用；服务端 42.zef.pm/login 的 from-body 只认
+    # application/json）。原样记录，供测试断言 username/password 在 JSON 体中。
+    if @json-body.elems {
+        $cap ~= "JSON-BODY:\n";
+        $cap ~= "  $_\n" for @json-body;
     }
 
     my $capfile = %*ENV<RAKUPM_MOCK_CAPTURE> // ($log-dir.add('mock-cap.txt').absolute.Str);

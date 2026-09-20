@@ -837,13 +837,14 @@ method !upload-host(--> Str) {
     return ($h.defined && $h.chars) ?? $h.trim !! $ECO-UPLOAD-HOST;
 }
 
-# 真实联网登录：POST 42.zef.pm/login（multipart 字段 username / password），
-# 从响应里健壮抽取 api-key 返回。响应形状随服务端，按 JSON 解析取 key/api-key/
-# api_key/token，取不到再退化成「整个响应体就是裸 key」。登录失败或取不到 key 都 die。
+# 真实联网登录：POST 42.zef.pm/login（JSON 体，字段 username / password；
+# 服务端 from-body 只认 application/json，multipart/urlencoded 会 500），从响应里
+# 健壮抽取 api-key 返回。响应形状随服务端，按 JSON 解析取 key/api-key/api_key/token，
+# 取不到再退化成「整个响应体就是裸 key」。登录失败或取不到 key 都 die。
 method !login-remote(Str $username, Str $password --> Str) {
-    my $resp = RakuPM::HTTP.new.post-form(
+    my $resp = RakuPM::HTTP.new.post-json(
         "{self!upload-host}/login",
-        :fields(%('username' => $username, 'password' => $password)),
+        :json(%('username' => $username, 'password' => $password)),
     );
     unless $resp<ok> {
         die "登录 {$ECO-UPLOAD-HOST}/login 失败（HTTP {$resp<status>}）：{$resp<error> || $resp<body>}";

@@ -1,5 +1,6 @@
 use RakuPM::HTTP::Backend;
 use RakuPM::Net;
+use JSON::Fast;               # post-json 用 to-json 构造 JSON 请求体
 
 # RakuPM::HTTP — 网络层门面（双后端：HTTP::Tinyish 优先 + HTTP::Tiny 兜底 + 重试 + 代理 + TTL）。
 #
@@ -202,9 +203,52 @@ method post-form(Str $url, :%fields, Str :$auth = '' --> Hash) {
     # 关键：Windows 上子进程（含 .bat 包装）的 stderr 可能是系统代码页（如 GBK）文本，
     # 严格 utf-8 解码会抛「Malformed UTF-8」直接炸掉整个上传链路 —— 这里宽容处理，
     # 保证「服务端/网络报错」能被正常捕获成 error 文本，而不是让上传崩溃。
-    my $code-s = self!lenient-decode($p.out.slurp(:bin));
+    my $code-s = self!lenient-decode($p.out.slurp(:bin)).subst("\r", '');
     my $err    = self!lenient-decode($p.err.slurp(:bin));
-    my $code   = $code-s ~~ /^ <[0..9]>+ $/ ?? $code-s.Int !! $p.exitcode;
+    my $code   = ($code-s ~~ / (\d+) /) ?? $0.Int !! $p.exitcode;
+    my $body   = $body-file.e ?? $body-file.slurp(:bin) !! Buf[uint8].new;
+    $body-file.unlink;
+    my $body-str = $body ~~ Blob ?? self!lenient-decode($body) !! $body.Str;
+    my $ok = $code ~~ 200..299;
+    return %( ok => $ok, status => $code, body => $body-str,
+              error => ($ok ?? '' !! $err.trim) );
+}
+
+# JSON POST（login 专用）：服务端 42.zef.pm/login 的 from-body 只认
+# application/json（实测 multipart/form-data 与 urlencoded 都会让服务端 500
+# 「Odd number of elements found where hash initializer expected」——它从 JSON 体里
+# 取 username/password）。所以登录必须发 JSON 体，而不是复用 post-form 的 multipart。
+# 返回 %{ ok, status, body, error }：ok 看 HTTP 2xx；error 仅在失败时填 stderr。
+method post-json(Str $url, :%json, Str :$auth = '' --> Hash) {
+    assert-online("POST {$url}");
+    # RAKUPM_CURL 默认是系统 curl；测试时指向一个 .raku/.rakumod 脚本（「假 curl」），
+    # 用当前解释器 $*EXECUTABLE 直接运行（绕开 Windows run()→cmd/c→.bat 对含空格
+    # 实参的引号错位，见 post-form 注释）。
+    my $curl = %*ENV<RAKUPM_CURL> // 'curl';
+    my @curl-cmd = do {
+        if $curl ~~ / '.raku' $ / || $curl ~~ / '.rakumod' $ / {
+            ($*EXECUTABLE.absolute.Str, $curl)
+        }
+        else {
+            ($curl,)
+        }
+    };
+    my $body-file = ($*TMPDIR // '/tmp'.IO)
+        .add("rakupm-post-{($*PID)}-{now.to-posix[0].Int}.body");
+    my $json-str = to-json(%json, :sorted-keys, :!pretty);
+    my @args = |@curl-cmd, '-S', '-s', '-o', self!http-path($body-file.absolute.Str),
+               '-w', '%{http_code}',
+               '-H', 'Content-Type: application/json';
+    @args.push('-H', "Authorization: Zef {$auth}") if $auth.chars;
+    @args.push('-d', $json-str);
+    @args.push(self!http-path($url));
+
+    my $p = run(|@args, :out, :err);
+    # 子进程 stdout / stderr 按二进制读回，再 utf-8 解码；解码失败时退回 latin-1
+    # （见 post-form 对 Windows 系统代码页的宽容处理）。
+    my $code-s = self!lenient-decode($p.out.slurp(:bin)).subst("\r", '');
+    my $err    = self!lenient-decode($p.err.slurp(:bin));
+    my $code   = ($code-s ~~ / (\d+) /) ?? $0.Int !! $p.exitcode;
     my $body   = $body-file.e ?? $body-file.slurp(:bin) !! Buf[uint8].new;
     $body-file.unlink;
     my $body-str = $body ~~ Blob ?? self!lenient-decode($body) !! $body.Str;

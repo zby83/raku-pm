@@ -25,6 +25,20 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.64.1 - 2026-09-20
+- 作者侧真实端到端验证抓出的 wire 契约 bug 修复（patch）：
+  - `login --username/--password` 此前用 multipart/form-data 打 42.zef.pm/login，
+    真实服务端 from-body 只认 application/json，导致服务端 500（「Odd number of
+    elements found where hash initializer expected」）。新增 `RakuPM::HTTP.post-json`
+    （发 JSON 体 + Authorization 头），`Author.login-remote` 改用它。
+  - 真实登录 / 发布已对 42.zef.pm 跑通：login 用裸用户名（如 `skyter10086`，不含
+    `zef:`/`gitee:` 前缀——前缀是包 identity 的 auth 命名空间，不是登录 handle）成功换得
+    真实 api-key；publish --remote 用该 key 真实上传返回 `{"success": true}`。
+  - `RakuPM::HTTP.post-form` / `post-json` 的状态码解析顺带加固：容忍 Windows CRLF
+    （子进程 stdout 的 \r），改用「提取数字串」而非尾随锚定正则。
+- 回归：t/http-post-json.t（新增，验证 post-json 发 JSON 体、非 multipart、带 auth 头）；
+  t/author-upload.t 场景 B 断言改为 JSON 体；t/mock-curl.raku 增加 -d JSON 体捕获。
+
 ## 0.64.0 - 2026-09-20
 - A2：upgrade 不带包名默认升级全部前，新增一行醒目提示（非阻塞、不挡 CI；
   --dry 试算时不提示），引导用户显式指定包名或改用 install --locked 做可复现升级。

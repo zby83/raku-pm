@@ -338,6 +338,7 @@ my %ALLOWED = %(
     'ov'           => '核心：Str.match(:ov)',
     # —— 外部模块 ——
     'sorted-keys'  => 'JSON::Fast.to-json(:sorted-keys)',
+    'pretty'       => 'JSON::Fast.to-json(:!pretty) —— 关掉默认 pretty 打印、发紧凑 JSON 体（post-json 登录请求体用）',
     'prefix'       => 'CompUnit::Repository::Installation.new(:prefix)',
     'precompile'   => 'CUR::Installation.install(:precompile)',
     'meta-file'    => 'Distribution::Path.new(:meta-file)',

@@ -77,7 +77,9 @@ subtest 'upload-multipart 发出正确 wire 格式' => {
 }
 
 # 场景B：login --username/--password 真实联网换 key（mock 回 JSON key）
-subtest 'login --username/--password 联网换 key' => {
+#   注意：42.zef.pm/login 的 from-body 只认 application/json，所以 login 发的是
+#   JSON 体（Content-Type: application/json + -d '{...}'），不是 multipart 字段。
+subtest 'login --username/--password 联网换 key（JSON 体）' => {
     plan 5;
     my $r = RakuPM::Author.login(:username('bob'), :password('hunter2'), :quiet(True));
     my $txt = cap;
@@ -86,8 +88,9 @@ subtest 'login --username/--password 联网换 key' => {
     my $cf = $tmp.add('credentials.json');
     my %c = from-json($cf.slurp);
     is %c<api-key>, 'fakekey123', '凭据文件存的是服务端返回的 key';
-    like $txt, / 'name="username"' /, '登录请求含 username 字段';
-    like $txt, / 'name="password"' /, '登录请求含 password 字段';
+    like $txt, / 'Content-Type: application/json' /, '登录请求发 JSON 体（Content-Type）';
+    like $txt, / '"username"' .* '"password"' | '"password"' .* '"username"' /,
+        '登录请求的 JSON 体含 username / password 字段';
 }
 
 # 场景C：publish --remote 非 dry 真实上传（走完整 publish 流程，mock 接收）
