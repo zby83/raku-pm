@@ -399,8 +399,8 @@ sub help-text() {
   completions <bash|zsh|fish|pwsh>                     生成对应 shell 的补全脚本（输出到 stdout，source 即可）
 
 命令简写别名（少打字）：i=install  un/rm=uninstall  up=upgrade  upd=update
-  ri=reinstall  ls=list  li=installed  inf=info  dep=depends  rdep=rdepends
-  s=search  t=test  b=build  f=fetch  doc=doctor  out=outdated  gen=generations
+  ri=reinstall  ls=list  li=installed  inf=info  dep=depends  rdep/rdeps=rdepends
+  s=search  t=test  b=build  f=fetch  doc=doctor  out=outdated  gen/gens=generations
   rb=rollback  ar=autoremove  nat=native  vfy=verify  st=store  w=which  e=env
   sh=shell  loc=locate  br=browse  su=self-upgrade  sr=self-remove  repo=repos
   lk=lock  sm=smoke
@@ -957,8 +957,12 @@ sub MAIN(*@args, *%early) {
     if offline() {
         # 只对**可能联网**的命令提示。读命令（version / installed / which /
         # env / lock …）本来就只碰本地，多一行提示纯属噪声。
+        # 只列【会跑到这里、且靠软提示有意义】的联网命令。
+        # 作者侧 refresh/check/publish/new/dist 在更早的 `if $cmd eq` 分支就 exit 0
+        # （见 766/791/862 一带），永远不会到达本块 —— 列在这里是死配置，
+        # 已移除，避免与真实分流脱节（离线 UX 逻辑集中在这一个来源）。
         my %net-cmd = < install upgrade update fetch look depends search list
-                        refresh repos self-upgrade check publish
+                        repos self-upgrade
                         info browse smoke outdated >.SetHash;
         if %net-cmd{$cmd} {
             say "==> 离线模式：本轮不联网，只用本地缓存 / 已装内容 / 本地目录仓库";
@@ -1078,6 +1082,14 @@ sub MAIN(*@args, *%early) {
             # 不带包名 = 更新所有已装包（zef upgrade / apt upgrade / npm update 的惯例）。
             # 只更新自己请显式写：raku-pm upgrade RakuPM
             unless @positional {
+                # A2：升级全部偏激进（教学场景可能拉不兼容版本）。跑前给一句醒目提示，
+                # 非阻塞（不要求输入，避免卡 CI / 脚本）；--dry 只试算不会真改，故不提示。
+                unless %opts<dry> {
+                    say "==> 注意：未指定包名，将升级【全部已装包】到最新版";
+                    say "    · 可能引入不兼容变更；要可复现请用 install --locked 或锁文件";
+                    say "    · 只升某个包请显式写：raku-pm upgrade <包名>";
+                    say "    · 仅试跑（不改动）加 --dry";
+                }
                 guarded('upgrade-all', { $client.upgrade-all(:dry(?%opts<dry>)) });
                 exit 0;
             }
