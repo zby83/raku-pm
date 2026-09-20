@@ -222,6 +222,8 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
     # 否则 install-chain 的「已安装跳过」会把这次重装拦掉；用户显式 --force 同理。
     self.install-from-git($url, :$dry, :force($force || $need),
                           :preserve-version, :$no-test, :$no-native-check);
+    # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
+    self!prune-old-self-versions(:$dry);
     say "";
     say "✓ raku-pm 已从 git 远端升级（{$url}）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
@@ -255,6 +257,8 @@ method !upgrade-from-git(Str $repo-dir, Bool :$dry = False, Bool :$no-test = Fal
 
     # 2) 从本地源码重装（:force 保证覆盖，即便版本号未变也同步最新代码）。
     self.install-from-dir($repo-dir.IO, :$dry, :force, :$no-test, :$no-native-check);
+    # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
+    self!prune-old-self-versions(:$dry);
     say "";
     say "✓ raku-pm 已从本地仓库升级（{ $did-pull ?? '已 git pull 最新' !! '使用当前本地源码' }）。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
@@ -290,6 +294,33 @@ method !ps1-pathhelp-needed(--> Bool) {
         return False if $s.contains('.PS1');
     }
     return True;
+}
+# self-upgrade 成功后，把 RakuPM 在 CUR / store / 账本里【除刚装的这一版外】的所有
+# 旧版本都清掉 —— 让 self-upgrade 等价于「覆盖安装」，升级完不用再手动 uninstall。
+#
+# 背景：install() 只摘「同版本」、!record 把每个版本都累加进账本 versions[]，
+# 于是升级后旧版本仍残留在 CUR / store / 账本里（wrapper 永远跑 store 最新版，所以
+# 功能上新版在跑，但旧版占着空间、还出现在 list/outdated 里）。raku-pm 自己只该
+# 留一份，多版本共存是给用户包用的特性，对工具自身反而是累赘。
+#
+# :$dry 时只报告、不实际删除（与 install 的 --dry 一致）。
+method !prune-old-self-versions(Bool :$dry = False --> Nil) {
+    my @have = self.installer.installed-versions('RakuPM');
+    return unless @have.elems;
+    my $keep = @have[*-1];                     # 最高版本 = 刚装的那版
+    my @old  = @have.grep(* ne $keep);
+    unless @old.elems {
+        say "  ✓ raku-pm 只有 {$keep} 一个版本，无需清理旧版本。";
+        return;
+    }
+    if $dry {
+        say "  （--dry）self-upgrade 完成后将清理旧版本 {@old.join(', ')}，"
+          ~ "仅保留 {$keep}（不实际删除）。";
+        return;
+    }
+    say "  · 清理旧版本（保留 {$keep}）：{@old.join(', ')}";
+    self.installer.prune-other-versions('RakuPM', $keep);
+    say "  ✓ 已只保留 raku-pm {$keep}，旧版本由 self-upgrade 自动清理。";
 }
 # 卸载 raku-pm 自己。
 #

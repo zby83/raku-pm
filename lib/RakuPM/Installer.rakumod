@@ -953,6 +953,43 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
     self!ledger.remove($name, :version($ver)) if self!ledger.exists;
 }
 
+# 把 $name 在 CUR / store / 账本里的【除 $keep 外的所有版本】一次性清掉。
+#
+# 刻意与 uninstall 区分：uninstall 是「用户主动卸包」，支持按版本卸单个、或整包
+# 清空；本方法是「同发行版只留一份」的批量收口，给 raku-pm 自己（self-upgrade）
+# 这种「工具永远只该留最新版」的场景用。普通用户包刻意支持多版本共存，绝不调用。
+#
+# 三处一致性（与 install / uninstall 同一套事实来源）：
+#   · CUR：摘掉所有「同名且版本 != keep」的已装条目（用私有 !repo，避免公开
+#     uninstall 再走一遍 ledger.remove 造成双重写盘）；
+#   · store：删掉非 keep 版本的源码快照（版本清单从账本 installed-versions 取，
+#     先 has 判断再 remove，避免对不存在的版本报错）；
+#   · 账本：versions[] 只剩 [keep]，version 字段同步为 keep（modify 只改这两个
+#     字段，其余 auth/provides/digest/... 原样保留）。
+method prune-other-versions(Str $name, Str $keep --> Nil) {
+    # 1) CUR：先收集再摘，避免边迭代边卸载改动底层集合
+    my @olds = self!repo.installed.grep({
+        ($^d.meta<name> // '') eq $name
+     && ($^d.meta<version> // '') ne $keep
+    }).list;
+    for @olds -> $d {
+        try self!repo.uninstall($d);
+    }
+
+    # 2) store：删非 keep 版本的源码快照
+    for self.installed-versions($name).grep(* ne $keep) -> $v {
+        try $!store.remove($name, $v) if $!store.has($name, $v);
+    }
+
+    # 3) 账本：versions[] 只留 keep，version 字段同步
+    if self!ledger.exists {
+        self!ledger.modify($name, -> %e {
+            %e<version>  = $keep;
+            %e<versions> = [$keep];
+        });
+    }
+}
+
 # 列出已安装（每包一条，含版本与指纹）
 method list-installed(--> List) {
     self!ledger.entries
