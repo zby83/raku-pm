@@ -1,5 +1,12 @@
 # Changes
 
+## 0.64.6 - 2026-09-21
+
+- **`rakulib-shadowing` 自检不再误报单仓库多版本**：`CliCheck::check-rakulib-shadowing`
+  改为只在「跨仓库出现不同 RakuPM 版本」（链序遮蔽风险）时报警；同一 `site` 仓库内的
+  CUR 多版本共存（Rakudo 永远按 semver 取最高，无害）现在静默。自装/升级后 site/ 残留
+  旧版不再触发噪音提示。`t/rakulib-shadow.t` 新增单仓库多版本静默用例。
+
 ## 0.64.5 - 2026-09-21
 
 - **uninstall 支持 semver 版本范围**：`--version` 的版本筛选从「精确匹配」升级为「semver 约束匹配」，

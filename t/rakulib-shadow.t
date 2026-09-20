@@ -46,7 +46,7 @@ sub repo(Str $label, *@dists --> FakeRepo) {
     FakeRepo.new(:label($label), :dists(@dists));
 }
 
-plan 7;
+plan 8;
 
 # 1) 零个 RakuPM
 {
@@ -73,7 +73,7 @@ plan 7;
     ok $err !~~ /'多个 RakuPM'/, '3) 同版散落多仓库：静默';
 }
 
-# 4) 两个不同版本 → 警告
+# 4) 两个不同版本（跨 2 仓库）→ 警告
 {
     my $err = capture-err({
         check-rakulib-shadowing(chain => (
@@ -81,7 +81,7 @@ plan 7;
             repo('old-site', dist('0.36.14')),
         ));
     });
-    ok $err ~~ /'多个 RakuPM 版本'/, '4) 多版本：打印警告';
+    ok $err ~~ /'多个 RakuPM 版本'/, '4) 跨仓库多版本：打印警告';
     ok $err ~~ /'0.54.1'/,          '4) 警告含当前版本号';
     ok $err ~~ /'0.36.14'/,          '4) 警告含被遮蔽的旧版本号';
 }
@@ -95,4 +95,14 @@ plan 7;
         ));
     });
     ok $err !~~ /'多个 RakuPM'/, '5) FileSystem 仓库被排除，不误报';
+}
+
+# 6) 同一仓库内多版本（CUR 多版本共存，Rakudo 取最高）→ 静默（用户现场误报场景）
+{
+    my $err = capture-err({
+        check-rakulib-shadowing(chain => (
+            repo('home', dist('0.63.0'), dist('0.64.1')),
+        ));
+    });
+    ok $err !~~ /'多个 RakuPM'/, '6) 单仓库内多版本：静默（CUR 取最高，无害）';
 }
