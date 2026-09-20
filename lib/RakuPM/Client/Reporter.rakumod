@@ -935,7 +935,7 @@ method doctor(--> Nil) {
     my @issues;                                    # 收集问题，最后给总评
 
     # ---- 1. RAKULIB 是否指向我们的 site ----
-    say "〔1/5〕RAKULIB（让 raku 找得到已装包）";
+    say "〔1/7〕RAKULIB（让 raku 找得到已装包）";
     my $rakulib = %*ENV<RAKULIB> // '';
     if !$rakulib.chars {
         say "  ✗ 未设置 RAKULIB —— 已装的包 raku 一个都找不到";
@@ -954,7 +954,7 @@ method doctor(--> Nil) {
 
     # ---- 2. PATH 顺序（<target>/bin 是否排在 rakudo site/bin 之前）----
     say "";
-    say "〔2/5〕PATH（敲 raku-pm 实际跑哪一份）";
+    say "〔2/7〕PATH（敲 raku-pm 实际跑哪一份）";
     my @cands = self.detect-bin-on-path('raku-pm');
     if !@cands.elems {
         say "  ⚠ PATH 里没有 raku-pm —— 敲 `raku-pm` 会找不到命令";
@@ -980,7 +980,7 @@ method doctor(--> Nil) {
 
     # ---- 3. 残留 mock（target/stage 是否非空）----
     say "";
-    say "〔3/5〕残留暂存（中断的安装遗留）";
+    say "〔3/7〕残留暂存（中断的安装遗留）";
     my $stage = self.target.add('stage');
     my $stage-kids = ($stage.e ?? try { $stage.dir.elems } !! 0) // 0;
     if $stage-kids > 0 {
@@ -995,7 +995,7 @@ method doctor(--> Nil) {
 
     # ---- 4. 账本 ↔ CUR 一致性 ----
     say "";
-    say "〔4/5〕账本 ↔ CUR 一致性";
+    say "〔4/7〕账本 ↔ CUR 一致性";
     my @consistency = self.installer.consistency-issues;
     if !@consistency.elems {
         say "  ✓ 账本与 site 里的 CUR 完全一致";
@@ -1012,12 +1012,42 @@ method doctor(--> Nil) {
 
     # ---- 5. rakudo / 编译器版本 ----
     say "";
-    say "〔5/5〕运行环境";
+    say "〔5/7〕运行环境";
     say "  · rakudo：{$*RAKU.version}";
     say "  · 编译器：{$*RAKU.compiler.version}（{$*RAKU.compiler.name}）";
     say "  · 虚拟机：{$*VM.name} {$*VM.version}";
     say "  · 平台：{kernel-name()} / {distro-name()}";
     say "  · 离线模式：{ offline() ?? '已开启（--offline / RAKUPM_OFFLINE）' !! '未开启' }";
+
+    # ---- 6. 锁文件 / 可复现性 ----
+    say "";
+    say "〔6/7〕锁文件 / 可复现性";
+    my $lp = self.lock.path;
+    if self.lock.exists {
+        my %le = self.lock.entries;
+        say "  ✓ 锁文件存在：{$lp.absolute}（{%le.elems} 个条目）";
+        say "      记录「当前项目依赖闭包」的精确版本，随项目提交可换机复现";
+    }
+    else {
+        say "  · 锁文件不存在：{$lp.absolute}";
+        say "      锁默认写在【当前目录】raku-pm.lock（项目级、可 git add 提交）";
+        say "      install 会自动生成；要钉死版本可复现请用 install --locked";
+    }
+    say "  · 锁在【当前目录】，包装在 <target>={self.target.absolute} —— 两者有意分离";
+    say "    （锁是项目级的，包是全局前缀共享的；upgrade 不读锁、会取最新版）";
+
+    # ---- 7. 作者侧凭据状态 ----
+    say "";
+    say "〔7/7〕作者侧凭据（publish --remote / check --remote 需要）";
+    my $cred = self.target.add('credentials.json');
+    if $cred.e {
+        say "  ✓ 已登录（凭据文件：{$cred.absolute}）";
+    }
+    else {
+        say "  · 未登录（无 {$cred.absolute}）";
+        say "      publish --remote / check --remote 需先 `raku-pm login --api-key=<key>`";
+        say "      仅做本地发布（publish 不带 --remote）不受影响";
+    }
 
     # ---- 总评 ----
     say "";

@@ -25,6 +25,31 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.63.0 - 2026-09-20
+
+UX 别扭点修复（A1 / A3 / A8 / A9，minor：提示增强 + 一处启发式误判修复）
+
+- **A3：install 顶层参数的 git URL 探测误判本地路径**。旧逻辑：任何以 `.git`
+  结尾的字符串都被当成 git URL 去 `git clone`，于是本地目录 `./my.repo.git`
+  会被误判、clone 失败。`bin` 的分流判断从 `$spec ~~ /'.git' $/` 改为
+  `($spec ~~ /'.git' $/ && !$spec.IO.e)`——磁盘上确实存在的本地路径优先当
+  本地目录装（`install-from-dir`），不再误走 git。`t/install-git-url-heuristic.t`
+  端到端钉死（构造本地 `dist.git` 目录，断言不被拿去 clone、走 install-from-dir）。
+- **A1：锁文件位置透明化 + 修正过时注释**。锁默认写在【当前目录】`raku-pm.lock`
+  （项目级、可提交，Cargo.lock 同款语义），包装在 `<target>`（全局前缀）——两者
+  **有意分离**（锁记录「项目的依赖闭包」，包全局共享）。`Client.rakumod` 里那条
+  「锁文件放 target」的注释是过时的（bin 总是显式传 `:lock-path` 覆盖），已更正。
+  `doctor` 新增〔6/7〕锁文件小节，明确揭示锁的绝对路径、与包分离的意图、
+  以及「upgrade 不读锁」的提示，消除「取决于你在哪」的困惑。
+- **A8：upgrade help 强调可复现**。升级提示加一句：upgrade 取【最新版】、不读锁文件
+  （`--locked` 才会钉死）；要可复现请用 `install --locked`。`t/p1-readonly-cmds.t`
+  钉死 help 含该提示。
+- **A9：doctor 新增〔7/7〕作者侧凭据小节**。检查 `<target>/credentials.json`
+  是否存在，提示 `publish --remote` / `check --remote` 需先 `raku-pm login`，
+  仅本地发布不受影响。
+- 文档纪律：META6 / README.md / README.en.md 的 `RakuPM:ver<>` 与 Changes 顶部
+  同步到 0.63.0。
+
 ## 0.62.0 - 2026-09-20
 
 命令简写别名（minor：新增批量短别名能力）

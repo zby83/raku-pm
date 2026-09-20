@@ -109,7 +109,11 @@ submethod TWEAK(:$repo-root) {
         @!repos = $!repositories.build;
     }
 
-    # 默认布局：target 下分 store/ 存包，锁文件放 target/raku-pm.lock
+    # 锁文件默认位置：bin 层在构造 Client 时总会显式传 :lock-path
+    # （默认 $*CWD/raku-pm.lock，项目级、可提交；或 --lock-file 指定的路径），
+    # 所以下面这行「库默认兜底」在 CLI 路径下几乎从不生效——只在库被直接调用
+    # 且没传 lock-path 时才落到 target 下。锁（项目级）与包（全局 target）默认
+    # 有意分离：锁记录「当前项目的依赖闭包」，包装在全局前缀里共享。
     $!store-root //= $!target.add('store');
     $!lock-path  //= $!target.add('raku-pm.lock');
 

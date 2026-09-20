@@ -361,6 +361,7 @@ sub help-text() {
   repos update [名字|URL]                                刷新索引缓存（不加名 = 全部）
   upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
+  ※ upgrade 取【最新版】、不读锁文件（--locked 才会钉死）；要可复现请用 install --locked
   uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
                                                         还有包依赖它时会拒绝，--recursive 一并卸、--force 强卸
   reinstall <模块名> [--version=X] [--dry]                重装：卸掉再按完全相同版本装回（没装过=退化为 install）
@@ -997,7 +998,7 @@ sub MAIN(*@args, *%early) {
             # git URL：clone 下来当源码目录装（会递归解析依赖）
             # git:// 开头也要认 —— 老式 Raku 生态习惯写 git://… 且未必带 .git
             if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /^ 'git://' /
-               || $spec ~~ /'.git' $/ {
+               || ($spec ~~ /'.git' $/ && !$spec.IO.e) {
                 guarded("install $spec", {
                 $client.install-from-git(
                     $spec,

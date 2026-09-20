@@ -41,8 +41,8 @@ LEAVE { rmrf($tmp) }
     my ($code, $out, $err) = run-cli('doctor', "--target=$tgt");
     is $code, 0, 'doctor 退出码 0';
     my $all = $out ~ $err;
-    for '〔1/5〕RAKULIB', '〔2/5〕PATH', '〔3/5〕残留暂存',
-        '〔4/5〕账本', '〔5/5〕运行环境', '总评' -> $sec {
+    for '〔1/7〕RAKULIB', '〔2/7〕PATH', '〔3/7〕残留暂存',
+        '〔4/7〕账本', '〔5/7〕运行环境', '〔6/7〕锁文件', '〔7/7〕作者侧凭据', '总评' -> $sec {
         ok $all.contains($sec), "doctor 含小节：$sec";
     }
 }
@@ -113,6 +113,14 @@ LEAVE { rmrf($tmp) }
     ok ($b-out2 ~ $b-err2).contains(' i ')
         && ($b-out2 ~ $b-err2).contains('rm '),
        'bash 补全含简写别名 i / rm';
+}
+
+# ---- A8 回归：upgrade help 强调「不读锁、要可复现用 install --locked」 ----
+{
+    my ($code, $out, $err) = run-cli('help');
+    is $code, 0, 'help 退出码 0';
+    ok ($out ~ $err).contains('要可复现请用 install --locked'),
+       'help 的 upgrade 段强调可复现提示（A8）';
 }
 
 done-testing;
