@@ -25,6 +25,20 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.62.0 - 2026-09-20
+
+命令简写别名（minor：新增批量短别名能力）
+
+- 新增 `%CMD_ALIASES` 单一事实来源，覆盖几乎所有命令的双/三字母简写（如 `i`→install、
+  `un`/`rm`→uninstall、`up`→upgrade、`ri`→reinstall、`ls`→list、`li`→installed、
+  `inf`→info、`dep`→depends、`rdep`→rdepends、`s`→search、`doc`→doctor、
+  `out`→outdated、`gen`→generations、`rb`→rollback、`ar`→autoremove 等 30+ 条）。
+- 派发时一次性把别名归一化成规范命令名，`help` / `version` / 旗标校验 / `given` 派发
+  全部只看规范名，别名不会让任何分支重复或漂移。
+- 补全脚本（`completions`）同步输出别名，`help` 文本加一行别名说明。
+- 回归测试：`t/p1-readonly-cmds.t` 新增端到端别名断言（`e`→`env`、`doc`→`doctor`、
+  无参 `un` 走 uninstall 报错分支、bash 补全清单含 `i`/`rm`）。
+
 ## 0.61.1 - 2026-09-20
 
 两个一致性 bug 修复（patch）

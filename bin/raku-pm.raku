@@ -182,6 +182,49 @@ my %CMD_FLAGS =
         'login'        => < api-key username password quiet >,
         'logout'       => (),
     ;
+
+# 命令简写别名 → 规范命令名（唯一事实来源）。
+# 设计意图：长命令（install / uninstall / upgrade …）在交互里敲着累，
+# 给一套短别名（仿 git/shell 习惯：i / un / up / ls / rm / doc …）。
+# 别名只在此表登记一处，派发时一次性归一化成规范名（见 MAIN 的 `$cmd = %CMD_ALIASES{$cmd} // $cmd`），
+# 之后 help / version / allowed-flags / given 派发全部只看规范名 —— 别名不会让任何分支重复。
+# 注意：别名不得与规范命令名或彼此冲突（如 rm 专指 uninstall，不与任何命令前缀撞车）。
+my %CMD_ALIASES =
+    'i'    => 'install',
+    'un'   => 'uninstall',
+    'rm'   => 'uninstall',
+    'up'   => 'upgrade',
+    'upd'  => 'update',
+    'ri'   => 'reinstall',
+    'ls'   => 'list',
+    'li'   => 'installed',
+    'inf'  => 'info',
+    'dep'  => 'depends',
+    'rdep' => 'rdepends',
+    's'    => 'search',
+    't'    => 'test',
+    'b'    => 'build',
+    'f'    => 'fetch',
+    'doc'  => 'doctor',
+    'out'  => 'outdated',
+    'gen'  => 'generations',
+    'rb'   => 'rollback',
+    'ar'   => 'autoremove',
+    'nat'  => 'native',
+    'vfy'  => 'verify',
+    'st'   => 'store',
+    'w'    => 'which',
+    'e'    => 'env',
+    'sh'   => 'shell',
+    'loc'  => 'locate',
+    'br'   => 'browse',
+    'su'   => 'self-upgrade',
+    'sr'   => 'self-remove',
+    'repo' => 'repos',
+    'lk'   => 'lock',
+    'sm'   => 'smoke',
+    ;
+
 # 每个命令允许的命名选项。选项是「开放式」接收的（任何 --key 都进 %opts），
 # 所以必须有一份白名单来挡拼错的旗标 —— 见 MAIN 里的校验。
 # `target` / `no-lock` / `promote-bin` 是所有命令的公共项；`offline` 也是公共项
@@ -205,9 +248,11 @@ sub allowed-flags(Str $cmd --> SetHash) {
 sub completion-script(Str $shell --> Str) {
     # 公共旗标（每个命令都认）
     my @common = < target no-lock promote-bin no-promote-bin offline >;
-    my @cmds   = %CMD_FLAGS.keys.sort;
+    # 补全清单同时列出规范命令名与简写别名（别名表是唯一事实来源）
+    my @cmds   = (|%CMD_FLAGS.keys, |%CMD_ALIASES.keys).unique.sort;
     my &flag-str = -> $c {
-        my @f = (|@common, |(%CMD_FLAGS{$c} // ()).list).unique;
+        my $real = %CMD_ALIASES{$c} // $c;
+        my @f = (|@common, |(%CMD_FLAGS{$real} // ()).list).unique;
         @f ?? (@f.map({ "--$_" }).join(' ')) !! ''
     };
 
@@ -351,6 +396,13 @@ sub help-text() {
   doctor                                                一次性体检：RAKULIB / PATH 顺序 / 残留暂存 /
                                                       账本↔CUR 一致性 / rakudo 版本，给修复建议
   completions <bash|zsh|fish|pwsh>                     生成对应 shell 的补全脚本（输出到 stdout，source 即可）
+
+命令简写别名（少打字）：i=install  un/rm=uninstall  up=upgrade  upd=update
+  ri=reinstall  ls=list  li=installed  inf=info  dep=depends  rdep=rdepends
+  s=search  t=test  b=build  f=fetch  doc=doctor  out=outdated  gen=generations
+  rb=rollback  ar=autoremove  nat=native  vfy=verify  st=store  w=which  e=env
+  sh=shell  loc=locate  br=browse  su=self-upgrade  sr=self-remove  repo=repos
+  lk=lock  sm=smoke
   clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
   gc                                                    clean 的别名
   flush [--yes]                                         清空当前前缀（含 raku-pm 自己），回到
@@ -644,6 +696,12 @@ sub MAIN(*@args, *%early) {
     }
 
     my $cmd = @args.shift;
+
+    # 简写别名归一化：让 `raku-pm i Foo` 等价于 `raku-pm install Foo`。
+    # 别名表是唯一事实来源（见上方 %CMD_ALIASES）；在此处一次性归一化成规范名，
+    # 之后 help / version / allowed-flags / given 派发全部只看规范命令名，
+    # 别名绝不导致任何分支重复或漂移。
+    $cmd = %CMD_ALIASES{$cmd} // $cmd;
 
     # 注：`--help` / `-h` 在 zef 生成的 wrapper 层会被 `*%` 命名参数吃掉（走 Raku
     # 默认 USAGE，传不进来）；直接跑本脚本时则由上面的 *%early 接住。所以这两种

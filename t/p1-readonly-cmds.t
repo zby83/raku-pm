@@ -83,4 +83,36 @@ LEAVE { rmrf($tmp) }
     ok ($out ~ $err).contains('不支持的 shell'), '报错说明不支持的 shell';
 }
 
+# ---- 命令简写别名：归一化派发到规范命令（端到端） ----
+# 别名表是唯一事实来源，这里证明 `raku-pm <别名>` 与 `raku-pm <规范名>` 行为一致。
+{
+    my $tgt = $tmp.add('alias').absolute.Str;
+
+    # e → env（只读，打印环境赋值）
+    my ($e-code, $e-out, $e-err) = run-cli('e', "--target=$tgt");
+    is $e-code, 0, '别名 e 退出码 0（= env）';
+    ok ($e-out ~ $e-err).contains('RAKULIB')
+        || ($e-out ~ $e-err).contains('前缀')
+        || ($e-out ~ $e-err).contains('PATH'),
+       '别名 e 真的派发到 env（输出环境赋值）';
+
+    # doc → doctor（只读，含「总评」小节）
+    my ($d-code, $d-out, $d-err) = run-cli('doc', "--target=$tgt");
+    is $d-code, 0, '别名 doc 退出码 0（= doctor）';
+    ok ($d-out ~ $d-err).contains('总评'), '别名 doc 真的派发到 doctor';
+
+    # un → uninstall：无位置参数时也必须给出与 uninstall 相同的用法报错
+    # （证明别名不是只走「只读」路径，而是完整派发到规范命令的 when 分支）
+    my ($u-code, $u-out, $u-err) = run-cli('un', "--target=$tgt");
+    isnt $u-code, 0, '别名 un 无参数非 0 退出（= uninstall 的用法校验）';
+    ok ($u-out ~ $u-err).contains('请指定要卸载'),
+       '别名 un 派发到 uninstall 的报错分支';
+
+    # 补全脚本必须包含别名（i / rm），证明补全清单与别名表同源
+    my ($b-code2, $b-out2, $b-err2) = run-cli('completions', 'bash');
+    ok ($b-out2 ~ $b-err2).contains(' i ')
+        && ($b-out2 ~ $b-err2).contains('rm '),
+       'bash 补全含简写别名 i / rm';
+}
+
 done-testing;
