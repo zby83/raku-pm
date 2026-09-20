@@ -131,6 +131,7 @@ my %CMD_FLAGS =
         'upgrade'      => < dry version only >,
         'fetch'        => < to version >,
         'repos'        => < name >,
+        'update'       => (),   # 顶层别名：刷新仓库索引（= repos update；无参刷新全部）
         'uninstall'    => < version force recursive >,
         'reinstall'    => < version force recursive dry no-test no-build
                             no-test-deps no-native-check allow-test-failure

@@ -25,6 +25,22 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.61.1 - 2026-09-20
+
+两个一致性 bug 修复（patch）
+
+- **B1：`update` 命令漏进 `%CMD_FLAGS` 单一事实来源**。`raku-pm update` 已实现、
+  help 也写了，但 `%CMD_FLAGS` 里没有 `'update'` 键，导致 `completions` 生成的补全脚本
+  漏了 `update`（以及它的别名 `repos update`/`gens`/`rdeps` 也取不到），且以后给 `update`
+  加旗标会被「未知选项」静默拒掉。补上后补全脚本与命令清单自动同步。
+- **B2：`reinstall Foo:ver<1.0>` 静默丢掉 `:ver<>` 约束**。原实现「已装」分支只用
+  `--version` 旗标筛版本，完全忽略规格串里的 `:ver<>`，于是 `reinstall Foo:ver<1.0>` 会把
+  Foo 的**所有已装版本**全重装一遍，与 `install`/`upgrade` 都认规格串约束的行为不一致。
+  现改为与 `version`/`installed` 同义：用 `RakuPM::Version.satisfies` 解释约束
+  （`'1.0'` 精确、`'1.0+'` 范围）。`--version` 仍优先。
+- 回归测试：`t/reinstall.t` 增 B2 用例（同包双版本，断言只重装匹配版）；
+  `t/p1-readonly-cmds.t` 增 B1 用例（bash 补全必须含 `update`）。
+
 ## 0.61.0 - 2026-09-20
 
 self-upgrade 覆盖安装语义（minor：self-upgrade 新增「自动清理旧版本」能力）

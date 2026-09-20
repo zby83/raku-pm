@@ -51,14 +51,23 @@ make-dist($base.add('RePkg'),   :name('RePkg'),   :version('1.0.0'),
 make-dist($base.add('FreshPkg'), :name('FreshPkg'), :version('0.5.0'),
           :provides(['Fresh::Pkg']), :test);
 
+# 同包两个版本（DuoPkg 1.0.0 / 2.0.0），专门验 B2：reinstall 的规格串 :ver<>
+# 约束被尊重，只重装匹配版本、不动其它版本。
+make-dist($base.add('DuoPkg-1'), :name('DuoPkg'), :version('1.0.0'),
+          :provides(['Duo::Pkg']), :test);
+make-dist($base.add('DuoPkg-2'), :name('DuoPkg'), :version('2.0.0'),
+          :provides(['Duo::Pkg']), :test);
+
 my $repo   = RakuPM::Repository::Local.new(:root($base));
 my $client = RakuPM::Client.new(:target($base.add('target')), :repos([$repo]));
 
 sub installed-versions($n) {
-    $client.installer.list-installed.grep(*<name> eq $n).map(*<version>).List;
+    # 直接用 Installer 的多版本接口（委托 Ledger.versions-of，正确合并
+    # <versions> 数组与 <version> 激活版；手搓 .map(*<version>) 会漏非激活版本）。
+    $client.installer.installed-versions($n).List;
 }
 
-plan 12;
+plan 16;
 
 # ---- 先装 RePkg ----
 {
@@ -98,4 +107,30 @@ plan 12;
     my $ok = try { $client.reinstall('FreshPkg', ''); True }
     ok $ok.defined, 'reinstall 未装包退化为 install 不抛异常';
     is installed-versions('FreshPkg').elems, 1, '退化 install 后 FreshPkg 落入账本';
+}
+
+# ---- B2 回归：reinstall 规格串约束被尊重（只重装匹配版本）----
+{
+    # 同包两个版本都装好
+    $client.install('DuoPkg', '', :version('1.0.0'));
+    $client.install('DuoPkg', '', :version('2.0.0'));
+    my @v = installed-versions('DuoPkg');
+    is @v.sort.join(','), '1.0.0,2.0.0', 'DuoPkg 两个版本都装好';
+
+    # 只重装 2.0.0：捕获输出，断言没有重装 1.0.0。
+    # 修复前（B2）这里完全忽略约束，会把 1.0.0 和 2.0.0 都重装一遍。
+    my $cap;
+    {
+        my $*OUT = open($base.add('b2.out'), :w);
+        $client.reinstall('DuoPkg', '2.0.0');
+    }
+    $cap = $base.add('b2.out').slurp;
+    ok $cap.contains('重装 DuoPkg:ver<2.0.0>'),
+       'reinstall :ver<2.0.0> 重装了 2.0.0';
+    nok $cap.contains('重装 DuoPkg:ver<1.0.0>'),
+       'B2 修复后：reinstall :ver<2.0.0> 不再重装 1.0.0（之前会全部重装）';
+
+    # 两个版本都还在（reinstall 是卸一个装一个，不动另一个）
+    my @after = installed-versions('DuoPkg');
+    is @after.sort.join(','), '1.0.0,2.0.0', 'reinstall 后两个版本仍在（只重装匹配的）';
 }

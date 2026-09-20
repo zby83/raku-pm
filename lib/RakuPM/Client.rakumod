@@ -328,7 +328,15 @@ method reinstall(Str $module, Str $constraint = '',
         .<name> eq $module || ($module (elem) (.<provides> // []))
     }).map(*<version>).unique;
     if $version.defined && $version.chars {
+        # --version 优先级最高（精确匹配）
         @have = @have.grep({ $_ eq $version });
+    }
+    elsif $constraint.defined && $constraint.chars {
+        # 规格串里的 :ver<>（如 reinstall Foo:ver<1.0>）—— 与 install / version /
+        # installed 等命令同义：用 satisfies 解释约束（'1.0' 精确、'1.0+' 范围）。
+        # 修复前这里完全忽略 $constraint，导致 reinstall 某版本会把所有已装版本全重装，
+        # 与 install / upgrade 都认规格串约束的行为不一致（见 review 清单 B2）。
+        @have = @have.grep({ RakuPM::Version.from-string($_).satisfies($constraint) });
     }
 
     if @have.elems {

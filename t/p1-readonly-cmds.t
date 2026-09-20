@@ -57,6 +57,11 @@ LEAVE { rmrf($tmp) }
         && ($b-out ~ $b-err).contains('completions'),
        'bash 补全含三个新命令';
 
+    # B1 回归：补全命令清单取自 %CMD_FLAGS 单一事实来源，'update' 此前漏进了
+    # %CMD_FLAGS（命令实现了、help 也写了，但补全脚本里没有）。这里钉死它必须出现。
+    ok ($b-out ~ $b-err).contains('update'),
+       'bash 补全含 update（B1：补全脚本与 %CMD_FLAGS 同一来源）';
+
     my ($f-code, $f-out, $f-err) = run-cli('completions', 'fish');
     is $f-code, 0, 'completions fish 退出码 0';
     ok ($f-out ~ $f-err).contains('complete -c raku-pm'), 'fish 补全含 complete -c raku-pm';
