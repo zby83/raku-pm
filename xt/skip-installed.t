@@ -122,7 +122,7 @@ LEAVE { rmrf($tmp) }
     is $marker.lines.elems, 2, '--force：测试强制重跑';
 
     # 老格式重新入库：卸载 + 删掉 store 的 META6.json，再装应自动重新入库
-    $client.uninstall('SkipMe');
+    $client.uninstall('SkipMe', :keep-store);  # 测试要验证「老格式重新入库」，store 必须留着
     $client.store.path-for('SkipMe', '1.0').add('META6.json').unlink;
     ok $client.store.needs-readmit('SkipMe', '1.0'), '构造出老格式 store 条目';
     $client.install-from-dir($src, :no-build);
@@ -185,7 +185,7 @@ LEAVE { rmrf($tmp) }
     $client.install-from-dir($src, :no-test);
 
     # 模拟老条目：卸载 + 篡改 store 的 META6.json 清空 resources
-    $client.uninstall('ResMod');
+    $client.uninstall('ResMod', :keep-store);  # 测试要验证「重装重新入库」，store 必须留着
     my $m6p = $client.store.path-for('ResMod', '1.0').add('META6.json');
     my %m = from-json($m6p.slurp);
     %m<resources> = [];

@@ -10,8 +10,10 @@
 #   native <本地库>…                                             检查系统本地库是否可用
 #   upgrade [--dry]                                       升级所有已装包（不加名 = 全部）
 #   upgrade <模块名> [--version=X] [--only] [--dry]         升级/降级；不给 --version 就取最新
-#   uninstall <模块名> [--version=X]                       卸载；不给 --version 就卸所有版本
-#                                                         （还有包依赖它时会拒绝；--recursive 一并卸、--force 强卸）
+#   uninstall <模块名> [--version=X] [--keep-store]         卸载；不给 --version 就卸所有版本
+#                                                         （默认连 store 源码快照一起清，不用再 clean；
+#                                                          --keep-store 才保留快照供秒级离线重装；
+#                                                          还有包依赖它时会拒绝；--recursive 一并卸、--force 强卸）
 #   rdepends <包或模块名>                                  反查谁依赖了它
 #   depends <模块>                                         显示完整依赖树（rdepends 的反面）
 #   test [路径]                                            只跑测试、不安装
@@ -132,7 +134,7 @@ my %CMD_FLAGS =
         'fetch'        => < to version >,
         'repos'        => < name >,
         'update'       => (),   # 顶层别名：刷新仓库索引（= repos update；无参刷新全部）
-        'uninstall'    => < version force recursive >,
+        'uninstall'    => < version force recursive keep-store >,
         'reinstall'    => < version force recursive dry no-test no-build
                             no-test-deps no-native-check allow-test-failure
                             test-jobs test-timeout pin >,
@@ -362,7 +364,8 @@ sub help-text() {
   upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
   upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
   ※ upgrade 取【最新版】、不读锁文件（--locked 才会钉死）；要可复现请用 install --locked
-  uninstall <模块名> [--version=X]                        卸载（不给 --version = 卸掉所有版本）
+  uninstall <模块名> [--version=X] [--keep-store]         卸载（不给 --version = 卸掉所有版本）
+                                                        默认连 store 源码快照一起清，不用再 clean；--keep-store 才保留
                                                         还有包依赖它时会拒绝，--recursive 一并卸、--force 强卸
   reinstall <模块名> [--version=X] [--dry]                重装：卸掉再按完全相同版本装回（没装过=退化为 install）
                                                         --dry 只预览（不卸载）
@@ -539,12 +542,13 @@ sub help-text() {
   包跳过构建与测试。--force 强制全部重跑。
   依赖解析失败、构建失败或测试不通过会中止（--no-build / --no-test / --no-test-deps
                             可分别跳过；--allow-test-failure 允许测试失败但继续安装，详见 Tester.rakumod 注释）。
-  测试默认【串行】执行（与 zef 一致：zef 逐个跑测试文件、不并行；并发跑测试
-  会让多个 raku 子进程同时首次编译同一份 lib/*.rakumod，偶发触发 rakudo 预编译
-  缓存竞态、报 "===SORRY!=== Error while compiling" 假失败，而 zef 永不遇到）。
+  测试默认【按 CPU 核数并行】执行（auto = 并行，上限 8；此前为躲预编译竞态而
+  保守串行，浪费多核）。并发会让多个 raku 子进程同时首次编译同一份 lib/*.rakumod，
+  偶发触发 rakudo 预编译缓存竞态、报 "===SORRY!=== Error while compiling" 假失败；
+  现已由「跑前预热 precomp + 跑后失败串行复验」两道安全网吸收，故可默认并行。
   每个测试文件一个独立 raku 子进程，进程隔离；失败详情只在前台印首行，完整
   输出落 <目标>/log/<包名>/<版本>/<测试文件>.log（重装覆盖，无保留份数）。
-  --test-jobs=N 指定并发数（N>1 才并行加速，默认 1 串行），--test-timeout=N 设
+  --test-jobs=N 指定并发数（默认 0 = 按 CPU 核数自动并行；设 1 则完全串行），--test-timeout=N 设
   单测试超时秒数（默认 300，超时杀子进程并判失败）。两参数也可用环境变量
   RAKUPM_TEST_JOBS / RAKUPM_TEST_TIMEOUT 设置；日志根目录默认随安装目标，设
   RAKUPM_TEST_LOG_DIR 可改到全局位置（如 ~/.raku-pm）集中查看。并行失败时
@@ -1126,13 +1130,15 @@ sub MAIN(*@args, *%early) {
             # 属于破坏性的隐式行为。要卸自己就显式写出名字。
             die "请指定要卸载的模块名，例如：raku-pm uninstall Foo\n"
               ~ "  只卸某个版本：raku-pm uninstall Foo --version=0.1\n"
+              ~ "  默认连 store 源码快照一起清（不用再 clean）；保留快照供秒级重装加 --keep-store\n"
               ~ "  卸载 raku-pm 自身：raku-pm uninstall RakuPM（需显式写出名字）"
               unless @positional;
             guarded("uninstall @positional[0]", {
             $client.uninstall(@positional[0],
                               :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
                               :force(?%opts<force>),
-                              :recursive(?%opts<recursive>));
+                              :recursive(?%opts<recursive>),
+                              :keep-store(?%opts<keep-store>));
             });
         }
         when 'reinstall' {

@@ -23,9 +23,10 @@
 #
 # 退出码：0 全过 / 1 有失败 / 2 参数错。
 #
-# 【为什么默认串行】与 zef 一致 —— zef 逐个跑测试文件，不并行。并发会让多个 raku
-# 子进程同时【首次编译】同一份 lib/*.rakumod，偶发触发 rakudo 预编译缓存竞态
-# （表现为 ===SORRY!=== Error while compiling 的假失败）。要速度自己开 --jobs。
+# 【为什么现在默认并行】此前为躲「并发首编译 lib 触发预编译竞态」而默认串行，但那
+# 等于把多核机当单核用（24 核只跑 1 个）。如今默认按 CPU 核数并行（上限 8），并加两
+# 道安全网：① 跑前先把 lib 预热编译（-c）把 precomp 写热；② 跑完对失败用例【串行复验】
+# 一次，竞态/时序敏感假失败被剔除。要纯串行就 --jobs=1。RAKUPM_NO_PRECOMP_WARMUP 跳预热。
 # ==============================================================================
 
 use v6.d;
@@ -47,7 +48,7 @@ my Bool $do-xt   = True;
 my Bool $do-docs = True;
 my Bool $do-static = True;               # 具名实参静态检查（秒级，预提交也跑）
 my Str  $filter  = '';
-my Int  $jobs    = 1;
+my Int  $jobs    = do { my $n = try ($*KERNEL.cpu-cores // 4) // 4; min($n, 8) }; # 默认按 CPU 核数并行，上限 8
 
 # ---------------------------------- 参数 --------------------------------------
 my @argv = @*ARGS;
@@ -90,7 +91,7 @@ sub usage-text(--> Str) {
       --no-docs         不做文档纪律校验
       --no-static       不做具名实参检查（tools/check-named-args.raku）
       --filter=SUBSTR   只跑文件名含 SUBSTR 的用例
-      --jobs=N          t/ 并发度（默认 1 = 串行，对齐 zef；N>1 才并行）
+      --jobs=N          t/ 并发度（默认按 CPU 核数、上限 8；设 1 则完全串行）
       -h, --help        本帮助
 
     退出码：0 全过 / 1 有失败 / 2 参数错。
@@ -193,6 +194,28 @@ sub report(%r, Bool $strict --> Nil) {
     }
 }
 
+# 预热：把 lib/ 下每个 .rakumod 各编译一遍（-c，不执行），把 precomp 缓存写热。
+# 以 $jobs 并发编译，避免后续测试进程并发首跑同一份模块触发 rakudo 预编译竞态
+# （表现为偶发的 ===SORRY!=== Error while compiling 假失败）。RAKUPM_NO_PRECOMP_WARMUP
+# 可跳过（回归/调试用）。
+sub warmup-precomp(Int $jobs --> Nil) {
+    my @mods = walk-files($root.add('lib'))
+        .grep({ .extension.lc eq 'rakumod' })
+        .sort({ .basename });
+    return unless @mods.elems;
+    say "  （预热 lib 预编译缓存：{@mods.elems} 个模块，并发 {$jobs}）";
+    my @queue = @mods.list;
+    while @queue.elems {
+        my @batch = @queue.splice(0, $jobs);
+        await @batch.map(-> $m {
+            start {
+                my $p = run($raku, '-I' ~ $lib-abs, '-c', $m.Str, :out, :err, :cwd($root));
+                $p.out.slurp(:close); $p.err.slurp(:close);
+            }
+        });
+    }
+}
+
 sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
     my @files = test-files($dir, $filter);
     say "";
@@ -202,25 +225,37 @@ sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
         return ().List;
     }
 
-    my @failed;
-    if $jobs > 1 && @files.elems > 1 {
-        my @batches;
-        my Int $n = 0;
-        for @files -> $f {
-            @batches[$n div $jobs].push($f);
-            $n++;
-        }
-        for @batches -> @b {
-            my @rs = await @b.map(-> $f { start { run-one($f, $strict) } });
-            for @rs -> %r { report(%r, $strict); @failed.push(%r<rel>) unless %r<ok> }
-        }
+    # 并发（jobs>1）前先预热共享 lib 的 precomp 缓存：避免多个 raku 子进程同时
+    # 首次编译同一份 lib/*.rakumod 触发预编译竞态假失败。单进程串行（jobs==1）
+    # 无此风险，跳过预热。RAKUPM_NO_PRECOMP_WARMUP 可强制跳过。
+    if $jobs > 1 && !(%*ENV<RAKUPM_NO_PRECOMP_WARMUP> // '').chars {
+        warmup-precomp($jobs);
     }
-    else {
-        for @files -> $f {
-            my %r = run-one($f, $strict);
-            report(%r, $strict);
-            @failed.push(%r<rel>) unless %r<ok>;
+
+    # 统一用「分批 + 每批并发 $jobs 个」跑：jobs==1 时退化为纯串行，jobs>1 时
+    # 每批同时起 $jobs 个 raku 子进程（注意：这里 $jobs 就是并发度，不再是批数）。
+    my @failed;
+    my @queue = @files.list;
+    while @queue.elems {
+        my @batch = @queue.splice(0, $jobs);
+        my @rs = await @batch.map(-> $f { start { run-one($f, $strict) } });
+        for @rs -> %r { report(%r, $strict); @failed.push(%r<rel>) unless %r<ok> }
+    }
+
+    # 并发模式下的假失败兜底：把失败的用例【串行复验】一次。并行竞态 / 时序敏感的
+    # 偶发失败会在串行复验中通过，从而不污染最终结果（与 Tester 同款机制）。
+    if $jobs > 1 && @failed.elems {
+        my @still;
+        for @failed -> $rel {
+            my %r = run-one($root.add($rel), $strict);
+            if %r<ok> {
+                say "    ↻ 串行复验通过（疑似并发假失败，已从失败清单剔除）：{$rel}";
+            }
+            else {
+                @still.push($rel);
+            }
         }
+        @failed = @still;
     }
     @failed.List
 }

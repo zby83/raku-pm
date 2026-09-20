@@ -56,7 +56,7 @@ ok $inst.cur-has('Multi', '2.0'), 'Multi 2.0 已装进 CUR';
 is $inst.installed-version('Multi'), '2.0', '激活版本是 2.0';
 
 # ---- 造出「账本记着 1.0、但 CUR 里已经没有 1.0」的历史残留 ----
-$inst.uninstall('Multi', :version('1.0'));
+$inst.uninstall('Multi', :version('1.0'), :keep-store);  # 测试要验证「从 store 回滚」，store 必须留着
 nok $inst.cur-has('Multi', '1.0'), '1.0 已从 CUR 摘掉';
 # 手动把 1.0 写回账本的 versions（模拟历史版本没在 CUR 里的常见状态）
 my $ledger = $inst.repo-prefix.parent.add('installed.json');
@@ -81,7 +81,7 @@ ok $inst.cur-has('Multi', '2.0'),
    '回滚后激活版本 2.0 仍在 CUR 里';
 
 # ---- 反面对照：激活版本真丢了，回滚要补回来 ----
-$inst.uninstall('Multi', :version('2.0'));
+$inst.uninstall('Multi', :version('2.0'), :keep-store);  # 同上：store 留着供回滚装回
 nok $inst.cur-has('Multi', '2.0'), '先把激活版本 2.0 从 CUR 摘掉';
 # uninstall 会把账本的激活版本改成剩下的 1.0；这里手动改回「激活 = 2.0」，
 # 才能造出「账本说装的是 2.0、而 CUR 里没有 2.0」这个真正需要补回的情形。

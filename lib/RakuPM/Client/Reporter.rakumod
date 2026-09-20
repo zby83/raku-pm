@@ -1063,7 +1063,7 @@ method doctor(--> Nil) {
 # :$force     明知道还有包依赖它也照卸（会留下坏掉的依赖，自己负责）。
 # :$recursive 把依赖它的包也一并卸掉。
 method uninstall(Str $name, Str :$version = '', Bool :$force = False,
-                  Bool :$recursive = False --> Nil) {
+                  Bool :$recursive = False, Bool :$keep-store = False --> Nil) {
     my $ver = $version.trim;
 
     # ---- 卸载前：反向依赖检查 ----
@@ -1097,7 +1097,7 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
     # 未知具名参数】（sub 才不会）。写错的话这里会传了个空气 —— 版本约束丢失，
     # `uninstall Foo --version=1.0.0` 会把 Foo 的【所有版本】都卸掉，
     # 却照样打印「已卸载 Foo 1.0」。实测确认过。
-    self.installer.uninstall($name, version => $ver);
+    self.installer.uninstall($name, version => $ver, keep-store => $keep-store);
     # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
     self.lock.remove($name) unless $ver.chars;
     say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";

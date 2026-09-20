@@ -90,6 +90,10 @@ sub distro-name(--> Str) is export { ($*DISTRO.name // '').Str }
 sub distro-desc(--> Str) is export { ($*DISTRO.desc // '').Str }
 sub kernel-name(--> Str) is export { ($*KERNEL.name // '').Str }
 
+# 逻辑 CPU 核数（并发度默认上限的来源）。读 $*KERNEL 只许在本模块，
+# 全项目其它地方一律调本函数（t/platform-centralized.t 纪律）。
+sub cpu-cores(--> Int) is export { (try { $*KERNEL.cpu-cores } // 4).Int }
+
 # ============ 环境变量里的目录列表 ============
 
 # 列表分隔符：Windows 用分号，其余用冒号。

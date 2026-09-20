@@ -5,7 +5,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # 集成测试（0.38.3）：钉死「异步 tester 的 4 个默认值」——这些在 0.38.0 实现时
 # 各自落了具体值，但当时没正式确认、也没写进文档。本测试把它们锁死，防止日后
 # 静默改掉：
-#   ① 并发度默认 auto = 串行（与 zef 一致；--test-jobs=N 才显式并行）；
+#   ① 并发度默认 auto = 按 CPU 核数并行（上限 8；--test-jobs=1 才强制串行）；
 #   ② 日志默认落在 <目标>/log/<包>/<版本>/，设 RAKUPM_TEST_LOG_DIR 可改根目录；
 #   ③ 前台只印失败首行，完整输出落日志；
 #   ④ 超时默认 300s（已由 xt/tester-async.t 场景3 覆盖，本文件不重复）。
@@ -60,11 +60,12 @@ sub run-cli(IO::Path $target, IO::Path $src, *@extra --> List) {
 
 plan 10;
 
-# ---------- 场景 1：并发度默认 auto = 串行（与 zef 一致）----------
-# 默认串行（并发 1），因为并行会让多个 raku 子进程同时首次编译同一份
-# lib/*.rakumod，偶发触发 rakudo 预编译缓存竞态 / 端口争用，让少数包在
-# zef 能装过的情况下「频频报错」。要并行加速需显式 --test-jobs=N。
-my $exp-jobs = 1;
+# ---------- 场景 1：并发度默认 auto = 按 CPU 核数并行（上限 8）----------
+# 0.64.4 起默认并行：auto = min(CPU 核数, 8)。并行会让多个 raku 子进程同时首次
+# 编译同一份 lib/*.rakumod，偶发触发 rakudo 预编译缓存竞态 —— 但已用两道安全网
+# 兜住（① 并发前串行预热 precomp；② 失败用例串行复验），故可默认并行加速。
+# 要强制串行用 --test-jobs=1。期望值与 Tester 里的公式保持一致。
+my $exp-jobs = min($*KERNEL.cpu-cores // 4, 8);
 my $srcPass = mk-dist('DefaultPass',
     tests => [
         '01.rakutest' => "use Test; plan 1; ok 1, 'a';\n",
@@ -74,7 +75,7 @@ my $srcPass = mk-dist('DefaultPass',
 my ($ec1, $out1, $err1) = run-cli($tmp.add('tPass'), $srcPass);
 is $ec1, 0, '场景1：3 个通过的测试 → 安装成功（exit 0）';
 if $out1 ~~ / '并发 ' (\d+) / {
-    is +$0, $exp-jobs, "场景1：默认并发度 = min(核数,文件数,8) = $exp-jobs";
+    is +$0, $exp-jobs, "场景1：默认并发度 = min(CPU 核数, 8) = $exp-jobs";
 }
 else {
     flunk '场景1：输出里没找到「并发 N」行';

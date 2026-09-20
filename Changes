@@ -25,6 +25,20 @@
 > 注：该文档基于 0.52.1 扫描，其「当前源码实锤」对 0.52.2 之后的改动已过期——
 > H3（0.52.2 已堵）、H7（下游报告现有代码已有）在我们这轮之前就已解决，并非漏看。
 
+## 0.64.4 - 2026-09-20
+- 性能：测试默认改为【按 CPU 核数并行】（上限 8），不再为躲预编译竞态而永远串行。
+  - 门禁 `tools/run-suite.raku`：`--jobs` 默认值从 1 改为 `min(CPU 核数, 8)`；并修复原并行分支的语义错误（旧逻辑把 `--jobs=N` 当成「批数」、实际并发 = 文件数/N）；新增「跑前预热 lib 预编译缓存（-c 写热）+ 跑后失败用例串行复验」两道安全网吸收并发竞态假失败。
+  - 安装测试 `RakuPM::Client::Tester`：`--test-jobs=0`（auto）从「串行」改为「按 CPU 核数并行（上限 8）」；复用已有的预热 precomp + 串行复验兜底，故默认并行也稳定。
+  - 帮助文案（bin + COMMANDS-WIKI）同步：明确「默认并行、设 1 则串行」。
+  - 并发度读取收进 `RakuPM::Platform.cpu-cores`（新增导出函数）：消除 `Tester` 里直接读 `$*KERNEL` 对「平台判断只许在 Platform」铁律的违反（原 `t/platform-centralized.t` 会因 `$*KERNEL.cpu-cores` 直接出现而红）。
+  - 并行默认改动引发的回归修复（同一轮）：`uninstall` 默认清 store 后，`rollback-transaction` 与 `rollback-to` 内部「摘 CUR」的卸载必须 `:keep-store`——store 是世代回滚的还原源，不能随之删掉，否则 `xt/generations.t` / `xt/rollback-restore.t` 回滚时无源可装；`xt/rollback-restore.t` / `xt/skip-installed.t` 的 setup 卸载同步加 `:keep-store`（它们专门验证「store 还在时能恢复/重新入库」）。
+
+## 0.64.3 - 2026-09-20
+- 修复 `self-upgrade --force` 在原生 Windows 上因 `known-test-failure.t` 失败而回滚的事故：
+  - 根因：`is-known-windows-test-failure` 的规则只从 `lib/RakuPM/Client/known-windows-test-failures.json` 加载，而该 `.json` 不在 `META6` 的 `provides`（只列 `.rakumod`），安装到 `site/` 时不会随包拷过去；`self-upgrade` 跑测试时 `Tester` 可能从已安装的 `site/` 加载，`$?FILE` 兄弟文件缺失 → 规则集被掏空 → Windows 上本应软通过的已知失败误返 `False` → 安装被无辜回滚。
+  - 修复：在 `Tester` 内嵌一份【内置兜底规则】（Log::Async 12-context），文件缺失/解析失败时不再退化为「无规则」，文件存在时再叠加社区规则。新增回归测试 `t/known-failure-nojson.t`（强制 JSON 缺失 + 模拟 win32）锁死该路径。
+- `uninstall` 默认把被卸版本的 **`store` 源码快照一并清掉**（CUR + 账本 + store 三处一致），普通用户「卸了就该没了」，不用卸完再跑 `clean`。新增 `--keep-store` 旗标保留快照（供秒级离线重装；`reinstall` 自动带此旗标）。`Installer.uninstall` / `Reporter.uninstall` / `repos uninstall` 分发同步：`keep-store => $keep-store`。新增回归测试 `t/uninstall-store.t` 锁死三态（整包清 / `--keep-store` 保留 / `--version` 只清那一版）。撤销了「新增 `remove`/`trim`/`prune` 命令做版本修剪」的提案——`uninstall Foo --version=X` 已能「保留包、只甩某旧版」，无需独立命令（`remove` 现只指 `repos remove`）。
+
 ## 0.64.2 - 2026-09-20
 - 作者侧 `check --remote`（联网查同版本是否已发布）真实端到端验证 + 回归补全：
   - **真实端到端跑通**：对真实生态索引（默认 zef + cpan + rea；验证时约束到 zef）

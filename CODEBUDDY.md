@@ -43,7 +43,7 @@ raku -Ilib t/version.t                      # 单个测试（唯一可信的成�
 | 文档纪律 | META6 版本 ↔ `README.md` / `README.en.md` 的 `RakuPM:ver<>` 示例 ↔ `Changes` 顶部条目三者一致；`provides` 与 `lib/` 下 `.rakumod` **互为全集**；`bin` 清单文件存在；`depends.runtime.requires` 无空项 |
 | 暂存编译（`--precommit`） | `raku -Ilib -c` 编译本次 `git add` 的 `.rakumod` / `.raku` / `.pm6` / `.t` |
 
-- **默认串行**（`--jobs=1`），对齐 zef：并发会让多个 raku 子进程同时**首次编译**同一份 `lib/*.rakumod`，偶发触发预编译缓存竞态（假失败 `===SORRY!=== Error while compiling`）。要快自己开 `--jobs=N`。
+- **默认按 CPU 核数并行**（上限 8）：并发会让多个 raku 子进程同时**首次编译**同一份 `lib/*.rakumod`，偶发触发预编译缓存竞态（假失败 `===SORRY!=== Error while compiling`）；raku-pm 用两道安全网兜住（① 并发前串行预热 precomp；② 失败用例串行复验），故可默认并行。强制串行用 `--jobs=1`。
 - 预提交钩子：`raku tools/install-hooks.raku` 把 `tools/git-hooks/pre-commit` 装进 `.git/hooks/`（跑 `--precommit`，秒级）。临时跳过：`git commit --no-verify`。
 - `t/run-suite-docs.t` 是门禁自身的守护测试：文档纪律一旦漂移，`zef install` 的测试阶段就会红。
 - 改了门禁脚本本身，**必须做变异验证**：人为破坏一处（改版本号 / 多加一个未声明的 lib 文件），确认它真的变红再恢复 —— 一个不会变红的门禁等于没有门禁（这是本项目 5 起「假绿测试」教训的直接对策）。

@@ -368,7 +368,7 @@ method rollback-transaction(--> Nil) {
     for @!tx-bins -> $p { try $p.IO.unlink if $p.IO.e }
     # 2) 从 CUR 摘掉本次装进去的版本（旧版本仍在 CUR 里，不受影响）
     for @!tx-installed.reverse -> %d {
-        try self.uninstall(%d<name>, :version(%d<version>));
+        try self.uninstall(%d<name>, :version(%d<version>), :keep-store);  # 回滚是内部恢复：store 是还原源，绝不可删
     }
     # 3) 恢复账本（放最后：uninstall 会改账本，最终态必须与快照一致）
     $!target.add('installed.json').spurt(%tx<before>);
@@ -455,7 +455,7 @@ method rollback-to(Str $id --> Nil) {
         my @wv = self!versions-of(%w);
         for self!versions-of(%e) -> $v {
             next if $v (elem) @wv;
-            self.uninstall($name, :version($v));
+            self.uninstall($name, :version($v), :keep-store);  # 世代回滚：store 是还原源，保留以便回滚后再装回
         }
     }
     # 2) 缺失的版本 → 从 store 装回
@@ -934,7 +934,7 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 # :$version 为空（默认）→ 该发行版的所有版本都摘掉；
 # 指定版本 → 只摘那一个版本，其余保留（多版本共存下这是常见需求：
 #           只想清掉某个出问题的版本，而不是把整个包连根拔起）。
-method uninstall(Str $name, Str :$version = '' --> Nil) {
+method uninstall(Str $name, Str :$version = '', Bool :$keep-store = False --> Nil) {
     my $ver = $version.trim;
 
     # CUR 侧
@@ -945,6 +945,20 @@ method uninstall(Str $name, Str :$version = '' --> Nil) {
             && RakuPM::Version.from-string($d.meta<version> // '')
                .cmp(RakuPM::Version.from-string($ver)) != Same;
         self!repo.uninstall($d);
+    }
+
+    # store 侧：uninstall 默认把【被卸版本的源码快照】一并清掉。普通用户心智里
+    # 「卸了就该没了」，不该再留个占盘的缓存逼人家卸完再跑一次 clean。只认被卸
+    # 的那些版本（整包卸 → 账本里记的全部版本；按 --version 卸 → 仅那一版），不
+    # 碰别的包。--keep-store 才保留快照（给「秒级离线重装」这类高级场景；raku-pm
+    # 自身 self-upgrade 走 prune-other-versions，不在这里）。
+    unless $keep-store {
+        my @store-versions = $ver.chars
+            ?? ($ver,)
+            !! self.installed-versions($name);
+        for @store-versions.grep(*.chars) -> $v {
+            try $!store.remove($name, $v) if $!store.has($name, $v);
+        }
     }
 
     # 账本侧：整段交给 RakuPM::Ledger.remove（版本比较走 semver、激活版本回落、

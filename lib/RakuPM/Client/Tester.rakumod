@@ -16,11 +16,21 @@ use RakuPM::Platform;
 #   test-contains    : 测试文件名子串（可选，与上面二选一）
 #   contains         : 失败输出里需出现的子串列表（任一命中即匹配失败特征；必填）
 # 判定必须够窄（具体包 + 测试文件 + 失败特征 + Windows），绝不泛化，避免真 bug
-# 被静默掩盖。JSON 缺失/解析失败时退化为「无已知规则」（不写死任何包名），
-# 保证行为可预期、易审计、易扩展。可用 RAKUPM_KNOWN_FAILURES_JSON 覆盖路径
-# （测试 / 高级用户用）。
+# 被静默掩盖。
+#
+# ⚠️ 文件缺失兜底（0.64.3 修复）：known-windows-test-failures.json 不在 META6
+# provides 里（provides 只列 .rakumod），安装到 site/ 时不会被拷过去；而 self-upgrade
+# 跑测试时 Tester 可能从【已安装的 site】加载，导致 $?FILE 兄弟文件不存在、规则集被
+# 掏空 → Windows 上 is-known-windows-test-failure 误返 False → 该软通过的没软通过、
+# 安装被无辜回滚（0.64.2 的 self-upgrade --force 在原生 Windows 上就栽在这）。故这里
+# 先塞一份【内置兜底规则】，文件存在时再叠加社区规则；文件缺失不再退化为「无规则」。
+# 可用 RAKUPM_KNOWN_FAILURES_JSON 覆盖路径（测试 / 高级用户用）。
+my @BUILTIN-KNOWN-WINDOWS-FAILURES = (
+    { name => 'Log::Async', 'test-starts-with' => '12-context',
+      contains => ['Log\Async.rakumod', 'Log/Async.rakumod'] },
+);
 my @KNOWN-WINDOWS-FAILURES := do {
-    my @rules;
+    my @rules = @BUILTIN-KNOWN-WINDOWS-FAILURES;   # 内置兜底，永不为空
     my $path = (%*ENV<RAKUPM_KNOWN_FAILURES_JSON> // '').chars
         ?? %*ENV<RAKUPM_KNOWN_FAILURES_JSON>.IO
         !! $?FILE.IO.sibling('known-windows-test-failures.json');
@@ -77,17 +87,16 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     my @tests = self.test-files($source);
     return unless @tests.elems;
 
-    # 并发度：0 = auto = 串行（与 zef 一致：zef 逐个跑测试文件，不并行）。
-    # 并行（--test-jobs=N，N>1）只在用户显式要求时启用。原因：并发会让多个
-    # raku 子进程同时【首次编译】同一份 lib/*.rakumod（及其依赖），偶发触发
-    # rakudo 预编译缓存竞态，表现为某个测试文件报 "===SORRY!=== Error while
-    # compiling" 却能在之后串行复验中通过；也会因「并发写临时文件 / 端口争用」
-    # 让少数包偶发失败。这些失败 zef 永远不会遇到（它串行），却正是 raku-pm
-    # 「zef 能装、raku-pm 频频报错」的主因。故默认串行、对齐生态主流行为，
-    # 保证安装可靠；要速度的用户自己开 --test-jobs。下面的「串行复验」仍保留
-    # 作为并发模式下的假失败兜底。
+    # 并发度：0 = auto = 按 CPU 核数并行（默认就并行，不再为躲竞态而永远串行）。
+    # 并发会让多个 raku 子进程同时首次编译同一份 lib/*.rakumod（及其依赖），偶发
+    # 触发 rakudo 预编译缓存竞态（表现为某测试文件报 "===SORRY!=== Error while
+    # compiling" 却能串行复验通过）。两道安全网已就位、故可默认并行：
+    #   ① 下面「防御性预热」（仅 $jobs>1 时）先把每个文件 -c 编译一遍把 precomp 写热；
+    #   ② 跑完再对失败用例做【串行复验】，竞态/时序敏感假失败会被剔除。
+    # 显式 --test-jobs=N 可覆盖（设 1 = 完全串行）。zef 串行是按生态主流，raku-pm
+    # 选择默认并行以利用多核，代价由上述安全网吸收。
     my $jobs = self.test-jobs > 0 ?? self.test-jobs
-             !! 1;
+             !! min(cpu-cores, 8);   # 0 = auto = 按 CPU 核数并行（上限 8）
     $jobs max= 1;
 
     say "  · 运行测试：{$dist.name} {$dist.version}（{@tests.elems} 个文件，并发 $jobs）";
@@ -128,9 +137,10 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # "===SORRY!=== Error while compiling" 却被串行复验误当用例本身 flaky）。
     # 设 RAKUPM_NO_PRECOMP_WARMUP 可跳过（回归 / 调试用）。
     #
-    # 注意：0.41.3 起默认已是串行（$jobs == 1），因此这段**默认不会执行** ——
-    # 它只在用户显式 `--test-jobs=N`（N>1）时才作为并行的安全网生效。
-    # 保留它是为了「并行仍可用且不易假失败」，不是为了默认路径。
+    # 注意：0.64.4 起默认已是【并行】（auto = 按 CPU 核数，上限 8），因此这段
+    # 【默认就会执行】—— 它正是并行默认路径的安全网，在并发首跑前把共享 precomp
+    # 写热、从根上消除竞态。用户显式 `--test-jobs=1` 或设 RAKUPM_NO_PRECOMP_WARMUP
+    # 时这段才跳过。
     if $jobs > 1 && @tests.elems > 1 {
         self!warmup-precomp(@tests, @inc, $source);
     }
@@ -166,8 +176,9 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     #      那是上游 bug，但用户不该为一个概率性失败而装不上包。
     # 所以【两种模式下都复验】：复验仍挂才算真失败。
     # 代价：真实失败会多跑一遍（只发生在失败路径上，可接受；不能为了省这一遍
-    # 而把 ② 类假失败变成安装失败）。注意提示语不要说成「并发首跑」——
-    # 默认已是串行（$jobs == 1），首跑并不并发，那样写是自相矛盾。
+    # 而把 ② 类假失败变成安装失败）。0.64.4 起默认即并行，首跑确实并发，
+    # 故提示语写「并发首跑」是准确的（见下方 ✓ 文案）；唯一要避免的是把复验通过
+    # 一律归因为「用例本身 flaky」—— 首跑失败也可能是编译/环境瞬时问题（日志已保留）。
     if @fails.elems {
         say "    ↻ 串行复验 {@fails.elems} 个失败用例一次（并行编译竞态 / 上游 flaky 都可能）";
         my @still-fail;

@@ -52,9 +52,9 @@ has RakuPM::Lock      $.lock;
 # 自动策略只能推给每个调用方自己算，于是「什么算默认前缀」又多出若干份实现。
 # `has Bool $.x;` 读出的是未定义的 Bool（实测），正好当「未指定」用。
 has Bool $.promote-bin;
-# 测试并发度（0 = auto = 串行，对齐 zef；--test-jobs=N 可显式并行加速）；
+# 测试并发度（0 = auto = 按 CPU 核数并行，上限 8；--test-jobs=N 可显式覆盖）；
 # CLI --test-jobs / 环境变量 RAKUPM_TEST_JOBS 可覆盖。测试是进程隔离的，
-# 串行保证任意包都能像 zef 一样稳定装过；并行仅加速、但会引入预编译竞态等假失败。
+# 默认并行以利用多核；串行复验 + 预热 precomp 两道安全网吸收预编译竞态等假失败。
 has Int $.test-jobs = 0;
 # 单测试超时（秒，默认 300）；CLI --test-timeout / 环境变量 RAKUPM_TEST_TIMEOUT 可覆盖。
 # 超时即 kill 子进程并判该文件失败（含复验）。
@@ -348,7 +348,7 @@ method reinstall(Str $module, Str $constraint = '',
             say "==> 重装 {$module}:ver<$v>";
             # --dry：uninstall 没有 --dry，所以 dry 时只预览安装计划，不真正卸载
             unless $dry {
-                self.uninstall($module, :version($v), :force($force), :$recursive);
+                self.uninstall($module, :version($v), :force($force), :$recursive, :keep-store);
             }
             # 装回同一版本：:version 精确钉住，避免被解析成升级；:force 确保即使
             # 卸载有残留也重走构建/测试/安装。
