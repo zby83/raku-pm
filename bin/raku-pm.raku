@@ -147,6 +147,9 @@ sub help-text() {
   test [路径] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
                                                         只跑测试、不安装（默认路径 = 当前目录）
   build [路径]                                            只跑构建、不安装（默认路径 = 当前目录）
+  preflight [--filter=子串] [--jobs=N]
+                                                          提交前检查（须在 raku-pm 源码仓库里跑）：文档纪律 + 具名实参 + t/ 全绿
+                                                          才给出「可以提交了」；与预提交钩子共用同一份门禁实现
   search  <关键词>                                      搜索发行版（仓库索引 + 本地已装的包）
                                                         关键词可带版本：search 'Foo:ver<1.0+>'
   repos                                                 列出已配置的仓库
@@ -455,10 +458,12 @@ sub help-text() {
                        RAKUPM_API_KEY 环境变量读取。
   logout                                              注销：删除本地凭据文件（与 login 配对）。
                        本来就没凭据文件时只提示「没有已登录的会话」，不报错。
-  bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
-                       版本编排：按 semver 递增 META6 version（默认 --patch，
-                       或 --minor/--major/--to= 精确指定），并在 Changes 顶部加
-                       ## X.Y.Z - DATE 版本头；位置参数像版本号时当 --to，否则当目录
+  bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry] [--no-sync-docs]
+                       版本编排：一次做完「递增版本」的三件事 —— 按 semver 递增
+                       META6 version（默认 --patch，或 --minor/--major/--to= 精确指定）、
+                       Changes 顶部加 ## X.Y.Z - DATE 版本头、把文档里的
+                       <name>:ver<旧> 示例同步为新版（--no-sync-docs 关掉，发布
+                       第三方包时用）；位置参数像版本号时当 --to，否则当目录
 
   等价 mi6 的 `mi6 build`（重生成 provides）+ fez 的 `fez build` 拆出的「打包」半截；
   生产侧已覆盖 new / refresh / check / dist / publish / bump / login / logout；
@@ -578,6 +583,36 @@ sub MAIN(*@args, *%early) {
     # 刻意放在 Client 构造【之前】：它们只操作【当前这个发行版目录】，
     # 不该为了改一个 META6.json 去初始化整条消费侧模块图
     # （target / store / installer / 生态索引缓存）。
+    # preflight 是本区唯一的【仓库级】命令（其余都作用于一个发行版目录）：
+    # 它转调本仓库的 tools/run-suite.raku —— 与预提交钩子【同一份门禁实现】，
+    # 所以这里不复制任何校验逻辑（两套实现必然漂移）。退出码原样透传
+    # （run-suite：0 全过 / 1 有失败 / 2 参数错）。
+    if $cmd eq 'preflight' {
+        my Str $root = raku-pm-git-root();
+        if !$root.chars {
+            usage-die "preflight 要在 raku-pm 的 git 仓库里跑（向上找不到 .git）；\n"
+                    ~ "  它检查的是【这个仓库】的版本纪律 / 具名实参 / 测试。";
+        }
+        my $suite = $root.IO.add('tools/run-suite.raku');
+        if !$suite.f {
+            usage-die "找不到 {$suite} —— 这不是 raku-pm 的源码仓库？";
+        }
+        say "==> 提交前检查：{$root}（当前版本 {raku-pm-version()}）";
+        say "    与预提交钩子共用同一份门禁：raku tools/run-suite.raku --no-xt";
+        say "";
+        my @args = ('raku', $suite.absolute.Str, '--no-xt');
+        @args.push("--filter={%opts<filter>}") if %opts<filter> ~~ Str && %opts<filter>.chars;
+        @args.push("--jobs={%opts<jobs>}")     if %opts<jobs> ~~ Str && %opts<jobs>.chars;
+        # 子进程会直接往 stdout 写：先 flush，否则上面几行会被缓冲压到它后面。
+        $*OUT.flush;
+        my Int $code = run(|@args, :cwd($root)).exitcode;
+        say "";
+        say $code == 0
+            ?? "✅ 可以提交了（文档纪律 + 具名实参 + t/ 全部通过）"
+            !! "❌ 还不能提交：上面有失败项，修好再跑一次。";
+        exit $code;
+    }
+
     if $cmd eq 'refresh' {
         my $path = (@positional[0] // '.').IO;
         (require RakuPM::Author).refresh($path, :dry(?%opts<dry>));
@@ -638,6 +673,7 @@ sub MAIN(*@args, *%early) {
             :minor(?%opts<minor>),
             :date(%opts<date> ~~ Str ?? %opts<date> !! ''),
             :dry(?%opts<dry>),
+            :no-sync-docs(?%opts<no-sync-docs>),
         );
         exit EXIT-OK;
     }

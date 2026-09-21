@@ -3,7 +3,7 @@ use lib 'lib';
 use RakuPM::Author;
 use JSON::Fast;
 
-plan 10;
+plan 12;
 
 my $tmp = ($*TMPDIR // '/tmp'.IO).add("rakupm-bump-test-{now.to-posix[0].Int}");
 $tmp.mkdir;
@@ -76,4 +76,16 @@ sub changes-has(IO::Path $d, Str $h --> Bool) { $d.add('Changes').slurp.contains
     RakuPM::Author.bump($d);
     ok $d.add('Changes').e && changes-has($d, '## 0.1.1'),
         'nochanges：缺失 Changes 时创建并加版本头';
+}
+
+# 已有 `# 标题` 的 Change log：新条目要插在标题【之后】，别把文件标题挤到下面
+# （旧实现无条件前插，会造成「新版本条目在文件标题之上」的颠倒结构）
+{
+    my $d = make-dist('headline');
+    RakuPM::Author.bump($d);
+    my Str $c = $d.add('Changes').slurp;
+    ok $c.starts-with('# Change log for Bump::Sample'),
+        'headline：文件标题仍在最前面（没被新条目挤下去）';
+    ok $c.index('## 0.1.1') > $c.index('# Change log for Bump::Sample'),
+        'headline：新版本条目落在标题之后';
 }

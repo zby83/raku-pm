@@ -77,6 +77,10 @@ my %CMD_FLAGS =
         # 本地发行版的单阶段执行（只读：不装、不改账本、不写锁）
         'test'         => < allow-test-failure test-jobs test-timeout >,
         'build'        => (),
+        # 仓库级提交前检查：跑本仓库的文档纪律 + 具名实参 + t/（内部调 tools/run-suite.raku，
+        # 与预提交钩子共用同一份门禁实现，不另起一套）。--filter / --jobs 透传给 run-suite，
+        # 便于「只验某个用例」时不必等全量。
+        'preflight'    => < filter jobs >,
         # 取源码进目录
         'look'         => < version shell >,
         # 作者侧（面向一个发行版目录）
@@ -84,7 +88,7 @@ my %CMD_FLAGS =
         'new'          => < into auth version with-readme bin force dry >,
         'check'        => < remote >,
         'dist'         => < to no-build dry >,
-        'bump'         => < to major minor date dry >,
+        'bump'         => < to major minor date dry no-sync-docs >,
         'publish'      => < to from no-build force dry remote quiet >,
         'login'        => < api-key username password quiet >,
         'logout'       => (),
@@ -181,7 +185,7 @@ my %GROUP-OF;
 %GROUP-OF{$_} = 'self'     for < self-upgrade self-remove >;
 %GROUP-OF{$_} = 'meta'     for < version help completions >;
 %GROUP-OF{$_} = 'author'   for < refresh new check dist bump publish login logout >;
-%GROUP-OF{$_} = 'dev'      for < test build >;
+%GROUP-OF{$_} = 'dev'      for < test build preflight >;
 
 sub command-group(Str $cmd --> Str) is export { %GROUP-OF{$cmd} // 'other' }
 

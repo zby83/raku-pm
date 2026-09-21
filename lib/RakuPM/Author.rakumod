@@ -646,12 +646,26 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
 }
 
 # raku-pm bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry]
-#   —— 版本编排：按 semver 递增 META6.json 的 version，并在 Changes 顶部加一条
-#   版本头（## X.Y.Z - DATE）。默认 --patch（修 bug）；--minor 新能力；--major
-#   不兼容变更；--to= 精确指定目标版本（覆盖推断）。--dry 只预览不改文件。
+#              [--no-sync-docs]
+#   —— 版本编排：一次做完「递增版本」需要的三件事，别让作者漏改任何一处：
+#     ① 按 semver 递增 META6.json 的 version；
+#     ② 在 Changes 顶部加版本头（## X.Y.Z - DATE）；
+#     ③ 同步文档里的身份版本示例（<name>:ver<旧版> → <name>:ver<新版>，见下）。
+#   默认 --patch（修 bug）；--minor 新能力；--major 不兼容变更；--to= 精确指定
+#   目标版本（覆盖推断）。--dry 只预览不改文件。
 #   约定（与项目纪律一致）：patch=修 bug / minor=新能力 / major=磁盘布局或不兼容变更。
+#
+# 【③ 为什么要同步文档】bump 只改 META6 的话，README 里那句
+# `RakuPM:ver<0.68.0>` 示例就与 META6 漂了 —— 而 tools/run-suite.raku 的文档纪律
+# 校验恰好要求「版本示例与 META6 一致」，于是每次 bump 后都要手工补两份 README，
+# 漏了就一提交就红。这一步把「靠人记」变成「命令顺手做掉」。
+# 【只替换恰好等于旧版本的实例】README 里可能有历史引用（如「0.60.0 起支持 X」），
+# 把那个也改掉是【错的】。所以只替换 `<name>:ver<旧版>` 这种精确串，
+# 版本号对不上的引用原样留着（门禁若因此报红，那是真需要人工判断的漂移）。
+# 扫描范围：发行版目录下所有 .md（递归，跳过 .git/.precomp 等隐藏目录）。
+# --no-sync-docs 关掉这一步（发布第三方包、其文档版本示例是别人的身份时用）。
 method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = False,
-            Str :$date = '', Bool :$dry = False --> Hash) {
+            Str :$date = '', Bool :$dry = False, Bool :$no-sync-docs = False --> Hash) {
     my $dir = ($root // '.').IO.absolute.IO;
     my $meta-file = $dir.add('META6.json');
     unless $dir.e && $dir.d {
@@ -694,10 +708,22 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
 
     my $today = ($date.defined && $date.trim.chars) ?? $date.trim !! Date.today.Str;
 
+    my Str $pkg-name = (%meta<name> // '').Str;
+
     if $dry {
         say "==> [dry] {$cur} → {$new}（Changes 顶部加 ## {$new} - {$today}）";
+        unless $no-sync-docs {
+            my @plan = self!sync-doc-versions($dir, $pkg-name, $cur, $new, :dry);
+            if @plan.elems {
+                say "==> [dry] 文档版本示例：" ~ @plan.map({ "{$_<file>}×{$_<count>}" }).join('、')
+                  ~ "（{$pkg-name}:ver<{$cur}> → {$pkg-name}:ver<{$new}>）";
+            }
+            else {
+                say "==> [dry] 文档版本示例：找不到 {$pkg-name}:ver<{$cur}>，无需同步";
+            }
+        }
         say "  （未修改任何文件）";
-        return %( ok => True, from => $cur, to => $new, changes => '' );
+        return %( ok => True, from => $cur, to => $new, changes => '', docs => () );
     }
 
     # 写 META6
@@ -705,11 +731,11 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
     $meta-file.spurt(to-json(%meta, :sorted-keys));
     say "==> META6.json 版本 {$cur} → {$new}";
 
-    # 写 Changes：已有则顶部插入新版本头，没有则从标题起创建
+    # 写 Changes：已有则插入新版本头（位置见 !insert-changelog-entry），没有则从标题起创建
     my $changes-file = $dir.add('Changes');
     my $entry = "## {$new} - {$today}\n\n- Bump to {$new}.\n\n";
     if $changes-file.e {
-        $changes-file.spurt($entry ~ $changes-file.slurp);
+        $changes-file.spurt(self!insert-changelog-entry($changes-file.slurp, $entry));
     }
     else {
         my $name = (%meta<name> // '').Str;
@@ -717,7 +743,78 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
     }
     say "==> Changes 顶部加 ## {$new} - {$today}";
 
-    return %( ok => True, from => $cur, to => $new, changes => $changes-file.absolute.Str );
+    # ③ 同步文档里的身份版本示例（只替换恰好等于旧版本的实例；见方法头注释）
+    my @docs = ();
+    unless $no-sync-docs {
+        @docs = self!sync-doc-versions($dir, $pkg-name, $cur, $new);
+        if @docs.elems {
+            say "==> 文档版本示例同步：" ~ @docs.map({ "{$_<file>}×{$_<count>}" }).join('、');
+        }
+    }
+
+    return %( ok => True, from => $cur, to => $new, changes => $changes-file.absolute.Str,
+              docs => @docs );
+}
+
+# ------------------- bump 的私有辅助实现 -------------------------------------
+
+# 把新条目插进 Change log 的【正确位置】：文件以一级标题（`# xxx`）开头时，
+# 条目要落在标题【之后】；否则直接前插。
+#
+# 【为什么需要】旧实现是无条件前插（`$entry ~ $slurp`），于是带 `# Changes` 标题的
+# 文件会变成：
+#     ## 0.69.0 - 2026-09-21
+#     - Bump to 0.69.0.
+#     # Changes                ← 文件标题被挤到新条目【下面】，结构颠倒
+#     ## 0.68.0 - …
+# 既有测试只断言 `contains('## X.Y.Z')`、不看位置，所以这个错位一直没被发现。
+# 保留原文件末尾换行（lines/join 会吃掉它），故这里用 substr 而不是 lines。
+method !insert-changelog-entry(Str $old, Str $entry --> Str) {
+    my $m = $old.match(/^ ('#' \N* \n)/);
+    return $entry ~ $old unless $m.defined;
+    my Str $head = ~$m[0];
+    my Str $rest = $old.substr($head.chars).subst(/^ \n+/, '');
+    $head ~ "\n" ~ $entry ~ $rest;
+}
+
+# 列出发行版目录下所有 .md（递归；跳过以 . 开头的目录与文件，避开 .git / .precomp）。
+# 不用外部 find/shell：要在任意源码目录里跨平台可靠。
+method !md-files(IO::Path $dir --> List) {
+    my @out;
+    my @queue = ($dir,);
+    while @queue.elems {
+        my $d = @queue.shift;
+        next unless $d.d;
+        for $d.dir -> $e {
+            next if $e.basename.starts-with('.');
+            if $e.d { @queue.push($e) }
+            elsif $e.f && $e.extension.lc eq 'md' { @out.push($e) }
+        }
+    }
+    # .List 不能省：sort 返回 Seq，而本方法声明 --> List（严格返回类型会直接抛错）
+    @out.sort({ $_.absolute.Str }).List;
+}
+
+# 把文档里的 `<name>:ver<旧版>` 同步为 `<name>:ver<新版>`。
+# 返回 [ %( file => 相对路径, count => 替换处数 ), … ]；:dry 时只报告不落盘。
+# 【为什么只替换精确串】README 里的历史引用（如「0.60.0 起支持 X」）不该被本次 bump
+# 改掉 —— 改掉反而成了错误信息。版本号对不上的引用原样保留，交由文档纪律门禁去报，
+# 那种才是真需要人判断的漂移。subst 的第一个参数传 Str 时按【字面量】匹配，
+# 所以 `<` `>` 不会被当正则元字符。
+method !sync-doc-versions(IO::Path $dir, Str $name, Str $old, Str $new,
+                          Bool :$dry = False --> List) {
+    return ().List unless $name.chars && $old.chars && $new.chars && $old ne $new;
+    my Str $from = "{$name}:ver<{$old}>";
+    my Str $to   = "{$name}:ver<{$new}>";
+    my @changed;
+    for self!md-files($dir) -> $f {
+        my $txt = $f.slurp;
+        next unless $txt.contains($from);
+        my Int $n = $txt.comb($from).elems;
+        $f.spurt($txt.subst($from, $to, :g)) unless $dry;
+        @changed.push(%( file => $f.relative($dir).Str.subst('\\', '/', :g), count => $n ));
+    }
+    @changed.List
 }
 
 # raku-pm login [--api-key=<key>] [--username=<u> --password=<p>]
