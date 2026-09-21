@@ -281,8 +281,18 @@ sub check-docs(--> List) {
     my $version = ($meta<version> // '').Str;
     @fails.push("META6.json 缺 version 字段") unless $version.chars;
 
-    # 1) 版本号三处一致：META6 ↔ README.md ↔ README.en.md
-    for <README.md README.en.md> -> $rn {
+    # 1) 版本号示例一致性（RakuPM:ver<x.y.z>）
+    #    基准文件 README.md / README.en.md：**必须**含版本示例，且全部等于 META6 版本。
+    #    文档目录 docs/*.md（递归）：若含版本示例则必须与 META6 一致（**不强制必须有**）——
+    #    版本示例迁到 docs/ 后，该校验范围必须同步扩展，否则每次提交必红（见 Issue 1 修正）。
+    my @doc-files = ('README.md', 'README.en.md');
+    my %strict = 'README.md' => True, 'README.en.md' => True;
+    if $root.add('docs').d {
+        for walk-files($root.add('docs')).grep({ .extension.lc eq 'md' }) -> $p {
+            @doc-files.push(norm($p.relative($root).Str));
+        }
+    }
+    for @doc-files -> $rn {
         my $f = $root.add($rn);
         if !$f.f {
             @fails.push("{$rn} 不存在");
@@ -295,8 +305,10 @@ sub check-docs(--> List) {
             my @ms = $line.match(/ 'RakuPM:ver<' (<[0..9.]>+) '>' /, :g) // ();
             for @ms -> $m { @found.push(~$m[0]) }
         }
+        my $strict = %strict{$rn} // False;
         if !@found.elems {
-            @fails.push("{$rn} 里找不到 `RakuPM:ver<x.y.z>` 版本示例（约定：必须与 META6 同步）");
+            @fails.push("{$rn} 里找不到 `RakuPM:ver<x.y.z>` 版本示例（约定：必须与 META6 同步）")
+                if $strict;
             next;
         }
         for @found.unique -> $v {

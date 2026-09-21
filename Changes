@@ -1,5 +1,23 @@
 # Changes
 
+## 0.72.7 - 2026-09-21
+
+- **Issue 1（文档拆分与快速上手）**：README 瘦身，深度设计内容迁到 `docs/`。
+  - `docs/architecture.md`（中英 `docs/architecture.en.md`）：接收架构总览 / HTTP 双后端 /
+    安装五阶段 / 原子安装与世代回滚 / 反向依赖与回收 / 校验 / 仓库数组 / 本地目录布局 /
+    版本管理与多版本 / 锁文件 / 跨进程文件锁 / 测试并发 / 缓存回收 / flush / 与 zef 对应 /
+    核心设计思想——**仅位置迁移，内容未删减**。
+  - `docs/quickstart.md`（中英 `docs/quickstart.en.md`）：新增 5 分钟最小上手
+    （install 一个包 + `use` 加载，复用真实输出）。
+  - README 只留介绍 / 安装 / 最小用法（快速开始）/ 生产侧 / 测试 / 版本约定 /
+    已实现 vs 待实现；顶部加文档导航，章节空缺处加单行回指 `docs/architecture.md`。
+  - 中英文两份 README 同步，顶部互链保持。
+- **文档纪律门禁同步扩展**（`tools/run-suite.raku` 的 `check-docs`）：版本示例
+  `RakuPM:ver<>` 的校验范围从 `README.md`/`README.en.md` 扩展到递归扫描 `docs/*.md`；
+  README 两文件维持「必须有版本示例且一致」，docs 下改为「若有则必须一致」（不强制必须有）。
+  **变异验证**：故意在 `docs/architecture.md` 注入 `RakuPM:ver<0.0.0>`，门禁变红并定位到该文件，
+  还原后恢复绿——符合 Issue 1「门禁仍能拦版本漂移」的验收。
+
 ## 0.72.6 - 2026-09-21
 
 - **Issue 2（CLI 元数据独立模块验收）收口**：0.67.0 已把命令元数据抽成
