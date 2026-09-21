@@ -76,6 +76,7 @@ use RakuPM::Prefix;    # 前缀解析（--target / RAKUPM_TARGET / 默认）—�
 use RakuPM::Net;       # 离线开关（--offline / RAKUPM_OFFLINE）—— 零依赖，同上
 use RakuPM::CliCheck;   # H11 冷启动自检（RAKULIB 遮蔽）—— 零依赖，同上
 use RakuPM::UI;         # 终端展示层（色彩 / 表格）—— 零依赖，冷启动无负担
+use RakuPM::CliSpec;    # 命令元数据（旗标 / 别名 / 分组 / 补全）—— 唯一事实来源，零依赖
 use JSON::Fast;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
@@ -125,219 +126,6 @@ sub looks-like-path(Str $s --> Bool) {
     False
 }
 
-# 命令 → 命名选项白名单（唯一事实来源）。allowed-flags 与 completions 都读它，
-# 新增命令/选项时只改这里一处，补全脚本与旗标校验自动同步。
-# `target` / `no-lock` / `promote-bin` / `offline` 是所有命令的公共项（见 allowed-flags）。
-my %CMD_FLAGS =
-    # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
-    'install'      => < locked dry no-test no-build no-test-deps no-native-check
-                        force allow-test-failure test-jobs test-timeout version
-                        lock-file pin >,
-        'upgrade'      => < dry version only >,
-        'fetch'        => < to version >,
-        'repos'        => < name >,
-        'update'       => (),   # 顶层别名：刷新仓库索引（= repos update；无参刷新全部）
-        'uninstall'    => < version force recursive keep-store >,
-        'reinstall'    => < version force recursive dry no-test no-build
-                            no-test-deps no-native-check allow-test-failure
-                            test-jobs test-timeout pin >,
-        'autoremove'   => < dry >,
-        'self-upgrade' => < from from-dir dry force no-test lock-file >,
-        'self-remove'  => < dry >,
-        'clean'        => < all yes force older-than name >,
-        'gc'           => < all yes force older-than name >,
-        'flush'        => < yes force >,
-        'native'       => < os distro installed paths >,
-        'store'        => < verify >,
-        'verify'       => < content fix >,
-        'rollback'     => (),
-        'version'      => (),
-        'search'       => (),
-        'rdepends'     => (),
-        'rdeps'        => (),
-        'depends'      => (),
-        'info'         => (),
-        'browse'       => (),
-        'locate'       => (),
-        'smoke'        => < allow-test-failure test-jobs test-timeout >,
-        'list'         => (),
-        'installed'    => (),
-        'env'          => (),
-        'shell'        => < shell >,
-        'which'        => (),
-        'lock'         => (),
-        'generations'  => (),
-        'gens'         => (),
-        'outdated'     => (),
-        'doctor'       => (),
-        'completions'  => < shell >,
-        'help'         => (),
-        # 本地发行版的单阶段执行（只读：不装、不改账本、不写锁）
-        'test'         => < allow-test-failure test-jobs test-timeout >,
-        'build'        => (),
-        # 取源码进目录
-        'look'         => < version shell >,
-        # 作者侧（面向一个发行版目录）
-        'refresh'      => < dry >,
-        'new'          => < into auth version with-readme bin force dry >,
-        'check'        => < remote >,
-        'dist'         => < to no-build dry >,
-        'bump'         => < to major minor date dry >,
-        'publish'      => < to from no-build force dry remote quiet >,
-        'login'        => < api-key username password quiet >,
-        'logout'       => (),
-    ;
-
-# 命令简写别名 → 规范命令名（唯一事实来源）。
-# 设计意图：长命令（install / uninstall / upgrade …）在交互里敲着累，
-# 给一套短别名（仿 git/shell 习惯：i / un / up / ls / rm / doc …）。
-# 别名只在此表登记一处，派发时一次性归一化成规范名（见 MAIN 的 `$cmd = %CMD_ALIASES{$cmd} // $cmd`），
-# 之后 help / version / allowed-flags / given 派发全部只看规范名 —— 别名不会让任何分支重复。
-# 注意：别名不得与规范命令名或彼此冲突（如 rm 专指 uninstall，不与任何命令前缀撞车）。
-my %CMD_ALIASES =
-    'i'    => 'install',
-    'un'   => 'uninstall',
-    'rm'   => 'uninstall',
-    'up'   => 'upgrade',
-    'upd'  => 'update',
-    'ri'   => 'reinstall',
-    'ls'   => 'list',
-    'li'   => 'installed',
-    'inf'  => 'info',
-    'dep'  => 'depends',
-    'rdep' => 'rdepends',
-    's'    => 'search',
-    't'    => 'test',
-    'b'    => 'build',
-    'f'    => 'fetch',
-    'doc'  => 'doctor',
-    'out'  => 'outdated',
-    'gen'  => 'generations',
-    'rb'   => 'rollback',
-    'ar'   => 'autoremove',
-    'nat'  => 'native',
-    'vfy'  => 'verify',
-    'st'   => 'store',
-    'w'    => 'which',
-    'e'    => 'env',
-    'sh'   => 'shell',
-    'loc'  => 'locate',
-    'br'   => 'browse',
-    'su'   => 'self-upgrade',
-    'sr'   => 'self-remove',
-    'repo' => 'repos',
-    'lk'   => 'lock',
-    'sm'   => 'smoke',
-    ;
-
-# 每个命令允许的命名选项。选项是「开放式」接收的（任何 --key 都进 %opts），
-# 所以必须有一份白名单来挡拼错的旗标 —— 见 MAIN 里的校验。
-# `target` / `no-lock` / `promote-bin` 是所有命令的公共项；`offline` 也是公共项
-# （它只改变「允不允许出网」，不改变命令语义，见下方 @base）。
-sub allowed-flags(Str $cmd --> SetHash) {
-    # `offline` 是所有命令的公共项：它只改变「允不允许出网」，不改变命令语义。
-    # 放在 base 而不是逐命令登记，是因为「哪些命令会联网」是随时会变的事实，
-    # 而漏登记一个的后果是「--offline 被当成拼错的旗标直接报错」—— 很吵但安全；
-    # 反过来说，不允许某些命令离线也没有任何意义（离线只会让它更保守）。
-    my @base = < target no-lock promote-bin no-promote-bin offline no-color >;
-    my %per = %CMD_FLAGS;
-    my %out;
-    %out{$_} = True for @base;
-    %out{$_} = True for (%per{$cmd} // ()).list;
-    %out.SetHash
-}
-
-# 生成某 shell 的补全脚本（到 stdout，用户 source 即可）。
-# 命令清单与旗标全部取自 %CMD_FLAGS（allowed-flags 的唯一事实来源），
-# 新增命令/选项后无需改这里 —— 补全自动跟上。支持 bash / zsh / fish / pwsh。
-sub completion-script(Str $shell --> Str) {
-    # 公共旗标（每个命令都认）
-    my @common = < target no-lock promote-bin no-promote-bin offline no-color >;
-    # 补全清单同时列出规范命令名与简写别名（别名表是唯一事实来源）
-    my @cmds   = (|%CMD_FLAGS.keys, |%CMD_ALIASES.keys).unique.sort;
-    my &flag-str = -> $c {
-        my $real = %CMD_ALIASES{$c} // $c;
-        my @f = (|@common, |(%CMD_FLAGS{$real} // ()).list).unique;
-        @f ?? (@f.map({ "--$_" }).join(' ')) !! ''
-    };
-
-    given $shell.lc {
-        when 'fish' {
-            my @lines;
-            @lines.push: '# raku-pm fish 补全（自动生成，命令/旗标取自 %CMD_FLAGS）';
-            @lines.push: "complete -c raku-pm -n '__fish_use_subcommand' -a '"
-                       ~ @cmds.join(' ') ~ "'";
-            for @cmds -> $c {
-                my $f = flag-str($c);
-                next unless $f.chars;
-                @lines.push: "complete -c raku-pm -n '__fish_seen_subcommand_from $c' "
-                           ~ "-a '$f'";
-            }
-            return @lines.join("\n") ~ "\n";
-        }
-        when 'pwsh' | 'powershell' {
-            my $cmds-str = @cmds.map({ "'$_'" }).join(', ');
-            my @switch;
-            # 每条命令的补全行模板（q:to 不插值：PowerShell 的 $ / { } / [ ] 全字面）
-            my $cmd-tmpl = q:to/CMD/;
-        '__C__' { @(__F__) | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_) } }
-CMD
-            for @cmds -> $c {
-                my $f = flag-str($c);
-                next unless $f.chars;
-                my $fq-str = $f.words.map({ "'$_'" }).join(', ');
-                @switch.push: $cmd-tmpl.subst('__C__', $c).subst('__F__', $fq-str);
-            }
-            # q:to 不插值：PowerShell 脚本里的 $ / { } 全是字面量，避免被 Raku 当插值块
-            my $script = q:to/PWSH/;
-# raku-pm PowerShell 补全（自动生成，命令/旗标取自 %CMD_FLAGS）
-Register-ArgumentCompleter -CommandName raku-pm -ScriptBlock {
-    param($wordToComplete, $commandAst, $cursorPosition)
-    $cmds = @(__CMDS__)
-    $cmd = ($commandAst.CommandElements | Select-Object -Skip 1 | Select-Object -First 1).Extent.Text
-    if (-not $cmd) {
-        $cmds | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_) }
-        return
-    }
-    switch ($cmd) {
-__SWITCH__
-    }
-}
-PWSH
-            $script .= subst('__CMDS__', $cmds-str);
-            $script .= subst('__SWITCH__', @switch.join("\n"));
-            return $script;
-        }
-        default {  # bash / zsh（zsh 走 bashcompinit）
-            my @lines;
-            @lines.push: '# raku-pm bash/zsh 补全（自动生成，命令/旗标取自 %CMD_FLAGS）';
-            @lines.push: '_raku_pm() {';
-            @lines.push: '    local cur="${COMP_WORDS[COMP_CWORD]}"';
-            @lines.push: '    local cmd="${COMP_WORDS[1]}"';
-            @lines.push: '    local cmds="' ~ @cmds.join(' ') ~ '"';
-            @lines.push: '    COMPREPLY=()';
-            @lines.push: '    if [ "$COMP_CWORD" -eq 1 ]; then';
-            @lines.push: '        COMPREPLY=( $(compgen -W "$cmds" -- "$cur") )';
-            @lines.push: '        return';
-            @lines.push: '    fi';
-            @lines.push: '    case "$cmd" in';
-            for @cmds -> $c {
-                my $f = flag-str($c);   # 已含公共旗标（见 flag-str）
-                @lines.push: "        $c) COMPREPLY=( \$(compgen -W \"$f\" -- \"\$cur\") ) ;;" if $f.chars;
-            }
-            @lines.push: '    esac';
-            @lines.push: '}';
-            if $shell.lc eq 'zsh' {
-                @lines.push: 'autoload -U bashcompinit && bashcompinit';
-                @lines.push: 'complete -F _raku_pm raku-pm';
-            }
-            else {
-                @lines.push: 'complete -F _raku_pm raku-pm';
-            }
-            return @lines.join("\n") ~ "\n";
-        }
-    }
-}
 
 sub help-text() {
     q:to/HELP/;
@@ -719,10 +507,10 @@ sub MAIN(*@args, *%early) {
     my $cmd = @args.shift;
 
     # 简写别名归一化：让 `raku-pm i Foo` 等价于 `raku-pm install Foo`。
-    # 别名表是唯一事实来源（见上方 %CMD_ALIASES）；在此处一次性归一化成规范名，
+    # 别名表是唯一事实来源（见 RakuPM::CliSpec）；在此处一次性归一化成规范名，
     # 之后 help / version / allowed-flags / given 派发全部只看规范命令名，
     # 别名绝不导致任何分支重复或漂移。
-    $cmd = %CMD_ALIASES{$cmd} // $cmd;
+    $cmd = canonical-command($cmd);
 
     # 注：`--help` / `-h` 在 zef 生成的 wrapper 层会被 `*%` 命名参数吃掉（走 Raku
     # 默认 USAGE，传不进来）；直接跑本脚本时则由上面的 *%early 接住。所以这两种
@@ -903,7 +691,7 @@ sub MAIN(*@args, *%early) {
 
     if $cmd eq 'completions' {
         # 生成 shell 补全脚本（只读、不构造 Client、不进写锁）。
-        # 命令清单与旗标全部取自 %CMD_FLAGS，与 allowed-flags 同一事实来源。
+        # 命令清单与旗标全部取自 RakuPM::CliSpec，与 allowed-flags 同一事实来源。
         # shell 可以是位置参数（completions bash）或 --shell=bash。
         my $sh = (@positional[0] // '').trim.lc
                     || (%opts<shell> ~~ Str ?? %opts<shell>.trim.lc !! '')
@@ -963,10 +751,7 @@ sub MAIN(*@args, *%early) {
 
     # 自定义前缀时明确说清「这次不碰全局」，并给出该配什么 —— 否则用户以为
     # 装完敲不到命令是自己装错了。只对【会写前缀】的命令提示，读命令保持干净。
-    my %prefix-writer = < install upgrade fetch look uninstall autoremove
-                          self-upgrade self-remove repos clean gc rollback
-                          flush >.SetHash;
-    if %prefix-writer{$cmd} && !$promote && !%opts<no-promote-bin> {
+    if writes-prefix($cmd) && !$promote && !%opts<no-promote-bin> {
         say "==> 前缀：{$target.absolute}（非默认）—— 装包只写入这里，不动全局 site/bin";
         say "    用之前把 {$target.add('bin').absolute} 放到 PATH 最前并设 RAKULIB"
           ~ "（`raku-pm env` 会打印这两行）";
@@ -987,10 +772,7 @@ sub MAIN(*@args, *%early) {
         # 作者侧 refresh/check/publish/new/dist 在更早的 `if $cmd eq` 分支就 exit 0
         # （见 766/791/862 一带），永远不会到达本块 —— 列在这里是死配置，
         # 已移除，避免与真实分流脱节（离线 UX 逻辑集中在这一个来源）。
-        my %net-cmd = < install upgrade update fetch look depends search list
-                        repos self-upgrade
-                        info browse smoke outdated >.SetHash;
-        if %net-cmd{$cmd} {
+        if needs-network($cmd) {
             say "==> 离线模式：本轮不联网，只用本地缓存 / 已装内容 / 本地目录仓库";
             say "    要联网：去掉 --offline，或 unset RAKUPM_OFFLINE";
         }
@@ -1301,7 +1083,7 @@ sub MAIN(*@args, *%early) {
         when 'update' {
             # 顶层别名：刷新仓库索引（与 `repos update` 同义；无参刷新全部）。
             # 对应 zef 的 `zef update`（更新包列表），不是升级已装包
-            # （升级用 `upgrade`）。--offline 下会走 %net-cmd 的离线提示分支。
+            # （升级用 `upgrade`）。--offline 下会走 needs-network 判定的离线提示分支。
             guarded('update', {
                 $client.update-repos(@positional[0] // '');
             });

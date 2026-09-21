@@ -1,5 +1,24 @@
 # Changes
 
+## 0.67.0 - 2026-09-21
+
+- **CLI 命令元数据抽成 `RakuPM::CliSpec`**（重构：纯搬家，不改行为）：原先埋在
+  `bin/raku-pm.raku` 里的 `%CMD_FLAGS` / `%CMD_ALIASES` / 公共旗标清单 /
+  `allowed-flags` / `completion-script` 全部迁入新模块，bin 只保留解析 / 校验 / 派发。
+  收益：新增一个旗标从「改三处」变成「改一处」，且这张表可以直接单测
+  （新增 `t/cli-spec.t`），不必再起子进程跑 CLI。
+- **补上原先散落的三类声明**：`writes-prefix`（会写前缀的命令，原 bin 的
+  `%prefix-writer`）、`needs-network`（可能联网的命令，原 `%net-cmd`）、
+  `command-group`（命令分组，新增；`t/cli-spec.t` 断言每个命令都有分组，防止新增
+  命令时漏登）。
+- **等价性验证（逐字节）**：用 `git archive` 导出重构前的代码树，对同一组固定输入
+  （help 族 / 四种 shell 补全 / 各类校验报错，17 个探针 × 3 类产物 = 51 个文件）
+  逐字节比对，**全部 IDENTICAL**。
+- **变异验证**：故意破坏 `CliSpec` 三处（漏登命令分组 / 别名指向不存在的命令 /
+  白名单漏掉公共旗标），确认 `t/cli-spec.t` 每次都恰好在【预期的那条断言】上变红，再复原。
+- 坑：`canonical` 这个名字与 `RakuPM::Prefix` 已导出的同名 sub 冲突 —— bin 同时
+  `use` 两者会直接编译失败（`Cannot import symbol '&canonical'`）→ 改名 `canonical-command`。
+
 ## 0.66.0 - 2026-09-21
 
 - **self-upgrade 改为两阶段自举**：先把源码取到 git-cache 判断是否需要升级，再改用
