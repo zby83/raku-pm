@@ -52,20 +52,10 @@ has RakuPM::Lock      $.lock;
 # 自动策略只能推给每个调用方自己算，于是「什么算默认前缀」又多出若干份实现。
 # `has Bool $.x;` 读出的是未定义的 Bool（实测），正好当「未指定」用。
 has Bool $.promote-bin;
-# 测试并发度（0 = auto = 按 CPU 核数并行，上限 8；--test-jobs=N 可显式覆盖）；
-# CLI --test-jobs / 环境变量 RAKUPM_TEST_JOBS 可覆盖。测试是进程隔离的，
-# 默认并行以利用多核；串行复验 + 预热 precomp 两道安全网吸收预编译竞态等假失败。
-has Int $.test-jobs = 0;
-# 单测试超时（秒，默认 300）；CLI --test-timeout / 环境变量 RAKUPM_TEST_TIMEOUT 可覆盖。
-# 超时即 kill 子进程并判该文件失败（含复验）。
-has Int $.test-timeout = 0;
-# 运行时覆盖并发度 / 超时（供 install* 各入口、含 role 方法使用）。
-# 注意：不能直接调 $.test-jobs(...) / $.test-timeout(...) 设值 —— 生成的 public
-# accessor 带 is rw 形参，在 role 里用同名局部变量调用会变成「传了 2 个参数」，
-# 报 "Too many positionals passed; expected 1 argument but got 2"（已实测复现）。
-# 用显式 setter 绕过这个 Rakudo 怪癖。
-method set-test-jobs(Int $n --> Nil)    { $!test-jobs    = $n }
-method set-test-timeout(Int $n --> Nil) { $!test-timeout = $n }
+# 测试并发度 / 单测试超时不再存为 Client 实例属性：统一由 RakuPM::InstallOptions
+# 承载（test-jobs / test-timeout 字段），经 install* 入口合并进 $opts，最终在
+# RakuPM::Client::Tester.!run-tests 消费（含 RAKUPM_TEST_JOBS / RAKUPM_TEST_TIMEOUT
+# 环境变量的 auto 回退）。这样「散落策略」只剩 InstallOptions 这一个载体。
 # 自装 raku-pm 时的 RAKULIB 遮蔽警告：每个进程只提示一次，避免重复刷屏
 # 同时让测试可以断言「确实出了警告」而不是 grep stderr。
 # 标记、提示方法都是 public，便于测试访问；项目本身只在自己内部调用。
@@ -90,11 +80,6 @@ submethod TWEAK(:$repo-root) {
     # 修正 Git Bash / MSYS 路径
     $!target = normalize-path($!target.Str);
     my $rr     = normalize-path(($repo-root // '.').Str);
-
-    # 测试并发 / 超时：先吃环境变量；CLI 的 --test-jobs / --test-timeout
-    # 会在 install* 入口里覆盖（install / install-from-git / install-from-dir）。
-    $!test-jobs   = (try (%*ENV<RAKUPM_TEST_JOBS> // 'auto').Int) // 0;
-    $!test-timeout = (try (%*ENV<RAKUPM_TEST_TIMEOUT> // 300).Int) // 300;
 
     # 仓库是【数组】：可同时挂多个生态索引（zef / rea / cpan…）+ 本地目录。
     # 来源优先级：repositories.json > RAKUPM_ECOSYSTEM（可逗号分隔多个）> 默认 zef。
@@ -243,14 +228,12 @@ method install(Str $module, Str $constraint = '',
                Bool :$allow-test-failure = False,
                Int :$test-jobs = 0, Int :$test-timeout = 0, :%pins --> Nil) {
 
-    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值（0 = 用默认 / 用环境变量）
-    $!test-jobs    = $test-jobs    if $test-jobs    > 0;
-    $!test-timeout = $test-timeout if $test-timeout > 0;
-
-    # 把这一堆开关收成一个对象往下传（链上 6 层不再各抄一遍，见 InstallOptions 注释）
+    # 把这一堆开关收成一个对象往下传（链上 6 层不再各抄一遍，见 InstallOptions 注释）。
+    # 并发度 / 超时 / pin 表也并入 $opts，统一由 Tester / Resolver 在链上消费。
     my $opts = RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
         :$no-native-check, :$force, :$allow-test-failure,
+        :pins(%pins), :$test-jobs, :$test-timeout,
     );
 
     # --locked 要求锁文件已存在（对齐 Cargo 语义）：没有锁直接报错，而不是静默放行。
@@ -273,7 +256,7 @@ method install(Str $module, Str $constraint = '',
         say "==> 钉版（--pin）：{@p.join(', ')}";
     }
 
-    my @order = self!resolve($module, $effective, $auth, :%pins);
+    my @order = self!resolve($module, $effective, $auth, :pins($opts.pins));
 
     if @order.elems == 0 {
         note "没有需要安装的内容";
@@ -299,7 +282,7 @@ method install(Str $module, Str $constraint = '',
     }
 
     # 逐包：构建 → 入 store → 跑测试 → 激活到 site
-    self!install-chain(@order, {}, %(), $opts, :%pins);
+    self!install-chain(@order, {}, %(), $opts);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
@@ -400,7 +383,7 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 # 签名里各抄一遍，漏抄一处就「开关传了但不起作用」（!ensure-git-deps /
 # !ensure-phase-deps 就真漏过）。见 RakuPM::InstallOptions。
 method !install-chain(@order, %source-override, %build-guard,
-                      RakuPM::InstallOptions $opts, :%pins) {
+                      RakuPM::InstallOptions $opts) {
     # ---- P6 原子安装 + 整树事务化 ----
     # 整条链先把所有包装进【整树暂存 CUR】（target/stage/pending），测试也在
     # 那里跑；只有【全部通过】后才由 promote-pending 一次性原子晋升到真实
@@ -412,7 +395,7 @@ method !install-chain(@order, %source-override, %build-guard,
     $!installer.begin-transaction();
     my $failure;
     {
-        self!install-chain-inner(@order, %source-override, %build-guard, $opts, :%pins);
+        self!install-chain-inner(@order, %source-override, %build-guard, $opts);
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
@@ -444,7 +427,7 @@ method !install-chain(@order, %source-override, %build-guard,
 }
 
 method !install-chain-inner(@order, %source-override, %build-guard,
-                      RakuPM::InstallOptions $opts, :%pins) {
+                      RakuPM::InstallOptions $opts) {
     for @order -> $dist {
         my $key = "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
@@ -506,8 +489,8 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             # git URL 依赖先进场：构建脚本可能要 use 它们。
             # 【调用时机与原实现逐字一致】：只在「确实要构建」时调（--no-build
             # 跳过构建时不装 git 依赖）。
-            self!ensure-git-deps($dist, $opts, :%pins) if $needs-build && !$opts.no-build;
-            %build = self!build-phase($dist, $source, %build-guard, $opts, :%pins);
+            self!ensure-git-deps($dist, $opts) if $needs-build && !$opts.no-build;
+            %build = self!build-phase($dist, $source, %build-guard, $opts);
             if $readmit {
                 my $digest = $!store.put($dist, $source, build => %build);
                 say "==> 重新入库完成：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
@@ -523,13 +506,13 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         }
         else {
             # git URL 依赖先进场：build 与 test 都可能要 use 它们（Draku 案例）
-            self!ensure-git-deps($dist, $opts, :%pins);
+            self!ensure-git-deps($dist, $opts);
 
             # 构建阶段（zef 的顺序：build 在 test 之前 —— 测试可能要用构建产物）。
             # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
             # 唯一的实现处见 !build-phase（此前这里与上面的 readmit 分支各写一遍，
             # 加一个字段就要改两处 —— 项目最高产的漏传模式）。
-            %build = self!build-phase($dist, $source, %build-guard, $opts, :%pins);
+            %build = self!build-phase($dist, $source, %build-guard, $opts);
 
             my $digest = $!store.put($dist, $source, build => %build);
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
@@ -555,8 +538,8 @@ method !install-chain-inner(@order, %source-override, %build-guard,
                 # 只在测试期被 use，装完即可回收。与 build-depends 同思路——自底向上，
                 # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
                 # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
-                self!ensure-phase-deps($dist, %build-guard, 'test', $opts, :%pins);
-                self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure));
+                self!ensure-phase-deps($dist, %build-guard, 'test', $opts);
+                self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure), :$opts);
             }
         }
 
@@ -624,14 +607,14 @@ method is-installed(RakuPM::Distribution $dist,
 # 注意：本方法【只做构建】。ensure-git-deps 的调用时机在两处原有差异
 # （分支 A 仅在确实要构建时调、分支 B 无条件先调），刻意留在调用方不动。
 method !build-phase(RakuPM::Distribution $dist, IO::Path $source, %build-guard,
-                    RakuPM::InstallOptions $opts, :%pins --> Hash) {
+                    RakuPM::InstallOptions $opts --> Hash) {
     return $!builder.facts($source, $dist, :mode('not-needed'))
         unless $!builder.needs-build($source, $dist);
     if $opts.no-build {
         say "==> 跳过构建（--no-build）：{$dist.name} {$dist.version}";
         return $!builder.facts($source, $dist, :mode('skipped-no-build'));
     }
-    self!ensure-phase-deps($dist, %build-guard, 'build', $opts, :%pins);
+    self!ensure-phase-deps($dist, %build-guard, 'build', $opts);
     my $ok = $!builder.run($dist, $source,
                            :repo-spec($!installer.raku-lib-spec),
                            :pending-spec($!installer.pending-lib-spec));
@@ -647,7 +630,7 @@ method !build-phase(RakuPM::Distribution $dist, IO::Path $source, %build-guard,
 # 当普通发行版走完整安装链（install-from-git 内部会递归处理它自己的依赖）。
 # 与 !ensure-phase-deps 同一思路；$!git-seen 记 URL 防环（A→B→A 死循环）。
 method !ensure-git-deps(RakuPM::Distribution $dist,
-                        RakuPM::InstallOptions $opts, :%pins --> Nil) {
+                        RakuPM::InstallOptions $opts --> Nil) {
     my @urls = $dist.git-deps;
     return unless @urls.elems;
 
@@ -663,7 +646,7 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
         # 收成一个对象后这类漏传在结构上不可能再发生。
         # :mark-explicit(False)：git 依赖是「为了别人才装的」，不该标 explicit。
         # :%pins：把用户钉的版本也带进 git 依赖的子链解析。
-        self.install-from-git($url, :opts($opts.with(:mark-explicit(False))), :%pins);
+        self.install-from-git($url, :opts($opts.with(:mark-explicit(False))), :pins($opts.pins));
     }
 }
 
@@ -674,7 +657,7 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
 # build/test 归一永远同步，注释也不会漂移。
 # 自底向上原则同样适用：这些依赖必须在构建/测试开始前可用。
 method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
-                          RakuPM::InstallOptions $opts, :%pins --> Nil) {
+                          RakuPM::InstallOptions $opts --> Nil) {
     return if $phase eq 'test' && $opts.no-test-deps;   # 仅 test 相支持跳过
     # 自己提供的模块不算外部依赖（与 resolve-deps-of 同一规则）
     my %deps = $phase eq 'test' ?? $dist.test-depends !! $dist.build-depends;
@@ -688,7 +671,7 @@ method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
     return unless @specs;
 
     my $resolver = RakuPM::Resolver.new(:repos(@!repos));
-    my @order = $resolver.resolve-all(@specs, :%pins);
+    my @order = $resolver.resolve-all(@specs, :pins($opts.pins));
     self!report-cycles($resolver.cycles);
     # 已被主链处理过（或正在处理）的跳过，防重复
     @order = @order.grep({ !%build-guard{"{.name}\0{.version}"} });
@@ -1138,10 +1121,6 @@ method test-dir(IO::Path $dir, Bool :$allow-test-failure = False,
     my $path = $dir.absolute.IO;
     my $dist = self!dist-from-dir($path);
 
-    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值（与 install 三入口一致）
-    self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
-    self.set-test-timeout($test-timeout) if $test-timeout > 0;
-
     my @tests = self.test-files($path);
     unless @tests.elems {
         note "{$dist.name} 没有可跑的测试（没有 t/ 目录，或 t/ 下没有 .t / .rakutest）。";
@@ -1152,7 +1131,8 @@ method test-dir(IO::Path $dir, Bool :$allow-test-failure = False,
     self!report-missing-phase-deps($dist, 'test');
     # !run-tests 的语义正好是我们要的：任一用例失败即 die（→ 非零退出码），
     # 「命令的成败 = 测试的成败」。它自己会打印每个文件的成败与日志位置。
-    self!run-tests($dist, $path, :$allow-test-failure);
+    self!run-tests($dist, $path, :$allow-test-failure,
+                   :opts(RakuPM::InstallOptions.new(:$test-jobs, :$test-timeout)));
     say "✓ 测试通过：{$dist.name} {$dist.version}";
 }
 # 只跑构建（raku-pm build <路径>），不安装。
@@ -1191,9 +1171,6 @@ method smoke(*@specs, Bool :$allow-test-failure = False,
         say "没有可冒烟测试的包（也没指定要测的包）。";
         return;
     }
-    self.set-test-jobs($test-jobs)    if $test-jobs    > 0;
-    self.set-test-timeout($test-timeout) if $test-timeout > 0;
-
     my ($pass, $fail, $skip) = 0, 0, 0;
     for @targets -> $spec {
         my %root;
@@ -1210,7 +1187,7 @@ method smoke(*@specs, Bool :$allow-test-failure = False,
         }
         # test-dir 默认「任一用例失败即 die」→ 被 try 兜住计为失败；
         # --allow-test-failure 时它不 die，正常结束计为通过。
-        my $res = try { self.test-dir($dir, :$allow-test-failure); True };
+        my $res = try { self.test-dir($dir, :$allow-test-failure, :$test-jobs, :$test-timeout); True };
         if $res.defined {
             say "  ✓ {$dist.name} {$dist.version}";
             $pass++;

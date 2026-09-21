@@ -8,6 +8,7 @@ use RakuPM::Net;
 use RakuPM::Platform;
 use RakuPM::Repository::Matching;
 use RakuPM::UI;   # 终端展示层（色彩 / 表格）—— 零依赖，非 TTY 自动降级为纯文本
+use RakuPM::InstallOptions;
 
 # `raku-pm which`（不带参数 = 冲突总览）最多列几条。
 # 放在 unit 之前 = 模块作用域常量，不随 role 实例化（role 体内的 `my` 是每实例一份）。
@@ -1122,7 +1123,8 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
     # 未知具名参数】（sub 才不会）。写错的话这里会传了个空气 —— 版本约束丢失，
     # `uninstall Foo --version=1.0.0` 会把 Foo 的【所有版本】都卸掉，
     # 却照样打印「已卸载 Foo 1.0」。实测确认过。
-    self.installer.uninstall($name, version => $ver, keep-store => $keep-store);
+    self.installer.uninstall($name, version => $ver,
+                              :opts(RakuPM::InstallOptions.new(:$keep-store)));
     # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
     self.lock.remove($name) unless $ver.chars;
     say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";

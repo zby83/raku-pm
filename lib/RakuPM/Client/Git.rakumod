@@ -25,23 +25,20 @@ method install-from-git(Str $url,
                         RakuPM::InstallOptions :$opts, :%pins --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
-    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值
-    self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
-    self.set-test-timeout($test-timeout) if $test-timeout > 0;
-
     # :$opts 是【安装链内部】的通道 —— !ensure-git-deps 会把整份选项透传下来
     # （这样 git 依赖的子链也认用户的每个开关）。外部调用（CLI / SelfManager /
     # 测试）走上面那组布尔开关，这里按同名字段组一份 —— 两条入口共用同一条链，
-    # 不需要在链上各抄一遍参数。
-    my $o = $opts // RakuPM::InstallOptions.new(
+    # 不需要在链上各抄一遍参数。并发度 / 超时 / pin 表一并并入 $o。
+    my $o = ($opts // RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
-        :$no-native-check, :$force, :$allow-test-failure);
+        :$no-native-check, :$force, :$allow-test-failure,
+        :$test-jobs, :$test-timeout)).with(:pins(%pins));
 
     # clone（或复用已有 clone）并读出 META6.json
     my $cache-dir = self!ensure-git-clone($url);
     my $dist      = self!distribution-from-git($url, $cache-dir, :$preserve-version);
 
-    self!install-local-dist($dist, $cache-dir, "   ← git: $url", $o, :%pins);
+    self!install-local-dist($dist, $cache-dir, "   ← git: $url", $o);
 
     # 记录安装时对应的 git 提交号：self-upgrade 的「同版本不同内容」检测靠它
     # 判断「版本号没变但上游被强推 / 改写历史」—— 此时版本相同、内容已不同。
@@ -76,20 +73,17 @@ method install-from-dir(IO::Path $dir,
     my $path = $dir.absolute.IO;
     die "目录不存在：{$path}" unless $path.d;
 
-    # CLI 显式给了并发度 / 超时则覆盖环境变量里的值
-    self.set-test-jobs($test-jobs)       if $test-jobs    > 0;
-    self.set-test-timeout($test-timeout) if $test-timeout > 0;
-
-    my $o = $opts // RakuPM::InstallOptions.new(
+    my $o = ($opts // RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
-        :$no-native-check, :$force, :$allow-test-failure);
+        :$no-native-check, :$force, :$allow-test-failure,
+        :$test-jobs, :$test-timeout)).with(:pins(%pins));
 
     my $meta = self!find-meta-file($path);
     die "{$path} 里找不到 META6.json，无法识别为一个发行版"
         unless $meta.defined;
 
     my $dist = RakuPM::Distribution.from-meta-file($meta);
-    self!install-local-dist($dist, $path, "   ← 本地目录: {$path}", $o, :%pins);
+    self!install-local-dist($dist, $path, "   ← 本地目录: {$path}", $o);
 
     # 本地目录若是 git 工作树（开发者 `install .` 自装），记录 HEAD 提交号。
     # 这样 self-upgrade 能走「提交号一致即跳过」的快路径，而不是退化成
@@ -115,12 +109,12 @@ method !find-meta-file(IO::Path $dir --> IO::Path) {
 # $dist 是目标包，$source 是它的源码目录（clone 目录或本地目录），
 # $tag 只是打印时标注一下来源。
 method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $tag,
-                           RakuPM::InstallOptions $opts, :%pins --> Nil) {
+                           RakuPM::InstallOptions $opts --> Nil) {
     # --locked 要求锁文件已存在：没有锁直接报错（git / 本地目录安装同样受保护）。
     self!assert-lock-exists($opts.locked);
 
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
-    my @deps  = self.resolve-deps-of($dist, :%pins);
+    my @deps  = self.resolve-deps-of($dist, :pins($opts.pins));
     # 目标包接在最后 —— 它不在仓库里，Resolver 看不见它
     my @order = (|@deps, $dist);
 
@@ -145,7 +139,7 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
     # 目标包的源码目录不在仓库里，用调用方给的这份
     my %override = "{ $dist.name }\0{ $dist.version }" => $source;
     # 注意这里显式传 %()：目标包自己要走完整构建/测试，不是「已在主链处理过」。
-    self!install-chain(@order, %override, %(), $opts, :%pins);
+    self!install-chain(@order, %override, %(), $opts);
 
     self.lock.write(@order, :store(self.store));
     say "✓ 完成。锁文件已更新：{self.lock-path}";

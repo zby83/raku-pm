@@ -1,5 +1,22 @@
 # Changes
 
+## 0.70.0 - 2026-09-21
+
+- （Issue 9）扩展 `RakuPM::InstallOptions` 收敛安装参数：把尚未纳入该类的零散策略
+  统一收入安装链单一载体，清除残余的逐层布尔/Int 抄写。
+  - 新增字段 `pins`（依赖钉版 Map）、`test-jobs`（并发测试数）、`test-timeout`（单测
+    看门狗秒数）、`recursive`（卸载递归）、`keep-store`（卸载保留 store 快照）。
+  - `test-jobs` / `test-timeout` 改由 `InstallOptions` 承载，经 `$opts` 进入
+    `Tester`（env `RAKUPM_TEST_JOBS` / `RAKUPM_TEST_TIMEOUT` 仍作默认值回退）；
+    移除了 `Client` 上的 `has Int $.test-jobs` / `$.test-timeout` 实例属性及
+    `set-test-jobs` / `set-test-timeout` 访问器。
+  - 卸载侧 `keep-store` 经 `$opts` 进入 `Installer.uninstall`（`Reporter.uninstall`
+    与 `reinstall` 内部回滚均改用 `:opts(...)`）；保留 `:$keep-store` 兼容形参以
+    兼容直调内部方法与 `bin` 入口。
+  - 新增 `t/install-options.t` 覆盖默认值 / `with()` 不可变派生 / `describe()` 仅列
+    非默认字段。验收：现有安装命令行为不变（`t/install-opts.t`、`xt/install-opts.t`、
+    `t/uninstall-*.t`、`xt/tester-async.t` 全绿），新增策略只改 `InstallOptions` 一处。
+
 ## 0.69.0 - 2026-09-21
 
 - bump 顺带同步文档里的身份版本示例（`<name>:ver<旧版>` → 新版）：此前 bump 只改

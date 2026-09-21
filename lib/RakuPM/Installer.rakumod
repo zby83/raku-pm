@@ -20,6 +20,7 @@
 # 所以「安装」= 把 store 里的发行版交给 CUR::Installation 装进
 # `$RAKUPM_TARGET/site/`；raku-pm 自己的 installed.json 只作账本用。
 
+use RakuPM::InstallOptions;
 use RakuPM::Distribution;
 use RakuPM::Store;
 use RakuPM::Version;
@@ -368,7 +369,8 @@ method rollback-transaction(--> Nil) {
     for @!tx-bins -> $p { try $p.IO.unlink if $p.IO.e }
     # 2) 从 CUR 摘掉本次装进去的版本（旧版本仍在 CUR 里，不受影响）
     for @!tx-installed.reverse -> %d {
-        try self.uninstall(%d<name>, :version(%d<version>), :keep-store);  # 回滚是内部恢复：store 是还原源，绝不可删
+        try self.uninstall(%d<name>, :version(%d<version>),
+                            :opts(RakuPM::InstallOptions.new(:keep-store)));  # 回滚是内部恢复：store 是还原源，绝不可删
     }
     # 3) 恢复账本（放最后：uninstall 会改账本，最终态必须与快照一致）
     $!target.add('installed.json').spurt(%tx<before>);
@@ -455,7 +457,8 @@ method rollback-to(Str $id --> Nil) {
         my @wv = self!versions-of(%w);
         for self!versions-of(%e) -> $v {
             next if $v (elem) @wv;
-            self.uninstall($name, :version($v), :keep-store);  # 世代回滚：store 是还原源，保留以便回滚后再装回
+            self.uninstall($name, :version($v),
+                           :opts(RakuPM::InstallOptions.new(:keep-store)));  # 世代回滚：store 是还原源，保留以便回滚后再装回
         }
     }
     # 2) 缺失的版本 → 从 store 装回
@@ -934,8 +937,12 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 # :$version 为空（默认）→ 该发行版的所有版本都摘掉；
 # 指定版本 → 只摘那一个版本，其余保留（多版本共存下这是常见需求：
 #           只想清掉某个出问题的版本，而不是把整个包连根拔起）。
-method uninstall(Str $name, Str :$version = '', Bool :$keep-store = False --> Nil) {
+method uninstall(Str $name, Str :$version = '',
+                  RakuPM::InstallOptions :$opts, Bool :$keep-store = False --> Nil) {
     my $ver = $version.trim;
+    # 兼容两种入口：Reporter 走 :$opts（含 keep-store 字段），测试 / 内部回滚仍可用
+    # 裸 :$keep-store。统一进 $o 后只认这一个载体（Issue 9 收口）。
+    my $o = $opts // RakuPM::InstallOptions.new(:$keep-store);
 
     # CUR 侧：版本筛选走 semver 约束（RakuPM::Version.satisfies）。
     # 给精确版本（"1.0.0" / "1.0"）时退化为单版本匹配；给范围（"<1.0" /
@@ -952,7 +959,7 @@ method uninstall(Str $name, Str :$version = '', Bool :$keep-store = False --> Ni
     # 只清「满足约束的那些版本」（从已装清单筛），不碰不满足约束的版本；整包卸
     # 才清全部。--keep-store 才保留快照（给「秒级离线重装」这类高级场景；raku-pm
     # 自身 self-upgrade 走 prune-other-versions，不在这里）。
-    unless $keep-store {
+    unless $o.keep-store {
         my @store-versions = $ver.chars
             ?? self.installed-versions($name)
                  .grep({ RakuPM::Version.from-string($_).satisfies($ver) })

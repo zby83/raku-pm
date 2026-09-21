@@ -1,6 +1,7 @@
 # RakuPM::Client::Tester — role（从 RakuPM::Client 拆出）
 
 use RakuPM::Distribution;
+use RakuPM::InstallOptions;
 # 平台判断统一走 RakuPM::Platform（唯一读 $*DISTRO 的地方，可被测试遮蔽）。
 # 必须在下面这个 sub 之前 use —— 它就用了 is-windows()。
 use RakuPM::Platform;
@@ -83,7 +84,8 @@ unit role RakuPM::Client::Tester;
 # 任一测试失败即中止安装（除非调用方已传 :no-test 跳过，或 :allow-test-failure
 # 软通过 —— 后者只打 warning 不中断，给已知平台 bug 留逃生口）。
 method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
-                  Bool :$allow-test-failure = False --> Nil) {
+                  Bool :$allow-test-failure = False,
+                  RakuPM::InstallOptions :$opts --> Nil) {
     my @tests = self.test-files($source);
     return unless @tests.elems;
 
@@ -95,9 +97,17 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     #   ② 跑完再对失败用例做【串行复验】，竞态/时序敏感假失败会被剔除。
     # 显式 --test-jobs=N 可覆盖（设 1 = 完全串行）。zef 串行是按生态主流，raku-pm
     # 选择默认并行以利用多核，代价由上述安全网吸收。
-    my $jobs = self.test-jobs > 0 ?? self.test-jobs
-             !! min(cpu-cores, 8);   # 0 = auto = 按 CPU 核数并行（上限 8）
+    # 并发度：0 = auto = 按 CPU 核数并行（上限 8）。优先级：CLI --test-jobs
+    # （走 $opts.test-jobs）> 环境变量 RAKUPM_TEST_JOBS > 自动按 CPU 核数。
+    # 设 1 = 完全串行。默认并行以利用多核，预编译竞态由预热 + 串行复验两道安全网吸收。
+    my $env-jobs = (try (%*ENV<RAKUPM_TEST_JOBS> // 'auto').Int) // 0;
+    my $jobs = $opts.test-jobs > 0 ?? $opts.test-jobs
+             !! ($env-jobs > 0 ?? $env-jobs !! min(cpu-cores, 8));
     $jobs max= 1;
+    # 单测试超时（秒）：CLI --test-timeout（走 $opts.test-timeout）> 环境变量
+    # RAKUPM_TEST_TIMEOUT > 默认 300。超时即 kill 子进程并判该文件失败（含复验）。
+    my $env-timeout = (try (%*ENV<RAKUPM_TEST_TIMEOUT> // 300).Int) // 300;
+    my $timeout = $opts.test-timeout > 0 ?? $opts.test-timeout !! $env-timeout;
 
     say "  · 运行测试：{$dist.name} {$dist.version}（{@tests.elems} 个文件，并发 $jobs）";
     my $lib       = $source.add('lib');
@@ -146,7 +156,7 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     }
 
     # 并发跑所有测试文件（每文件一个独立子进程，进程隔离但非沙箱）
-    my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs);
+    my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs, :test-timeout($timeout));
 
     # ---- 前台汇总：通过打 ✓；失败只印第一行（其余进日志）----
     my @fails;        # 收集「复验也挂」的用例文件名
@@ -188,7 +198,8 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
             # :serial + :log-suffix('.flake') —— 复验这轮不再重复打印「缺命令」提示，
             # 且复验日志写 <name>.flake.log，不覆盖首跑的失败日志（保留诊断线索）。
             my %r2 = self!run-one-test-async(%orig<test>, @inc, $source, $log-dir,
-                                            :serial, :log-suffix('.flake'));
+                                            :serial, :log-suffix('.flake'),
+                                            :test-timeout($timeout));
             if %r2<ok> {
                 # 注意：首跑失败可能是编译错误/环境瞬时问题，不一定是「用例本身不稳定」，
                 # 措辞不要下此定论；首跑全文保留在 <name>.log 供事后查看。
@@ -256,9 +267,9 @@ method test-files(IO::Path $source --> List) {
 # 每个文件交给 !run-one-test-async（异步、进程隔离、带超时）；返回结果列表。
 # $jobs <= 1 时退化为纯串行（与旧版行为一致，便于对照/调试）。
 method !run-tests-concurrent(@tests, @inc, IO::Path $source, IO::Path $log-dir,
-                             Int $jobs --> Array) {
+                             Int $jobs, :$test-timeout --> Array) {
     return @tests.map(-> $test {
-        self!run-one-test-async($test, @inc, $source, $log-dir)
+        self!run-one-test-async($test, @inc, $source, $log-dir, :test-timeout($test-timeout))
     }).Array if $jobs <= 1;
 
     # worker 池：先放 $jobs 个空闲槽，派发时取一个、子进程跑完释放一个，
@@ -272,7 +283,7 @@ method !run-tests-concurrent(@tests, @inc, IO::Path $source, IO::Path $log-dir,
         $slots.receive;     # 阻塞等一个空闲槽
         @promises.push: start {
             LEAVE $slots.send(True);  # 跑完释放槽
-            self!run-one-test-async($test, @inc, $source, $log-dir);
+            self!run-one-test-async($test, @inc, $source, $log-dir, :test-timeout($test-timeout));
         }
     }
     my @results = await @promises;
@@ -323,7 +334,8 @@ method test-invocation-rel-path(IO::Path $test, IO::Path $source --> Str) {
 # 返回 %( test => IO::Path, ok => Bool, output => Str, timed-out => Bool )。
 # 完整输出写入 $log-dir/<basename>.log，前台只显示成败（失败详情见 !run-tests 汇总）。
 method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log-dir,
-                           Bool :$serial = False, Str :$log-suffix = '' --> Hash) {
+                           Bool :$serial = False, Str :$log-suffix = '',
+                           :$test-timeout --> Hash) {
     # 【关键一】用【相对路径】调用测试文件（zef 语义）。zef 是在发行版根目录下
     # 跑 `raku t/foo.rakutest` 的，不少上游测试会把 $?FILE / callframe 的 file
     # 写进断言 —— 传绝对路径的话编译器记录的就是绝对路径，这类用例【必然】失败，
@@ -366,7 +378,7 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
         # Linux 上的看门狗从未生效（Windows 走 taskkill 所以一直没暴露）。
         # 用 $finished 守卫：进程已正常退出就不再杀，否则一个很快通过的测试
         # 也会被误判超时。
-        my $timer = Promise.in(self.test-timeout).then: {
+        my $timer = Promise.in($test-timeout).then: {
             return if $finished;
             $timed-out = True;
             kill-tree($proc, $pid);
@@ -393,7 +405,7 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
     # 重装覆盖仍成立（天然按「每发行版每版本每文件」隔离）。
     try {
         mkdir-p($log-dir) unless $log-dir.d;
-        my $header = $timed-out ?? "# 超时（>{self.test-timeout}s）已被终止\n" !! '';
+        my $header = $timed-out ?? "# 超时（>{$test-timeout}s）已被终止\n" !! '';
         $log-dir.add($test.basename ~ $log-suffix ~ '.log').spurt($header ~ $full);
     }
 

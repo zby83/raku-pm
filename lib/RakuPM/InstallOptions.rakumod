@@ -18,7 +18,13 @@
 # （例如依赖子链要 mark-explicit=False，测试子链要 no-test-deps 生效），
 # 原地改会污染外层、造成难查的串味。
 #
-# 零依赖：只用 Raku 内置 Bool 属性，任何模块都能安全 use。
+# 零依赖：只用 Raku 内置属性，任何模块都能安全 use。
+#
+# 【Issue 9 扩展】原类只承载 install 链的用户/内部布尔开关。本版把分散在
+# install / uninstall / reinstall 各入口的零散策略（`--pin` / `--recursive` /
+# `--keep-store` / `--test-jobs` / `--test-timeout`）也收进来，统一成一个
+# 载体，消除「install 链里 %pins 另成一条并行线程、test-jobs/timeout 又走
+# Client 实例属性」的割裂。详见 REFACTOR-ISSUES.md Issue 9。
 
 unit class RakuPM::InstallOptions;
 
@@ -39,6 +45,22 @@ has Bool $.no-lock            = False;   # 跳过跨进程写锁（逃生舱）
 #   标成 explicit 会导致卸掉目标包之后它们永远回收不掉（autoremove 的判据）。
 has Bool $.mark-explicit      = True;
 
+# ---- Issue 9 新增：跨 install / uninstall / reinstall 的零散策略收敛 ----
+# pins：--pin 钉版表（模块名 => 版本约束）。install 链解析依赖时按它把对应模块
+#   钉死到指定版本。原先是 install 家族方法签名里的 `:%pins` 独立线程，逐层转发；
+#   收进本类后，链上只需读 $opts.pins，不再有第二条并行通道。
+has Hash $.pins             = %();   # --pin Mod@ver（可多次）；install 链解析依赖时钉版
+# test-jobs：测试并发度（0 = 自动，沿用 Tester 默认；>0 时覆写）。
+has Int  $.test-jobs        = 0;     # --test-jobs N（0=auto）
+# test-timeout：单测试超时（秒，0 = 用默认/环境变量；>0 时覆写）。
+has Int  $.test-timeout     = 0;     # --test-timeout N（秒，0=默认）
+# recursive：卸载/重装被依赖的包时，把依赖它的包也一并卸掉。
+#   仅 uninstall / reinstall 侧生效，install 链忽略。
+has Bool $.recursive        = False; # --recursive（uninstall/reinstall）
+# keep-store：卸载时保留 store 快照（不删源码缓存，给「秒级离线重装」等高级场景）。
+#   仅 uninstall 侧生效，install 链忽略。
+has Bool $.keep-store       = False; # --keep-store（uninstall）
+
 # 派生一份改了若干项的副本。用法：$opts.with(:mark-explicit(False))
 # 参数用 *%over（任意命名参数），键名与属性名一致（连字符写法如 :no-test-deps）。
 method with(*%over --> RakuPM::InstallOptions) {
@@ -53,6 +75,11 @@ method with(*%over --> RakuPM::InstallOptions) {
         'dry'                => $!dry,
         'no-lock'            => $!no-lock,
         'mark-explicit'      => $!mark-explicit,
+        'pins'               => $!pins,
+        'test-jobs'          => $!test-jobs,
+        'test-timeout'       => $!test-timeout,
+        'recursive'          => $!recursive,
+        'keep-store'         => $!keep-store,
     ;
     for %over.kv -> $k, $v { %h{$k} = $v }
     RakuPM::InstallOptions.new(|%h)
@@ -66,5 +93,11 @@ method describe(--> Str) {
         @on.push('--' ~ $name) if self."$name"();
     }
     @on.push('mark-explicit=False') unless $!mark-explicit;
+    # Issue 9 新增字段：仅在「非默认」时才列出，避免默认噪音。
+    @on.push('--test-jobs=' ~ $!test-jobs)       if $!test-jobs > 0;
+    @on.push('--test-timeout=' ~ $!test-timeout) if $!test-timeout > 0;
+    @on.push('--pin(' ~ $!pins.elems ~ ')')      if $!pins.elems;
+    @on.push('--recursive')                      if $!recursive;
+    @on.push('--keep-store')                     if $!keep-store;
     @on.elems ?? @on.join(' ') !! '(默认)'
 }
