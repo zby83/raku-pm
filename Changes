@@ -1,5 +1,24 @@
 # Changes
 
+## 0.66.0 - 2026-09-21
+
+- **self-upgrade 改为两阶段自举**：先把源码取到 git-cache 判断是否需要升级，再改用
+  【取到的新版代码】执行安装（子进程跑 `<clone>/bin/raku-pm.raku` 并 `-I <clone>/lib`），
+  旧版只负责「取源码 + 决定要不要升」。这样即便新版改了安装链行为（测试门禁、依赖解析、
+  wrapper 写法…），也不会出现「新版自己能装自己、旧版装它必失败」的升不上去死循环。
+  自举子进程凭父进程下发的锁凭证免锁放行（`RAKUPM_LOCK_TOKEN` + 锁旁 `.token`），
+  因此必须透传 `--target`（写锁按 target 定位）。自举不可用时（老源码没有 `bin/`、
+  或子进程失败）自动回退到原路径，不会把升级卡死。
+- **新增 `self-upgrade --from-dir <目录>`**：直接用本地源码目录升级（不 clone、不联网）；
+  它也是自举第二阶段的入口。
+- **修 Windows 上 `--from <本地仓库路径>` 直接失败**：`git-cache-key` 过去只处理
+  `git@` / `https` / `http` / `git` 四种协议，本地路径原样当作目录名 —— Windows 盘符里的
+  冒号在文件名中非法，`git clone` 报 `Invalid argument`。现在本地路径统一落到 `local/`
+  前缀下并去掉冒号。
+- 新增 `xt/self-upgrade-bootstrap.t`：覆盖自举命令行拼装（尤其 `--target` 透传）、
+  `--from-dir` 端到端、真自举端到端（本地 git 仓库 + 在新源码 bin 里埋标记，验证
+  「执行安装的确实是新版代码」，并验证父进程持锁时子进程不会自锁）。
+
 ## 0.65.0 - 2026-09-21
 
 - **终端展示层 `RakuPM::UI`（零依赖）**：新增色彩与表格渲染，`installed` / `list` / `info`

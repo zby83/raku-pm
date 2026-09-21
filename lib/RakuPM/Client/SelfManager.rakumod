@@ -28,9 +28,9 @@ my constant DEFAULT-UPSTREAM = 'https://gitee.com/skyter10086/raku-pm.git';
 # :$current 由 CLI 传入（raku-pm-version()），仅用于信息展示，不影响升级动作
 # （git HEAD 即权威版本，不与已装版本号做比较）。
 method self-upgrade(Str :$current = '', Bool :$dry = False,
-                    Str :$source = '', Str :$from = '',
+                    Str :$source = '', Str :$from = '', Str :$from-dir = '',
                     Bool :$force = False, Bool :$no-test = False,
-                    Bool :$no-native-check = False --> Nil) {
+                    Bool :$no-native-check = False, :@passthru --> Nil) {
     # self-upgrade 只升级 raku-pm 自己 —— 它是纯 Raku、META6 不声明任何
     # :from<native> 依赖，也从不运行时加载系统库。因此【默认跳过】运行时本地库
     # 检查：这个检查扫描源码里的 is native('...')，而 raku-pm 自己的文档注释 /
@@ -39,10 +39,23 @@ method self-upgrade(Str :$current = '', Bool :$dry = False,
     # 的死循环（旧版 self-upgrade 跑旧版扫描器，旧版扫描器又卡在全新源码的样例上）。
     # 跳过检查对 raku-pm 自身始终安全；这里统一用 True（调用方如需强制检查可改）。
     my $skip-native = True;
+
+    # 0) --from-dir：直接用【本地源码目录】升级（不 clone、不联网）。
+    #    这是【两阶段自举】第二阶段的入口：外层（旧版）把源码取到本地后，
+    #    用那份源码里的【新版】bin 带 --from-dir 重跑本命令 —— 于是「执行安装的
+    #    代码」就是新版，而不是旧版。见 !bootstrap-into 的说明。
+    if $from-dir.trim.chars {
+        my $dir = $from-dir.trim.IO;
+        die "self-upgrade --from-dir 指向的目录不存在：{$dir.absolute}"
+            unless $dir.d;
+        self!install-self-from($dir, :$dry, :$force, :$no-test,
+                               :no-native-check($skip-native));
+        return;
+    }
     # 1) 显式 --from：从指定 git 远端升级（最高优先级，覆盖一切）
     if $from.trim.chars {
         self!upgrade-from-remote($from.trim, :$dry, :$force, :$no-test,
-                                  :no-native-check($skip-native));
+                                  :no-native-check($skip-native), :@passthru);
         return;
     }
     # 2) 当前这份来自 git 仓库（开发者模式）：直接 pull 该仓库 + 本地重装
@@ -53,7 +66,7 @@ method self-upgrade(Str :$current = '', Bool :$dry = False,
     }
     # 3) 默认：从上游 git 远端（gitee）拉取升级
     self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry, :$force, :$no-test,
-                              :no-native-check($skip-native));
+                              :no-native-check($skip-native), :@passthru);
 }
 # 判断某目录是否位于某个 git 仓库内（向上查找 .git）。
 # 用于 self-upgrade 识别「当前这份 raku-pm 是从源码仓库跑的」。
@@ -197,7 +210,8 @@ method !collect-content(IO::Path $dir, Str $prefix, %out --> Nil) {
 # 先做升级检查（版本 + 提交号内容比对），已是最新就不下载不安装 ——
 # git-cache 的 pull 是增量的，检查本身代价很小。
 method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
-                          Bool :$no-test = False, Bool :$no-native-check = False --> Nil) {
+                          Bool :$no-test = False, Bool :$no-native-check = False,
+                          :@passthru --> Nil) {
     die "升级 raku-pm 需要 git，请先安装 Git 并加入 PATH"
         unless self!has-git;
     say "==> 从 git 远端升级 raku-pm：{$url}";
@@ -217,6 +231,13 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
                                    :$force, :remote-source($cache));
     return if !$need;
 
+    # ---- 优先走【两阶段自举】：让拉到的【新版代码】自己装自己 ----
+    if self!bootstrap-into($cache, :$dry, :$force, :$no-test, :@passthru) {
+        return;
+    }
+
+    # ---- 回退：clone 里没有可用入口（老版本源码无 bin/ 等）→ 用当前代码装 ----
+    note "⚠  无法用新版代码自举，改用当前版本执行安装（见上方说明）。";
     # install-from-git 会复用 git-cache（代价小）并重装。
     # :force($force || $need) —— 「版本相同但内容已变」这个场景必须 force，
     # 否则 install-chain 的「已安装跳过」会把这次重装拦掉；用户显式 --force 同理。
@@ -226,6 +247,84 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
     self!prune-old-self-versions(:$dry);
     say "";
     say "✓ raku-pm 已从 git 远端升级（{$url}）。";
+    say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
+    say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+}
+
+# 【两阶段自举】用拉到的【新版代码】执行安装，而不是拿当前（旧版）代码去装。
+#
+# 为什么必须这样：self-upgrade 过去是「旧版进程执行 install-from-git」。可新版一旦
+# 改了安装链里的任何行为（测试门禁、依赖解析、bin / wrapper 写法、账号校验……），
+# 旧版的那套逻辑就可能装不动新版 —— 表现成「新版自己能装自己、旧版装它必失败」
+# 的升不上去死循环。改成：clone 拿到源码后，用 clone 里的 bin/raku-pm.raku
+# （配合 -I clone/lib 加载新版模块）重跑 `self-upgrade --from-dir=<clone>`，
+# 于是从解析到落地全部由新版代码完成，旧版只负责「取源码 + 决定要不要升」。
+#
+# 锁不用特殊处理：父进程此刻正持着 <target>/.raku-pm.run.lock，FileLock 已把
+# 继承凭证下发（环境变量 RAKUPM_LOCK_TOKEN + 锁旁的 .token 文件），子进程
+# should-bypass 三条件成立 → 直接免锁放行，不会自锁。**这也是必须透传
+# --target 的原因** —— 不走同一个 target 就会去抢另一把锁，保护范围就错位了。
+#
+# 返回 True = 子进程已成功完成（外层不要再装）；False = 不能或未能自举，调用方回退。
+method !bootstrap-into(IO::Path $cache, Bool :$dry = False, Bool :$force = False,
+                       Bool :$no-test = False, :@passthru --> Bool) {
+    my @cmd = self.bootstrap-command($cache, :$dry, :$no-test, :@passthru);
+    unless @cmd.elems {
+        say "  （{$cache} 里没有 bin/raku-pm.raku —— 源码太旧，无法自举）";
+        return False;
+    }
+    say "==> 两阶段自举：改用拉到的【新版代码】执行安装";
+    say "    {@cmd.join(' ')}";
+    # 先把自己这几行刷出去，再让子进程接管终端 —— 否则 Perl6 的 stdout 缓冲会把
+    # 外层输出压到子进程输出【之后】，看起来像「都装完了才说要做自举」，非常反直觉。
+    $*OUT.flush;
+    # 不捕获 stdout/stderr：让新版子进程的输出直接透到用户终端（实时可读）。
+    my $code = run(|@cmd).exitcode;
+    if $code == 0 {
+        say "";
+        say "✓ raku-pm 已由【新版代码】完成升级。";
+        return True;
+    }
+    note "⚠  新版子进程退出码 {$code}，自举失败。";
+    False;
+}
+
+# 组装自举子进程的命令行。公开（去掉 !）便于单测 —— 这是「新版自己装自己」的
+# 关键一步，拼错一个参数（尤其漏掉 --target）就会静默退化成「用旧代码装」或
+# 装错位置，很难从输出上看出来。
+# 返回空 List = clone 里没有可用入口（老版本源码没有 bin/ 或 lib/）。
+method bootstrap-command(IO::Path $cache, Bool :$dry = False, Bool :$no-test = False,
+                         :@passthru --> List) {
+    my $lib      = $cache.add('lib');
+    my $launcher = $cache.add('bin').add('raku-pm.raku');
+    return () unless $lib.d && $launcher.f;
+
+    # $*EXECUTABLE 是当前 raku 可执行文件（子进程必须用同一个 raku 跑）。
+    my @cmd = $*EXECUTABLE.Str, '-I', $lib.absolute, $launcher.absolute,
+              'self-upgrade', '--from-dir=' ~ $cache.absolute;
+    # --force 必带：self-upgrade 的语义就是覆盖安装，而且「版本号没变、内容变了」
+    # （上游强推）这种情况不加 --force 会被 install 链的「已安装跳过」拦掉。
+    @cmd.push('--force');
+    @cmd.push('--dry')     if $dry;
+    @cmd.push('--no-test') if $no-test;
+    # 透传：--target（必须，见方法头注释）、--lock-file、--offline、promote-bin 等
+    @cmd.append(@passthru);
+    @cmd;
+}
+
+# 用一份【本地源码目录】把 raku-pm 装成当前版本（覆盖安装 + 只留这一版）。
+# 两个调用方：用户显式 --from-dir，以及两阶段自举的第二阶段（新版进程跑的就是它）。
+method !install-self-from(IO::Path $dir, Bool :$dry = False, Bool :$force = False,
+                          Bool :$no-test = False, Bool :$no-native-check = False --> Nil) {
+    say "==> 从本地源码目录升级 raku-pm：{$dir.absolute}";
+    # :force(True) —— self-upgrade 的语义是覆盖安装，不受 --force 是否给过影响。
+    # 注意别写 `:force`：本方法形参里就有 $force，那样会传成「用户的 --force 值」，
+    # 不给 --force 时就不再覆盖，反而静默变成「已安装就跳过」。
+    self.install-from-dir($dir, :$dry, :force(True), :$no-test, :$no-native-check);
+    # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
+    self!prune-old-self-versions(:$dry);
+    say "";
+    say "✓ raku-pm 已从本地源码升级。";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
     say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
 }

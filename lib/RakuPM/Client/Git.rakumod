@@ -211,24 +211,37 @@ method !ensure-git-clone(Str $url is copy --> IO::Path) {
 #   → github.com/foo/bar.git
 method !git-cache-key(Str $url --> Str) {
     my $u = $url;
+    my Bool $local = True;    # 没命中任何协议前缀 → 当【本地路径】处理
 
     if $u.starts-with('git@') {
         # git@host:path → host/path（去掉 git@ 前缀，冒号换斜杠）
         $u = $u.substr(4);
         $u = $u.subst(':', '/');
+        $local = False;
     }
     elsif $u.starts-with('https://') {
         $u = $u.substr('https://'.chars);
+        $local = False;
     }
     elsif $u.starts-with('http://') {
         $u = $u.substr('http://'.chars);
+        $local = False;
     }
     elsif $u.starts-with('git://') {
         $u = $u.substr('git://'.chars);
+        $local = False;
     }
 
     $u ~~ s/^ \/+ //;
     $u = $u.subst(/ <[\/\\]> /, '/', :g);
+
+    # 本地路径（如 `self-upgrade --from C:/path/to/repo`）不能直接当目录名：
+    # Windows 路径里的【盘符冒号】在文件名中非法，mkdir 会直接报
+    # "Invalid argument"（实测：clone 到 git-cache 时就死在这里）。
+    # 统一挪进 local/ 前缀并去掉冒号 —— 既保证名字合法，也避免与 https 的
+    # host 段（如 github.com）撞名。
+    $u = 'local/' ~ $u.subst(':', '', :g) if $local;
+
     $u
 }
 # 从 clone 出的目录读 META6.json 构造 Distribution。

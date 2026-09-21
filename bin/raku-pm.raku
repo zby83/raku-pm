@@ -20,7 +20,9 @@
 #   build [路径]                                           只跑构建、不安装
 #   look <模块> [--shell]                                  取源码进目录看
 #   autoremove                                            回收不再被依赖的包
-#   self-upgrade [--from=<git-url>] [--dry]               升级 raku-pm 自身（默认 gitee 上游）
+#   self-upgrade [--from=<git-url>] [--from-dir=<目录>] [--dry]
+#                                                          升级 raku-pm 自身（默认 gitee 上游；
+#                                                          两阶段自举：取到源码后由新版代码执行安装）
 #   self-remove [--dry]                                   卸载 raku-pm 自身（含快照与 wrapper）
 #
 #   卸载 raku-pm 时注意：如果 zef 也曾装过，那份不在我们管理范围内，
@@ -140,7 +142,7 @@ my %CMD_FLAGS =
                             no-test-deps no-native-check allow-test-failure
                             test-jobs test-timeout pin >,
         'autoremove'   => < dry >,
-        'self-upgrade' => < from dry force no-test lock-file >,
+        'self-upgrade' => < from from-dir dry force no-test lock-file >,
         'self-remove'  => < dry >,
         'clean'        => < all yes force older-than name >,
         'gc'           => < all yes force older-than name >,
@@ -378,7 +380,14 @@ sub help-text() {
   smoke [包或模块名…] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
                                                         冒烟测试：取源码并跑测试（不给规格 = 测全部已装，可能很慢）
   autoremove [--dry]                                      回收不再被依赖的包（当初作为依赖装进来的那些）
-  self-upgrade [--from=<git-url>] [--dry] [--force] [--no-test]  升级 raku-pm 自身（从 git 远端拉源码；默认 gitee 上游，在仓库里跑则 pull 当前仓库；--force 强制重装；--no-test 升级时不跑测试）。self-upgrade 默认跳过运行时本地库检查（raku-pm 是纯 Raku、无 native 依赖，且其文档样例会被旧扫描器误报）
+  self-upgrade [--from=<git-url>] [--from-dir=<目录>] [--dry] [--force] [--no-test]
+                                                        升级 raku-pm 自身。源码来源：--from <git-url>（默认 gitee 上游）
+                                                        / --from-dir <目录>（直接用本地源码）/ 在 git 仓库里跑则 pull 当前仓库
+                                                        --force 强制重装；--no-test 升级时不跑测试
+                                                        升级走【两阶段自举】：先把源码取到 git-cache 并判断是否需要升，
+                                                        再用【取到的新版代码】执行安装 —— 这样即便新版改了安装链行为，
+                                                        也不会出现「旧版装不动新版」的死循环；自举不可用时回退用当前版本装
+                                                        默认跳过运行时本地库检查（raku-pm 是纯 Raku、无 native 依赖，且其文档样例会被旧扫描器误报）
   self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
   list                                                  列出仓库可安装的包
   installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
@@ -1248,11 +1257,29 @@ sub MAIN(*@args, *%early) {
         }
         when 'self-upgrade' {
             # 升级 raku-pm 自己。
-            #   --from <url>：从指定 git 远端拉取源码升级（默认 gitee 上游）；
-            #   不传 --from 时：若在 git 仓库里跑就 pull 当前仓库，否则用默认上游。
+            #   --from <url>      ：从指定 git 远端拉取源码升级（默认 gitee 上游）；
+            #   --from-dir <目录> ：直接用本地源码目录升级（不 clone）。它也是
+            #                       两阶段自举第二阶段的入口：外层先 clone 到缓存，
+            #                       再用缓存里【新版】的 bin 重跑本命令，让新版代码
+            #                       自己装自己 —— 避免旧版安装链逻辑装不动新版。
+            #   不传上述两者时：若在 git 仓库里跑就 pull 当前仓库，否则用默认上游。
             # $src 是当前这份 raku-pm 所属的 git 仓库根目录（开发者从源码跑时）。
-            my $src  = raku-pm-git-root();
-            my $from = %opts<from> ~~ Str ?? %opts<from> !! '';
+            my $src      = raku-pm-git-root();
+            my $from     = %opts<from> ~~ Str ?? %opts<from> !! '';
+            my $from-dir = %opts<from-dir> ~~ Str ?? %opts<from-dir> !! '';
+
+            # 透传给【自举子进程】的参数。
+            #   · --target 必带：写锁是按 target 定位的（<target>/.raku-pm.run.lock），
+            #     子进程必须锁同一个文件，才能凭父进程下发的 token 免锁放行
+            #     （见 RakuPM::FileLock.should-bypass）；顺带保证装到同一前缀。
+            #   · 其余只在用户显式给了才透传，避免把默认值固化下去。
+            my @passthru = ('--target=' ~ $target.absolute);
+            @passthru.push('--lock-file=' ~ $lock-path.absolute)
+                if %opts<lock-file> ~~ Str && %opts<lock-file>.trim.chars;
+            @passthru.push('--promote-bin')    if %opts<promote-bin>;
+            @passthru.push('--no-promote-bin') if %opts<no-promote-bin>;
+            @passthru.push('--offline')        if offline();
+
             guarded('self-upgrade', {
             # 具名参数必须写 `source => $src`，不能写 `:$src` 贪省事：
             # SelfManager.self-upgrade 的形参叫 `:source`，而本机 Rakudo 上
@@ -1261,7 +1288,9 @@ sub MAIN(*@args, *%early) {
             # 永远走不到（实测确认过），开发者的本地提交会被无视、直接去拉上游。
             $client.self-upgrade(:current(raku-pm-version()),
                                  :dry(?%opts<dry>), source => $src, :$from,
-                                 :force(?%opts<force>), :no-test(?%opts<no-test>));
+                                 :$from-dir, :force(?%opts<force>),
+                                 :no-test(?%opts<no-test>),
+                                 :passthru(@passthru));
             });
         }
         when 'self-remove' {
