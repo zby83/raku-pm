@@ -7,7 +7,10 @@ use RakuPM::NativeLib;
 use RakuPM::Net;
 use RakuPM::Platform;
 use RakuPM::Repository::Matching;
-use RakuPM::UI;   # 终端展示层（色彩 / 表格）—— 零依赖，非 TTY 自动降级为纯文本
+use RakuPM::UI;       # 终端展示层（色彩 / 表格）—— 零依赖，非 TTY 自动降级为纯文本
+use RakuPM::Message;  # 用户面消息与退出码的唯一出口（warn/error/hint/fail-die）；
+                      # 本报告角色里的 stderr 端提示一律走它，不再裸 note/die，
+                      # 与 bin 的 CLI 校验报错保持同一套「措辞 + 退出码」出口。
 use RakuPM::InstallOptions;
 
 # `raku-pm which`（不带参数 = 冲突总览）最多列几条。
@@ -46,9 +49,9 @@ method !check-external-deps(@order --> Nil) {
     say "外部命令依赖检查（raku-pm 不负责安装系统命令）：";
     say "    ✓ $_  已在 PATH 中" for @ok;
     say "    ✗ $_  未在 PATH 中找到" for @miss;
-    note "";
-    note "⚠  缺少 {@miss.elems} 个外部命令：{@miss.join(', ')}";
-    note "   请先用系统包管理器装好（apt / brew / choco …）；Raku 代码照常会装好。";
+    msg-hint "";
+    msg-warn "⚠  缺少 {@miss.elems} 个外部命令：{@miss.join(', ')}";
+    msg-hint "   请先用系统包管理器装好（apt / brew / choco …）；Raku 代码照常会装好。";
 }
 
 # 在 PATH 里找可执行文件（Windows 上补 .exe/.bat/.cmd 后缀）。
@@ -112,7 +115,7 @@ method !report-native(@got, Str :$note = '' --> Nil) {
         # 缺失即放弃安装：继续往下走也只会在「加载库」阶段才炸（如 Duckie 缺
         # libduckdb.so 时 18 个测试失败），还附一大段内部调用栈，不如现在就明说。
         # --no-native-check 由调用方在更外层跳过本方法，故这里不用再判那个开关。
-        die "⚠  {$nl.os-label} 上缺少 {@missing.elems} 个本地库，放弃安装："
+        fail-die "⚠  {$nl.os-label} 上缺少 {@missing.elems} 个本地库，放弃安装："
           ~ "{@missing.join(', ')}\n"
           ~ "   请先按上面的命令装好本地库，再重试安装。\n"
           ~ "   （`raku-pm native <名字>` 可单独查询；如确需跳过本检查，"
@@ -939,7 +942,7 @@ method verify-all(Bool :$content-only = False, Bool :$fix = False --> Nil) {
     }
     else {
         my $fixable = @issues.grep({ .<fixable> }).elems;
-        note "  --fix 可自动修复 {$fixable} 处（补记账本）；"
+        msg-hint "  --fix 可自动修复 {$fixable} 处（补记账本）；"
            ~ "其余需重装对应包（raku-pm install <包> --force）" if $fixable;
     }
 }
@@ -1103,17 +1106,17 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
                 for @names -> $n { self.uninstall($n, :$force) }
             }
             elsif !$force {
-                note "✗ 没有卸载 {$name}：还有 {@names.elems} 个已装包依赖它：";
+                msg-warn "✗ 没有卸载 {$name}：还有 {@names.elems} 个已装包依赖它：";
                 for @rdeps -> %r {
-                    note "    · {%r<name>} {%r<version>} 依赖 {%r<module>}"
+                    msg-hint "    · {%r<name>} {%r<version>} 依赖 {%r<module>}"
                        ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! '');
                 }
-                note "  先卸掉上面这些，或 --recursive 一并卸载，"
+                msg-hint "  先卸掉上面这些，或 --recursive 一并卸载，"
                    ~ "或 --force 强行卸载（会留下坏掉的依赖）。";
                 return;
             }
             else {
-                note "⚠ 强行卸载 {$name}：以下包会因此坏掉 —— {@names.join('、')}";
+                msg-warn "⚠ 强行卸载 {$name}：以下包会因此坏掉 —— {@names.join('、')}";
             }
         }
     }
@@ -1220,8 +1223,8 @@ method show-depends(Str $spec = '', Str :$constraint = '' --> Nil) {
         my @miss = @ext.grep({ !self!has-command($_) });
         say "";
         if @miss.elems {
-            note "⚠ 另有 {@miss.elems} 个外部命令依赖不在 PATH 中：{@miss.join(', ')}";
-            note "  raku-pm 不装系统命令，用系统包管理器装（apt / brew / choco …）";
+            msg-warn "⚠ 另有 {@miss.elems} 个外部命令依赖不在 PATH 中：{@miss.join(', ')}";
+            msg-hint "  raku-pm 不装系统命令，用系统包管理器装（apt / brew / choco …）";
         }
         else {
             say "外部命令依赖：{@ext.join(', ')}（都在 PATH 中）";
@@ -1612,13 +1615,13 @@ method browse(Str $spec = '', Str :$constraint = '' --> Nil) {
     my $url = (%row<support> ~~ Hash ?? (%row<support><source> // '') !! '')
             || (%row<source-url> // '');
     unless $url.chars {
-        note "「{$dist.name}」没有记录主页 / 源码地址（META6 缺 source-url / "
+        msg-hint "「{$dist.name}」没有记录主页 / 源码地址（META6 缺 source-url / "
            ~ "support.source），无法打开浏览器。";
         return;
     }
     say "==> 在默认浏览器打开：{$url}";
     unless open-url($url) {
-        note "⚠  打开浏览器失败（可能系统没有默认浏览器，或命令不可用）。";
+        msg-warn "⚠  打开浏览器失败（可能系统没有默认浏览器，或命令不可用）。";
     }
 }
 
