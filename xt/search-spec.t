@@ -75,7 +75,9 @@ sub cli(@args) {
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed :ver：退出码 0';
     ok  $out.contains('已安装（raku-pm）：Dual'), 'installed :ver：命中 Dual';
-    ok  $out.contains('Dual 0.9.2'),              'installed :ver：0.9.2 满足约束被列出';
+    # 表格里包名与版本被竖线分隔（| Dual | 0.9.2 |），不再空格相连，故分开断言
+    ok  $out.contains('Dual') && $out.contains('0.9.2'),
+        'installed :ver：0.9.2 满足约束被列出';
     # 用 'Dual 0.13.0'（版本行）而不是裸 '0.13.0'：账本的「源：」路径里
     # 有 Dual-0.13.0-src（最后安装版本的源码目录），裸串会误中
     nok $out.contains('Dual 0.13.0'),             'installed :ver：0.13.0 不满足被筛掉';
@@ -86,7 +88,8 @@ sub cli(@args) {
     my $p  = cli(('installed', 'Dual@0.9.2'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed @ 简写：退出码 0';
-    ok  $out.contains('Dual 0.9.2'), 'installed @ 简写：0.9.2 被列出';
+    ok  $out.contains('Dual') && $out.contains('0.9.2'),
+        'installed @ 简写：0.9.2 被列出';
     nok $out.contains('Dual 0.13.0'), 'installed @ 简写：与 :ver<> 写法等价';
 }
 
@@ -95,8 +98,10 @@ sub cli(@args) {
     my $p  = cli(('installed', 'Dual'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed 不带版本：退出码 0';
-    ok $out.contains('Dual 0.9.2'),  'installed 不带版本：0.9.2 在列';
-    ok $out.contains('Dual 0.13.0'), 'installed 不带版本：0.13.0 在列（空 ver 不筛选）';
+    ok $out.contains('Dual') && $out.contains('0.9.2'),
+        'installed 不带版本：0.9.2 在列';
+    ok $out.contains('Dual') && $out.contains('0.13.0'),
+        'installed 不带版本：0.13.0 在列（空 ver 不筛选）';
 }
 
 # ---------- installed 规格：约束无满足版本 → 明确提示 ----------
@@ -114,8 +119,10 @@ sub cli(@args) {
     my $p  = cli(('installed', 'Dual:auth<demo>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed auth 匹配：退出码 0';
-    ok $out.contains('Dual 0.9.2'),  'installed auth 匹配：0.9.2 在列';
-    ok $out.contains('Dual 0.13.0'), 'installed auth 匹配：0.13.0 在列';
+    ok $out.contains('Dual') && $out.contains('0.9.2'),
+        'installed auth 匹配：0.9.2 在列';
+    ok $out.contains('Dual') && $out.contains('0.13.0'),
+        'installed auth 匹配：0.13.0 在列';
 }
 {
     my $p  = cli(('installed', 'Dual:auth<nobody>'));

@@ -1094,7 +1094,7 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
         @all.elems
           && @all.grep({ RakuPM::Version.from-string($_).satisfies($ver) }).elems == @all.elems;
     };
-    unless $whole {
+    if $whole {
         my @rdeps = self.installer.reverse-dependencies($name);
         if @rdeps.elems {
             my @names = @rdeps.map(*<name>).unique.sort;
