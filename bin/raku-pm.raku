@@ -73,6 +73,7 @@ use RakuPM::Spec;      # 规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）—— �
 use RakuPM::Prefix;    # 前缀解析（--target / RAKUPM_TARGET / 默认）—— 零依赖，同上
 use RakuPM::Net;       # 离线开关（--offline / RAKUPM_OFFLINE）—— 零依赖，同上
 use RakuPM::CliCheck;   # H11 冷启动自检（RAKULIB 遮蔽）—— 零依赖，同上
+use RakuPM::UI;         # 终端展示层（色彩 / 表格）—— 零依赖，冷启动无负担
 use JSON::Fast;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
@@ -236,7 +237,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
     # 放在 base 而不是逐命令登记，是因为「哪些命令会联网」是随时会变的事实，
     # 而漏登记一个的后果是「--offline 被当成拼错的旗标直接报错」—— 很吵但安全；
     # 反过来说，不允许某些命令离线也没有任何意义（离线只会让它更保守）。
-    my @base = < target no-lock promote-bin no-promote-bin offline >;
+    my @base = < target no-lock promote-bin no-promote-bin offline no-color >;
     my %per = %CMD_FLAGS;
     my %out;
     %out{$_} = True for @base;
@@ -249,7 +250,7 @@ sub allowed-flags(Str $cmd --> SetHash) {
 # 新增命令/选项后无需改这里 —— 补全自动跟上。支持 bash / zsh / fish / pwsh。
 sub completion-script(Str $shell --> Str) {
     # 公共旗标（每个命令都认）
-    my @common = < target no-lock promote-bin no-promote-bin offline >;
+    my @common = < target no-lock promote-bin no-promote-bin offline no-color >;
     # 补全清单同时列出规范命令名与简写别名（别名表是唯一事实来源）
     my @cmds   = (|%CMD_FLAGS.keys, |%CMD_ALIASES.keys).unique.sort;
     my &flag-str = -> $c {
@@ -419,6 +420,12 @@ sub help-text() {
                                                        没有就明确报错 —— 绝不会静默改成联网。
                                                        用途：网络受限环境、CI 要确定性、离线复现。
                                                        看当前状态：raku-pm env
+
+输出样式（--no-color，对所有命令都生效）：
+  --no-color                                           关闭彩色与表格，回到纯文本输出。
+                                                       非 TTY（管道 / 重定向 / 测试捕获）时本就自动
+                                                       降级为纯文本；也可用 NO_COLOR 环境变量（业界惯例）。
+                                                       installed / list / info 已用表格 + 色彩展示。
 
 装完之后：包在 <前缀>/site/ 里，要让 raku 找得到必须设 RAKULIB；
 <前缀>/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
@@ -762,6 +769,12 @@ sub MAIN(*@args, *%early) {
           ~ (%allowed.keys.sort.map({ '--' ~ $_ }).join(', ') || '（本命令没有命名选项）') ~ "\n"
           ~ "  完整帮助：raku-pm help";
     }
+
+    # ---- 色彩开关：--no-color 显式关闭 ----
+    # 非 TTY（管道 / 重定向 / 测试捕获）与 NO_COLOR / RAKUPM_NO_COLOR 已由
+    # RakuPM::UI 自动降级；这里只是给「在终端里也想临时关掉」的用户一个旗标。
+    # 必须在任何 UI 输出之前调用。
+    ui-set-rich(False) if %opts<no-color>;
 
     # ---- 生产侧（作者侧）命令：与安装目标无关，不构造 Client、不进写锁 ----
     # 刻意放在 Client 构造【之前】：它们只操作【当前这个发行版目录】，

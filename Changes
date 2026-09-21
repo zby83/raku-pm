@@ -1,5 +1,20 @@
 # Changes
 
+## 0.65.0 - 2026-09-21
+
+- **终端展示层 `RakuPM::UI`（零依赖）**：新增色彩与表格渲染，`installed` / `list` / `info`
+  三个命令改用表格 + 色彩输出。中文按【显示宽度】对齐（`uniprop('East_Asian_Width')`，
+  宽 / 全角 = 2 列），表格不再因中文而歪列。
+- **自动降级**：非 TTY（管道 / 重定向 / 测试捕获）或设了 `NO_COLOR` / `RAKUPM_NO_COLOR`
+  时一律输出纯文本（无 ANSI 转义、边框退化为 ASCII）—— 测试断言不受影响；并新增
+  `--no-color` 公共旗标，供在终端里临时关闭。
+- **刻意不引入第三方依赖**：评估过 `Terminal::Table`（功能最强，但带
+  ANSIcolor / WCWidth / Text::Tabs 依赖链）后仍选择自写 —— raku-pm 是包管理器，
+  界面美化不该变成它自己的安装负担，也不能让门禁依赖「本机 site 恰好装了某几个包」。
+  `RakuPM::UI` 只用 Raku 内置能力。
+- 新增 `t/ui.t`（显示宽度 / 对齐 / 降级 / 富文本）；`t/query-installed-store.t`
+  的断言随表格化更新。
+
 ## 0.64.6 - 2026-09-21
 
 - **`rakulib-shadowing` 自检不再误报单仓库多版本**：`CliCheck::check-rakulib-shadowing`

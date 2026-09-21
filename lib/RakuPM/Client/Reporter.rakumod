@@ -7,6 +7,7 @@ use RakuPM::NativeLib;
 use RakuPM::Net;
 use RakuPM::Platform;
 use RakuPM::Repository::Matching;
+use RakuPM::UI;   # 终端展示层（色彩 / 表格）—— 零依赖，非 TTY 自动降级为纯文本
 
 # `raku-pm which`（不带参数 = 冲突总览）最多列几条。
 # 放在 unit 之前 = 模块作用域常量，不随 role 实例化（role 体内的 `my` 是每实例一份）。
@@ -291,39 +292,47 @@ method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --
     }
 
     if @list.elems {
-        say $name.chars ?? "已安装（raku-pm）：{$name}" !! "已安装（raku-pm）：";
+        my Str $head = $name.chars ?? "已安装（raku-pm）：{$name}" !! "已安装（raku-pm）";
+        say ui-bold($head);
+        my @rows;
         for @list -> $r {
-            # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标 *
+            # 多版本共存：同一个包可能装了几个版本，都列出来，最高的那个标激活
             my @vs = self.installer.installed-versions($r<name>);
             # 版本约束（`installed 'Foo:ver<1.0>'`）：只显示满足约束的版本行
             @vs = @vs.grep({ RakuPM::Version.from-string($_).satisfies($constraint) })
                 if $constraint.chars;
             my $top = self.installer.installed-version($r<name>);
+            # 来源：自装/克隆的包记了目录 —— 重装或改代码时知道去哪找。
+            # 长路径按显示宽度省略头部（保留目录名），免得一列把整张表撑爆。
+            my Str $src = ($r<source>.defined && $r<source>.chars)
+                ?? ui-ellipsis($r<source>.Str, 44) !! '';
             for @vs -> $v {
-                my $mark = ($v eq $top) ?? '*' !! ' ';
-                say "  {$mark} {$r<name>} {$v}";
+                # 激活版本标绿点；非富文本（管道/重定向/测试）退化成 * 以保证纯 ASCII
+                my Str $mark = ($v eq $top)
+                    ?? (ui-rich() ?? ui-green('●') !! '*')
+                    !! '';
+                @rows.push([ $r<name>.Str, $v.Str, $mark, $src ]);
             }
-            # 自装/克隆的包显示来源目录 —— 重装或改代码时知道去哪找
-            say "      源：{$r<source>}" if $r<source>.defined && $r<source>.chars;
         }
+        say ui-table(['包名', '版本', '激活', '来源'], @rows);
         say "";
-        say "（* = 不指定版本时 `use` 会拿到的那个；`use <模块>:ver<x.y.z>` 可精确选版本）";
+        say "（{ui-rich() ?? '●' !! '*'} = 不指定版本时 `use` 会拿到的那个；`use <模块>:ver<x.y.z>` 可精确选版本）";
         say "（要让 raku 找得到这些包：{self.installer.raku-lib-spec}）";
     }
 
     if %zef.elems {
         say "" unless $name.chars;
+        my @zrows;
         if $name.chars {
-            my $vs = self!sort-versions(%zef{$name}).join(', ');
-            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：{$name} $vs";
+            @zrows.push([ $name.Str, self!sort-versions(%zef{$name}).join(', ') ]);
         }
         else {
-            say "zef 侧已装（不由 raku-pm 管理，但依赖解析会认）：";
             for %zef.keys.sort -> $n {
-                my $vs = self!sort-versions(%zef{$n}).join(', ');
-                say "    {$n} $vs";
+                @zrows.push([ $n.Str, self!sort-versions(%zef{$n}).join(', ') ]);
             }
         }
+        say ui-bold("zef 侧已装（不由 raku-pm 管理，但依赖解析会认）");
+        say ui-table(['包名', '版本'], @zrows);
     }
 }
 # 打印让 raku 能找到已装包所需的环境变量设置。
@@ -649,14 +658,23 @@ method detect-bin-on-path(Str $name, :@dirs?, Str :$os = '' --> List) {
     @out
 }
 method list-available(--> Nil) {
-    say "仓库中的发行版：";
+    my @rows;
     my %seen;
     for self.repos -> $repo {
+        # 仓库 id 对本地目录库是 `local:<绝对路径>`（很长）—— 按显示宽度省略头部
+        my Str $rid = ui-ellipsis((try { $repo.id.Str }) // '?', 40);
         for $repo.all-distributions -> $name {
-            next if %seen{$name}++;
-            say "  · $name";
+            # 跨仓库去重：同一个发行版出现在多个索引里只列一次（先命中者胜）
+            next if %seen{$name.Str}++;
+            @rows.push([ $name.Str, $rid ]);
         }
     }
+    if @rows.elems == 0 {
+        say "（仓库里没有可安装的发行版）";
+        return;
+    }
+    say ui-bold("仓库中的发行版（共 {@rows.elems} 个）");
+    say ui-table(['发行版', '仓库'], @rows);
 }
 # 在生态里按名字/描述搜索发行版（同名只显示最新版本）。
 #
@@ -1398,7 +1416,8 @@ method !raw-row-for(Str $name, Str $version = '' --> Hash) {
 
 method !fmt-list(@items, Str $label --> Nil) {
     return unless @items.elems;
-    say "{$label}：";
+    # 分区标题加粗 + 带条目数；列表项保留 ·（中文环境下字体本就支持）
+    say ui-bold("{$label}（{@items.elems}）：");
     for @items.sort -> $x { say "  · $x" }
 }
 
@@ -1430,9 +1449,21 @@ method show-info(Str $spec = '', Str :$constraint = '' --> Nil) {
             :depends({}));
     }
 
-    say "{$dist.identity}";
-    say "描述：{$dist.description}" if $dist.description.chars;
-    say "作者：{$dist.auth}";
+    say ui-bold("{$dist.identity}");
+
+    # 发行版元信息收进键值表：比一列 `键：值` 更整齐，中文键也对齐
+    my @kv;
+    @kv.push([ '描述', $dist.description.Str ]) if $dist.description.chars;
+    @kv.push([ '作者', $dist.auth.Str ]);
+    # source-url / license / support 来自生态索引原始行（离线时可能取不到）
+    my %row = self!raw-row-for($dist.name, $dist.version);
+    @kv.push([ '源码地址', %row<source-url>.Str ])
+        if %row<source-url>.defined && %row<source-url>.chars;
+    @kv.push([ '许可证', %row<license>.Str ])
+        if %row<license>.defined && %row<license>.chars;
+    @kv.push([ '项目主页', %row<support><source>.Str ])
+        if %row<support> ~~ Hash && (%row<support><source> // '').chars;
+    say ui-kv-table(@kv);
 
     self!fmt-list($dist.provides.sort,         '提供模块');
     self!fmt-list($dist.depends.keys.sort,      '运行时依赖');
@@ -1443,17 +1474,6 @@ method show-info(Str $spec = '', Str :$constraint = '' --> Nil) {
     self!fmt-list($dist.git-deps,             'git 依赖');
     self!fmt-list($dist.resources,            '资源文件');
 
-    # source-url / license / support 来自生态索引原始行（离线时可能取不到）
-    my %row = self!raw-row-for($dist.name, $dist.version);
-    if %row<source-url>.defined && %row<source-url>.chars {
-        say "源码地址：{%row<source-url>}";
-    }
-    if %row<license>.defined && %row<license>.chars {
-        say "许可证：{%row<license>}";
-    }
-    if %row<support> ~~ Hash && (%row<support><source> // '').chars {
-        say "项目主页：{%row<support><source>}";
-    }
     say "";
     say "（要看源码目录：raku-pm look {$dist.name}；要开浏览器：raku-pm browse {$dist.name}）";
 }
