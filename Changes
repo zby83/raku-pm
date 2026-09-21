@@ -1,5 +1,17 @@
 # Changes
 
+## 0.72.4 - 2026-09-21
+
+- 修 installed META6.json 的 `depends` 失真（md：Store.rakumod `!meta6-for`）：
+  原先写 `depends => $dist.depends.keys.sort.List`，只写模块名、把版本/作者
+  约束全丢了，已安装包的 `depends` 退化成裸名（`String::Utils` 而非
+  `String::Utils:ver<0.0.35+>:auth<zef:lizmat>`）。后果：① 读 installed 元数据的
+  包/测试拿到错误依赖——真实案例 Identity::Utils 0.0.29 的
+  "can we get dependencies from identity" 测试（test 176）因此 `not ok`；
+  ② 污染 raku-pm 自己的反向依赖图（Installer.!depends-of 把约束读成 `*`）。
+  改为直接照搬源 META6 的 `depends`（zef 同款原样保留），`$source` 缺失时
+  退回「`module:ver<constraint>`」至少保版本。新增回归测试 `t/store-depends-fidelity.t`。
+
 ## 0.72.3 - 2026-09-21
 
 - 修 `upgrade` 的潜在崩溃（Issue 8 的 golden e2e 才暴露）：`upgrade` 方法本身带有

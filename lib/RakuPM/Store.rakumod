@@ -185,7 +185,22 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? 
         # 「模块名 → lib/ 相对路径」已上移到 RakuPM::Distribution（消费侧与生产侧
         # 共用的单一实现处），这里只调用，不再自带一份私有实现。
         provides  => RakuPM::Distribution.provides-with-paths($root, $dist.provides),
-        depends   => $dist.depends.keys.sort.List,
+        # depends 必须【原样】保留上游声明的版本/作者约束（含 runtime.requires
+        # 结构），不能只写模块名——否则已安装 META6 的 depends 退化成裸名，会：
+        #   ① 让读 installed 元数据的包/测试拿到错误依赖（Identity::Utils 的
+        #      "can we get dependencies from identity" 测试因此挂）；
+        #   ② 污染 raku-pm 自己的反向依赖图（Installer.!depends-of 把约束读成 *）。
+        # $source 是上游原始 META6，直接照搬它的 depends（zef 也是原样保留）；
+        # $source 缺失时退回「用 %!depends 重建 module:ver<constraint>」，至少保版本。
+        depends   => do {
+            my %d = $dist.depends;
+            my $ver-specs = %d.kv.map(-> $k, $v { "$k :ver<$v>" }).sort.List;
+            if $source.defined && $source.add('META6.json').e {
+                my %s = (try from-json($source.add('META6.json').slurp)) // %();
+                %s<depends> // $ver-specs
+            }
+            else { $ver-specs }
+        },
         # 只声明「磁盘上真实存在」的资源：声明了却找不到会让 CUR::Installation
         # 装不上，宁可少声明也别瞎声明（文件缺失属于包本身的问题，另说）。
         # 声明清单 = $dist 给的 ∪ 源码 META6.json 写的（见 !declared-resources）。
