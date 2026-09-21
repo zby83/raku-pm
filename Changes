@@ -1,5 +1,27 @@
 # Changes
 
+## 0.71.0 - 2026-09-21
+
+- （Issue 6）HTTP 层可观察性增强：排障时不再黑盒。
+  - `RakuPM::HTTP` 新增 `:$debug` 构造器开关 + 环境变量 `RAKUPM_HTTP_DEBUG`
+    （1/true/yes/on 算开）双入口；**默认关**，关时本层零新增输出（不刷屏，
+    且排障行前缀 `  · http:` 刻意不含 ⚠ / [RakuPM]，不会触发 zef install 的
+    噪音判定）。开时把排障信息打到 stderr。
+  - 可观测维度：① 后端顺序及来源（默认 `tinyish→httptiny` / 显式指定 /
+    `RAKUPM_HTTP_BACKEND` 覆盖 —— 覆盖来源一并报出，解决「为什么这次用的是
+    httptiny」查不清）；② 实际使用的后端、落到哪个后端（加载失败 / 不可用 /
+    请求失败都报）；③ 全部后端不可用时报「所有后端都失败：[…]」；④ 条件 GET
+    命中缓存统一为「304 命中本地缓存（Not Modified，不重新下载）」；⑤ 每个出口
+    入口报出 `离线=ON/OFF`，与 `RakuPM::Net.offline()` 口径对齐（HTTP / 生态索引
+    都经本门面被 `assert-online` 硬拦，git 走的是另一条子进程出口、不在本层）。
+  - curl 上传路径（post-form / post-json）同样报出离线状态与 `RAKUPM_CURL`
+    覆盖来源。
+  - 新增 `t/http-debug.t`（纯假后端、零网络）覆盖：默认不刷屏、各维度可观测、
+    离线仍被硬拦（行为不变）。
+  - 修一个隐藏事故：`RAKUPM_HTTP_DEBUG` 的「开」判定原写成 `eq any(<1 true yes on>)`
+    返回 Junction，赋给 `Bool` 属性会触发 Type check 失败 —— 会让**设了该环境变量的
+    每次 `RakuPM::HTTP.new` 都抛异常**；改为 `.first + eq` 返回普通 Bool。
+
 ## 0.70.0 - 2026-09-21
 
 - （Issue 9）扩展 `RakuPM::InstallOptions` 收敛安装参数：把尚未纳入该类的零散策略
