@@ -77,6 +77,7 @@ use RakuPM::Net;       # 离线开关（--offline / RAKUPM_OFFLINE）—— 零�
 use RakuPM::CliCheck;   # H11 冷启动自检（RAKULIB 遮蔽）—— 零依赖，同上
 use RakuPM::UI;         # 终端展示层（色彩 / 表格）—— 零依赖，冷启动无负担
 use RakuPM::CliSpec;    # 命令元数据（旗标 / 别名 / 分组 / 补全）—— 唯一事实来源，零依赖
+use RakuPM::Message;    # 用户面消息与退出码（措辞 / 语义的唯一出口）—— 零依赖
 use JSON::Fast;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
@@ -496,12 +497,12 @@ sub MAIN(*@args, *%early) {
         # 注意 `-h` 会被 Raku MAIN 归成短选项 `h` 收进 %early。
         my @bad = %early.keys.grep({ $_ ne 'help' && $_ ne 'help-' && $_ ne 'h' }).sort;
         if @bad {
-            note "未知选项：{@bad.map({ '--' ~ $_ }).join(', ')}";
-            note "  完整帮助：raku-pm help";
-            exit 1;
+            msg-error "未知选项：{@bad.map({ '--' ~ $_ }).join(', ')}";
+            msg-hint  "  完整帮助：raku-pm help";
+            exit EXIT-FAIL;
         }
         print help-text();
-        exit 0;
+        exit EXIT-OK;
     }
 
     my $cmd = @args.shift;
@@ -517,13 +518,13 @@ sub MAIN(*@args, *%early) {
     # 情形与 `help` 子命令都要走帮助。
     if $cmd eq 'help' | '?' | '--help-' | '--help' | '-h' {
         print help-text();
-        exit 0;
+        exit EXIT-OK;
     }
 
     if $cmd eq 'version' && !@args {
         say "raku-pm v{raku-pm-version()}";
         say "raku {$*RAKU.version()} on {$*VM.name}";
-        exit 0;
+        exit EXIT-OK;
     }
 
     my $repo-root = %*ENV<RAKUPM_REPO>   // '.';
@@ -549,7 +550,7 @@ sub MAIN(*@args, *%early) {
     # `-h` 会被 MAIN 归成短选项 h 收进 %early。
     if %opts<help> || %opts<help-> || %opts<h> {
         print help-text();
-        exit 0;
+        exit EXIT-OK;
     }
 
     # ---- 未知旗标必须报错，不能静默忽略 ----
@@ -561,7 +562,7 @@ sub MAIN(*@args, *%early) {
     my %allowed = allowed-flags($cmd);
     my @unknown = %opts.keys.grep({ $_.chars && !%allowed{$_} }).sort;
     if @unknown {
-        die "未知选项：{@unknown.map({ '--' ~ $_ }).join(', ')}\n"
+        usage-die "未知选项：{@unknown.map({ '--' ~ $_ }).join(', ')}\n"
           ~ "  `raku-pm {$cmd}` 可用选项："
           ~ (%allowed.keys.sort.map({ '--' ~ $_ }).join(', ') || '（本命令没有命名选项）') ~ "\n"
           ~ "  完整帮助：raku-pm help";
@@ -580,11 +581,11 @@ sub MAIN(*@args, *%early) {
     if $cmd eq 'refresh' {
         my $path = (@positional[0] // '.').IO;
         (require RakuPM::Author).refresh($path, :dry(?%opts<dry>));
-        exit 0;
+        exit EXIT-OK;
     }
 
     if $cmd eq 'new' {
-        die "请指定要创建的模块名，例如：raku-pm new Foo::Bar"
+        usage-die "请指定要创建的模块名，例如：raku-pm new Foo::Bar"
             unless @positional;
         my $name = @positional.shift;
         # 注意：--into/--auth/--version/--bin 未给时是 Any（非 Str），传类型对象/
@@ -599,13 +600,13 @@ sub MAIN(*@args, *%early) {
             :force(?%opts<force>),
             :dry(?%opts<dry>),
         );
-        exit 0;
+        exit EXIT-OK;
     }
 
     if $cmd eq 'check' {
         my $path = (@positional[0] // '.').IO;
         my $r = (require RakuPM::Author).check($path, :remote(?%opts<remote>));
-        exit $r<ok> ?? 0 !! 1;
+        exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
     if $cmd eq 'dist' {
@@ -615,7 +616,7 @@ sub MAIN(*@args, *%early) {
             :no-build(?%opts<no-build>),
             :dry(?%opts<dry>),
         );
-        exit 0;
+        exit EXIT-OK;
     }
 
     if $cmd eq 'bump' {
@@ -638,7 +639,7 @@ sub MAIN(*@args, *%early) {
             :date(%opts<date> ~~ Str ?? %opts<date> !! ''),
             :dry(?%opts<dry>),
         );
-        exit 0;
+        exit EXIT-OK;
     }
 
     if $cmd eq 'login' {
@@ -651,7 +652,7 @@ sub MAIN(*@args, *%early) {
             :password(%opts<password> ~~ Str ?? %opts<password> !! ''),
             :quiet(?%opts<quiet>),
         );
-        exit $r<ok> ?? 0 !! 1;
+        exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
     if $cmd eq 'logout' {
@@ -668,9 +669,9 @@ sub MAIN(*@args, *%early) {
             }
         }
         else {
-            note "注销失败：{$r<error>}";
+            msg-error "注销失败：{$r<error>}";
         }
-        exit $r<ok> ?? 0 !! 1;
+        exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
     if $cmd eq 'publish' {
@@ -686,7 +687,7 @@ sub MAIN(*@args, *%early) {
             :remote(?%opts<remote>),
             :quiet(?%opts<quiet>),
         );
-        exit $r<ok> ?? 0 !! 1;
+        exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
     if $cmd eq 'completions' {
@@ -697,10 +698,10 @@ sub MAIN(*@args, *%early) {
                     || (%opts<shell> ~~ Str ?? %opts<shell>.trim.lc !! '')
                     || 'bash';
         if $sh !~~ any(< bash zsh fish pwsh powershell >) {
-            die "不支持的 shell：$sh（支持 bash / zsh / fish / pwsh）";
+            usage-die "不支持的 shell：$sh（支持 bash / zsh / fish / pwsh）";
         }
         print completion-script($sh);
-        exit 0;
+        exit EXIT-OK;
     }
 
     # 安装前缀：--target= > 环境变量 RAKUPM_TARGET > 默认 ~/.raku-pm
@@ -712,7 +713,7 @@ sub MAIN(*@args, *%early) {
     # 之前的旗标再并入 %opts）。早期版本必须写在命令后面，否则会被 Raku MAIN
     # 当成命名参数拦掉 —— 那个限制已消除。
     if %opts<target>:exists && !(%opts<target> ~~ Str && %opts<target>.trim.chars) {
-        die "--target 要带路径，写成 --target=<目录>（现在给的是「{%opts<target>}」）";
+        usage-die "--target 要带路径，写成 --target=<目录>（现在给的是「{%opts<target>}」）";
     }
     # 注意：这里必须用 use 导进来的【词法名】resolve，不能写
     # `RakuPM::Prefix.resolve(...)` —— 那是方法调用语法，会报
@@ -742,7 +743,7 @@ sub MAIN(*@args, *%early) {
     # 装包顺序（0.47.0 开发时就这样被自己的临时 target 接管过一次）。
     # 所以默认值按前缀算（RakuPM::Prefix.default-promote-bin），两个旗标可显式覆盖。
     if %opts<promote-bin> && %opts<no-promote-bin> {
-        die "--promote-bin 与 --no-promote-bin 互斥，只能给一个";
+        usage-die "--promote-bin 与 --no-promote-bin 互斥，只能给一个";
     }
     my $promote;
     if      %opts<promote-bin>    { $promote = True }
@@ -791,7 +792,7 @@ sub MAIN(*@args, *%early) {
         for %opts<pin>.split(',') -> $pair {
             my ($m, $v) = $pair.split('@', 2);
             unless $m.defined && $v.defined && $m.trim.chars && $v.trim.chars {
-                die "无效的 --pin 写法「{$pair.trim}」：应为 Mod\@ver（多个用逗号分隔）";
+                usage-die "无效的 --pin 写法「{$pair.trim}」：应为 Mod\@ver（多个用逗号分隔）";
             }
             %pins{$m.trim} = $v.trim;
         }
@@ -805,7 +806,7 @@ sub MAIN(*@args, *%early) {
 
     given $cmd {
         when 'install' {
-            die "请指定要安装的模块名、路径或 git URL" unless @positional;
+            usage-die "请指定要安装的模块名、路径或 git URL" unless @positional;
             my $spec = @positional.shift;
             # git URL：clone 下来当源码目录装（会递归解析依赖）
             # git:// 开头也要认 —— 老式 Raku 生态习惯写 git://… 且未必带 .git
@@ -880,7 +881,7 @@ sub MAIN(*@args, *%early) {
             }
         }
         when 'version' {
-            die "请指定模块名，如：raku-pm version DB（查看 raku-pm 自身用 `raku-pm version`）"
+            usage-die "请指定模块名，如：raku-pm version DB（查看 raku-pm 自身用 `raku-pm version`）"
                 unless @positional;
             # 查询命令也认规格串：version 'Foo:ver<1.0>' 只看满足约束的版本
             my %s = RakuPM::Spec.parse(@positional[0]);
@@ -899,7 +900,7 @@ sub MAIN(*@args, *%early) {
                     say "    · 仅试跑（不改动）加 --dry";
                 }
                 guarded('upgrade-all', { $client.upgrade-all(:dry(?%opts<dry>)) });
-                exit 0;
+                exit EXIT-OK;
             }
             guarded("upgrade @positional[0]", {
             $client.upgrade(@positional[0],
@@ -911,7 +912,7 @@ sub MAIN(*@args, *%early) {
         when 'fetch' {
             # 只取源码不安装。用于填充本地目录仓库：
             #   raku-pm fetch Foo --to=~/my-dists && raku-pm repos add ~/my-dists
-            die "请指定要获取的模块名，例如：raku-pm fetch Foo --to=./my-dists"
+            usage-die "请指定要获取的模块名，例如：raku-pm fetch Foo --to=./my-dists"
                 unless @positional;
             # fetch 也认规格串：fetch 'Foo:ver<1.2+>' / fetch 'Foo@1.2.3'
             # 精确度优先级与 install 一致：--version > 规格串里的 :ver<>
@@ -924,7 +925,7 @@ sub MAIN(*@args, *%early) {
             });
         }
         when 'search' {
-            die "请指定搜索关键词" unless @positional;
+            usage-die "请指定搜索关键词" unless @positional;
             # search 内部先做规格串解析：'JSON::Fast:ver<1.0+>' 的名字部分当
             # 关键词、版本当筛选；不像规格串就整串当关键词（行为与旧版一致）
             $client.search(@positional.join(' '));
@@ -932,7 +933,7 @@ sub MAIN(*@args, *%early) {
         when 'uninstall' {
             # 不带包名绝不能"默认卸载自己" —— 少打一个参数就把包管理器删了，
             # 属于破坏性的隐式行为。要卸自己就显式写出名字。
-            die "请指定要卸载的模块名，例如：raku-pm uninstall Foo\n"
+            usage-die "请指定要卸载的模块名，例如：raku-pm uninstall Foo\n"
               ~ "  只卸某个版本：raku-pm uninstall Foo --version=0.1\n"
               ~ "  卸一批（semver 范围）：raku-pm uninstall Foo --version='<1.0'\n"
               ~ "    （也支持区间 >=1.0,<2.0、通配 *、以及 npm 风格糖语法 ^1.0 / ~1.2）\n"
@@ -951,7 +952,7 @@ sub MAIN(*@args, *%early) {
             # 重装已装的包（卸掉再按完全相同版本装回）。只认包名 / 它提供的模块名，
             # 不认 git URL / 本地路径（那种用 uninstall + install … 即可）。
             # 完全没装过则退化为一次普通 install。
-            die "请指定要重装的包名，例如：raku-pm reinstall Foo\n"
+            usage-die "请指定要重装的包名，例如：raku-pm reinstall Foo\n"
               ~ "  只重装某个版本：raku-pm reinstall Foo --version=1.0.0"
                 unless @positional;
             my %s = RakuPM::Spec.parse(@positional[0]);
@@ -973,13 +974,13 @@ sub MAIN(*@args, *%early) {
             });
         }
         when 'rdepends' | 'rdeps' {
-            die "请指定要反查的包（或模块）名，例如：raku-pm rdepends GDBM"
+            usage-die "请指定要反查的包（或模块）名，例如：raku-pm rdepends GDBM"
               unless @positional;
             $client.show-rdepends(@positional[0]);
         }
         when 'depends' {
             # 正向依赖树（rdepends 的反面）。也认规格串：depends 'Foo:ver<1.0>'
-            die "请指定要查的模块或包名，例如：raku-pm depends GDBM\n"
+            usage-die "请指定要查的模块或包名，例如：raku-pm depends GDBM\n"
               ~ "  （它只查仓库里的发行版；本地已装的包用 installed / rdepends 看）"
               unless @positional;
             my %s = RakuPM::Spec.parse(@positional[0]);
@@ -1000,7 +1001,7 @@ sub MAIN(*@args, *%early) {
         }
         when 'look' {
             # 取源码进目录看（对应 zef look）。默认只打印路径，--shell 才进交互 shell。
-            die "请指定要看的模块名，例如：raku-pm look GDBM" unless @positional;
+            usage-die "请指定要看的模块名，例如：raku-pm look GDBM" unless @positional;
             my %s = RakuPM::Spec.parse(@positional[0]);
             $client.look(%s<module>,
                          :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
@@ -1009,19 +1010,19 @@ sub MAIN(*@args, *%early) {
         }
         when 'info' {
             # 显示发行版详情（仿 zef info）。仓库里没有的本地包退回到已装账本。
-            die "请指定要查的包名，例如：raku-pm info JSON::Fast\n" unless @positional;
+            usage-die "请指定要查的包名，例如：raku-pm info JSON::Fast\n" unless @positional;
             my %s = RakuPM::Spec.parse(@positional[0]);
             $client.show-info(@positional[0], :constraint(%s<ver>));
         }
         when 'browse' {
             # 在浏览器打开发行版主页 / 源码（仿 zef browse）。
-            die "请指定要打开主页的包名，例如：raku-pm browse JSON::Fast\n" unless @positional;
+            usage-die "请指定要打开主页的包名，例如：raku-pm browse JSON::Fast\n" unless @positional;
             my %s = RakuPM::Spec.parse(@positional[0]);
             $client.browse(@positional[0], :constraint(%s<ver>));
         }
         when 'locate' {
             # 定位模块在磁盘上的真实位置（仿 zef locate）。
-            die "请指定要定位的【模块名】，例如：raku-pm locate JSON::Fast\n" unless @positional;
+            usage-die "请指定要定位的【模块名】，例如：raku-pm locate JSON::Fast\n" unless @positional;
             $client.locate(@positional[0]);
         }
         when 'smoke' {
@@ -1093,7 +1094,7 @@ sub MAIN(*@args, *%early) {
             given $sub {
                 when 'list' | 'ls' { $client.list-repos; }
                 when 'add' {
-                    die "请指定要添加的仓库：别名 / URL / 本地目录\n"
+                    usage-die "请指定要添加的仓库：别名 / URL / 本地目录\n"
                       ~ "  例：repos add rea            （生态索引别名）\n"
                       ~ "      repos add https://...    （生态索引 URL）\n"
                       ~ "      repos add ./my-dists     （本地目录，目录即索引）"
@@ -1105,7 +1106,7 @@ sub MAIN(*@args, *%early) {
                     });
                 }
                 when 'remove' | 'rm' | 'del' {
-                    die "请指定要移除的仓库名字或 URL" unless @positional;
+                    usage-die "请指定要移除的仓库名字或 URL" unless @positional;
                     guarded("repos remove @positional[0]", {
                         $client.remove-repo(@positional[0]);
                     });
@@ -1116,7 +1117,7 @@ sub MAIN(*@args, *%early) {
                         $client.update-repos(@positional[0] // '');
                     });
                 }
-                default { die "未知的 repos 子命令 '$sub'（list / add / remove / update）"; }
+                default { usage-die "未知的 repos 子命令 '$sub'（list / add / remove / update）"; }
             }
         }
         when 'clean' | 'gc' {
@@ -1150,7 +1151,7 @@ sub MAIN(*@args, *%early) {
             # 明确报错：Platform.resolve-os 对认不出的值会回落成「本机」，那就成了
             # 「用户以为在查 Windows、其实查的是本机」—— 静默判错平台比报错更糟。
             if $os.chars && !normalize-os-key($os).chars {
-                die "无法识别的 --os=「{$os}」：只认 win32 / windows、"
+                usage-die "无法识别的 --os=「{$os}」：只认 win32 / windows、"
                   ~ "darwin / macos / osx、linux / unix";
             }
             my $nl = RakuPM::NativeLib.new(:os($os), :distro($distro));
@@ -1160,7 +1161,7 @@ sub MAIN(*@args, *%early) {
                 @libs = (|@libs, |$client.lock.native-libs).unique;
             }
             unless @libs {
-                die "请指定本地库逻辑名（如 sqlite3），" ~
+                usage-die "请指定本地库逻辑名（如 sqlite3），" ~
                     "或用 --installed 扫描已装发行版声明的本地库";
             }
 
@@ -1217,7 +1218,7 @@ sub MAIN(*@args, *%early) {
             my $to = @positional.elems ?? @positional[0] !! '';
             guarded("rollback", { $client.rollback($to) });
         }
-        default          { die "未知命令 '$cmd'（试试 `raku-pm help`）"; }
+        default          { usage-die "未知命令 '$cmd'（试试 `raku-pm help`）"; }
     }
 
     # 顶层兜底：业务失败（测试未过 / 本地库缺失 / 用法错误等）只印干净消息，
@@ -1225,13 +1226,13 @@ sub MAIN(*@args, *%early) {
     # 要排查真正的内部 bug，设 RAKUPM_DEBUG=1 重跑即可看到完整栈。
     CATCH {
         default {
-            note .message;
+            msg-error .message;
             if %*ENV<RAKUPM_DEBUG> {
-                note "";
-                note "--- 调试栈（RAKUPM_DEBUG 开启）---";
-                note .backtrace.Str;
+                msg-hint "";
+                msg-hint "--- 调试栈（RAKUPM_DEBUG 开启）---";
+                msg-hint .backtrace.Str;
             }
-            exit 1;
+            exit EXIT-FAIL;
         }
     }
 }
