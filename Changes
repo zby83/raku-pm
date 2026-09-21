@@ -1,5 +1,24 @@
 # Changes
 
+## 0.72.3 - 2026-09-21
+
+- 修 `upgrade` 的潜在崩溃（Issue 8 的 golden e2e 才暴露）：`upgrade` 方法本身带有
+  `Str :$version` 形参，其内部写 `self.install($name, :$version($target), :$dry)`
+  时，`:$version($target)` 被 Raku 解析成「短配对 `(version => $version)`（取 upgrade
+  自己的空 `$version`）再拿 `($target)` 去调用它」，于是抛
+  `No such method 'CALL-ME' for invocant of type 'Pair'`，`upgrade` 整条链路直接死。
+  之前没有任何测试走过「带版本约束的升级」，故该隐患一直潜伏。改为显式 fat-comma
+  `self.install($name, version => $target, :$dry)` 即修。
+
+- 新增两条跨阶段 golden e2e（`xt/`，Issue 8）：
+  · `xt/golden-install-upgrade-rollback.t`：走 Client 命令层把
+    `install V1 → upgrade → rollback` 串起来，并在每个阶段用子进程真实 `use` 该包、
+    读出其版本常量，证明「安装状态」与「实际加载到的版本」一致（generations.t 没做的
+    硬验证）；顺带抓出上面的 upgrade 崩溃。
+  · `xt/golden-verify-fix.t`：走 Client 命令层的 `verify-all(:fix)` / `verify-all()`，
+    制造「CUR 有、账本被清空」的半截状态，证明 `--fix` 真的把账本自动补记回来、而无
+    `--fix` 只报不动（引擎级 t/verify-consistency.t 不覆盖命令层这三段分支）。
+
 ## 0.72.2 - 2026-09-21
 
 - 修 self-upgrade 自装时会跑本项目 `t/`，并行首跑偶发触发 lib 预编译缓存竞态，

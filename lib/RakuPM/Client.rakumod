@@ -773,7 +773,11 @@ method upgrade(Str $name, Str :$version = '', Bool :$only = False, Bool :$dry = 
 
     say ($cmp == Less ?? "降级" !! "升级") ~ " $name：{$current} -> {$target}"
       ~ ($cmp == Less && $only ?? "（--only：已清理更高版本）" !! "");
-    self.install($name, :$version($target), :$dry);
+    # 注意：不能写成 `:$version($target)` —— upgrade 自己就有 `Str :$version`
+    # 形参，那种写法会被解析成「短配对 (version => $version) 再拿 ($target) 去
+    # 调用它」，触发 No such method 'CALL-ME' for invocant of type 'Pair'。
+    # 用显式 fat-comma `version => $target` 才是「具名参数 version 取值 $target」。
+    self.install($name, version => $target, :$dry);
 
     # 没清掉更高的版本 → use Foo 仍会加载最高的那个，必须说清楚，
     # 不能装完就撒手让用户以为降级生效了。
