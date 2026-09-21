@@ -1,5 +1,14 @@
 # Changes
 
+## 0.72.5 - 2026-09-21
+
+- 延续 0.72.4：installed META6.json 的 `build-depends` / `test-depends` 也做保真写回。
+  原先这两字段同样没写（raku-pm 自己的构建/测试依赖图读不到准确约束）。
+  现抽出 `!faithful-depends($dist-dep, $source, $field)` 助手，`depends` /
+  `build-depends` / `test-depends` 三档复用：优先照搬源 META6 对应字段
+  （数组 / 平铺 Hash / depends.<phase>.requires 嵌套结构都原样），缺源时退回
+  `module:ver<constraint>` 至少保版本。新增回归 t/store-depends-fidelity.t（12 例）。
+
 ## 0.72.4 - 2026-09-21
 
 - 修 installed META6.json 的 `depends` 失真（md：Store.rakumod `!meta6-for`）：

@@ -185,22 +185,19 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? 
         # 「模块名 → lib/ 相对路径」已上移到 RakuPM::Distribution（消费侧与生产侧
         # 共用的单一实现处），这里只调用，不再自带一份私有实现。
         provides  => RakuPM::Distribution.provides-with-paths($root, $dist.provides),
-        # depends 必须【原样】保留上游声明的版本/作者约束（含 runtime.requires
-        # 结构），不能只写模块名——否则已安装 META6 的 depends 退化成裸名，会：
+        # depends / build-depends / test-depends 必须【原样】保留上游声明的
+        # 版本/作者约束，不能只写模块名——否则已安装 META6 退化成裸名，会：
         #   ① 让读 installed 元数据的包/测试拿到错误依赖（Identity::Utils 的
         #      "can we get dependencies from identity" 测试因此挂）；
         #   ② 污染 raku-pm 自己的反向依赖图（Installer.!depends-of 把约束读成 *）。
-        # $source 是上游原始 META6，直接照搬它的 depends（zef 也是原样保留）；
-        # $source 缺失时退回「用 %!depends 重建 module:ver<constraint>」，至少保版本。
-        depends   => do {
-            my %d = $dist.depends;
-            my $ver-specs = %d.kv.map(-> $k, $v { "$k :ver<$v>" }).sort.List;
-            if $source.defined && $source.add('META6.json').e {
-                my %s = (try from-json($source.add('META6.json').slurp)) // %();
-                %s<depends> // $ver-specs
-            }
-            else { $ver-specs }
-        },
+        # 策略（$source 是上游原始 META6，zef 也是原样保留）：
+        #   · 优先照搬源 META6 的对应字段（数组 / 平铺 Hash / depends.<phase>.requires
+        #     嵌套结构都原封不动）；
+        #   · 源缺失时退回「用归一后 %!depends 重建 module:ver<constraint>」至少保版本
+        #     （auth 在归一时被丢弃，此处无法恢复——比裸名强，但仍建议带源保证完整）。
+        depends       => self!faithful-depends($dist.depends, $source, 'depends'),
+        build-depends => self!faithful-depends($dist.build-depends, $source, 'build-depends'),
+        test-depends  => self!faithful-depends($dist.test-depends, $source, 'test-depends'),
         # 只声明「磁盘上真实存在」的资源：声明了却找不到会让 CUR::Installation
         # 装不上，宁可少声明也别瞎声明（文件缺失属于包本身的问题，另说）。
         # 声明清单 = $dist 给的 ∪ 源码 META6.json 写的（见 !declared-resources）。
@@ -222,6 +219,19 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? 
     my $b = $dist.builder;
     %m<builder> = $b if $b.defined && $b.trim.chars;
     %m
+}
+
+# 依赖字段（depends / build-depends / test-depends）保真写回 installed META6.json：
+# 优先照搬源 META6 的 $source-field 对应键（数组 / 平铺 Hash / depends.<phase>.requires
+# 嵌套结构都原样），源缺失时退回「用归一后 %!dep 重建 module:ver<constraint>」，至少保版本。
+# 退化成裸模块名会让读 installed 元数据的包/测试拿错依赖，并污染反向依赖图——必须避免。
+method !faithful-depends(Associative $dist-dep, IO::Path $source, Str $source-field --> Any) {
+    if $source.defined && $source.add('META6.json').e {
+        my %s = (try from-json($source.add('META6.json').slurp)) // %();
+        my $raw = %s{$source-field};
+        return $raw if $raw.defined;
+    }
+    $dist-dep.kv.map(-> $k, $v { "$k :ver<$v>" }).sort.List
 }
 
 # 入库时要写进 META6.json 的 resources 声明清单。
