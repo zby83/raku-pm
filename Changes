@@ -1,5 +1,13 @@
 # Changes
 
+## 0.72.2 - 2026-09-21
+
+- 修 self-upgrade 自装时会跑本项目 `t/`，并行首跑偶发触发 lib 预编译缓存竞态，
+  前台先打出一个吓人但良性的 `✗ <某测试>.t`（Tester 的串行复验会吸收、升级仍成功）。
+  self-upgrade 很低频，故在 `!install-self-from` / `!upgrade-from-git` / 回退
+  `install-from-git` 三处给安装链传 `:test-jobs(1)`，让自装测试串行跑，从根上
+  消除该竞态、不再出现假失败噪音。正常安装行为不变。
+
 ## 0.72.1 - 2026-09-21
 
 - 修 uninstall 反向依赖守卫的判定反转：`Reporter.uninstall` 里拦截「被依赖的包」的
