@@ -1321,6 +1321,112 @@ method show-rdepends(Str $spec = '' --> Nil) {
            ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! '');
     }
 }
+
+# ============ `why` 依赖解析诊断（让解析过程可解释，不再是黑盒）============
+#
+# 给定一个或多个根规格（可以是包名 / 模块名 / 带约束的规格串，如 'Foo:ver<1.0>'），
+# 跑一遍解析，把「每个模块最终解析到哪个版本、从哪个仓库来、为什么淘汰了别的候选、
+# 谁因为什么要求它」讲清楚。多模块一起给还能暴露依赖冲突的【双方约束】。
+# :%pins 透传 --pin（钉版会覆盖任何来路的约束，与 install 同语义）。
+method show-why(@specs is copy, :%pins --> Nil) {
+    unless @specs.elems {
+        note "请指定要诊断的模块（或包）名，例如：raku-pm why JSON::Fast";
+        return;
+    }
+    my @r-specs = @specs.map(-> $s {
+        my %p = RakuPM::Spec.parse($s.Str);
+        %( module => %p<module>, constraint => (%p<ver> // '').Str,
+           auth   => (%p<auth> // '').Str )
+    });
+    my $resolver = RakuPM::Resolver.new(:repos(self.repos));
+    my %diag = $resolver.explain-all(@r-specs, :%pins);
+
+    # 冲突路径：把「双方约束」友好地讲出来（不靠 die 打断用户）
+    if %diag<conflict> && %diag<conflict><module>.defined {
+        my $m = %diag<conflict><module>;
+        self!format-conflict(%diag<conflict>, %diag<modules>{$m});
+    }
+    # 非冲突的解析失败（如找不到模块）：直接把 fatal 路径的原始报错转述出来
+    elsif !%diag<ok> {
+        note %diag<error> // "依赖解析失败（原因不明）";
+        return;
+    }
+
+    # 逐个模块打印诊断细节（冲突模块已在上面单独展开，这里跳过避免重复）
+    my $conflict-mod = %diag<conflict><module> // '';
+    for %diag<modules>.keys.sort -> $m {
+        next if $m eq $conflict-mod;
+        self!format-why-module($m, %diag<modules>{$m});
+    }
+
+    say "";
+    say "（用 raku-pm depends <模块> 看完整依赖树；冲突时可用 --pin 钉住一边版本）";
+}
+
+# 单个模块的诊断详情（候选 + 请求链）。不含「=> 解析 …」大标题，便于冲突路径复用。
+method !format-why-detail(Str $m, %mod --> Nil) {
+    my %ch  = %mod<chosen>;
+    my @cands = %mod<candidates>.list;
+    if @cands.elems {
+        say "  候选版本（共 {@cands.elems} 个，* = 选中）：";
+        for @cands -> %c {
+            my $mark = (%ch<version> // '') eq %c<version> ?? ' *' !! '  ';
+            my $repo = %c<repo> || '?';
+            say "    {$mark} {%c<version>}   {%c<name>} @ {$repo}";
+            say "         └ {%c<reason>}";
+        }
+    }
+    else {
+        say "  没有可用的候选版本（仓库里没有能提供的发行版）";
+    }
+
+    my @w = %mod<wanted>.list;
+    if @w.elems {
+        say "  谁要求了它：";
+        for @w -> %r {
+            my $req = %r<requester> || '<top-level>';
+            my $ver = %r<version>.chars ?? " {%r<version>}" !! ' *';
+            say "    {$req} → {$m}{$ver}";
+        }
+    }
+}
+
+# 单个模块的诊断（带大标题）。用于「正常解析」路径。
+method !format-why-module(Str $m, %mod --> Nil) {
+    my %ch = %mod<chosen>;
+    say "";
+    if %ch && %ch<name>.defined && %ch<name>.chars {
+        say "=> 解析 {$m}：选中 {%ch<name>}:{%ch<version>}（来自仓库 {%ch<repo> || '?'}）";
+    }
+    else {
+        # 选不到：可能是 Raku 核心模块 / 编译器本身（解析器直接跳过，不进闭包），
+        # 也可能是所有候选都不满足约束。两者都不进依赖闭包，给个提示避免用户困惑。
+        say "=> 解析 {$m}：未选定版本（不进入依赖闭包）";
+        if %mod<candidates>.elems == 0 && %mod<wanted>.elems {
+            say "   该模块是 Raku 核心模块或编译器本身，raku-pm 不解析也不安装它";
+        }
+    }
+    if %mod<constraint>.chars && %mod<constraint> ne '*' {
+        say "  有效约束：{%mod<constraint>}";
+    }
+    self!format-why-detail($m, %mod);
+}
+
+# 冲突路径的诊断：先讲「双方约束」，再展开冲突模块的候选细节（帮助决定 pin 哪边）。
+method !format-conflict(%c, %mod --> Nil) {
+    my $m   = %c<module>;
+    my %ex  = %c<existing>;
+    say "依赖冲突：模块 '$m' 同时被这些发行版要求不同版本 —— 无法同时满足";
+    say "  最后选定的版本是 {%ex<version>}（由 {%ex<name>} 提供）";
+    say "  冲突的版本要求：";
+    for %c<requesters>.list -> %r {
+        my $req = %r<requester> || '<top-level>';
+        say "    {$req} → {$m} {%r<version>}";
+    }
+    say "";
+    say "=> 模块 {$m} 的候选版本（决定 pin 哪一边时看这里）：";
+    self!format-why-detail($m, %mod);
+}
 # 查某个模块的已装版本与激活版本（raku-pm version <模块名>）。
 # :$constraint 版本约束（CLI 由规格串解析填入：`raku-pm version 'Foo:ver<1.0>'`）。
 #   只显示满足约束的版本；激活标记仍按全局激活版本算 —— `use` 实际加载的

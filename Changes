@@ -1,5 +1,26 @@
 # Changes
 
+## 0.72.0 - 2026-09-21
+
+- （Issue 5）新增 `why` 依赖解析诊断命令：把「为什么选了这个版本 / 冲突的双方约束」
+  讲清楚，不再黑盒。正常安装行为不受影响（仍走 `resolve-all`，会 die）。
+  - 引擎（`RakuPM::Resolver.explain-all`）：**不 die** 的诊断入口 —— 跑解析 +
+    拓扑排序，冲突时把结构化冲突存进 `%!last-conflict` 并返回 `ok=False`，与
+    fatal 路径共用同一份数据，避免两套实现漂移。返回每模块的 chosen / 有效约束 /
+    全部候选（含来源仓库、是否满足约束、淘汰原因）/ 完整请求链（谁因什么要求过它）。
+  - 展示（`RakuPM::Client::Reporter.show-why`）：冲突时先友好展开「双方约束 +
+    最后选定的版本」，再列冲突模块的候选细节（帮用户决定 pin 哪边）；非冲突失败
+    （如找不到模块）转述 fatal 路径原始报错；普通解析逐模块打印选中版本、来源仓库、
+    有效约束、候选表与请求链。
+  - 协议面：CliSpec 登记 `why`（命令组 `packages`、别名 `wh`、支持 `--pin`、
+    需要网络）；`bin/raku-pm.raku` 新增派发与 help 文本。
+  - 来源仓库可追溯：`%!chosen-repo` 与 `chosen-detail` 让「这个版本从哪个仓库
+    解析出来」可回答（Distribution 模型本身不带仓库信息）。
+  - 修复：`!find-best-satisfying-all` 返回类型声明漏改 —— `!materialize-first`
+    改为返回 `{dist, repo}` 哈希后，其声明仍是 `RakuPM::Distribution`，冲突时求
+    交集改选会触发类型检查失败（`Type check failed for return value`）。已改为
+    `Hash`，`t/conflict-msg.t` 的「'*' 与 '0.0.24' 交集非空不报冲突」场景恢复。
+
 ## 0.71.0 - 2026-09-21
 
 - （Issue 6）HTTP 层可观察性增强：排障时不再黑盒。

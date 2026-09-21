@@ -61,6 +61,7 @@ my %CMD_FLAGS =
         'info'         => (),
         'browse'       => (),
         'locate'       => (),
+        'why'          => < pin >,
         'smoke'        => < allow-test-failure test-jobs test-timeout >,
         'list'         => (),
         'installed'    => (),
@@ -133,6 +134,7 @@ my %CMD_ALIASES =
     'sh'   => 'shell',
     'loc'  => 'locate',
     'br'   => 'browse',
+    'wh'   => 'why',
     'su'   => 'self-upgrade',
     'sr'   => 'self-remove',
     'repo' => 'repos',
@@ -167,7 +169,7 @@ sub writes-prefix(Str $cmd --> Bool) is export { %WRITES-PREFIX{$cmd}.so }
 # ---------------------------------------------------------------------------
 my %NEEDS-NETWORK = < install upgrade update fetch look depends search list
                       repos self-upgrade
-                      info browse smoke outdated >.SetHash;
+                      info browse smoke outdated why >.SetHash;
 
 sub needs-network(Str $cmd --> Bool) is export { %NEEDS-NETWORK{$cmd}.so }
 
@@ -178,7 +180,7 @@ sub needs-network(Str $cmd --> Bool) is export { %NEEDS-NETWORK{$cmd}.so }
 my %GROUP-OF;
 %GROUP-OF{$_} = 'packages' for < install upgrade reinstall uninstall autoremove
                                  fetch look search list info outdated browse
-                                 locate smoke installed depends rdepends rdeps >;
+                                 locate smoke installed depends rdepends rdeps why >;
 %GROUP-OF{$_} = 'repos'    for < repos update >;
 %GROUP-OF{$_} = 'env'      for < env shell which doctor verify generations gens
                                  rollback clean gc flush store native lock >;

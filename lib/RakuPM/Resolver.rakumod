@@ -18,6 +18,10 @@ has RakuPM::Repository @.repos;
 
 # 已选择的发行版：模块名 => Distribution（保证每个模块只装一份）
 has %!chosen;
+# 与 %!chosen 平行：模块名 => 选中该发行版的【来源仓库 id】。
+# Distribution 模型本身不带仓库信息（它只认名字/版本/依赖），而「这个版本是从
+# 哪个仓库解析出来的」是 `why` 诊断命令要回答的问题，所以解析时把仓库 id 一起记下来。
+has %!chosen-repo;
 # 同一个模块被哪些「请求人」要求过什么版本？冲突时报错要把这个完整链打出来，
 # 光说「被选为 X、但要求 Y」没用 —— 用户没法决定该 pin 哪边、报告哪边。
 # 形状：Hash[Str, Array[Hash[Str,Str]]] = module => [ {requester => $dist.name, version => $constraint}, ... ]
@@ -35,6 +39,10 @@ has %!retried;
 # 的约束（依赖方提出的、CLI 位置参数给的都算），用精确匹配（=）锁定。用于固定
 # 某个（哪怕只是传递的）依赖版本，避免解析器挑到不兼容的新版。
 has %!pins;
+# 最近一次冲突的结构化记录（`!die-conflict` 在 die 之前填好）。
+# `why` 诊断命令不靠 die 来报冲突，而是读这里拿到「冲突模块 + 双方约束」，
+# 与 fatal 路径共用同一份数据，避免两套实现漂移。无冲突时为 Nil。
+has %!last-conflict;
 
 # 供调用方（Client）在解析后读取，用于打印提示
 method cycles(--> List) { @!cycles.List }
@@ -57,6 +65,129 @@ method resolve(Str $module, Str $constraint = '', Str :$auth = '', :%pins --> Li
     self.resolve-all((%spec,), :%pins);
 }
 
+# 调试/诊断用：解析结果「模块名 => { 发行版名, 版本, 来源仓库 id }」。
+# 与 chosen() 不同，这里把来源仓库也一起带出来（`why` 命令要报「从哪个仓库解析的」）。
+method chosen-detail(--> Hash) {
+    my %h;
+    for %!chosen.kv -> $m, $d {
+        %h{$m} = %(
+            name    => $d.name,
+            version => $d.version,
+            repo    => %!chosen-repo{$m} // '',
+        );
+    }
+    %h
+}
+
+# ============ `why` 依赖解析诊断 ============
+#
+# 把「解析是怎么发生的」讲清楚，不再是黑盒。给定一组根规格（形如
+# %( module => 'Foo', constraint => '1.0+', auth => '' )），它跑一遍解析，
+# 然后返回一个结构化诊断：每个被点名的模块（以及冲突涉及的模块）的
+#   · chosen        —— 最后选中的发行版名 / 版本 / 来源仓库（解析失败时可能为空）
+#   · constraint    —— 合并后的有效约束（多个约束用 ' / ' 连接；只有 '*' 时为 '*'）
+#   · candidates    —— 全部候选（名称 / 版本 / 仓库 / 是否满足约束 / 淘汰原因）
+#   · wanted        —— 谁因为什么要求过这个模块（完整请求链，冲突报错就靠它）
+# 以及整次解析的汇总：
+#   · ok            —— 是否解析成功（无冲突、无找不到）
+#   · conflict      —— 若有冲突：{ module, existing => {name,version}, requesters => [...] }
+#   · error         —— 若失败但不是冲突（如找不到模块）：fatal 路径的原始报错
+#
+# 与 install 用的 resolve-all 的区别：这里**不 die**。冲突时把冲突信息存进
+# %!last-conflict 并返回 ok=False，让调用方（why 命令）把「双方约束」友好地讲出来，
+# 而不是抛一句「依赖冲突」打断用户。正常安装路径仍走 resolve-all（会 die）。
+method explain-all(@specs, :%pins --> Hash) {
+    %!chosen = Hash.new;
+    %!chosen-repo = Hash.new;
+    %!wanted = Hash.new;
+    @!stack  = ();
+    @!cycles = ();
+    %!retried = Hash.new;
+    %!last-conflict = %();
+    %!pins = %pins;
+
+    my $died = False;
+    my $err-msg = '';
+    try {
+        for @specs -> %s {
+            self!resolve-one(%s<module>, %s<constraint> // '', %s<auth> // '');
+        }
+        self!topo-sort;
+        CATCH { default { $died = True; $err-msg = .Str; } }
+    }
+
+    # 要展示的模块：用户点名的 + 冲突涉及的（冲突模块可能不在点名列表里）
+    my %mods;
+    for @specs -> %s { %mods{%s<module>} = True }
+    if %!last-conflict && %!last-conflict<module>.defined {
+        %mods{%!last-conflict<module>} = True;
+    }
+    my %out-modules;
+    for %mods.keys.sort -> $m {
+        %out-modules{$m} = self!explain-module($m);
+    }
+
+    %(
+        :ok( !$died ),
+        :conflict( %!last-conflict // %() ),
+        :error( $died ?? $err-msg !! '' ),
+        :modules( %out-modules ),
+    )
+}
+
+# 单个模块的诊断细节（explain-all 的内部）。见 explain-all 的字段说明。
+method !explain-module(Str $m --> Hash) {
+    my %r;
+    %r<chosen> = %();
+    if %!chosen{$m}:exists && %!chosen{$m}.defined {
+        %r<chosen> = %(
+            name    => %!chosen{$m}.name,
+            version => %!chosen{$m}.version,
+            repo    => %!chosen-repo{$m} // '',
+        );
+    }
+
+    # 合并约束：收集对该模块的所有「非空且非 '*'」约束（去掉重复）
+    my @constraints = (%!wanted{$m} // []).list.map(-> %w { (%w<version> // '').trim })
+        .grep({ .chars && $_ ne '*' }).unique;
+    %r<constraint> = @constraints.elems ?? @constraints.join(' / ') !! '*';
+
+    # 候选：逐个标注「是否满足约束」与「淘汰原因」
+    my @cands = self!candidates-sorted($m).map(-> %c {
+        my $v = RakuPM::Version.from-string(%c<version>);
+        my $sat = @constraints.elems
+            ?? so all(@constraints.map({ $v.satisfies($_) }))
+            !! True;
+        my $reason = do {
+            if !$sat {
+                "不满足约束 {%r<constraint>}"
+            }
+            elsif %r<chosen><version> eq %c<version> {
+                "满足约束 {%r<constraint>} 的最高版本（选中）"
+            }
+            else {
+                "满足约束但版本较低，{%r<chosen><version>} 更高"
+            }
+        };
+        %(
+            name      => %c<name>,
+            version   => %c<version>,
+            repo      => %c<repo>,
+            satisfies => ?$sat,
+            reason    => $reason,
+        );
+    }).List;
+    %r<candidates> = @cands;
+
+    # 完整请求链（谁因为什么要求过这个模块）
+    %r<wanted> = (%!wanted{$m} // []).list.map(-> %w {
+        %( requester => (%w<requester> || '<top-level>'),
+           version   => %w<version> )
+    }).List;
+
+    %r
+}
+
 # 同时解析多个根模块。每项形如 %( module => 'Foo', constraint => '1.0+' )。
 # auth 可选（依赖串里也可能带 :auth<>，但生态数据里同一个模块通常只有一个 auth，
 # 所以只支持在顶层指定，传递依赖不按 auth 过滤）。
@@ -69,10 +200,12 @@ method resolve(Str $module, Str $constraint = '', Str :$auth = '', :%pins --> Li
 # git 安装就是典型场景：目标包的依赖是一组根，而不是单个根。
 method resolve-all(@specs, :%pins --> List) {
     %!chosen = Hash.new;
+    %!chosen-repo = Hash.new;
     %!wanted = Hash.new;
     @!stack  = ();
     @!cycles = ();
     %!retried = Hash.new;
+    %!last-conflict = %();
     %!pins = %pins;
     for @specs -> %s {
         self!resolve-one(%s<module>, %s<constraint> // '', %s<auth> // '');
@@ -147,9 +280,9 @@ method !resolve-one(Str $module, Str $constraint is copy, Str $auth = '', Str $r
         return;
     }
 
-    # 找能提供这个模块的发行版
-    my $dist = self!find-best($module, $constraint, $auth);
-    unless $dist {
+    # 找能提供这个模块的发行版（含来源仓库 id）
+    my $got = self!find-best($module, $constraint, $auth);
+    unless $got && $got<dist>.defined {
         my $extra = $constraint && $constraint.trim ne '' ?? " (约束 $constraint)" !! '';
         $extra ~= " (auth $auth)" if $auth.trim ne '';
         die "在所有已配置的仓库里都找不到模块 '$module'$extra。\n"
@@ -159,6 +292,7 @@ method !resolve-one(Str $module, Str $constraint is copy, Str $auth = '', Str $r
           ~ "    · 用 `raku-pm repos add rea` 加上 Raku 生态存档（收录更全，含历史版本）；\n"
           ~ "    · 也可以直接装 git 仓库：`raku-pm install https://github.com/<owner>/<repo>.git`";
     }
+    my $dist = $got<dist>;
 
     # 【关键】选出来的发行版可能是 Raku 编译器本身。
     #
@@ -176,6 +310,7 @@ method !resolve-one(Str $module, Str $constraint is copy, Str $auth = '', Str $r
 
     @!stack.push($module);
     %!chosen{$module} = $dist;
+    %!chosen-repo{$module} = $got<repo> // '';
 
     # 递归解析依赖（把当前发行版名传下去当请求人）
     for $dist.depends.kv -> $dep-module, $dep-constraint {
@@ -235,6 +370,17 @@ method !die-conflict(Str $module, RakuPM::Distribution $existing, Str $constrain
         @reqs.push(%r);
     }
 
+    # 顺手把冲突结构化存下来：`why` 诊断命令不靠 die 来报冲突，而是读这里
+    # 拿到「冲突模块 + 双方约束 + 最后选定的版本」，与 fatal 路径共用同一份数据。
+    %!last-conflict = %(
+        :module($module),
+        :existing(%( name => $existing.name, version => $existing.version )),
+        :requesters(@reqs.map(-> %r {
+            %( requester => (%r<requester> || '<top-level>'),
+               version   => %r<version> )
+        }).List),
+    );
+
     # 先说选定的，再说谁要什么 —— 顺序反了读者要先想一步「为什么这两条不相容」
     my $msg = "依赖冲突：模块 '$module' 同时被这些发行版要求不同版本 — 无法同时满足\n";
     $msg ~= "  最后选定的版本是 {$existing.version}（被 {$existing.name} 提供）\n";
@@ -268,12 +414,12 @@ method !candidates-sorted(Str $module --> List) {
     }
     @dist-names = @dist-names.unique;
 
-    # 展开成「确实提供该模块」的 (发行版, 版本) 组合
+    # 展开成「确实提供该模块」的 (发行版, 版本, 来源仓库) 组合
     my @cands;
     for @dist-names -> $dn {
         for @!repos -> $repo {
             for $repo.versions-providing($module, $dn) -> $v {
-                @cands.push(%( name => $dn, version => $v ));
+                @cands.push(%( name => $dn, version => $v, repo => $repo.id ));
             }
         }
     }
@@ -296,20 +442,22 @@ method !candidates-sorted(Str $module --> List) {
 # 从【已排序】的候选里自上而下取第一个能物化的（候选为空时返回 Nil）。
 # 要按 auth 过滤时在已排序的候选上自上而下挑，于是结果仍是
 # 「满足约束且 auth 匹配的最高版本」—— 不必为过滤 auth 去物化所有候选。
-method !materialize-first(@sorted, Str $auth = '' --> RakuPM::Distribution) {
+# 返回 %( dist => Distribution, repo => 仓库id ) 或 Nil：调用方要报「来自哪个仓库」。
+method !materialize-first(@sorted, Str $auth = '' --> Hash) {
     for @sorted -> $c {
         for @!repos -> $repo {
             next unless $c<version> (elem) $repo.available-versions($c<name>);
             my $d = $repo.fetch-distribution($c<name>, $c<version>);
             next unless $d.defined;
-            return $d if $auth.trim eq '' || $d.auth eq $auth;
+            return %( dist => $d, repo => $repo.id )
+                if $auth.trim eq '' || $d.auth eq $auth;
         }
     }
     Nil
 }
 
 # 单个约束：找满足它的最高版本（空串与 '*' 在 satisfies 里视为「任意」）
-method !find-best(Str $module, Str $constraint, Str $auth = '' --> RakuPM::Distribution) {
+method !find-best(Str $module, Str $constraint, Str $auth = '' --> Hash) {
     my @ok = self!candidates-sorted($module).grep({
         RakuPM::Version.from-string(.<version>).satisfies($constraint)
     });
@@ -321,7 +469,7 @@ method !find-best(Str $module, Str $constraint, Str $auth = '' --> RakuPM::Distr
 # 这是「'*' 与 '0.0.24' 被误判为冲突」的解药（用户装 Terminal::UI 时踩到）：
 # 解析器先给要 '*' 的那边挑了最新的 0.0.25，于是要 '0.0.24' 的那边看起来
 # 冲突；但 0.0.24 同样满足 '*' —— 交集非空，应当改选 0.0.24 而不是报错。
-method !find-best-satisfying-all(Str $module, @constraints, Str $auth = '' --> RakuPM::Distribution) {
+method !find-best-satisfying-all(Str $module, @constraints, Str $auth = '' --> Hash) {
     my @sorted = self!candidates-sorted($module);
     return Nil unless @sorted.elems;
     # 空串与 '*' 不参与过滤（satisfies 里也视为「任意」）。
@@ -337,6 +485,14 @@ method !find-best-satisfying-all(Str $module, @constraints, Str $auth = '' --> R
     self!materialize-first(@ok, $auth)
 }
 
+# 收集某模块的全部候选（发行版名, 版本, 来源仓库 id），不做约束过滤、已排序。
+# 暴露给 `why` 诊断命令：它要把「所有候选 + 谁被淘汰 + 淘汰原因」一次性列出来。
+method candidates-for(Str $module --> List) {
+    self!candidates-sorted($module).map(-> %c {
+        %( name => %c<name>, version => %c<version>, repo => %c<repo> )
+    }).List
+}
+
 # 已选版本不满足新约束时，尝试改选一个「同时满足该模块所有已知约束」的版本。
 # 返回 True 表示改选成功（调用方应直接 return，不要报冲突）。
 method !retry-with-intersection(Str $module, $existing --> Bool) {
@@ -348,17 +504,18 @@ method !retry-with-intersection(Str $module, $existing --> Bool) {
     %!retried{$module}.set($existing.version);
 
     my $better = self!find-best-satisfying-all($module, @constraints);
-    return False unless $better.defined;
+    return False unless $better.defined && $better<dist>.defined;
     # 这个版本已经试过 → 说明改选后又被绕回来了，再试只会震荡，交给 die-conflict
-    return False if %!retried{$module}{$better.version};
+    return False if %!retried{$module}{$better<dist>.version};
 
-    %!retried{$module}.set($better.version);
+    %!retried{$module}.set($better<dist>.version);
 
     # 改选，并重新解析它的依赖 —— 新版本的依赖可能与旧版本不同
-    %!chosen{$module} = $better;
+    %!chosen{$module} = $better<dist>;
+    %!chosen-repo{$module} = $better<repo> // '';
     @!stack.push($module);
-    for $better.depends.kv -> $dep-module, $dep-constraint {
-        self!resolve-one($dep-module, $dep-constraint, '', $better.name);
+    for $better<dist>.depends.kv -> $dep-module, $dep-constraint {
+        self!resolve-one($dep-module, $dep-constraint, '', $better<dist>.name);
     }
     @!stack.pop;
     True

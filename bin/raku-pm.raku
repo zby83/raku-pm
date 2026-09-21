@@ -169,6 +169,7 @@ sub help-text() {
   info <包或模块名>                                      显示发行版详情（版本/描述/依赖/源码地址，仿 zef info）
   browse <包或模块名>                                    在浏览器打开主页 / 源码（仿 zef browse）
   locate <模块名>                                        定位模块在磁盘上的真实文件位置（仿 zef locate）
+  why <模块> [<模块> ...]                                 诊断依赖解析（为什么是这个版本 / 冲突的双方约束）
   smoke [包或模块名…] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
                                                         冒烟测试：取源码并跑测试（不给规格 = 测全部已装，可能很慢）
   autoremove [--dry]                                      回收不再被依赖的包（当初作为依赖装进来的那些）
@@ -207,7 +208,7 @@ sub help-text() {
   ri=reinstall  ls=list  li=installed  inf=info  dep=depends  rdep/rdeps=rdepends
   s=search  t=test  b=build  f=fetch  doc=doctor  out=outdated  gen/gens=generations
   rb=rollback  ar=autoremove  nat=native  vfy=verify  st=store  w=which  e=env
-  sh=shell  loc=locate  br=browse  su=self-upgrade  sr=self-remove  repo=repos
+  sh=shell  loc=locate  br=browse  wh=why  su=self-upgrade  sr=self-remove  repo=repos
   lk=lock  sm=smoke
   clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
   gc                                                    clean 的别名
@@ -1060,6 +1061,14 @@ sub MAIN(*@args, *%early) {
             # 定位模块在磁盘上的真实位置（仿 zef locate）。
             usage-die "请指定要定位的【模块名】，例如：raku-pm locate JSON::Fast\n" unless @positional;
             $client.locate(@positional[0]);
+        }
+        when 'why' {
+            # 依赖解析诊断：讲清楚「为什么解析到这个版本 / 冲突的双方约束」。
+            # 只读、不写锁、不改账本，纯解释（仿 zef 没有、但 npm ls / cargo tree 有）。
+            usage-die "请指定要诊断的模块（或包）名，例如：raku-pm why JSON::Fast\n"
+              ~ "  （可给多个模块一起诊断，以暴露依赖冲突的双方约束）"
+              unless @positional;
+            $client.show-why(@positional, :%pins);
         }
         when 'smoke' {
             # 冒烟测试：取源码并跑测试（仿 zef smoke）。不给规格则测全部已装。
