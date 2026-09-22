@@ -5,8 +5,9 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # 测试阶段「实时进度」（避免长静默被误认为卡死）的集成回归。
 #
 # 行为契约：
-#   · RAKUPM_TEST_PROGRESS=1 → 跑测试期间在 stderr 上刷「测试 i/N pct%」进度行
-#     （0.80.0 起测试串行、预热已移除，故不再有「预热 i/N」进度行）；
+#   · RAKUPM_TEST_PROGRESS=1 → 跑测试期间在 stderr 上刷进度行：`测试 <文件号>/<文件数>
+#     <文件名>  <用例完成数>/<用例总数> 用例  pct%`（0.80.0 起测试串行：同一时刻只跑一个
+#     文件，故进度按【当前这个文件】的用例推进；plan 未出现时只显示已完成用例数）；
 #   · RAKUPM_TEST_PROGRESS=0 → 完全静默（进度一行都不出）；
 #   · 二者都【不影响 stdout】：成功汇总仍是 `✓ <basename>`，安装照常成功。
 #
@@ -32,7 +33,8 @@ $d.add('lib').mkdir;
 $d.add('lib').add('Demo.rakumod').spurt("unit module Demo;\n");
 $d.add('t').mkdir;
 for 1..3 -> $i {
-    $d.add('t').add("{$i}-step.rakutest").spurt("use Test;\npass 'step $i';\ndone-testing;\n");
+    # 用【前置 plan】而非 done-testing：plan 立刻打印 1..1，便于断言「用例完成数/总数」。
+    $d.add('t').add("{$i}-step.rakutest").spurt("use Test;\nplan 1;\npass 'step $i';\n");
 }
 $d.add('META6.json').spurt(to-json({
     name => 'Demo', version => '1.0', auth => 'demo:test',
@@ -74,7 +76,8 @@ sub run-child(Str $progress-mode, Str $suffix --> List) {
 
 my ($code-on, $err-on, $out-on) = run-child('1', 'on');
 is $code-on, 0, 'PROGRESS=1：安装成功（退出码 0）';
-ok $err-on.contains('测试 1/3'), 'PROGRESS=1：跑测试阶段有进度行';
+ok $err-on.contains('测试 1/3'), 'PROGRESS=1：跑测试阶段有进度行（含文件序号）';
+ok $err-on.contains('1/1 用例'), 'PROGRESS=1：进度按【当前文件的用例】口径显示（完成数/总数）';
 ok $err-on.contains('100%'),    'PROGRESS=1：进度行含百分比，且能走到 100%';
 ok $out-on.contains('✓ 1-step.rakutest'), 'PROGRESS=1：stdout 汇总仍是 ✓（进度不影响 stdout）';
 

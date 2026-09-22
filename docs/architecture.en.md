@@ -990,9 +990,12 @@ Key points (locked-in defaults as of 0.38.3):
   test file; on timeout the subprocess is `kill`ed and the file counts as failed (still
   goes through the serial re-verify below).
 - **⑤ Live progress (terminal only)**: while testing, a single line is redrawn in place on
-  `stderr` — `test i/N pct% + current file`. Compiling and running each file can go minutes
-  without other output, so silence looks like a hang. **Non-TTY (pipe / redirect / test
-  capture) stays silent**, leaving `stdout` and the log files untouched;
+  `stderr` — `test <file-i>/<file-n>  <basename>  <cases-done>/<cases-total> cases  pct%`.
+  Tests run serially (one file at a time), so progress advances by the **current file's**
+  cases (the numbers keep refreshing; with many cases in one file you can still see it move);
+  before the plan appears, only the done count is shown. Compiling and running each file can
+  go minutes without other output, so silence looks like a hang. **Non-TTY (pipe / redirect /
+  test capture) stays silent**, leaving `stdout` and the log files untouched;
   `RAKUPM_TEST_PROGRESS=0` forces it off, `=1` forces it on.
 - **Failures are auto re-verified serially once**: upstream flaky cases (e.g.
   `stress.rakutest`) fail intermittently; a re-verify pass means it's a false negative

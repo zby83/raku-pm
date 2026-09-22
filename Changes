@@ -1,5 +1,18 @@
 # Changes
 
+## 0.81.0 - 2026-09-23
+- **测试进度改为「按当前文件的用例」显示（配合 0.80.0 的串行测试）。** 串行下同一时刻只跑
+  一个文件，故进度行从「第几个文件 / 共几个」改为当前文件的
+  「`测试 <文件号>/<文件数>  <文件名>  <用例完成数>/<用例总数> 用例  pct%`」——通过实时解析
+  该文件正在输出的 TAP（顶层 `ok`/`not ok` 计数 + `1..N` plan）持续刷新；plan 尚未出现时
+  （如 `done-testing` 在结尾才打印）只显示已完成用例数、不显示百分比。
+  - `Client::Tester`：`!progress-text`（文件级）→ `!progress-file-line`（用例级），新增
+    `!tap-counters`（只数顶层 TAP，缩进的子测试不计入）；`!run-one-test-async` 增
+    `:$progress`/`:file-index`/`:file-total`/`:$on-case`，在 stdout tap 里按新 TAP 增量回调重画；
+    `!run-tests-serial` 经 `:on-case` 把「行状态 + 文件序号」传下去，跑完统一擦除。
+- `xt/tester-progress.t`：夹具改用前置 `plan 1`，新增「`1/1 用例`」断言，注释改用例级口径。
+- 文档：`architecture{,.en}.md` 的 ⑤「实时进度」描述改为用例级格式。
+
 ## 0.80.0 - 2026-09-23
 - **测试改为串行；移除测试并发机制 —— `--test-jobs` 开关随之取消（CLI 不兼容变更）。**
   此前默认按 CPU 核数并行跑 `t/`，而为了让并发不误伤安装，还得额外配「串行预热 precomp」+

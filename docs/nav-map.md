@@ -25,7 +25,7 @@
 | 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`Tinyish`/`HTTPTiny`) + `Repositories` | 569 / 378 / 285 |
 | 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1205 / 162 / 693 |
 | 事务 / 世代回滚 / 账本 | `Installer::Generations` + `Ledger` | 141 / 152 |
-| 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 455 |
+| 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 505 |
 | **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1390 |
 | **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1588 |
 | 清理 / 全清 | `Cleaner` + `Client/Flusher` | 381 / 203 |

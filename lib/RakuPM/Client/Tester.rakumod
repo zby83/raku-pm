@@ -83,8 +83,11 @@ unit role RakuPM::Client::Tester;
 
 # ---------------- 测试阶段实时进度（只碰 stderr，绝不改 stdout / 日志）----------------
 # 【为什么需要】串行跑测试时，逐文件「编译 + 执行」可能几分钟没有别的输出，用户会
-# 以为卡死。这里在 stderr 上用 `\r` **原地重画一行**进度（计数 + 百分比 + 当前文件），
-# 让终端始终有动静。
+# 以为卡死。这里在 stderr 上用 `\r` **原地重画一行**进度，让终端始终有动静。
+# 【串行下的进度口径（0.80.0）】同一时刻只跑一个文件，故进度显示**当前这个文件**的
+# 「用例完成数 / 总用例数」（从它正在输出的 TAP 里实时数 `ok` / `not ok` 与 `1..N`），
+# 而不是「第几个文件 / 共几个文件」—— 一个文件里用例很多时也能看到推进。plan 未出现
+# 时（如 done-testing 在结尾才打印 `1..N`）只显示已完成用例数。
 # 【为什么零风险】只有 stderr 是终端（真人在终端里跑）才显示 —— 管道 / 重定向 /
 # 测试捕获（$*ERR.t 为 False）时整段静默，stdout 与既有断言、日志文件都不受影响。
 # RAKUPM_TEST_PROGRESS=1 强制开、=0 强制关（CI 里想显式关掉时用）。
@@ -110,11 +113,34 @@ method !progress-clear(Str $prev --> Nil) {
     $*ERR.flush;
 }
 
-# 组装一行进度文本：`测试 3/12  25%  ✓ 02-gc.rakutest`
-method !progress-text(Int $done, Int $total, %r --> Str) {
-    my Int $pct = $total > 0 ?? (100 * $done / $total).round !! 100;
-    my Str $mark = (%r<ok> // False) ?? '✓' !! '✗';
-    "    测试 {$done}/{$total}  {$pct}%  {$mark} {%r<test>.basename}"
+# 组装一行「当前测试文件」的进度：文件序号 + 文件名 + 该文件内【用例】的完成数/总数。
+# 串行执行下同一时刻只跑一个文件，故进度按「这个文件的用例」而非「第几个文件」显示。
+# plan 未知（>0 才算已知）时只显示已完成的用例数、不显示百分比。
+# 形如：`    测试 2/3  02-gc.rakutest  7/12 用例  58%`
+method !progress-file-line(Int $file-i, Int $file-n, Str $basename,
+                           Int $done, Int $plan, Str $prev --> Str) {
+    my Str $head = "    测试 {$file-i}/{$file-n}  {$basename}";
+    my Str $text = $plan > 0
+        ?? $head ~ "  {$done}/{$plan} 用例  {(100 * $done / $plan).round}%"
+        !! $head ~ "  {$done} 用例";
+    self!progress-line($text, $prev)
+}
+
+# 从【已累积的】TAP 输出里数顶层用例：完成数（`ok` / `not ok` 行）与计划总数（`1..N`）。
+# 只认顶格行 —— 子测试（subtest）的嵌套 TAP 会缩进，故意不计入顶层，避免重复计数。
+# 每有新输出就重扫全量（测试输出只有几 KB，够便宜；且天然处理 chunk 边界切断一行的情形）。
+method !tap-counters(Str $text --> List) {
+    my Int $done = 0;
+    my Int $plan = 0;
+    for $text.lines -> $line {
+        if $line ~~ /^ '1..' (\d+) / {
+            $plan = +$0;
+        }
+        elsif $line ~~ /^ [ 'not ok' | 'ok' ] [ \s | $ ] / {
+            $done++;
+        }
+    }
+    ($done, $plan)
 }
 
 # 在源码目录上运行 t/ 下的测试（用 raku -I 同时加载源码 lib 与已装依赖）。
@@ -278,17 +304,23 @@ method test-files(IO::Path $source --> List) {
     $t.dir.grep({ .extension.lc eq 't' || .extension.lc eq 'rakutest' }).sort.List
 }
 
-# 串行跑多个测试文件：逐个交给 !run-one-test-async（进程隔离、带超时），逐文件刷新
-# 进度，返回结果列表。0.80.0 起 raku-pm 不再并发跑测试（理由见 !run-tests 顶部注释）。
+# 串行跑多个测试文件：逐个交给 !run-one-test-async（进程隔离、带超时），返回结果列表。
+# 进度由被调方在【文件内部】按用例推进实时刷新（见 !progress-file-line）；这里只把
+# 「第几个文件 / 共几个 + 行状态 $cur」经 :on-case 传下去，全部跑完统一擦除。
+# 0.80.0 起 raku-pm 不再并发跑测试（理由见 !run-tests 顶部注释）。
 method !run-tests-serial(@tests, @inc, IO::Path $source, IO::Path $log-dir,
                          :$test-timeout, Bool :$progress = False --> Array) {
     my Int $total = @tests.elems;
     my @rs;
     my Str $cur = '';
     for @tests.kv -> $i, $test {
-        my %r = self!run-one-test-async($test, @inc, $source, $log-dir, :test-timeout($test-timeout));
+        my %r = self!run-one-test-async($test, @inc, $source, $log-dir,
+                    :test-timeout($test-timeout),
+                    :$progress, :file-index($i + 1), :file-total($total),
+                    :on-case(-> Int $d, Int $p {
+                        $cur = self!progress-file-line($i + 1, $total, $test.basename, $d, $p, $cur);
+                    }));
         @rs.push(%r);
-        $cur = self!progress-line(self!progress-text($i + 1, $total, %r), $cur) if $progress;
     }
     self!progress-clear($cur) if $progress;
     @rs.Array;
@@ -334,7 +366,8 @@ method !failure-lines(Str $output --> List) {
 # 完整输出写入 $log-dir/<basename>.log，前台只显示成败（失败详情见 !run-tests 汇总 / !failure-lines）。
 method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log-dir,
                            Bool :$serial = False, Str :$log-suffix = '',
-                           :$test-timeout --> Hash) {
+                           Bool :$progress = False, Int :$file-index = 0, Int :$file-total = 0,
+                           :$on-case, :$test-timeout --> Hash) {
     # 【关键一】用【相对路径】调用测试文件（zef 语义）。zef 是在发行版根目录下
     # 跑 `raku t/foo.rakutest` 的，不少上游测试会把 $?FILE / callframe 的 file
     # 写进断言 —— 传绝对路径的话编译器记录的就是绝对路径，这类用例【必然】失败，
@@ -351,7 +384,24 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
     my $proc = Proc::Async.new(|@cmd, :!merge);
     my $out  = '';
     my $err  = '';
-    $proc.stdout.tap: -> $chunk { $out ~= $chunk };
+    # 进度（仅终端 + 有回调时）：先画该文件的起始行（0 用例），随后每读到新的顶层 TAP
+    # 用例就原地更新 —— 串行下一个文件一行，按【这个文件的用例】推进。
+    my Int $seen-done = -1;
+    my Int $seen-plan = -1;
+    if $progress && $on-case.defined {
+        $on-case(0, 0);
+        $seen-done = 0; $seen-plan = 0;
+    }
+    $proc.stdout.tap: -> $chunk {
+        $out ~= $chunk;
+        if $progress && $on-case.defined {
+            my ($d, $p) = self!tap-counters($out);
+            if $d != $seen-done || $p != $seen-plan {
+                $seen-done = $d; $seen-plan = $p;
+                $on-case($d, $p);
+            }
+        }
+    };
     $proc.stderr.tap: -> $chunk { $err ~= $chunk };
 
     # 【关键二】必须把工作目录切到包自己的源码目录。理由见 !run-tests 注释，
