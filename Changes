@@ -1,5 +1,10 @@
 # Changes
 
+## 0.77.0 - 2026-09-22
+
+- 新增中文/英文用户手册 `docs/MANUAL.md` 与 `docs/MANUAL.en.md`：覆盖安装、命令参考、依赖解析、原子安装与世代回滚、HTTP 层、作者工作流与发布等。
+- 修正手册中的两处不准确：`RAKUPM_AUTHOR_AUTH` 默认值应为 `zef:skyter10086`（非 `gitee:`）；`RAKUPM_ECOSYSTEM` 实为「仅兜底覆盖、非默认单一索引」，默认内置 zef+cpan+rea+本地仓库。
+
 ## 0.76.0 - 2026-09-22
 
 - **发布准备：auth 命名空间 `gitee:` → `zef:`，bump 0.75.2 → 0.76.0（minor）**：
