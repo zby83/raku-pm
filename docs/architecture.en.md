@@ -917,8 +917,11 @@ Key points (locked-in defaults as of 0.38.3):
   `~/.raku-pm`); **reinstall overwrites, no retention** (naturally isolated per
   dist/version/file). Set `RAKUPM_TEST_LOG_DIR=<dir>` to relocate the log root to a
   global spot (e.g. `~/.raku-pm`) for cross-target inspection.
-- **③ Only the first failure line prints to the terminal**; full output stays in the
-  log file above, keeping the terminal clean for later inspection.
+- **③ Only the first failure line prints to the terminal** — with one exception:
+  **nested compile errors**, where the innermost cause line(s) after the
+  `===SORRY!===` wrappers are printed (up to 3 lines; see
+  `RakuPM::Client::Tester.!failure-lines`). Full output stays in the log file above,
+  keeping the terminal clean for later inspection.
 - **④ Timeout defaults to 300s**: `--test-timeout=N` or `RAKUPM_TEST_TIMEOUT` caps each
   test file; on timeout the subprocess is `kill`ed and the file counts as failed (still
   goes through the serial re-verify below).

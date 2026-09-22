@@ -178,7 +178,7 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 默认日志根 = 安装目标目录（即 <target>/log/...，随安装目标走，重装隔离）；
     # 设 RAKUPM_TEST_LOG_DIR 可把日志根改到全局位置（如 ~/.raku-pm），便于跨
     # target 集中查看测试日志。每个测试文件的完整输出都落盘（重装覆盖），
-    # 前台只显示成败与失败首行。
+    # 前台只显示成败与失败首行（嵌套编译错误例外，见 !failure-lines）。
     my $log-root = (%*ENV<RAKUPM_TEST_LOG_DIR> // '').chars
         ?? %*ENV<RAKUPM_TEST_LOG_DIR>.IO
         !! self.target;
@@ -201,7 +201,9 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 并发跑所有测试文件（每文件一个独立子进程，进程隔离但非沙箱）
     my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs, :test-timeout($timeout), :$progress);
 
-    # ---- 前台汇总：通过打 ✓；失败只印第一行（其余进日志）----
+    # ---- 前台汇总：通过打 ✓；失败印【最有信息量的几行】（完整输出仍进日志）----
+    # 具体挑哪几行见 !failure-lines：默认仍只印首个非空行，唯独「嵌套编译错误」
+    # 会把真正的病因行挑出来（原因见那里的注释）。
     my @fails;        # 收集「复验也挂」的用例文件名
     my @fail-outputs; # 对应的完整输出，用于识别「已知平台 bug」
     for @results -> %r {
@@ -210,9 +212,8 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
         }
         else {
             note "    ✗ {%r<test>.basename}";
-            if %r<output>.chars {
-                my $first = %r<output>.lines.first(*.chars) // '';
-                note "    | $first" if $first.chars;
+            for self!failure-lines(%r<output>) -> $l {
+                note "    | $l";
             }
             @fails.push(%r<test>.basename);
             @fail-outputs.push(%r<output>);
@@ -403,9 +404,36 @@ method test-invocation-rel-path(IO::Path $test, IO::Path $source --> Str) {
     # absolute+relative 是为了不依赖 $test/$source 原本是不是相对形式。
     $test.absolute.IO.relative($source.absolute.IO).Str
 }
+# 从失败输出里挑【最有信息量的几行】给前台看（完整输出始终进日志文件）。
+#
+# 【默认契约不变】一般失败只印【第一个非空行】（前台不刷屏，是既有约定，
+# xt/tester-defaults.t 与 xt/tester-async.t 都钉着它）。
+# 【唯一例外：嵌套编译错误】Raku 编译失败时 stderr 常长这样 ——
+#     ===SORRY!=== Error while compiling <测试文件>
+#     ===SORRY!=== Error while compiling <模块.rakumod> (Some::Module)
+#     Could not find Foo:ver<1.2+>:auth<zef:someone> in: …
+# 开头连续几行都是「Error while compiling」外壳，真正的病因在最内层。
+# 只印首行 = 把病因完全藏起来；而日志目录在安装失败【回滚】时可能被清空，
+# 用户事后根本查不到 —— 实测 SBOM::Raku 0.0.14 就是这种情形：真正的
+# "Version must be specified" 被两层 SORRY 外壳挡住，前台只剩一句无信息量的
+# "Error while compiling t/…"。
+# 故：开头有 ≥2 行连续 SORRY 外壳时，跳过外壳、印从第一行真错误起的最多 3 行。
+method !failure-lines(Str $output --> List) {
+    my @ln = $output.lines.grep({ .trim.chars });
+    return () unless @ln.elems;
+
+    my Int $shell = 0;
+    $shell++ while $shell < @ln.elems && @ln[$shell].contains('===SORRY!===');
+    # 至少两层外壳才算「嵌套编译错误」；单层 SORRY 本身就是病因，照旧印它。
+    return (@ln[0],) unless $shell >= 2 && $shell < @ln.elems;
+
+    my Int $last = ($shell + 2) min (@ln.elems - 1);
+    @ln[$shell .. $last].List
+}
+
 # 跑单个测试文件（异步、进程隔离、带超时）。
 # 返回 %( test => IO::Path, ok => Bool, output => Str, timed-out => Bool )。
-# 完整输出写入 $log-dir/<basename>.log，前台只显示成败（失败详情见 !run-tests 汇总）。
+# 完整输出写入 $log-dir/<basename>.log，前台只显示成败（失败详情见 !run-tests 汇总 / !failure-lines）。
 method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log-dir,
                            Bool :$serial = False, Str :$log-suffix = '',
                            :$test-timeout --> Hash) {

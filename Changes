@@ -1,5 +1,18 @@
 # Changes
 
+## 0.78.1 - 2026-09-22
+
+- **测试失败的病因不再被外壳藏住**：Raku 编译失败时 stderr 是嵌套的 ——
+  `===SORRY!=== Error while compiling <测试文件>` / `<模块.rakumod>` 两行外壳之后，
+  才是真正的病因（如 `Could not find Foo:ver<…>` / `Version must be specified`）。
+  旧实现前台**只印首行**，等于把病因完全藏起来；而日志目录在安装失败【回滚】时又会
+  被清空，用户事后无从查起。现在 `RakuPM::Client::Tester.!failure-lines` 会跳过开头
+  连续的 SORRY 外壳行，把最内层病因印最多 3 行；**普通失败仍只印首行**（契约不变）。
+  （起因：实测某个上游包安装失败时，前台只剩一句无信息量的
+  `Error while compiling t/…`，真正原因被两层外壳挡在后面。）
+- 测试：`xt/tester-defaults.t` 新增场景 4（2 断言）锁住新行为，并做变异验证
+  （短路新逻辑后场景 4 如期变红）；既有「只印首行」契约由场景 2 继续钉住。
+
 ## 0.78.0 - 2026-09-22
 
 - **help 分级显示**：`raku-pm help` 默认只给紧凑命令索引（一屏内：命令按分组 +

@@ -7,7 +7,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # 静默改掉：
 #   ① 并发度默认 auto = 按 CPU 核数并行（上限 8；--test-jobs=1 才强制串行）；
 #   ② 日志默认落在 <目标>/log/<包>/<版本>/，设 RAKUPM_TEST_LOG_DIR 可改根目录；
-#   ③ 前台只印失败首行，完整输出落日志；
+#   ③ 前台只印失败首行（唯一例外：嵌套编译错误会印出最内层病因行，见场景4），完整输出落日志；
 #   ④ 超时默认 300s（已由 xt/tester-async.t 场景3 覆盖，本文件不重复）。
 #
 # 放 xt/：会跑真实 CLI 子进程，不进 zef install 的纯净度守卫（t/ 必须安静）。
@@ -58,7 +58,7 @@ sub run-cli(IO::Path $target, IO::Path $src, *@extra --> List) {
     ($p.exitcode, $out, $err)
 }
 
-plan 10;
+plan 12;
 
 # ---------- 场景 1：并发度默认 auto = 按 CPU 核数并行（上限 8）----------
 # 0.64.4 起默认并行：auto = min(CPU 核数, 8)。并行会让多个 raku 子进程同时首次
@@ -121,3 +121,27 @@ my $global-log = $global.add('log').add('DefaultLog3').add('0.1.0').add('01.raku
 ok $global-log.e, '场景3：设 RAKUPM_TEST_LOG_DIR 后日志改落全局根目录';
 ok !$tgt3.add('log').add('DefaultLog3').add('0.1.0').add('01.rakutest.log').e,
    '场景3：默认 <目标>/log/ 下不再生成日志（根目录已重定向）';
+
+# ---------- 场景 4：嵌套编译错误 → 前台印出【真正病因行】，而非只印外壳 ----------
+# 背景（0.78.1）：Raku 编译失败时 stderr 是【嵌套】的 ——
+#   ===SORRY!=== Error while compiling <测试文件>
+#   ===SORRY!=== Error while compiling <模块.rakumod> (Some::Module)
+#   Could not find Foo:ver<1.2+>:auth<zef:someone> in: …
+# 开头连续的 SORRY 行只是外壳，病因在最内层。旧实现只印首行 → 用户只看得到一句
+# 无信息量的 "Error while compiling t/…"（且日志目录在安装失败【回滚】时可能被
+# 清空，等于彻底丢线索；实测 SBOM::Raku 0.0.14 正是如此）。本场景锁住新行为：
+# 嵌套编译错误时前台必须出现最内层错误行，且不再单独印 SORRY 外壳行。
+# （普通失败的「只印首行」契约由场景 2 继续钉着。）
+my $srcNest = mk-dist('NestFail',
+    module-body => "unit module NestFail;\n"
+                 ~ "use NoSuch::Module:ver<1.0>:auth<zef:nobody>;\n",
+    tests => [
+        '01.rakutest' => "use NestFail;\nuse Test; plan 1; ok 1, 'never';\n",
+    ]);
+my ($ec4, $out4, $err4) = run-cli($tmp.add('tNest'), $srcNest,
+                                  '--test-jobs=1', '--allow-test-failure');
+my $fg4 = $out4 ~ $err4;
+ok $fg4.contains('Could not find NoSuch::Module'),
+   '场景4：嵌套编译错误 → 前台印出最内层病因行（不再只印 ===SORRY!=== 外壳）';
+ok !$fg4.contains('| ===SORRY!==='),
+   '场景4：不再把 SORRY 外壳行当失败详情印出';
