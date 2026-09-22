@@ -1,5 +1,19 @@
 # Changes
 
+## 0.84.1 - 2026-09-23
+- 文档修订（无代码变更）：`docs/nav-map.md` 的「哪些可砍」清单里有两条判断错了，已改正。
+- `NativeLib`：原写「非 native 包用不到，可降级为按需」—— **错**。它不只是 `raku-pm native`
+  这个只读查询命令的后端，**安装链每次都调它**查待装发行版声明的 `:from<native>` 本地库与
+  `:from<bin>` 外部命令依赖（`Client/Git.rakumod` 的 `!check-native-libs` /
+  `!check-external-deps`，除非 `--no-native-check`）。而且实测：
+  热 precomp 缓存下 `require RakuPM::NativeLib`（含 Platform + Fs）约 **276ms**，
+  `require` 任意轻量模块（`Fs`）约 **275ms**，空 raku 启动约 **4ms** ——
+  那 ~270ms 是「Raku 加载任意模块」的固定开销，NativeLib 并不额外付费；
+  故「改成按需 require」收益≈0。**撤销该建议**。
+- `Author`：原写「建议 `raku-pm author ...` 独立命名空间」—— 模块面其实**早已独立**
+  （独立文件 + 独立命名空间 + CLI 懒加载 `(require RakuPM::Author)`），扎眼的只是命令面；
+  0.84.0 已按「导航档」处理（只加 `help <组名>` 分组总览，命令面一个没动）。
+
 ## 0.84.0 - 2026-09-23
 - **help 增加「分组总览」这一层（纯导航；命令面零变化）**：新增 `raku-pm help <组名>`
   （如 `raku-pm help author`，中文标题同样认：`raku-pm help 作者侧`），列出该组的定位

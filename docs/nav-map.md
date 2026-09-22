@@ -79,8 +79,8 @@
 | 文件锁 | `FileLock` | ⚠️ 防御性，去掉会真损坏 store |
 | HTTP 层 | `HTTP` + `Repository` | ✅ 已简化（0.82.0）：单后端 curl，可插拔注册表/回退已删 |
 | 测试执行 | `Client/Tester` | ✅ 已简化（0.80.0）：并发机制 + 预热已删，只留串行 + 失败复验 |
-| 作者侧 | `Author`（1228 行） | 对装包用户非必要，建议 `raku-pm author ...` 独立命名空间 |
-| NativeLib 检测 | `NativeLib` | 非 native 包用不到，可降级为按需 |
+| 作者侧 | `Author`（1228 行） | ✅ 不必动（0.84.0 判定）：模块面本就独立（独立文件 + 独立命名空间 + CLI 懒加载），只剩命令面；命令面保留，只补了 `help <组名>` 导航 |
+| native 库检测 | `NativeLib`（503 行） | ✅ 不必动（0.84.1 修订）：不只是 `native` 查询命令的后端 —— 安装链每次都调它查 `:from<native>` / `:from<bin>` 依赖（见 `Client/Git` 的 `!check-native-libs`）。实测加载成本 ≈ 加载任意模块（~276ms vs ~275ms，而空 raku 仅 ~4ms），故「改按需 require」收益≈0 |
 | self-upgrade 路径 | `Client/SelfManager` | ✅ 已简化（0.83.0）：三路径→两路（删「就地 pull 工作树」，收尾消息去重） |
 
 ---
