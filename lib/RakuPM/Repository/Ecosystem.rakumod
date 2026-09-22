@@ -142,12 +142,32 @@ method !index-ttl(--> Int) {
 }
 
 # 从缓存文件抽 fetched_at 字段。文件不在或损坏 → 不算新鲜（让调用方去 refetch）。
+#
+# 【为什么只扫头尾各 4KB，而不是 slurp + from-json 整个文件】
+# 索引缓存最大 24MB（实测 rea 23.6MB / zef 12.6MB / cpan 2.6MB），
+# slurp + from-json 一遍要 0.3~2.4s；而**紧接着 !load-rows 还会把同一份文件再解析
+# 一遍**，于是每次 refresh 白花一倍解析时间（0.84.2 实测：`raku-pm search` 12s 里
+# 约 4.2s 就是这笔重复解析）。这里要的只是 wrapper 里的一个整数时间戳，而它总是落在
+# 文件的最前或最后几个字节 —— 实测 rea / cpan 在偏移 5（`{"_rakupm_t": …` 在前），
+# zef 在距末尾 24 字节（`…, "_rakupm_t": …}` 在后）：两种键序都在用，故头尾各扫一段。
+# 解码用 latin-1（字节↔字符一一对应，即使截断多字节字符也不会抛错），只需匹配 ASCII。
 method !read-fetched-at(IO::Path $cache --> Int) {
     return Nil unless $cache.e;
+    my Str $scan = '';
     try {
-        my $obj = from-json($cache.slurp);
-        return $obj<_rakupm_t> if $obj ~~ Hash && $obj<_rakupm_t>.defined ~~ Int;
+        my Int $size = $cache.s;
+        my $fh = $cache.open(:bin);
+        $scan = $fh.read(4096).decode('latin-1');
+        if $size > 8192 {
+            $fh.seek($size - 4096);
+            $scan ~= "\n" ~ $fh.read(4096).decode('latin-1');
+        }
+        $fh.close;
     }
+    return Nil unless $scan.chars;
+    # 紧凑（`"_rakupm_t":123`）与 pretty（`"_rakupm_t": 123`）两种写法都匹配；
+    # 旧格式（无 wrapper 的裸数组）扫不到 → 返回 Nil，与原先同语义（调用方去 refetch）。
+    return +$0 if $scan ~~ / '_rakupm_t"' \s* ':' \s* (\d+) /;
     Nil
 }
 

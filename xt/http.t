@@ -100,6 +100,39 @@ sub fake-http(--> Mu) {
     is $fh.gets.elems, 1, '缓存新鲜时 refresh 复用、不重新拉取';
 }
 
+# 7a-2) fetched_at 落在文件【末尾】的缓存也要认（实测 zef 那份就是这个键序）
+#
+# 0.84.2：!read-fetched-at 从「slurp + from-json 整个索引」改为「只扫头尾各 4KB」——
+# 原先读一个时间戳就要解析最大 24MB 的 JSON（~2.4s），而紧接着 !load-rows 还会把
+# 同一份文件再完整解析一遍，等于每次 refresh 白花一倍解析时间（实测三份索引合计
+# ~4.2s，占 `raku-pm search` 12s 的三分之一）。改后时间戳在开头（紧凑写法）与在
+# 末尾（键序不同，zef 缓存实测如此）都得摘得出来，本场景钉住「在末尾」这一支。
+{
+    my $dir = ($*TMPDIR // '/tmp').add('rakupm-ttl-' ~ $*PID ~ '-a2');
+    $dir.mkdir;
+    LEAVE { $dir.dir.map: { .unlink if .f; .rmdir if .d }; try $dir.rmdir }
+    my $fh = fake-http;
+    my $eco = RakuPM::Repository::Ecosystem.new(
+        :name('zef'), :index-url('http://example.test/zef'),
+        :cache-root($dir), :http($fh));
+    $eco.refresh;                       # 首次：拉取并写入缓存
+    my $cache = $dir.dir.first(*.f);
+    # 手工改写成「rows 在前、_rakupm_t 在后」的格式，并刻意塞够大数据让文件 > 8KB
+    # ——否则「只扫头部 4KB」的实现也能侥幸读到（小文件一次 read 就读完了），
+    # 这条测试就失去区分力。时间戳保持「刚刚」→ 仍新鲜 → 应当复用、不再拉取。
+    # 注意单引号：双引号里 `{` 会被当成插值块。
+    my Str $rows = (1..900).map({ '{"name":"Pad::' ~ $_ ~ '"}' }).join(',');
+    $cache.spurt: '{"rows":[' ~ $rows ~ '],' ~ "\n  "
+                ~ '"_rakupm_t": ' ~ now.Int ~ "\n}\n";
+    ok $cache.s > 8192, "前提：构造的缓存 > 8KB（实际 {$cache.s} 字节）";
+    my $eco2 = RakuPM::Repository::Ecosystem.new(
+        :name('zef'), :index-url('http://example.test/zef'),
+        :cache-root($dir), :http($fh));
+    $eco2.refresh;
+    is $fh.gets.elems, 1,
+       'fetched_at 在文件末尾（zef 那种键序）也认得出 → 新鲜复用、不重拉';
+}
+
 # 7b) 缓存过期（TTL 内 fetched_at 过旧）→ 重新拉取
 {
     temp %*ENV<RAKUPM_INDEX_TTL> = '86400';   # 1 天

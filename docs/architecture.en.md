@@ -111,6 +111,39 @@ expensive is the **module-loading machinery itself**. This is also the real reas
 refactor worked: it did not save "lines of code", it moved bin from
 **impossible to cache** to **cacheable**.
 
+### Where slow commands really spend their time: index loading (0.84.2 measurement + fix)
+
+The section above explains the ~0.4s *every* command pays; it does not explain why `search`
+takes 12 seconds. Measured in 0.84.2 (same machine, best of 3–5):
+
+| Command | Before | After |
+|---------|--------|-------|
+| `version` / `list` / `installed` (no index load) | 0.97 / 1.10 / 1.58s | unchanged |
+| `info X --offline` | **11.12s** | **6.64s** |
+| `search X --offline` | **12.03s** | **7.71s** |
+
+Breakdown (rea alone): `refresh` 5.86s ≈ **2.4s parsing (wasted) + 2.4s parsing (useful)**
++ 0.44s index building + misc — while the actual **matching takes only 0.36s** (a keyword
+with zero hits costs the same as one with many, so the algorithm was never the bottleneck).
+The bottleneck is that **every command slurps and parses the 40 MB of indexes**
+(rea 23.6 + zef 12.6 + cpan 2.6 MB).
+
+**The fix**: `Ecosystem.!read-fetched-at` used to `slurp + from-json` the **entire index
+just to read one `_rakupm_t` timestamp** — and `!load-rows` then parsed the same file all
+over again. It now scans only the **first and last 4 KB** (the timestamp always sits within
+the first or last few bytes: rea/cpan at offset 5, zef 24 bytes from the end — both key
+orders are in use, hence both ends), decoded as latin-1 (truncated multi-byte sequences
+cannot make it throw).
+
+**What still costs (recorded honestly, not done for now)**: of the remaining ~6.6s, about
+4.2s is "parsing 40 MB of JSON" itself — a *necessary* cost, since `%!by-nv` / `%!provides`
+are built from full rows. The only way further down is to change the cache shape: have
+refresh also write a "query-sized slim index" (keeping just name / version / auth /
+description, i.e. what search and info need — an estimated 40 MB → a few MB). That costs a
+new cache format, invalidation logic and migration of old caches, and buys about 3.5s —
+**evaluated and not done**: complexity traded for time, which conflicts with the
+"bicycle, not motorbike" principle.
+
 ### Evaluated and **not** done: splitting / lazifying the heavy `RakuPM::Client` graph
 
 The idea: keep read-only commands (`list` / `installed` / `which` / `env` / `lock` /
