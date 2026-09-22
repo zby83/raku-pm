@@ -1210,7 +1210,7 @@ method show-depends(Str $spec = '', Str :$constraint = '' --> Nil) {
     }
     my $dist = %root<dist>;
 
-    say "{$dist.identity()} 的依赖：";
+    say ui-bold("{$dist.identity()} 的依赖：");
 
     my %seen = ($dist.name => True);   # 根也记进去：依赖若有环能绕回来
     my @need;                          # 本次需要安装的发行版（深度优先序）
@@ -1233,8 +1233,8 @@ method show-depends(Str $spec = '', Str :$constraint = '' --> Nil) {
 
     say "";
     if @need.elems {
-        say "共 {@need.elems} 个发行版需要安装：";
-        for @need -> $d { say "  · {$d.name} {$d.version}" }
+        say ui-bold("共 {@need.elems} 个发行版需要安装：");
+        for @need -> $d { say "  " ~ ui-green('·') ~ " {$d.name} {$d.version}" }
         say "";
         say "装：raku-pm install {$spec}";
     }
@@ -1264,13 +1264,15 @@ method !walk-deps(RakuPM::Distribution $dist, Str $indent, %seen, @need --> Nil)
         # 传给 !dep-satisfied / 拼进字符串时会类型检查失败。
         my $cons = $pair.value.Str;
         my $last = $i == @deps.elems - 1;
-        my $branch = $last ?? '└─ ' !! '├─ ';
-        my $child  = $indent ~ ($last ?? '   ' !! '│  ');
+        # 树形连接符走 UI：rich=Unicode 制表符（├─ / └─ / │），非 rich=ASCII（|- / `- / |）
+        # —— 与表格同一套降级口径，管道/日志里不会出现制表符。
+        my $branch = ui-tree-branch($last);
+        my $child  = $indent ~ ui-tree-child($last);
         my $cv     = ($cons.chars && $cons ne '*') ?? " {$cons}" !! '';
 
         # 已装（raku-pm 装的或 zef 装的都算）→ 叶子，不再往下展开
         if self!dep-satisfied($mod, $cons) {
-            say "{$indent}{$branch}{$mod}{$cv}  （已装）";
+            say "{$indent}{$branch}{ui-green($mod)}{$cv}  {ui-dim('（已装）')}";
             next;
         }
 
@@ -1279,21 +1281,22 @@ method !walk-deps(RakuPM::Distribution $dist, Str $indent, %seen, @need --> Nil)
         my %got;
         my $found = try { %got = self!resolve-dist-for-spec($mod, $cons); True };
         unless $found.defined && %got<dist>.defined {
-            note "{$indent}{$branch}{$mod}{$cv}  ★ 找不到（所有仓库里都没有提供它的发行版）";
-            note "{$child}   看看挂了哪些索引：raku-pm repos list；"
-               ~ "收录更全的生态存档：raku-pm repos add rea";
+            note "{$indent}{$branch}{ui-red($mod)}{$cv}  "
+               ~ ui-red('★ 找不到') ~ "（所有仓库里都没有提供它的发行版）";
+            note "{$child}   " ~ ui-dim(
+                '看看挂了哪些索引：raku-pm repos list；收录更全的生态存档：raku-pm repos add rea');
             next;
         }
 
         my $d     = %got<dist>;
         my $label = "{$d.name} {$d.version}";
         if %seen{$d.name} {
-            say "{$indent}{$branch}{$label}{$cv}  ★（已在上方展开）";
+            say "{$indent}{$branch}{ui-dim($label)}{$cv}  {ui-dim('★（已在上方展开）')}";
             next;
         }
         %seen{$d.name} = True;
         @need.push($d);
-        say "{$indent}{$branch}{$label}{$cv}  ★";
+        say "{$indent}{$branch}{ui-yellow($label)}{$cv}  {ui-yellow('★')}";
         self!walk-deps($d, $child, %seen, @need);
     }
 }
@@ -1313,16 +1316,49 @@ method show-rdepends(Str $spec = '' --> Nil) {
     }
     my $name = $dist<name>;
     my $v    = self.installer.installed-version($name);
-    my @rdeps = self.installer.reverse-dependencies($name);
-    if @rdeps.elems == 0 {
+    if self.installer.reverse-dependencies($name).elems == 0 {
         say "没有已安装的包依赖 {$name} {$v}（它在依赖图里是顶端）";
         return;
     }
-    say "依赖 {$name} {$v} 的已装包（{@rdeps.elems} 条）：";
-    for @rdeps -> %r {
-        say "  · {%r<name>} {%r<version>}  依赖 {%r<module>}"
-           ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! '');
+    # 反向依赖【树】：从目标包往上长（谁依赖我 → 谁又依赖它们 …）。每层标出
+    # 「经由哪个模块 + 什么约束」；%seen 防环（已装图里 A↔B 是可能的）。
+    say ui-bold("{$name} {$v}") ~ ui-dim(' 的反向依赖树（谁（直接或间接）依赖了它）：');
+    my %seen = ($name => True);
+    my Int $n = self!walk-rdeps($name, '', %seen);
+    say "";
+    say ui-dim("共 {$n} 个已装包依赖它。");
+}
+
+# 反向依赖树的递归打印（show-rdepends 的实现细节），返回本次打印的节点数。
+# 与正向 !walk-deps 对称：连接符走 UI（rich=Unicode / 非 rich=ASCII），带 %seen 防环。
+method !walk-rdeps(Str $name, Str $indent, %seen --> Int) {
+    my @rd = self.installer.reverse-dependencies($name);
+    return 0 unless @rd.elems;
+    my Int $n = 0;
+    for @rd.kv -> $i, %r {
+        my $last = $i == @rd.elems - 1;
+        my $branch = ui-tree-branch($last);
+        my $child  = $indent ~ ui-tree-child($last);
+        my Str $nm   = (%r<name>       // '').Str;
+        my Str $nv   = (%r<version>    // '').Str;
+        my Str $mod  = (%r<module>     // '').Str;
+        my Str $cons = (%r<constraint> // '*').Str;
+        my Str $label = "{$nm} {$nv}";
+        # 「经由哪个模块依赖」：模块名青色，非 * 的约束用暗色附在后面。
+        my Str $via = $mod.chars
+            ?? ('  ' ~ ui-dim('经 ') ~ ui-cyan($mod)
+                ~ ($cons ne '*' ?? ui-dim(" {$cons}") !! ''))
+            !! '';
+        $n++;
+        if %seen{$nm} {
+            say "{$indent}{$branch}{ui-dim($label)}{$via}  {ui-dim('（已在上方展开）')}";
+            next;
+        }
+        %seen{$nm} = True;
+        say "{$indent}{$branch}{ui-magenta($label)}{$via}";
+        $n += self!walk-rdeps($nm, $child, %seen);
     }
+    $n;
 }
 
 # ============ `why` 依赖解析诊断（让解析过程可解释，不再是黑盒）============

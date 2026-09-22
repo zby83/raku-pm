@@ -184,3 +184,56 @@ sub ui-stage(Int $done, Int $total, Str $label --> Str) is export {
     my Str $counter = ui-dim("[{$done}/{$total}]");
     "{$counter} {$label}"
 }
+
+# ---------- 启动横幅：艺术字标题（仅 rich 时返回，管道/测试下一律为空串）----------
+# 关键设计：非 rich 返回 ''，于是 help 的纯文本输出与「加横幅之前」【逐字节一致】——
+# 终端里好看，又不惊动任何以 stdout 为纯文本的既有断言（如「help 首行含『用法』」）。
+sub ui-banner(--> Str) is export {
+    return '' unless ui-rich();
+    my Str $art = q:to/ART/;
+    ██████╗  █████╗ ██╗  ██╗██╗   ██╗        ██████╗ ███╗   ███╗
+    ██╔══██╗██╔══██╗██║ ██╔╝██║   ██║        ██╔══██╗████╗ ████║
+    ██████╔╝███████║█████╔╝ ██║   ██║██████╗ ██████╔╝██╔████╔██║
+    ██╔══██╗██╔══██║██╔═██╗ ██║   ██║╚═════╝ ██╔═══╝ ██║╚██╔╝██║
+    ██║  ██║██║  ██║██║  ██╗╚██████╔╝        ██║     ██║ ╚═╝ ██║
+    ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝         ╚═╝     ╚═╝     ╚═╝
+    ART
+    my Str $tag = '  ' ~ ui-dim('一个教学用的 Raku 包管理器')
+                ~ ui-dim('  ·  ') ~ ui-cyan('raku-pm help') ~ ui-dim('  查看全部命令');
+    ui-bold(ui-cyan($art)) ~ $tag ~ "\n\n";
+}
+
+# ---------- help 正文上色（仅 rich；非 rich 原样返回，逐字节不变）----------
+# 只「套色」不改字符：关掉色彩后与原文完全相同，故对管道 / 测试零影响。
+#   命令名（行首两空格后的标识符）→ 粗体绿；--长旗标 → 黄；<占位符> → 品红。
+sub ui-colorize-help(Str $text --> Str) is export {
+    return $text unless ui-rich();
+    my @out;
+    for $text.lines -> $line {
+        my Str $l = $line;
+        # ① 行首命令名：两空格 + 小写标识符 + 后随空白。
+        #    「后随空白」这个约束顺手排除了 `i=install` 这类别名行（= 不是空白），
+        #    而 `--offline` 这类旗标行以 `-` 开头，本就命不中 [a-z]。
+        # 注：Raku 正则不支持 \s{2} 这种 {N} 量词，必须写 `\s ** 2`。
+        $l = $l.subst(/^ (\s ** 2) (<[a..z]>) (<[\w-]>*) <?before \s> /,
+                      -> $/ { $0 ~ ui-bold(ui-green($1 ~ $2)) });
+        # ② 长旗标 --xxx（到 = 或非 [\w-] 为止，故 --version=X 只染 --version）
+        $l = $l.subst(:g, / '--' <[\w-]>+ /, -> $/ { ui-yellow(~$/) });
+        # ③ 短旗标 -x：两侧都不是 [\w-]（避免撞上 Web-App、--help）
+        $l = $l.subst(:g, / <!after <[\w-]>> '-' (\w) <!before <[\w-]>> /,
+                      -> $/ { ui-yellow(~$/) });
+        # ④ 占位符 <xxx>
+        $l = $l.subst(:g, / '<' (<-[>]>+) '>' /, -> $/ { ui-magenta('<' ~ $0 ~ '>') });
+        @out.push($l);
+    }
+    @out.join("\n") ~ ($text.ends-with("\n") ?? "\n" !! '');
+}
+
+# ---------- 树形连接符（rich=Unicode 制表符，非 rich=ASCII）----------
+# 与表格同口径：管道 / 日志 / 测试里退化成 ASCII，终端里才是漂亮的制表符。
+sub ui-tree-branch(Bool $last --> Str) is export {
+    ui-rich() ?? ($last ?? '└─ ' !! '├─ ') !! ($last ?? '`- ' !! '|- ');
+}
+sub ui-tree-child(Bool $last --> Str) is export {
+    ui-rich() ?? ($last ?? '   ' !! '│  ') !! ($last ?? '   ' !! '|  ');
+}

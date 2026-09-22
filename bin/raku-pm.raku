@@ -497,6 +497,11 @@ sub MAIN(*@args, *%early) {
     #     用户完全看不出是自己旗标写错了位置（v0.41.4 及以前一直如此）。
     # 用 *%early 接住它们，再合并进 %opts，于是「旗标写在命令前 / 后」等价，
     # 拼错也能被下面的白名单校验给出人话报错。
+    #
+    # --no-color 必须在任何输出【之前】生效：下面三处 help 分支都早于 %opts 的解析，
+    # 若不在此处先判一次，`raku-pm --no-color help`（以及 `help --no-color`）会漏掉
+    # 横幅与 help 配色。命令位之后的 --no-color 由 @args 里的字面量兜住。
+    ui-set-rich(False) if (%early<no-color> // False) || @args.grep({ $_ eq '--no-color' }).elems;
     unless @args {
         # `raku-pm` / `raku-pm --help` / `raku-pm -h` → 帮助；其它旗标要明确报错，
         # 不能静默打印帮助（那会让用户以为命令执行了）。
@@ -507,7 +512,7 @@ sub MAIN(*@args, *%early) {
             msg-hint  "  完整帮助：raku-pm help";
             exit EXIT-FAIL;
         }
-        print help-text();
+        print ui-banner() ~ ui-colorize-help(help-text());
         exit EXIT-OK;
     }
 
@@ -523,7 +528,7 @@ sub MAIN(*@args, *%early) {
     # 默认 USAGE，传不进来）；直接跑本脚本时则由上面的 *%early 接住。所以这两种
     # 情形与 `help` 子命令都要走帮助。
     if $cmd eq 'help' | '?' | '--help-' | '--help' | '-h' {
-        print help-text();
+        print ui-banner() ~ ui-colorize-help(help-text());
         exit EXIT-OK;
     }
 
@@ -555,7 +560,7 @@ sub MAIN(*@args, *%early) {
     # 所以约定用 `--help-` 绕过它 —— 见 help 文案）。
     # `-h` 会被 MAIN 归成短选项 h 收进 %early。
     if %opts<help> || %opts<help-> || %opts<h> {
-        print help-text();
+        print ui-banner() ~ ui-colorize-help(help-text());
         exit EXIT-OK;
     }
 
@@ -658,7 +663,10 @@ sub MAIN(*@args, *%early) {
     if $cmd eq 'bump' {
         # 位置参数：像版本号（v?N.N.N）就当 --to，否则当目录
         my $bump-dir = '.';
-        my $bump-to  = '';
+        # --to=X.Y.Z 也要生效：此前这里只认【位置参数】里的版本号，`bump --to=0.73.0`
+        # 被静默忽略 → 退化成 patch（0.72.7→0.72.8），而 help 明确写了 `--to=` ——
+        # 是真实缺陷（Author.bump 本就支持 :to）。此处补上；位置参数仍优先。
+        my $bump-to  = %opts<to> ~~ Str ?? %opts<to> !! '';
         if @positional {
             my $p = @positional[0];
             if $p ~~ /^ 'v'? <[0..9]>+ [ '.' <[0..9]>+ ]* $/ {

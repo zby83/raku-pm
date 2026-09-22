@@ -79,4 +79,51 @@ ok $rich.contains('│'), '富文本：表格用 Unicode 边框';
 ui-set-rich(False);
 ok !ui-rich(), '复位后回到非富文本';
 
+# ---------- 横幅（艺术字标题）：非 rich 空串，rich 出艺术字 ----------
+# 关键约定：非 rich 返回 ''，于是 help 的纯文本输出与「加横幅之前」逐字节一致。
+ui-set-rich(False);
+is ui-banner(), '', '非富文本：横幅为空串（不污染管道/测试的纯文本）';
+
+ui-set-rich(True);
+my Str $banner = ui-banner();
+ok $banner.chars > 0, '富文本：横幅非空';
+ok $banner.contains("\e[36m"), '富文本：横幅带青色';
+ok $banner.contains('raku-pm help'), '富文本：横幅带一行提示';
+my @art = $banner.lines.head(6);      # 前 6 行是艺术字（之后是提示语行 + 空行）
+is @art.elems, 6, '横幅艺术字 6 行';
+# 第 6 行是 `╚═╝…` 不含 █，故两种字符任一命中即算艺术字块
+is @art.grep({ .contains('█') || .contains('╚') }).elems, 6, '6 行全是艺术字块';
+my @bw = @art.map({ ui-width($_) }).unique;
+is @bw.elems, 1, '横幅艺术字每行显示宽度一致（终端里不会歪）';
+
+# ---------- help 高亮：非 rich 原样；rich 上色但不改宽度 ----------
+my Str $sample = "  待高亮\n\n  install <模块> [--version=X] [--dry]\n  --offline  等价于 RAKUPM_OFFLINE=1\n";
+ui-set-rich(False);
+is ui-colorize-help($sample), $sample, '非富文本：help 高亮原样返回（逐字节不变）';
+
+ui-set-rich(True);
+my Str $col = ui-colorize-help($sample);
+ok $col.contains("\e[1m\e[32minstall"), '富文本：命令名染成粗体绿';
+ok $col.contains("\e[33m--version"), '富文本：旗标染黄';
+ok $col.contains("\e[33m--offline"), '富文本：行首旗标也染黄';
+ok $col.contains("\e[35m<模块>"), '富文本：占位符染品红';
+# 注意：旗标上色后是 `--version\e[0m=X`，字面的 `--version=X` 已不存在 —— 故断言分开
+ok $col.contains('install') && $col.contains('=X') && $col.contains('<模块>'),
+   '富文本：上色不吞字符（文本都在）';
+is ui-width($col), ui-width($sample), '高亮后显示宽度不变（ANSI 不计宽）';
+
+# ---------- 树形连接符 ----------
+ui-set-rich(False);
+is ui-tree-branch(False), '|- ', '非富文本：树连接符 ASCII（非末项）';
+is ui-tree-branch(True),  '`- ', '非富文本：树连接符 ASCII（末项）';
+is ui-tree-child(False),  '|  ', '非富文本：树子前缀 ASCII';
+
+ui-set-rich(True);
+is ui-tree-branch(False), '├─ ', '富文本：树连接符 Unicode（非末项）';
+is ui-tree-branch(True),  '└─ ', '富文本：树连接符 Unicode（末项）';
+is ui-tree-child(False),  '│  ', '富文本：树子前缀 Unicode';
+
+ui-set-rich(False);
+ok !ui-rich(), '最后复位，不泄漏给同进程后续断言';
+
 done-testing;
