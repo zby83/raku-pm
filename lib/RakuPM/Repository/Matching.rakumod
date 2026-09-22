@@ -2,7 +2,7 @@
 #
 # 为什么要有这个 role：
 #   早先这段匹配逻辑散在四个地方各写一遍 —— Ecosystem.!search-score、
-#   Local.search-rows（内联评分）、Reporter.!installed-matching 的两个分支
+#   Local.search-rows（内联评分）、Query.!installed-matching 的两个分支
 #   （账本侧 + zef 侧）。于是同一个语义要在四处同步：改「要不要扫 description」
 #   「相关度怎么分级」得同时改四处，漏一处就出现「search 太广 / 结果不排序」
 #   这类不一致（用户实测反馈过）。

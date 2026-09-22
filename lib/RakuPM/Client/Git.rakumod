@@ -271,6 +271,21 @@ method !git-short-sha(IO::Path $dir --> Str) {
                    :out);
     $proc.out.slurp(:close).trim
 }
+# 某目录是否位于某个 git 仓库内（向上查找 .git，最多上溯 20 层）。
+# 用途见 install-from-dir：本地目录若是 git 工作树，就记录 HEAD 提交号，方便
+# self-upgrade 走「提交号一致即跳过」的快路径。
+# （0.83.0 前本方法住在 Client::SelfManager；self-upgrade 的那条路径删掉后，唯一
+#  用户是这里的 install-from-dir，故搬到 Git role 与 !git-short-sha 同处。）
+method !in-git-repo(Str $dir --> Bool) {
+    my $p = $dir.IO;
+    for ^20 {
+        return True if $p.add('.git').d || $p.add('.git').e;
+        my $up = $p.parent;
+        last if $up eq $p;
+        $p = $up;
+    }
+    False
+}
 method !host-of(Str $url --> Str) {
     if $url.starts-with('https://') {
         return $url.substr(8).split('/', 2)[0] // 'unknown';

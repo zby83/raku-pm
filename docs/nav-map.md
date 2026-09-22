@@ -10,7 +10,7 @@
 把 raku-pm 想成 **一辆自行车 + 一堆可拆的摩托车附件**：
 
 - **自行车本体（核心链路，每次必走）**：`bin 薄壳 → CLI 派发 → Resolver 解析 → Repository 取包 → Store 缓存 → Installer 装进 site/ → Ledger/Lock 记账`。约 7 个模块，是「装个包」真正需要的全部。
-- **摩托车附件（重型子系统）**：事务/世代回滚、跨进程文件锁、双 HTTP 后端、测试超时+失败复验、`verify`/`doctor` 诊断、自我升级、作者侧发布、本地库探测。
+- **摩托车附件（重型子系统）**：事务/世代回滚、跨进程文件锁、单后端 HTTP（curl）、测试超时+失败复验、`verify`/`doctor` 诊断、自我升级、作者侧发布、本地库探测。
 
 **你「觉得复杂、不敢动」的根因**：附件太多，且最大的那个模块以前叫 `Reporter` 却装着写命令（名字骗人）。
 
@@ -32,7 +32,7 @@
 | 锁 / 并发写入 / 子进程令牌 | `FileLock` | 231 |
 | 发布 / 打包 / bump / 登录 | `Author` | 1228 |
 | native 库检测 | `NativeLib` | 503 |
-| 自我升级 | `Client/SelfManager` | 474 |
+| 自我升级 | `Client/SelfManager` | 424 |
 | 平台差异（路径/进程/后缀/强杀） | `Platform`（**唯一出处**，别处不准写） | 418 |
 | 启动入口 / 早期旗标 | `bin/raku-pm.raku` + `CLI.run-cli` | 13 |
 | 门禁 / 测试纪律 | `tools/run-suite.raku` + `t/` `xt/` | — |
@@ -77,11 +77,11 @@
 | 事务 / 世代回滚 | `Installer::Generations` + `Ledger` | ⚠️ 高级但值——半装态是真痛点 |
 | verify / doctor | 在 `Query` | ✅ 值得留，就是「坏了能查」的工具 |
 | 文件锁 | `FileLock` | ⚠️ 防御性，去掉会真损坏 store |
-| 双 HTTP 后端 + 仓库降级 | `HTTP` + `Repository` | 边际低，可只留 curl（tinyish） |
+| HTTP 层 | `HTTP` + `Repository` | ✅ 已简化（0.82.0）：单后端 curl，可插拔注册表/回退已删 |
 | 测试执行 | `Client/Tester` | ✅ 已简化（0.80.0）：并发机制 + 预热已删，只留串行 + 失败复验 |
 | 作者侧 | `Author`（1228 行） | 对装包用户非必要，建议 `raku-pm author ...` 独立命名空间 |
 | NativeLib 检测 | `NativeLib` | 非 native 包用不到，可降级为按需 |
-| self-upgrade 三路径 | `Client/SelfManager` | 对开发者有用，可简化 |
+| self-upgrade 路径 | `Client/SelfManager` | ✅ 已简化（0.83.0）：三路径→两路（删「就地 pull 工作树」，收尾消息去重） |
 
 ---
 

@@ -266,8 +266,7 @@ TXT
 %CMD-HELP<self-upgrade> = q:to/TXT/;
 self-upgrade [--from=<git-url>] [--from-dir=<目录>] [--dry] [--force] [--no-test]
   升级 raku-pm 自身。源码来源：--from <git-url>（默认 gitee 上游）/ --from-dir <目录>
-  （直接用本地源码）/ 在 git 仓库里跑则 pull 当前仓库。--force 强制重装；--no-test
-  升级时不跑测试。
+  （直接用本地源码）。--force 强制重装；--no-test 升级时不跑测试。
   升级走【两阶段自举】：先把源码取到 git-cache 并判断是否需要升，再用【取到的新版
   代码】执行安装 —— 这样即便新版改了安装链行为，也不会出现「旧版装不动新版」的
   死循环；自举不可用时回退用当前版本装。默认跳过运行时本地库检查（raku-pm 是纯

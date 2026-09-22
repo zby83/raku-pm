@@ -19,14 +19,14 @@ use RakuPM::Fs;
 # 那一类缺陷正好落在盲区里。
 #
 # ============================================================
-# 本文件钉死两处【已经真实发生过】的接线错误
+# 本文件钉死一处【已经真实发生过】的接线错误
 # ============================================================
-# 两处都是「形参名与实际写法不一致」，都在实测中确认会被静默丢弃。
-# 之所以各自需要一个守卫，是因为它们的作用面不同：
+# 「形参名与实际写法不一致」，实测确认会被静默丢弃，故各自需要一个守卫：
 #   · ① 卸载按版本：写错会让 `--version` 约束消失 → 用户以为只卸一个版本，
 #        实际整包连根拔起（数据丢失级）。
-#   · ② self-upgrade 的 source：写错会让帮助里承诺的「在仓库里跑则 pull
-#        当前仓库」那条分支永远走不到（开发者的本地提交被无视）。
+#
+# （原先还有 ② self-upgrade 的 source 接线；自 0.83.0 起该形参已随
+#  「当前在 git 仓库里就就地 pull 当前仓库」那条路径一并删除，② 不再适用。）
 #
 # 【为什么既有测试没抓到 ①】t/multi-version.t 用的是 `$inst.uninstall(:version(...))`
 # ——它在【Installer 层】直接调，绕过了出问题的那一层（Reporter 转发）。
@@ -77,24 +77,5 @@ is $client.installer.installed-versions('Wire').join(','), '1.1.0',
    ~ '（修复前 `:$ver` 被静默丢弃 → 两个版本全被删掉）';
 is $client.installer.list-installed.elems, 1,
    '账本条目仍在（不是把整包连根拔起）';
-
-# ---------- ② self-upgrade 的 source 参数必须真的接上线 ----------
-# 这里只能做文本级断言：真跑 self-upgrade 要联网 + 改本机安装，不适合放进 t/。
-# 断言的是「调用形式」，因为问题恰恰出在形式上 —— `:$src` 与 `source => $src`
-# 在编译器眼里毫无区别，只有运行时才知道名字对不上。
-{
-    # 0.79.0：CLI 主体已从 bin 搬进 RakuPM::CLI（bin 退化成薄壳，见该模块头部说明），
-    # 故文本级断言要指向模块 —— 代码在哪就查哪，别钉死 bin。
-    my IO::Path $code = $*PROGRAM.parent.parent.add('lib/RakuPM/CLI.rakumod');
-    ok $code.f, 'lib/RakuPM/CLI.rakumod 存在';
-
-    my Str $src = $code.slurp;
-    ok $src.contains('source => $src'),
-       'self-upgrade 用 `source => $src` 传参'
-       ~ '（形参叫 :source；写 `:$src` 会被静默丢弃，'
-       ~ '「在仓库里跑则 pull 当前仓库」那条分支永远走不到）';
-    nok $src.contains(':$src,'),
-       'self-upgrade 那行没有残留的 `:$src`';
-}
 
 done-testing;

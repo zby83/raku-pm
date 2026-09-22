@@ -78,8 +78,8 @@ RakuPM::Author            生产侧（作者侧）：面向【一个发行版目
         └── refresh               以磁盘为准重建 META6.json 的 provides
 ```
 
-> `RakuPM::Client` 本身再按职责拆成 4 个 role（`SelfManager` / `Tester` / `Git` /
-> `Reporter`），通过 `does` 混入同一个类，避免「编排器」膨胀成上千行的上帝类；
+> `RakuPM::Client` 本身再按职责拆成 5 个 role（`SelfManager` / `Tester` / `Git` /
+> `Query` / `Flusher`），通过 `does` 混入同一个类，避免「编排器」膨胀成上千行的上帝类；
 > 拆分后对外行为完全不变。
 
 ## 启动耗时：实测构成与「评估后不做」的项（0.79.1）
@@ -571,7 +571,7 @@ $RAKUPM_TARGET/                   默认 ~/.raku-pm
 - **无参数不猜**：`uninstall` / `upgrade` 的语义不含「默认对 raku-pm 自己动手」——
   卸载自己请显式写 `uninstall RakuPM`，避免少打一个参数就误删包管理器。
 - **管理 raku-pm 自身**：
-  - `self-upgrade [--from=<git-url>] [--dry]` —— 升级 raku-pm 自身。
+  - `self-upgrade [--from=<git-url>] [--from-dir=<目录>] [--dry]` —— 升级 raku-pm 自身。
     它**不依赖账本是否已记录**（raku-pm 很可能是 zef 装的、不在我们自己的账本里，
     而 `upgrade` 一上来就按账本查 `installed-version` 会直接 die "尚未安装"），
     也**不依赖是否把 RakuPM 发布到了生态索引**（目前没发布，去仓库找必死）。

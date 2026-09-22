@@ -20,15 +20,23 @@ my constant DEFAULT-UPSTREAM = 'https://gitee.com/skyter10086/raku-pm.git';
 #   · raku-pm 没发布到任何生态索引，所以不再走仓库查找（那是之前
 #     "在所有已配置的仓库里都找不到 RakuPM" 报错的根因）。
 #
-# 来源优先级：
-#   1. 显式 --from <url>：从指定 git 远端拉取并升级（覆盖一切）；
-#   2. 当前这份来自某个 git 仓库（$source，开发者自装/自跑）→ pull 该仓库 + 重装；
+# 来源优先级（两条路径）：
+#   1. 显式 --from-dir <目录>：直接用本地源码目录装（不 clone、不联网）。
+#      它同时是【两阶段自举第二阶段】的入口 —— 外层把源码取到本地后，用那份源码里
+#      的【新版】bin 带 --from-dir 重跑本命令（见 !bootstrap-into）。
+#   2. 显式 --from <url>：从指定 git 远端拉取并升级；
 #   3. 否则从默认上游（gitee）拉取升级。
+#   【0.83.0 起】删掉了原先那条「当前这份在 git 仓库里 → 就地 git pull 你的工作树」
+#   （!upgrade-from-git）：它与远端路径是同一件事的两种取法，而且是唯一会改动用户
+#   工作树的分支；删后 self-upgrade 只剩「本地源码目录」与「git 远端」两条路，行为
+#   更可预期（在源码仓库里跑也走默认远端，不再动你的工作树）。
+#   （原先同在这条路上的 !in-git-repo 并没删，只是搬到了 Client::Git —— install-from-dir
+#     用它判断本地目录是不是 git 工作树，与 self-upgrade 无关。）
 #
 # :$current 由 CLI 传入（raku-pm-version()），仅用于信息展示，不影响升级动作
 # （git HEAD 即权威版本，不与已装版本号做比较）。
 method self-upgrade(Str :$current = '', Bool :$dry = False,
-                    Str :$source = '', Str :$from = '', Str :$from-dir = '',
+                    Str :$from = '', Str :$from-dir = '',
                     Bool :$force = False, Bool :$no-test = False,
                     Bool :$no-native-check = False, :@passthru --> Nil) {
     # self-upgrade 只升级 raku-pm 自己 —— 它是纯 Raku、META6 不声明任何
@@ -40,7 +48,7 @@ method self-upgrade(Str :$current = '', Bool :$dry = False,
     # 跳过检查对 raku-pm 自身始终安全；这里统一用 True（调用方如需强制检查可改）。
     my $skip-native = True;
 
-    # 0) --from-dir：直接用【本地源码目录】升级（不 clone、不联网）。
+    # ① --from-dir：直接用【本地源码目录】升级（不 clone、不联网）。
     #    这是【两阶段自举】第二阶段的入口：外层（旧版）把源码取到本地后，
     #    用那份源码里的【新版】bin 带 --from-dir 重跑本命令 —— 于是「执行安装的
     #    代码」就是新版，而不是旧版。见 !bootstrap-into 的说明。
@@ -52,33 +60,15 @@ method self-upgrade(Str :$current = '', Bool :$dry = False,
                                :no-native-check($skip-native));
         return;
     }
-    # 1) 显式 --from：从指定 git 远端升级（最高优先级，覆盖一切）
+    # ② 显式 --from：从指定 git 远端升级
     if $from.trim.chars {
         self!upgrade-from-remote($from.trim, :$dry, :$force, :$no-test,
                                   :no-native-check($skip-native), :@passthru);
         return;
     }
-    # 2) 当前这份来自 git 仓库（开发者模式）：直接 pull 该仓库 + 本地重装
-    if $source.trim.chars && self!in-git-repo($source.trim) {
-        self!upgrade-from-git($source.trim, :$dry, :$no-test,
-                               :no-native-check($skip-native));
-        return;
-    }
-    # 3) 默认：从上游 git 远端（gitee）拉取升级
+    # ③ 默认：从上游 git 远端（gitee）拉取升级
     self!upgrade-from-remote(DEFAULT-UPSTREAM, :$dry, :$force, :$no-test,
                               :no-native-check($skip-native), :@passthru);
-}
-# 判断某目录是否位于某个 git 仓库内（向上查找 .git）。
-# 用于 self-upgrade 识别「当前这份 raku-pm 是从源码仓库跑的」。
-method !in-git-repo(Str $dir --> Bool) {
-    my $p = $dir.IO;
-    for ^20 {
-        return True if $p.add('.git').d || $p.add('.git').e;
-        my $up = $p.parent;
-        last if $up eq $p;
-        $p = $up;
-    }
-    False
 }
 # 判断是否需要升级：比较「远端版本」与「本地已装版本」，版本相同时再校验内容。
 # 返回 True = 需要装；False = 已提示并跳过。
@@ -245,10 +235,7 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
                           :preserve-version, :$no-test, :$no-native-check);
     # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
     self!prune-old-self-versions(:$dry);
-    say "";
-    say "✓ raku-pm 已从 git 远端升级（{$url}）。";
-    say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
-    say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+    self!after-upgrade-hint("raku-pm 已从 git 远端升级（{$url}）。");
 }
 
 # 【两阶段自举】用拉到的【新版代码】执行安装，而不是拿当前（旧版）代码去装。
@@ -323,50 +310,22 @@ method !install-self-from(IO::Path $dir, Bool :$dry = False, Bool :$force = Fals
     self.install-from-dir($dir, :$dry, :force(True), :$no-test, :$no-native-check);
     # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
     self!prune-old-self-versions(:$dry);
-    say "";
-    say "✓ raku-pm 已从本地源码升级。";
-    say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
-    say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
+    self!after-upgrade-hint("raku-pm 已从本地源码升级。");
 }
-# 从当前这份所在的 git 仓库升级 raku-pm 自己：git pull 最新 + 从本地源码重装。
-# 这是开发者自装/自跑 raku-pm 时 self-upgrade 的优化路径（省一次 clone）。
-method !upgrade-from-git(Str $repo-dir, Bool :$dry = False, Bool :$no-test = False,
-                       Bool :$no-native-check = False --> Nil) {
-    # 1) 拉取最新（仅当装了 git、且非 --dry）。
-    #    --ff-only：不会把本地提交和远端合并，避免误吞本地改动；
-    #    若有未提交改动或分叉导致 pull 失败，降级为「用当前本地源码重装」并提示。
-    my $did-pull = False;
-    if $dry {
-        say "（--dry）不执行 git pull，仅用当前本地源码重装";
-    }
-    elsif !self!has-git {
-        note "未检测到 git 命令，将直接用当前本地源码重装（不拉取最新）";
-    }
-    else {
-        my $proc = run('git', '-C', $repo-dir, 'pull', '--ff-only', :out, :err);
-        if $proc.exitcode == 0 {
-            say "==> git pull 完成：{$repo-dir}";
-            $did-pull = True;
-        }
-        else {
-            note "git pull 失败（可能本地有未提交改动或分叉），将用当前本地源码重装：\n"
-               ~ ($proc.err.slurp(:close) // '');
-        }
-    }
 
-    # 2) 从本地源码重装（:force 保证覆盖，即便版本号未变也同步最新代码）。
-    self.install-from-dir($repo-dir.IO, :$dry, :force, :$no-test, :$no-native-check);
-    # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
-    self!prune-old-self-versions(:$dry);
+# self-upgrade 各出口共用的收尾提示：① 怎么确认升级生效；② Windows PowerShell 用户
+# 的一次性 PATHEXT 提示。抽出来是因为原先几个方法里各抄一遍（改一处必忘两处）。
+# Windows 提示原先只挂在「就地 pull 工作树」那条路径上，该路径 0.83.0 已删 —— 移到
+# 这里后，所有升级路径的 Windows 用户都能看到（它本质是「装完 raku-pm」的通用提示）。
+method !after-upgrade-hint(Str $how --> Nil) {
     say "";
-    say "✓ raku-pm 已从本地仓库升级（{ $did-pull ?? '已 git pull 最新' !! '使用当前本地源码' }）。";
+    say "✓ {$how}";
     say "  跑 `raku-pm version` 确认 —— 若显示的还是旧版，";
     say "  多半是 PATH 里排在前面的那份没被换掉（见 `raku-pm env`）。";
-
-    # 3) 装完顺手给 PowerShell 用户提个醒：.ps1 wrapper 已写到 target/bin，
-    #    但 Windows 默认 PATHEXT 是 .COM;.EXE;.BAT;.CMD... 不含 .PS1，
-    #    所以 `raku-pm` 仍然会走 .bat 入口，< > & | 这些字符依然会撞 cmd。
-    #    一行命令让 PowerShell 也能用 .ps1：
+    # 装完顺手给 PowerShell 用户提个醒：.ps1 wrapper 已写到 target/bin，
+    # 但 Windows 默认 PATHEXT 是 .COM;.EXE;.BAT;.CMD... 不含 .PS1，
+    # 所以 `raku-pm` 仍然会走 .bat 入口，< > & | 这些字符依然会撞 cmd 的二次解析。
+    # 一行命令让 PowerShell 也能用 .ps1：
     if is-windows() && self!ps1-pathhelp-needed {
         say "";
         say "  ※ Windows PowerShell 用户：";

@@ -2,14 +2,15 @@ use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
 use RakuPM::Repository;
-use RakuPM::Distribution;
 
 # self-upgrade / self-remove 命令的测试。
 #
 # 设计上这两个命令最常踩的坑是：
 #   · self-upgrade 不能依赖「自家账本有没有记录 RakuPM」（zef 装的就不在账本里），
 #     也不能依赖「是否把 RakuPM 发布到了生态索引」（目前没发布，去仓库找必死）；
-#     正确做法是统一从 git 远端拉源码重装（默认 gitee 上游，仓库里跑则 pull 当前仓库）；
+#     正确做法是统一从 git 远端拉源码重装（默认 gitee 上游，--from 可覆盖）。
+#     【0.83.0 起】只剩两条路：本地源码目录（--from-dir）与 git 远端（--from/默认）；
+#     原先「当前在 git 仓库里就就地 pull 当前仓库」那条已删，故不再有对应用例。
 #   · self-remove 误删 / 漏删 —— 所以 --dry 必须真的只报告不落地。
 #
 # 为了离线、确定性：
@@ -29,21 +30,6 @@ END {
         }
         rm($base) if $base.d;
     }
-}
-
-# 把 $*OUT 临时重定向到文件，返回 slurp 后的内容。
-# 用于断言 Client 方法的 say 输出（self-upgrade 的"已是最新"提示）。
-sub capture(&block --> Str) {
-    my $f = $base.add('cap-' ~ $*PID ~ '-' ~ now.Num ~ '.txt');
-    my $fh = $f.open(:w);
-    {
-        my $*OUT = $fh;
-        &block();
-    }
-    $fh.close;
-    my $txt = $f.slurp;
-    $f.unlink;
-    $txt
 }
 
 # =========================================================================
@@ -66,58 +52,20 @@ sub capture(&block --> Str) {
     ok $died, 'self-upgrade --from：无 git 时抛错';
 }
 
-# 2) --from 覆盖 $source：即便 $source 是 git 仓库，显式 --from 也优先走远端
+# 2) 没给 --from / --from-dir → 走默认远端（gitee）；无 git → 明确报错
+#    （证明默认也走「远端」这条需要 git 的路，而不是误报「找不到 RakuPM」）
 {
     %*ENV<RAKUPM_NO_GIT> = '1';
     LEAVE %*ENV<RAKUPM_NO_GIT>:delete;
-    my $src = $base.add('rf-src'); $src.mkdir; $src.add('.git').spurt('');
-    my $c = RakuPM::Client.new(:target($base.add('rf-tgt2')));
-    my $died = False;
-    try {
-        $c.self-upgrade(:source($src.absolute), :from('https://example.com/x/raku-pm.git'));
-        CATCH { default { $died = True; ok .Str.contains('需要 git'),
-                          'self-upgrade：--from 优先于 checkout（走远端分支）'; } }
-    }
-    ok $died, 'self-upgrade：--from 时即便有 checkout 也走远端';
-}
-
-
-# 3) checkout 路径：$source 是 git 仓库、没给 --from → pull 当前仓库 + 本地重装
-{
-    my $src = $base.add('up-git-src'); $src.mkdir; $src.add('.git').spurt('');
-    $src.add('META6.json').spurt(q:to/JSON/);
-{
-  "name": "RakuPM", "version": "0.99.0", "auth": "zef:skyter10086",
-  "description": "t", "license": "Artistic-2.0", "authors": ["t"],
-  "provides": { "RakuPM": "lib/RakuPM.rakumod" }
-}
-JSON
-
-    my $tmp = $base.add('up-git-tgt'); $tmp.mkdir;
-    my $client = RakuPM::Client.new(:target($tmp));
-    my $out = capture { $client.self-upgrade(:source($src.absolute), :dry, :current('0.23.0')) };
-    ok $out.contains('不执行 git pull') || $out.contains('git pull'),
-        'self-upgrade: 检测到 git 仓库 → 走 git 升级分支';
-    ok $out.contains('找不到 RakuPM') === False,
-        'self-upgrade: git 分支不报"找不到 RakuPM"';
-    ok $out.contains('--dry'),
-        'self-upgrade: git 分支的本地重装也尊重 --dry';
-}
-
-# 4) 非 git 目录 + 无 --from，且没有 git → 明确报错（不再误报"找不到 RakuPM"）
-{
-    %*ENV<RAKUPM_NO_GIT> = '1';
-    LEAVE %*ENV<RAKUPM_NO_GIT>:delete;
-    my $plain = $base.add('up-nogit-src'); $plain.mkdir;
     my $tmp   = $base.add('up-nogit-tgt'); $tmp.mkdir;
     my $c     = RakuPM::Client.new(:target($tmp));
     my $died  = False;
     try {
-        $c.self-upgrade(:source($plain.absolute));
+        $c.self-upgrade();
         CATCH { default { $died = True; ok .Str.contains('需要 git'),
                           'self-upgrade: 无 git 时明确报错（需要 git）'; } }
     }
-    ok $died, 'self-upgrade: 无 git 且无 checkout → 抛错';
+    ok $died, 'self-upgrade: 默认远端路径 + 无 git → 抛错';
 }
 
 # =========================================================================

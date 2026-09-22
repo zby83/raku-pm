@@ -106,8 +106,8 @@ sub raku-pm-version(--> Str) {
 }
 
 # raku-pm 当前这份是否来自某个 git 仓库？返回仓库根目录（绝对路径），否则 ''。
-# 开发者自装/自跑 raku-pm 时 self-upgrade 会走这条路径（git pull + 本地重装），
-# 而不依赖是否已把 RakuPM 发布到生态仓库。
+# 目前只有 preflight 用它（它要在 raku-pm 源码仓库里跑）；self-upgrade 自 0.83.0 起
+# 不再依赖它 —— 那条「当前在 git 仓库里就就地 pull 当前仓库」的路径已删除。
 sub raku-pm-git-root(--> Str) {
     my $p = $*PROGRAM.parent;
     for ^12 {
@@ -776,9 +776,7 @@ our sub run-cli(*@args, *%early) is export {
             #                       两阶段自举第二阶段的入口：外层先 clone 到缓存，
             #                       再用缓存里【新版】的 bin 重跑本命令，让新版代码
             #                       自己装自己 —— 避免旧版安装链逻辑装不动新版。
-            #   不传上述两者时：若在 git 仓库里跑就 pull 当前仓库，否则用默认上游。
-            # $src 是当前这份 raku-pm 所属的 git 仓库根目录（开发者从源码跑时）。
-            my $src      = raku-pm-git-root();
+            #   不传上述两者时：从默认上游（gitee）拉取升级。
             my $from     = %opts<from> ~~ Str ?? %opts<from> !! '';
             my $from-dir = %opts<from-dir> ~~ Str ?? %opts<from-dir> !! '';
 
@@ -795,13 +793,8 @@ our sub run-cli(*@args, *%early) is export {
             @passthru.push('--offline')        if offline();
 
             guarded('self-upgrade', {
-            # 具名参数必须写 `source => $src`，不能写 `:$src` 贪省事：
-            # SelfManager.self-upgrade 的形参叫 `:source`，而本机 Rakudo 上
-            # 【方法会静默忽略未知具名参数】（sub 才会报错）。写成 `:$src` 会
-            # 传了个空气 → 帮助里承诺的「在仓库里跑则 pull 当前仓库」那条分支
-            # 永远走不到（实测确认过），开发者的本地提交会被无视、直接去拉上游。
             $client.self-upgrade(:current(raku-pm-version()),
-                                 :dry(?%opts<dry>), source => $src, :$from,
+                                 :dry(?%opts<dry>), :$from,
                                  :$from-dir, :force(?%opts<force>),
                                  :no-test(?%opts<no-test>),
                                  :passthru(@passthru));

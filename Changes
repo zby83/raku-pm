@@ -1,5 +1,32 @@
 # Changes
 
+## 0.83.0 - 2026-09-23
+- **self-upgrade 从三条路径收敛到两条（不兼容变更）**：删掉「当前这份在 git 仓库里 →
+  就地 `git pull` 你的工作树」那条（删 `!upgrade-from-git` 与 `self-upgrade` 的 `:$source`
+  形参）。它与远端路径本就是同一件事的两种取法，且是唯一会改动用户工作树的分支；删后
+  在源码仓库里跑也走默认远端（gitee），行为更可预期。现在只剩：① `--from-dir <目录>`
+  （本地源码目录，也是两阶段自举第二阶段的入口）；② git 远端（`--from <url>` 或默认上游）。
+  注：原先同在这条路上的 `!in-git-repo` **没删**，只是搬到 `Client::Git` ——
+  `install-from-dir` 用它判断本地目录是不是 git 工作树以记录 HEAD 提交号（与 self-upgrade 无关）。
+- 收尾消息去重：把原先在三个方法里各抄一遍的「跑 `raku-pm version` 确认 / Windows
+  PowerShell 的 PATHEXT 一次性提示」抽成 `!after-upgrade-hint(Str $how)`，供
+  `!install-self-from` 与远端回退分支共用。Windows PS1 提示原先只挂在被删的那条路上，
+  现在所有升级路径的 Windows 用户都能看到。
+- CLI：`self-upgrade` 分支去掉 `my $src = raku-pm-git-root()` 与 `source => $src`
+  （`raku-pm-git-root()` 仍被 `preflight` 使用，保留）；`Help` 的 self-upgrade 文案去掉
+  「在 git 仓库里跑则 pull 当前仓库」。
+- 测试：`xt/self-mgmt.t` 删「--from 覆盖 source」与「checkout 走 git 分支」两个场景，
+  并去掉随之为死的 `capture` 助手与已不再使用的 `use RakuPM::Distribution`；
+  `t/named-arg-wiring.t` 删掉「② self-upgrade 的 source 接线」文本级断言（形参已不存在）。
+- 文档：`MANUAL{,.en}.md` 的 self-upgrade 来源优先级改为两条；`nav-map.md` 更新行数与
+  「已简化」标注，并把 0.82.0 漏改的「双 HTTP 后端」一并更正为单后端；`architecture{,.en}.md`
+  的用法行补 `--from-dir`，并修正 role 列表（`Reporter` → `Query`、4 → 5 个 role，含 `Flusher`）；
+  `Repository/Matching.rakumod` 与 `Client.rakumod` 里残留的 `Reporter` 注释改为 `Query`。
+- 不兼容提示：`self-upgrade` 不再有 `source` 语义（该形参已删）；在源码仓库里跑不再自动
+  `git pull` 你的工作树。
+
+- Bump to 0.83.0.
+
 ## 0.82.0 - 2026-09-23
 - **HTTP 层改成单后端，只保留 curl —— 移除可插拔后端机制（不兼容变更）。** 删掉纯 Raku 的
   `HTTP::Tiny` 兜底后端（`lib/RakuPM/HTTP/HTTPTiny.rakumod`）与整套插件化：`%REGISTRY` /

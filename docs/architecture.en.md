@@ -84,8 +84,8 @@ RakuPM::Author            producer side (authoring): works on a distribution dir
         └── refresh               rebuild META6.json's provides from disk
 ```
 
-> `RakuPM::Client` itself is split by responsibility into four roles
-> (`SelfManager` / `Tester` / `Git` / `Reporter`) mixed in via `does`,
+> `RakuPM::Client` itself is split by responsibility into five roles
+> (`SelfManager` / `Tester` / `Git` / `Query` / `Flusher`) mixed in via `does`,
 > so the orchestrator doesn't grow into a thousand-line god class.
 > External behavior is unchanged.
 
@@ -641,7 +641,7 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
   write `uninstall RakuPM` explicitly, so a missing argument can't delete your
   package manager.
 - **Managing raku-pm itself**:
-  - `self-upgrade [--from=<git-url>] [--dry]` — upgrade raku-pm itself.
+  - `self-upgrade [--from=<git-url>] [--from-dir=<dir>] [--dry]` — upgrade raku-pm itself.
     Unlike `upgrade RakuPM`, it does **not** depend on raku-pm being recorded in our
     own ledger (it's often zef-installed, outside our ledger), and it does **not**
     require RakuPM to be published to any ecosystem index (it isn't — looking it up

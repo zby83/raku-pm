@@ -507,10 +507,9 @@ raku-pm self-upgrade --from=<git-url>  # pull from a specific remote
 raku-pm self-upgrade --dry             # preview only
 ```
 
-Source priority:
-1. `--from <url>` — pull from the given git remote
-2. If the running copy lives in a git checkout → `git pull` that repo
-3. Otherwise, pull from the default upstream `https://gitee.com/skyter10086/raku-pm.git`
+Source priority (two paths):
+1. `--from-dir <dir>` — install straight from a local source directory (no clone; also the entry point of the bootstrap's second stage)
+2. git remote — `--from <url>`, or the default upstream `https://gitee.com/skyter10086/raku-pm.git`
 
 After upgrading, old versions are automatically pruned from `site/`, `store/`, and the ledger (only the newest version is kept).
 

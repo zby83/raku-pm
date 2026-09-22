@@ -506,10 +506,9 @@ raku-pm self-upgrade --from=<git-url>  # 从指定远端拉取
 raku-pm self-upgrade --dry             # 仅预览
 ```
 
-来源优先级：
-1. `--from <url>`——从指定 git 远端拉取
-2. 如果运行中的副本位于 git 工作区 → `git pull` 该仓库
-3. 否则从默认上游 `https://gitee.com/skyter10086/raku-pm.git` 拉取
+来源优先级（两条路）：
+1. `--from-dir <目录>`——直接用本地源码目录装（不 clone；也是两阶段自举第二阶段的入口）
+2. git 远端——`--from <url>` 指定，或默认上游 `https://gitee.com/skyter10086/raku-pm.git`
 
 升级完成后，旧版本会自动从 `site/`、`store/` 和账本中修剪（仅保留最新版本）。
 

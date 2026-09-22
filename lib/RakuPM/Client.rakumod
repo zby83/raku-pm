@@ -1018,7 +1018,7 @@ method !dep-satisfied(Str $module, Str $constraint --> Bool) {
 # $eff 是**已归一化**的版本约束（'' / '>=1.0' / '= 1.2.3'），由调用方算好：
 # 「--version 精确版优先于约束串」这条优先级只在一处写，别在这里再写一遍。
 #
-# 【为什么放在 Client 而不是各 role】fetch（Git role）与 depends（Reporter role）
+# 【为什么放在 Client 而不是各 role】fetch（Git role）与 depends（Query role）
 # 都要用它。各写一份就会漂移 —— 本项目在 Fs / Ledger / Distribution 上已经反复
 # 吃过这个亏。挑不到就 die：对调用方来说这是「查不到」，不是「可忽略」。
 method !resolve-dist-for-spec(Str $spec, Str $eff = '' --> Hash) {
