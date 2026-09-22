@@ -19,7 +19,7 @@ use Test;
 # q:to 是非插值 heredoc，源里的 \\ 即字符串里的两个反斜杠，正好对应线上输出。
 my $la-output = q:to/OUT/;
 # expected: $["file t\12-context.rakutest, line 18, message yàsu"]
-#      got: $["file C:\\Users\\Admin\\.raku-pm\\cache\\dist\\zef\\Log-Async\\0.0.17\\Log-Async-0.0.17\\lib\\Log\\Async.rakumod (Log::Async), line 81, message yàsu"]
+#      got: $["file C:\\Users\\user\\.raku-pm\\cache\\dist\\zef\\Log-Async\\0.0.17\\Log-Async-0.0.17\\lib\\Log\\Async.rakumod (Log::Async), line 81, message yàsu"]
 OUT
 
 # 在 Windows 上识别为已知失败；其它平台恒 False（sub 内部已用 is-windows() 门控，
@@ -33,7 +33,7 @@ is is-known-windows-test-failure('Log::Async', '12-context.rakutest', $la-output
 # 兼容性：理想单反斜杠形态也应识别（防未来有人把夹具改回单反斜杠时漏测）
 my $la-output-single = q:to/OUT/;
 # expected: $["file t\12-context.rakutest, line 18, message yàsu"]
-#      got: $["file C:\Users\Admin\.raku-pm\cache\dist\zef\Log-Async\0.0.17\Log-Async-0.0.17\lib\Log\Async.rakumod (Log::Async), line 81, message yàsu"]
+#      got: $["file C:\Users\user\.raku-pm\cache\dist\zef\Log-Async\0.0.17\Log-Async-0.0.17\lib\Log\Async.rakumod (Log::Async), line 81, message yàsu"]
 OUT
 is is-known-windows-test-failure('Log::Async', '12-context.rakutest', $la-output-single),
    is-windows(),

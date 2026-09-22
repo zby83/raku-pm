@@ -1,5 +1,19 @@
 # Changes
 
+## 0.75.1 - 2026-09-22
+
+- **发布前审计补漏：清掉发布包里最后的个人痕迹**（0.75.0 的 sdist 内容级扫描发现）：
+  - `t/builder-quote.t` / `t/known-test-failure.t` / `t/known-failure-nojson.t` /
+    `lib/RakuPM/Builder.rakumod` 里的 `C:\Users\Admin\` → `C:\Users\user\`（共 10 处）。
+    **只换用户名、反斜杠数量一字不动** —— 那几个夹具是 `is-known-windows-test-failure`
+    的测试数据，其「单/双反斜杠形态」正是 0.36.16 线上漏匹配事故的回归锚点，
+    动它必须原样保留转义形态（改完 `t/known-test-failure.t` 等三个测试全绿即证）。
+  - `Changes` 里 0.74.1 那条「清理用户名痕迹」的说明本身又把待清理的原始用户名写了
+    出来 —— 等于换个方式把它发到公开生态。改写为中性描述（`/home/<user>` 之类），
+    语义不变、不再出现该字符串。
+  - 复核：全仓 `zby`/`Zby` 与 `Users\Admin` 残留 **0 处**。
+- 版本纪律：0.75.0 → **0.75.1**（patch：清理 / 无行为变更）。
+
 ## 0.75.0 - 2026-09-22
 
 - **新增 `.distignore` 自定义排除清单**（`RakuPM::Author`）：0.74.1 的隐藏项过滤只挡
@@ -41,8 +55,8 @@
   这个本地锁文件，属于本地状态、不该进发布包）。
 - **新增 `LICENSE`（Apache License 2.0 全文）**：`META6.json` 的 `license` 由 `Artistic-2.0`
   改为 `Apache-2.0`（此前声明了 license 却一直没有 LICENSE 文件）。
-- **清理个人用户名痕迹**：`zby` / `Zby` → 中性占位（路径 `/home/zby`→`/home/user`、
-  `/Home/Zby`→`/Home/User`；中文注释「zby 的 X 现场」→「用户的 X 现场」），涉及
+- **清理个人用户名痕迹**：历史文档与注释里遗留的个人路径 / 用户名一律换成中性占位
+  （`/home/<user>`、`/Home/<User>`、`<user> 的 X 现场` 之类），涉及
   `Changes` / `docs/architecture.md`(与 `.en.md`) / `CODEBUDDY.md` /
   `lib/RakuPM/{Builder,Installer}.rakumod` / `t/builder-quote.t` / `xt/rollback-restore.t`。
 - 测试：`t/author-dist.t` 增场景 6（4 断言）——断言 `.workbuddy/` / `.workflow/` /

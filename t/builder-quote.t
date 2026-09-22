@@ -6,7 +6,7 @@ use RakuPM::Builder;
 #
 # 背景（实测钉死的 bug）：
 #   原实现只把 ' 转成 \'，不处理反斜杠。于是路径【以反斜杠结尾】时
-#   （C:\Users\Admin\、盘符根 C:\），末尾的 \ 与收尾的 ' 连成 \' ——
+#   （C:\Users\user\、盘符根 C:\），末尾的 \ 与收尾的 ' 连成 \' ——
 #   被解析成转义的引号，字符串没闭合，生成的 -e 代码直接编译失败
 #   （实测 exit=1 / ===SORRY!===）。Windows 路径必然含 \，所以是必现。
 #   修法：先把 \ 转义成 \\，再把 ' 转义成 \'（顺序不能反）。
@@ -26,7 +26,7 @@ sub q(Str $p --> Str) { &quote($builder, $p) }
     my $q  = chr(39);
 
     # 反斜杠必须被双写（否则末尾反斜杠会吃掉收尾引号）
-    is q("C:\\Users\\Admin\\"), "C:\\\\Users\\\\Admin\\\\" .subst('\\\\', $bs x 2, :g),
+    is q("C:\\Users\\user\\"), "C:\\\\Users\\\\user\\\\" .subst('\\\\', $bs x 2, :g),
        '反斜杠被双写（含结尾反斜杠）';
 
     # 单引号被转义成 \'
@@ -43,8 +43,8 @@ sub q(Str $p --> Str) { &quote($builder, $p) }
 # ---------- 2. 端到端：把转义结果放进 Raku 代码，能编译且值不变 ----------
 # 这是真正的验收标准 —— 转义对不对，编译器说了算。
 for (
-    "C:\\Users\\Admin\\",            # 结尾反斜杠（原实现在这里炸）
-    "C:\\Users\\Admin",              # 普通 Windows 路径
+    "C:\\Users\\user\\",            # 结尾反斜杠（原实现在这里炸）
+    "C:\\Users\\user",              # 普通 Windows 路径
     "C:\\path\\with'single",         # 含单引号
     '/home/user/pkg',                 # 普通 Unix 路径
     'C:\\',                          # 盘符根
@@ -66,7 +66,7 @@ for (
     my $q-ch = chr(39);
     sub old-quote(Str $p --> Str) { $p.trans([$q-ch] => [chr(92) ~ $q-ch]) }
 
-    my $path = "C:\\Users\\Admin\\";
+    my $path = "C:\\Users\\user\\";
     my $code = "my \$x = '" ~ old-quote($path) ~ "'; print \$x;";
     my $proc = run('raku', '-e', $code, :out, :err);
     ($proc.out.slurp(:close) // '') if $proc.out;

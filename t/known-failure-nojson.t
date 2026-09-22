@@ -16,7 +16,7 @@ my $*DISTRO = Distro.new(:name('win32'));   # 模拟原生 Windows
 
 my $la-output = q:to/OUT/;
 # expected: $["file t\12-context.rakutest, line 18, message yàsu"]
-#      got: $["file C:\\Users\\Admin\\.raku-pm\\cache\\dist\\zef\\Log-Async\\0.0.17\\Log-Async-0.0.17\\lib\\Log\\Async.rakumod (Log::Async), line 81, message yàsu"]
+#      got: $["file C:\\Users\\user\\.raku-pm\\cache\\dist\\zef\\Log-Async\\0.0.17\\Log-Async-0.0.17\\lib\\Log\\Async.rakumod (Log::Async), line 81, message yàsu"]
 OUT
 
 is is-known-windows-test-failure('Log::Async', '12-context.rakutest', $la-output),
