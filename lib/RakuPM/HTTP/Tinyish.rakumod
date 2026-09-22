@@ -3,10 +3,8 @@ use HTTP::Tinyish;
 
 # RakuPM::HTTP::Tinyish — 用 HTTP::Tinyish（底层走系统 curl）发请求。
 #
-# 这是 raku-pm 的【首选】内置 HTTP 后端：curl 对 TLS / 代理（含 HTTPS 走代理的
-# CONNECT 隧道）支持最稳，能拉通那些纯 Raku 的 HTTP::Tiny 在「代理拦截 TLS」环境下
-# 会报 status=599 / sslv3 alert handshake failure 的源。失败（success=False 或
-# 非 2xx/304）一律 die，由门面统一做重试 / 多后端回退。
+# 这是 raku-pm 的【唯一】HTTP 后端：curl 对 TLS / 代理（含 HTTPS 走代理的
+# CONNECT 隧道）支持最稳。失败（success=False 或非 2xx/304）一律 die，由门面统一做重试。
 #
 # 与已删除的自管 curl 子进程（旧 Curl.rakumod，曾因 run() 管道句柄泄漏挂死）不同，
 # 这里整个网络由成熟依赖 HTTP::Tinyish 自己管理子进程生命周期，raku-pm 不碰 run()，

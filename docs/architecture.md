@@ -123,32 +123,28 @@ RakuPM::Author            生产侧（作者侧）：面向【一个发行版目
 
 剩下的启动开销 ＝ raku 启动 + 首次模块加载的固定成本，属不可消除项。
 
-## HTTP 层：双后端（curl 优先 + 纯 Raku 兜底）
+## HTTP 层：单后端（curl）
 
 网络请求全部走 `RakuPM::HTTP` 门面，后端实现 `RakuPM::HTTP::Backend` 这个 role：
 
-| 后端 | 底层 | 位置 | 说明 |
-|---|---|---|---|
-| `tinyish` | HTTP::Tinyish（系统 curl） | 默认第一 | TLS / 代理（含 HTTPS 走代理的 CONNECT）最稳，`timeout` 会变成 curl 的 `--max-time` |
-| `httptiny` | HTTP::Tiny（纯 Raku） | 兜底 | 无外部进程；**客户端自身没有可用超时**（它的 `timeout` 选项从未被读取），由本后端在调用侧自己加闸 |
+| 后端 | 底层 | 说明 |
+|---|---|---|
+| `RakuPM::HTTP::Tinyish` | HTTP::Tinyish（系统 curl） | **唯一后端**。TLS / 代理（含 HTTPS 走代理的 CONNECT）最稳，`timeout` 会变成 curl 的 `--max-time` |
 
-顺序可用 `RAKUPM_HTTP_BACKEND`（逗号串）覆盖，也可以
-`RakuPM::HTTP.register-backend('myclient', MyClient)` 注册自己的实现。
-**某个后端加载不了会自动回落到下一个** —— 源码直跑而机器上没装 HTTP::Tinyish 时靠这条兜住。
+【0.82.0 起单后端】曾同时带一个纯 Raku 的 `HTTP::Tiny` 兜底后端 + 自动回退顺序 +
+可插拔注册表（`RAKUPM_HTTP_BACKEND` / `register-backend`），现已整体移除 —— 那份
+「插件化」对单机教学场景收益低、维护面大，且 `post-form` / `post-json`（上传 / 登录）
+本来就是直接调 curl，统一到 curl 一条路径反而更简单。测试若需替身，用构造器
+`:backend` 注入一个实现了 `RakuPM::HTTP::Backend` 的假后端即可（见 `t/http-debug.t`）。
 
-写新后端时两个已经踩过的坑，务必避开：
+写 / 改后端时两个已经踩过的坑，务必避开：
 
-- **请求头要传给 `.get()`，不能塞进 `.new()`**。两个客户端的构造选项都叫
+- **请求头要传给 `.get()`，不能塞进 `.new()`**。HTTP::Tinyish 的构造选项叫
   `default-headers`，`.new(headers => …)` 会被静默丢弃 —— 曾经因此 `If-None-Match`
   从未真正发出，索引的 ETag / 304 增量更新（TTL 过期后的条件 GET）完全空转，
   每次都全量重下 10~18MB。
 - **超时选项名**：Tinyish 是 `timeout`（不是 `max-time`）。写错等于没设超时，
   链路一停流就无限挂（Windows 与 WSL 表现一致，与平台无关）。
-- **HTTP::Tiny 没有超时，得自己加闸**：`HTTPTiny` 把每个请求丢进线程、轮询等待，
-  超过 `max-time` 就抛错让门面重试 / 回落。被放弃的那个线程杀不掉（卡在 socket
-  读上，Raku 没有线程取消），会挂到进程退出 —— 实测不影响进程正常退出，但写测试
-  时要注意：留一个永不响应的连接会让**测试进程**在退出时挂住，所以相关用例用的是
-  「响应很慢」而不是「永不响应」的假服务器。
 
 ## 安装流程（五阶段）
 

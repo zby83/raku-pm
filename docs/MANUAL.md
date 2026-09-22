@@ -85,7 +85,6 @@ RakuPM 可以：
 |----|------|
 | `JSON::Fast` | JSON 解析/生成 |
 | `HTTP::Tinyish` | HTTP 客户端（系统 curl 后端） |
-| `HTTP::Tiny` | HTTP 客户端（纯 Raku 后备） |
 | `URI` | URI 解析 |
 
 > MD5 由纯 Raku 实现（`RakuPM::MD5`），因此不需要生态依赖来做内容摘要。
@@ -1001,12 +1000,14 @@ raku-pm install Foo --no-test             # 完全不跑测试
 
 ## 16. HTTP 层
 
-所有网络流量通过 `RakuPM::HTTP` 门面，由后端执行实际请求：
+所有网络流量通过 `RakuPM::HTTP` 门面，由**唯一**后端执行实际请求：
 
 | 后端 | 底层 | 说明 |
 |------|------|------|
-| `tinyish`（优先） | HTTP::Tinyish（系统 curl） | 最佳 TLS/代理支持 |
-| `httptiny`（后备） | HTTP::Tiny（纯 Raku） | 无外部进程；自定义超时实现 |
+| `RakuPM::HTTP::Tinyish` | HTTP::Tinyish（系统 curl） | 唯一后端；最佳 TLS/代理支持 |
+
+> 0.82.0 起为**单后端**：原先还有一个纯 Raku 的 `HTTP::Tiny` 兜底后端，以及
+> `RAKUPM_HTTP_BACKEND` / `register-backend` 那套可插拔机制，现已移除。
 
 ### 功能
 
@@ -1015,20 +1016,6 @@ raku-pm install Foo --no-test             # 完全不跑测试
 - **条件 GET**，使用 `ETag` / `If-None-Match`（304 重用缓存）
 - **调试可观测性**，通过 `RAKUPM_HTTP_DEBUG`
 - **分块上传**，用于生态发布
-
-### 覆盖后端
-
-```bash
-RAKUPM_HTTP_BACKEND=tinyish,httptiny   # 逗号分隔，按顺序尝试
-```
-
-或注册自定义后端：
-
-```raku
-RakuPM::HTTP.register-backend('myclient', MyClient);
-```
-
-如果某个后端加载失败，门面会自动降级到下一个。
 
 ---
 
@@ -1193,7 +1180,6 @@ RAKUPM_HTTP_DEBUG=1 raku-pm <命令>    # HTTP 请求/响应详情
 | `RAKUPM_OFFLINE` | 离线模式（`1`/`true`/`yes`/`on`） | （关闭） |
 | `RAKUPM_NO_COLOR` | 禁用颜色输出 | （关闭） |
 | `NO_COLOR` | 禁用颜色（行业标准） | （关闭） |
-| `RAKUPM_HTTP_BACKEND` | HTTP 后端覆盖（逗号分隔） | `tinyish,httptiny` |
 | `RAKUPM_HTTP_DEBUG` | HTTP 调试日志 | （关闭） |
 | `RAKUPM_INDEX_TTL` | 索引缓存 TTL | （可配置） |
 | `RAKUPM_LOCK_TIMEOUT` | 跨进程锁超时（秒） | 600 |
@@ -1305,7 +1291,7 @@ lib/RakuPM/Client.rakumod  编排器（协调所有其他模块）
 lib/RakuPM/Resolver.rakumod 依赖解析器
 lib/RakuPM/Installer.rakumod Store → CUR 激活
 lib/RakuPM/Repository/     可插拔仓库后端
-lib/RakuPM/HTTP/           双后端 HTTP 层
+lib/RakuPM/HTTP/           单后端 HTTP 层
 lib/RakuPM/UI.rakumod      终端显示（颜色、表格、CJK 对齐）
 lib/RakuPM/Version.rakumod Semver 解析与比较
 lib/RakuPM/Spec.rakumod    安装规格串解析器

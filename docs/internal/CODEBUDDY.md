@@ -17,7 +17,7 @@ raku -Ilib bin/raku-pm.raku <command> [args]     # 如 list / installed / search
 raku -Ilib bin/raku-pm.raku help
 ```
 
-装成命令：`zef install .`（Windows 下得到 `raku-pm.exe`）。依赖：`zef install --deps-only .`（JSON::Fast / HTTP::Tiny / URI）。
+装成命令：`zef install .`（Windows 下得到 `raku-pm.exe`）。依赖：`zef install --deps-only .`（JSON::Fast / HTTP::Tinyish / URI）。
 
 测试（**一律走回归门禁脚本**，本地与 CI 共用同一条代码路径）：
 
@@ -122,7 +122,7 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 | `RAKUPM_TARGET` | 安装根（store/site/git-cache/锁文件） | `~/.raku-pm` |
 | `RAKUPM_REPO` | 本地仓库根（**调用级**，显式指定会覆盖配置里存的 local 路径） | `.` |
 | `RAKUPM_ECOSYSTEM` | 生态索引兜底（逗号/分号分隔多个，URL 或别名） | zef |
-| `RAKUPM_REPOS_FILE` / `RAKUPM_INDEX_TTL` / `RAKUPM_HTTP_BACKEND` | 仓库配置文件 / 索引缓存 TTL / HTTP 后端顺序（默认 `tinyish,httptiny`） | — |
+| `RAKUPM_REPOS_FILE` / `RAKUPM_INDEX_TTL` | 仓库配置文件 / 索引缓存 TTL | — |
 | `RAKUPM_NO_LOCK` / `RAKUPM_LOCK_FILE` / `RAKUPM_LOCK_TIMEOUT` | 写锁相关。`RAKUPM_NO_LOCK` 是**用户**逃生舱（设了就跳过锁，别写进自动化） | — |
 | `RAKUPM_LOCK_TOKEN` | **内部**：持锁进程给子进程下的锁凭证（见下「锁凭证」），不手工设置 | — |
 | `RAKUPM_RAKU` / `RAKUPM_TAR` / `RAKUPM_NO_GIT` / `RAKUPM_DEBUG` | 子进程与外部命令覆盖 | — |
@@ -133,7 +133,7 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 ## 扩展点
 
 - `RakuPM::Repository`（role，`lib/RakuPM/Repository.rakumod`）：实现 `find-providers` / `all-distributions` / `available-versions` / `fetch-distribution` / `source-dir-for` / `id`；`versions-providing` 有基于 `available-versions` 的默认实现。`t/resolve-provides.t` 对「扫索引快路径」和「role 通用兜底」跑同一组断言，新增实现要过这两套。
-- `RakuPM::HTTP::Backend`（role）：`get-text` / `download` / `get-text-conditional`（`ConditionalResponse` 也在这个文件里）。`RakuPM::HTTP` 是门面，维护 `%REGISTRY`（0.36.16 起注册 `tinyish`（HTTP::Tinyish，底层 curl）与 `httptiny`（纯 Raku），默认顺序 tinyish 优先；0.36.14 曾删掉自管的 curl 子进程后端），按 `@.order` 依次尝试 + 指数退避重试（±25% 抖动），**某个后端加载不了会回落到下一个**。**请求头（如 `If-None-Match`）必须传给 `.get()`，不能塞进 `.new()`** —— 见《踩坑清单》。
+- `RakuPM::HTTP::Backend`（role）：`get-text` / `download` / `get-text-conditional`（`ConditionalResponse` 也在这个文件里）。`RakuPM::HTTP` 是门面，**0.82.0 起单后端**（`RakuPM::HTTP::Tinyish`，底层系统 curl）：门面持一个后端实例（首次用到懒建；测试可用构造器 `:backend` 注入替身），加指数退避重试（±25% 抖动）。原先的 `%REGISTRY` / `@.order` / `RAKUPM_HTTP_BACKEND` / `register-backend` / 「加载失败自动回退」已全部移除。**请求头（如 `If-None-Match`）必须传给 `.get()`，不能塞进 `.new()`** —— 见《踩坑清单》。
 
 ## 测试约定
 
@@ -329,11 +329,11 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 - **Distribution 字段漏传（同一类错误犯过三次）**：新增「依赖类字段」要**六处同步**（`Distribution`、Ecosystem.fetch-distribution、Git 两分支、`Client.!ensure-*-deps`、CLI 开关）；能 `from-meta-file` 就别手工 `Distribution.new(...)` 挑字段（漏 `builder` / `build-depends` 会让构建阶段被整个跳过，且症状表现为 GDBM 那种「资源找不到」，极难联想）；`depends` 可能是 Array 或 Hash，取嵌套键前先 `~~ Hash`；`Git.!distribution-from-git` 重建 Distribution 时曾把 git-deps / native-libs / resources / build-depends 全丢了。
 - **Local 仓库 `!index` 只扫 `$!root.dir.grep(*.d)`**：不能拿 `RAKUPM_REPO=<发行版根目录>` 当代餐（发行版的 META6.json 就在自己根目录，扫不到）。要装当前目录用 `install .`。
 - **`repos add` 传目录必须识别成 `local` 并存绝对路径**：旧版存成 `{type:'ecosystem', url:'./repo'}` 不报错，但之后当 JSON 索引去 HTTP 拉，必失败 —— 静默坑。`local:.` 的相对路径是刻意跟随 cwd 的，用户 add 的不该漂移。
-- **HTTP 现状**：默认注册 `tinyish`（HTTP::Tinyish，底层 curl，0.36.16 起为首选）+ `httptiny`（纯 Raku 兜底）。沙箱里 `HTTPS_PROXY` 会让 HTTP::Tiny 报 `status=599` / `sslv3 alert handshake failure`（它不做 HTTPS-over-proxy 的 CONNECT 隧道）—— **这是环境产物不是代码 bug**，真机直连正常。
+- **HTTP 现状**：单后端 `RakuPM::HTTP::Tinyish`（HTTP::Tinyish，底层系统 curl）。0.82.0 起移除了纯 Raku 的 `HTTP::Tiny` 兜底后端与 `RAKUPM_HTTP_BACKEND` / `register-backend` 可插拔机制；测试要替身用构造器 `:backend` 注入。沙箱里 `HTTPS_PROXY` 会让请求报 `status=599` / `sslv3 alert handshake failure`（不带 CONNECT 隧道的客户端如此）—— **这是环境产物不是代码 bug**，真机直连正常。
 - **请求头塞进 `.new()` 会被静默丢弃（条件 GET 曾因此完全失效）**：`HTTP::Tiny.new(headers => {...}).get($url)` 发出的请求里**没有** `If-None-Match`；HTTP::Tiny 的构造选项叫 `default-headers`，请求头要传给 `request/get`：`HTTP::Tiny.new(...).get($url, headers => {...})`。`HTTP::Tinyish` 完全同款（实测一样丢）。本地起 socket 服务器抓请求头即可复现 —— 后果是 ETag/304 增量更新形同虚设，TTL 一过就全量重下 zef 9.8MB + cpan 2.6MB + rea 18MB。
 - **HTTP::Tinyish 的超时选项叫 `timeout`，不是 `max-time`**：内省 `HTTP::Tinyish::Curl` 属性为 `$!async $!curl $!timeout $!max-redirect $!agent %!default-headers $!verify-ssl`。实测（本地 accept 但不应答的假服务器）：`new(max-time => 3)` **59s 仍不返回**；`new(timeout => 3)` 3.1s 返回 `status=599`。给它传 `max-time` 等于没设超时。
-- **HTTP::Tiny 0.2.6 自己没有超时，靠 `HTTPTiny.!with-timeout` 在调用侧兜（0.36.21 起）**：它的 `timeout` 只在内部 `my class Handle` 里声明（`has Int $!timeout is built = 180`）且**全文零读取**，也不是 `.new` 的公开选项 —— 连接一停流就会无限等（实测 >400s）。现在每个请求都丢进线程 + 轮询等待，超 `max-time` 抛错让门面重试/回落（`max-time <= 0` = 不限）。**代价：被放弃的线程杀不掉**（卡在 socket 读上，Raku 无线程取消），会挂到进程退出；实测不妨碍正常进程退出，但**会挂住测试进程**，所以 `t/http-wire.t` 用「响应很慢」的假服务器而不是「永不响应」，结尾还会关掉挂起的连接。
-- **HTTP 层的测试盲区**：`t/eco-conditional-get.t` / `xt/http.t` 用**鸭型假 HTTP 直接注入 Ecosystem**（只实现 `get-text` / `get-text-conditional`），只验 Ecosystem 侧逻辑，**从不经过 `HTTPTiny` / `Tinyish` 后端**；`xt/http.t` 对后端的断言只看 `backend-names`（注册表键）与 `order`（配置），**不验后端能否 `require` 成功**。所以「请求头没发出去」「超时没生效」「机器没装 HTTP::Tinyish 时静默回落到 httptiny」这三类问题套件全绿也抓不到。新增 HTTP 行为要补「真走后端 + 本地假服务器」的用例：抓请求头断言 `If-None-Match` 真的发出、用挂起服务器断言超时真的生效。
+- **（⚠ 0.82.0 起 HTTPTiny 后端已移除，本条随之作废，保留作历史记录）HTTP::Tiny 0.2.6 自己没有超时，靠 `HTTPTiny.!with-timeout` 在调用侧兜（0.36.21 起）**：它的 `timeout` 只在内部 `my class Handle` 里声明（`has Int $!timeout is built = 180`）且**全文零读取**，也不是 `.new` 的公开选项 —— 连接一停流就会无限等（实测 >400s）。当时每个请求都丢进线程 + 轮询等待，超 `max-time` 抛错让门面重试/回落（`max-time <= 0` = 不限）。**代价：被放弃的线程杀不掉**（卡在 socket 读上，Raku 无线程取消），会挂到进程退出；实测不妨碍正常进程退出，但**会挂住测试进程**，所以 `t/http-wire.t` 用「响应很慢」的假服务器而不是「永不响应」。（现单后端 Tinyish 自带 `timeout`，无此问题。）
+- **HTTP 层的测试盲区**：`t/eco-conditional-get.t` / `xt/http.t` 用**鸭型假 HTTP 直接注入 Ecosystem**（只实现 `get-text` / `get-text-conditional`），只验 Ecosystem 侧逻辑，**从不经过 `Tinyish` 后端**。所以「请求头没发出去」「超时没生效」这类问题套件全绿也抓不到。新增 HTTP 行为要补「真走后端 + 本地假服务器」的用例（见 `t/http-wire.t`）：抓请求头断言 `If-None-Match` 真的发出、用挂起服务器断言超时真的生效。
 
 ### 安装 / 资源 / 世代
 

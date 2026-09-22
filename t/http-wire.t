@@ -1,24 +1,22 @@
 use lib 'lib';
 use Test;
 use RakuPM::HTTP;
-use RakuPM::HTTP::HTTPTiny;
 use RakuPM::HTTP::Backend;
 
-# 钉死三个「后端 ↔ HTTP 客户端 / 语言行为不匹配」的回归（都是 0.36.20 修的）：
+# 钉死两个「后端 ↔ HTTP 客户端 / 语言行为不匹配」的回归（都是 0.36.20 修的）：
 #
 #   1) If-None-Match 必须真的出现在【请求头】里。曾经把 headers 塞进 .new()，
-#      而 HTTP::Tiny / HTTP::Tinyish 的构造选项叫 default-headers，headers 被
-#      静默丢弃 → 条件 GET 空转，TTL 一过就全量重下 10~18MB 的索引。
-#      只有 .get($url, headers => …) 才会真的发出去。
+#      而 HTTP::Tinyish 的构造选项叫 default-headers，headers 被静默丢弃 →
+#      条件 GET 空转，TTL 一过就全量重下 10~18MB 的索引。只有
+#      .get($url, headers => …) 才会真的发出去。
 #   2) Tinyish 的超时必须真的生效。曾经传 max-time（实际选项是 timeout）→
 #      curl 没有 --max-time，链路一停流就无限挂（Windows / WSL 都一样）。
-#   3) 后端加载不了时要【回落到下一个后端】。曾经用 `~~ Failure` 判断 try 的
-#      结果，而本 Rakudo 的 try 失败返回的是 Nil → 守卫永不命中 → 直接崩。
 #
+# 0.82.0 起 HTTP 单后端（curl / Tinyish），故只测这一条路径。
 # 全程走 127.0.0.1 本地假服务器，不触网。端口绑不上（受限沙箱 / CI 无 loopback
 # 监听权限）时整文件 skip —— 不能把 zef install 的测试阶段搞挂。
 
-plan 10;
+plan 4;
 
 sub inm-seen(@seen --> Bool) { so @seen.first({ $_ ~~ /:i 'If-None-Match' / }) }
 
@@ -34,27 +32,34 @@ sub bind-server(Int $from, Int $to) {
 
 my ($sock, $port) = bind-server(18910, 18940) // (Nil, 0);
 unless $sock.defined {
-    skip('无法绑定本地端口（受限环境），跳过线级 HTTP 用例', 10);
+    skip('无法绑定本地端口（受限环境），跳过线级 HTTP 用例', 4);
+    exit 0;
+}
+
+# 单后端要真发请求，必须装有 HTTP::Tinyish（否则整文件 skip —— 线级用例无从测起）。
+unless (try { require RakuPM::HTTP::Tinyish; True }) // False {
+    skip('未安装 HTTP::Tinyish，跳过线级用例', 4);
     exit 0;
 }
 
 # 一个接受循环服务所有用例：
-#   $mode='304' → 回 304 并记录请求头；$mode='200' → 回 200 + hello；
-#   $mode='slow' → 先睡 3s 再回 200（验证调用侧超时，且不留永久卡死的线程）；
-#   $mode='hang' → accept 后永不响应（把 sleep 丢进子线程，接受循环还能继续接）
+#   $mode='304'  → 回 304 并记录请求头；$mode='200' → 回 200 + hello；
+#   $mode='hang' → accept 后不读不答（socket 由 @hangs 持着保持打开 → 客户端会挂住，
+#                  用于验证调用侧超时；不需要另起 sleep 线程，那样会拖住进程退出）
 my $mode = '304';
 my @seen;
 my @hangs;
+my $stop = False;                    # 收尾时置 True + 连一个哨兵连接把 accept 唤醒
 my $server = start {
     while (my $conn = try { $sock.accept }) {
-        if $mode eq 'hang' { @hangs.push($conn); start { sleep 120 }; next }
+        last if $stop;
+        if $mode eq 'hang' { @hangs.push($conn); next }
         my @lines;
         while (my $line = $conn.get) {
             last if $line.chomp eq '';
             @lines.push($line.chomp);
         }
         @seen.push(|@lines);
-        sleep 3 if $mode eq 'slow';
         if $mode eq '304' {
             $conn.print("HTTP/1.1 304 Not Modified\r\n"
                       ~ "ETag: \"v1\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -66,24 +71,9 @@ my $server = start {
     }
 }
 sleep 0.3;
-END { try $sock.close }
 
-# ---------- 1~2) HTTPTiny 的条件 GET ----------
+# ---------- 1~2) 条件 GET：If-None-Match 真的进了请求头 ----------
 {
-    my $be = RakuPM::HTTP::HTTPTiny.new(:max-time(10));
-    my $resp = $be.get-text-conditional("http://127.0.0.1:$port/x", :if-none-match('v1'));
-    sleep 0.3;
-    ok inm-seen(@seen), 'HTTPTiny：If-None-Match 真的出现在请求头里（不能塞进 .new）';
-    ok $resp.not-modified, 'HTTPTiny：304 被识别为「未修改」';
-}
-
-# ---------- 3~4) Tinyish 的条件 GET ----------
-unless (try { require RakuPM::HTTP::Tinyish; True }) // False {
-    skip('未安装 HTTP::Tinyish，跳过 Tinyish 用例', 8);
-    exit 0;
-}
-{
-    @seen = ();
     my $be = RakuPM::HTTP::Tinyish.new(:max-time(10));
     my $resp = $be.get-text-conditional("http://127.0.0.1:$port/y", :if-none-match('v1'));
     sleep 0.3;
@@ -91,17 +81,7 @@ unless (try { require RakuPM::HTTP::Tinyish; True }) // False {
     ok $resp.not-modified, 'Tinyish：304 被识别为「未修改」';
 }
 
-# ---------- 5~6) 后端加载不了 → 回落到下一个后端（不能整个请求崩） ----------
-{
-    $mode = '200';
-    RakuPM::HTTP.register-backend('bogus-nope', 'No::Such::Module');
-    my $h = RakuPM::HTTP.new(:order('bogus-nope,httptiny'), :attempts(1), :base-delay(0.001));
-    my $r = try { $h.get-text("http://127.0.0.1:$port/fallback") };
-    ok $r.defined, '后端加载失败时不崩（要回落到下一个后端，而不是整个请求失败）';
-    is($r // '', 'hello', '回落到的 httptiny 真的把内容取回来了');
-}
-
-# ---------- 7~8) Tinyish 的超时真的生效 ----------
+# ---------- 3~4) 超时真的生效（停流的服务器上 2s 返回，而不是无限挂） ----------
 {
     $mode = 'hang';
     my $t0 = DateTime.now.Instant;
@@ -119,24 +99,11 @@ unless (try { require RakuPM::HTTP::Tinyish; True }) // False {
     is($done ?? $worker.result !! '-', 'err', 'Tinyish：超时后后端按失败处理（不是静默成功）');
 }
 
-# ---------- 9~10) HTTPTiny 的超时（客户端自己没有，靠 !with-timeout 兜） ----------
-# 这里【不】用「永不响应」的服务器：那会留下一个卡在 socket 读上的线程，实测会让
-# 测试进程在退出时挂住（生产倒没事，但套件不能挂）。改成「响应很慢」的服务器 ——
-# 一样能验证超时的闸，而被放弃的那个线程 3s 后会自己读完退出。
-{
-    $mode = 'slow';
-    my $t0 = DateTime.now.Instant;
-    my $worker = start {
-        my $r = try { RakuPM::HTTP::HTTPTiny.new(:max-time(1)).get-text("http://127.0.0.1:$port/slow2"); 'ok' };
-        $r.defined ?? $r !! 'err'
-    };
-    for ^100 { last if $worker.status ~~ Kept; sleep 0.1 }   # 10s 的闸
-    my $elapsed = (DateTime.now.Instant - $t0).round(0.1);
-    my $done    = $worker.status ~~ Kept;
-
-    ok $done && $elapsed < 5, "HTTPTiny：响应过慢时 1s 超时生效（实测 {$elapsed}s，未无限等）";
-    is($done ?? $worker.result !! '-', 'err', 'HTTPTiny：超时后按失败处理（不是静默成功）');
-}
-
-# 收尾：把还挂着的连接关掉，别让遗留线程拖住进程退出
+# 收尾：先把服务器线程从 accept 里唤醒并让它退出，再关掉挂起的连接。
+# 为什么要哨兵连接：Windows 上 close 掉正在 accept 的监听套接字【不保证】唤醒 accept，
+# 服务器线程会一直阻塞、把整个进程吊住（实测能挂 10 分钟以上）。连一个本地连接令
+# accept 立刻返回，循环看到 $stop 即退出。
+$stop = True;
+try { my $c = IO::Socket::INET.new(:host('127.0.0.1'), :port($port), :timeout(2)); $c.close }
 try { .close } for @hangs;
+END { try $sock.close }

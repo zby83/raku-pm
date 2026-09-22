@@ -86,7 +86,6 @@ RakuPM can:
 |---------|---------|
 | `JSON::Fast` | JSON parsing/generation |
 | `HTTP::Tinyish` | HTTP client (system curl backend) |
-| `HTTP::Tiny` | HTTP client (pure-Raku fallback) |
 | `URI` | URI parsing |
 
 > MD5 is implemented in pure Raku (`RakuPM::MD5`), so no ecosystem dependency is needed for content digests.
@@ -1008,12 +1007,14 @@ Env vars: `RAKUPM_TEST_TIMEOUT`.
 
 ## 16. HTTP Layer
 
-All network traffic goes through the `RakuPM::HTTP` facade, which delegates to a backend:
+All network traffic goes through the `RakuPM::HTTP` facade, which delegates to the **single** backend:
 
 | Backend | Under the hood | Notes |
 |---------|---------------|-------|
-| `tinyish` (preferred) | HTTP::Tinyish (system curl) | Best TLS/proxy support |
-| `httptiny` (fallback) | HTTP::Tiny (pure Raku) | No external process; custom timeout implementation |
+| `RakuPM::HTTP::Tinyish` | HTTP::Tinyish (system curl) | the only backend; best TLS/proxy support |
+
+> As of 0.82.0 there is a **single backend**: the pure-Raku `HTTP::Tiny` fallback and the
+> `RAKUPM_HTTP_BACKEND` / `register-backend` pluggable machinery have been removed.
 
 ### Features
 
@@ -1022,20 +1023,6 @@ All network traffic goes through the `RakuPM::HTTP` facade, which delegates to a
 - **Conditional GET** with `ETag` / `If-None-Match` (304 reuses cache)
 - **Debug observability** via `RAKUPM_HTTP_DEBUG`
 - **Multipart upload** for ecosystem publishing
-
-### Overriding the backend
-
-```bash
-RAKUPM_HTTP_BACKEND=tinyish,httptiny   # comma-separated, tried in order
-```
-
-Or register a custom backend:
-
-```raku
-RakuPM::HTTP.register-backend('myclient', MyClient);
-```
-
-If a backend fails to load, the facade falls through to the next one automatically.
 
 ---
 
@@ -1201,7 +1188,6 @@ RAKUPM_HTTP_DEBUG=1 raku-pm <command>  # HTTP request/response details
 | `RAKUPM_OFFLINE` | Offline mode (`1`/`true`/`yes`/`on`) | (off) |
 | `RAKUPM_NO_COLOR` | Disable color output | (off) |
 | `NO_COLOR` | Disable color (industry standard) | (off) |
-| `RAKUPM_HTTP_BACKEND` | HTTP backend override (comma-separated) | `tinyish,httptiny` |
 | `RAKUPM_HTTP_DEBUG` | HTTP debug logging | (off) |
 | `RAKUPM_INDEX_TTL` | Index cache TTL | (configurable) |
 | `RAKUPM_LOCK_TIMEOUT` | Cross-process lock timeout (seconds) | 600 |

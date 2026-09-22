@@ -1,5 +1,29 @@
 # Changes
 
+## 0.82.0 - 2026-09-23
+- **HTTP 层改成单后端，只保留 curl —— 移除可插拔后端机制（不兼容变更）。** 删掉纯 Raku 的
+  `HTTP::Tiny` 兜底后端（`lib/RakuPM/HTTP/HTTPTiny.rakumod`）与整套插件化：`%REGISTRY` /
+  `register-backend` / `backend-names` / 后端顺序 `@.order` / `RAKUPM_HTTP_BACKEND` 环境变量 /
+  「加载失败自动回退下一个」。`RakuPM::HTTP` 现在只持**一个**后端实例（默认首次用到时懒建
+  `RakuPM::HTTP::Tinyish`，底层系统 curl），外加指数退避重试 —— 与 `post-form` / `post-json`
+  （本就直调 curl）统一到 curl 一条路径。
+  - 测试替身改经构造器 `:backend` 注入（原先靠 `register-backend` + `RAKUPM_HTTP_BACKEND` 选后端）。
+- 相应改测试：`t/http-wire.t` 删 HTTPTiny 用例与「回退」用例（只留 Tinyish 的条件 GET + 超时，
+  plan 10→4；并修掉会让进程**永久挂住**的假服务器 accept 线程 —— 收尾加哨兵连接唤醒 accept，
+  实测从挂死 10 分钟+ 降到 ~5s 退出）；`t/http-debug.t` 改用 `:backend` 注入、
+  删后端顺序/覆盖来源/回退类断言（plan 13→9）；`xt/http.t` 删 `backend-names` / `order` 断言、
+  改注入替身。
+- 依赖与声明：`META6.json` 去掉 `HTTP::Tiny` 依赖与 `RakuPM::HTTP::HTTPTiny` provides，
+  description 的「HTTP 客户端插件化」改为「单后端 HTTP 客户端（curl）」。
+- 具名实参白名单：`tools/NamedArgCheck.rakumod` 补 `:host` / `:port`
+  （`IO::Socket::INET.new(:host,:port)` 连客户端 —— `t/http-wire.t` 的哨兵连接用）。
+- 文档：`README{,.en}.md` 依赖列表、`MANUAL{,.en}.md` §16 与依赖/环境变量表、
+  `architecture{,.en}.md` 的 HTTP 章节（删「双后端 / 回退 / HTTP::Tiny 调用侧加闸」段）、
+  `nav-map.md`、`Repository/Ecosystem.rakumod` 注释、内部 `CODEBUDDY.md` 同步。
+- 不兼容提示：`RAKUPM_HTTP_BACKEND` 不再被识别；`RakuPM::HTTP.register-backend` 已移除。
+
+- Bump to 0.82.0.
+
 ## 0.81.0 - 2026-09-23
 - **测试进度改为「按当前文件的用例」显示（配合 0.80.0 的串行测试）。** 串行下同一时刻只跑
   一个文件，故进度行从「第几个文件 / 共几个」改为当前文件的

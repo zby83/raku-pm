@@ -3,12 +3,13 @@ use RakuPM::HTTP;
 use RakuPM::HTTP::Backend;
 use RakuPM::Repository::Ecosystem;
 
-# 验证 RakuPM::HTTP 插件门面：后端顺序 / 重试 / 代理透传 / download / 全失败抛错，
+# 验证 RakuPM::HTTP 单后端门面：重试 / 代理透传 / download / 全失败抛错，
 # 以及 Ecosystem 的索引 TTL（重校验）与「拉取失败回退旧缓存」韧性。
-# 全程用假后端，不触网。
+# 全程用假后端（构造器 :backend 注入），不触网。
+# 0.82.0 起不再有「后端注册表 / 顺序 / 自动回退」，故相关断言已删。
 
 # ---------- 假后端：类级记录调用、可按需失败 N 次后成功、透传 proxy/max-time ----------
-# 注册的是【类型】，门面会 new 一个带 proxy 的实例；调用记到类级 @!CALLS 便于断言。
+# 门面用【注入的实例】；调用记到类级 @!CALLS 便于断言。
 class FakeBackend does RakuPM::HTTP::Backend {
     has Str      $.proxy    = '';
     has Numeric  $.max-time = 120;
@@ -29,44 +30,36 @@ class FakeBackend does RakuPM::HTTP::Backend {
     method fail-times(Int $n --> Nil) { $FAIL = $n; }
 }
 
-# 1) 默认注册表含 tinyish(走 curl) + httptiny，且 tinyish 排在前面（curl 优先，
-#    httptiny 兜底）。curl 由成熟依赖 HTTP::Tinyish 自己子进程，不是旧的自管子进程。
-ok (RakuPM::HTTP.backend-names ⊇ ('tinyish', 'httptiny')),
-   '默认后端已注册 tinyish + httptiny';
-is RakuPM::HTTP.new.order.join(','), 'tinyish,httptiny',
-   '默认顺序 tinyish 优先、httptiny 兜底';
+# 1) 单后端：默认不预建后端实例（首次用到才懒建 curl / Tinyish）
+ok !RakuPM::HTTP.new.backend.defined,
+   '默认不预建后端（懒建 curl/Tinyish）；不再有注册表 / 顺序';
 
-# 2) 注册自定义后端并选中，get-text 返回文本
-RakuPM::HTTP.register-backend('fake1', FakeBackend);
+# 2) 注入替身 → get-text 返回文本
 FakeBackend.reset;
-my $h = RakuPM::HTTP.new(:order('fake1'), :attempts(3), :base-delay(0.001));
+my $h = RakuPM::HTTP.new(:backend(FakeBackend.new), :attempts(3), :base-delay(0.001));
 is $h.get-text('http://x'), 'OK', 'get-text 返回后端文本';
 
 # 3) 重试：首次失败，重试成功
-RakuPM::HTTP.register-backend('fake2', FakeBackend);
 FakeBackend.reset; FakeBackend.fail-times(1);
-my $h2 = RakuPM::HTTP.new(:order('fake2'), :attempts(3), :base-delay(0.001));
+my $h2 = RakuPM::HTTP.new(:backend(FakeBackend.new), :attempts(3), :base-delay(0.001));
 is $h2.get-text('http://x'), 'OK', '首次失败后重试成功';
 is FakeBackend.calls.elems, 2, '重试实际发生了两次调用';
 
 # 4) 全部失败 → get-text 抛错，且尝试次数 = attempts
-RakuPM::HTTP.register-backend('fake3', FakeBackend);
 FakeBackend.reset; FakeBackend.fail-times(99);
-my $h3 = RakuPM::HTTP.new(:order('fake3'), :attempts(2), :base-delay(0.001));
+my $h3 = RakuPM::HTTP.new(:backend(FakeBackend.new), :attempts(2), :base-delay(0.001));
 dies-ok { $h3.get-text('http://x') }, '全部失败抛错';
 is FakeBackend.calls.elems, 2, '尝试次数 = attempts';
 
-# 5) 代理透传
-RakuPM::HTTP.register-backend('fake4', FakeBackend);
+# 5) 代理：后端实例由调用方构造，proxy 直接给替身（门面不再代传）
 FakeBackend.reset;
-my $h4 = RakuPM::HTTP.new(:order('fake4'), :proxy('http://proxy:8080'), :base-delay(0.001));
+my $h4 = RakuPM::HTTP.new(:backend(FakeBackend.new(:proxy('http://proxy:8080'))), :base-delay(0.001));
 $h4.get-text('http://x');
-is FakeBackend.calls[0]<proxy>, 'http://proxy:8080', 'proxy 透传给后端';
+is FakeBackend.calls[0]<proxy>, 'http://proxy:8080', 'proxy 传给后端';
 
 # 6) download 调用后端并写文件
-RakuPM::HTTP.register-backend('fake5', FakeBackend);
 FakeBackend.reset;
-my $h5 = RakuPM::HTTP.new(:order('fake5'), :base-delay(0.001));
+my $h5 = RakuPM::HTTP.new(:backend(FakeBackend.new), :base-delay(0.001));
 my $tmp = ($*TMPDIR // '/tmp').add('rakupm-http-test-' ~ $*PID ~ '.bin');
 $h5.download('http://x', $tmp);
 ok $tmp.e && $tmp.slurp eq 'OK', 'download 写文件';

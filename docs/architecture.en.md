@@ -137,36 +137,32 @@ marginal cost is just **0.020s**.
 
 What remains — raku start plus the first module load — is a fixed, unavoidable cost.
 
-## HTTP layer: two backends (curl first, pure Raku as fallback)
+## HTTP layer: single backend (curl)
 
 All network traffic goes through the `RakuPM::HTTP` facade; a backend implements
 the `RakuPM::HTTP::Backend` role:
 
-| Backend | Under the hood | Position | Notes |
-|---|---|---|---|
-| `tinyish` | HTTP::Tinyish (system curl) | tried first | best TLS/proxy support (incl. HTTPS-over-proxy CONNECT); `timeout` becomes curl's `--max-time` |
-| `httptiny` | HTTP::Tiny (pure Raku) | fallback | no external process; **the client has no working timeout** (its `timeout` option is never read), so the backend adds its own deadline on the calling side |
+| Backend | Under the hood | Notes |
+|---|---|---|
+| `RakuPM::HTTP::Tinyish` | HTTP::Tinyish (system curl) | **the only backend**; best TLS/proxy support (incl. HTTPS-over-proxy CONNECT); `timeout` becomes curl's `--max-time` |
 
-Override the order with `RAKUPM_HTTP_BACKEND` (comma-separated), or register your
-own with `RakuPM::HTTP.register-backend('myclient', MyClient)`.
-**If a backend fails to load, the facade falls through to the next one** — this is
-what saves you when running from source on a machine without HTTP::Tinyish.
+**As of 0.82.0 there is a single backend.** It used to ship a pure-Raku `HTTP::Tiny`
+fallback plus an auto-fallback order and a pluggable registry
+(`RAKUPM_HTTP_BACKEND` / `register-backend`); all of that is gone — the "pluggability"
+had little value for a single-machine teaching tool and a large maintenance surface, and
+`post-form` / `post-json` (upload / login) already shell out to curl directly, so
+collapsing onto one curl path is simply simpler. When a test needs a stand-in, inject one
+via the `:backend` constructor argument (see `t/http-debug.t`).
 
-Two traps already hit in production; avoid them when writing a backend:
+Two traps already hit in production; avoid them when writing / changing a backend:
 
-- **Pass request headers to `.get()`, not to `.new()`.** Both clients spell the
+- **Pass request headers to `.get()`, not to `.new()`.** HTTP::Tinyish spells the
   constructor option `default-headers`; `.new(headers => …)` is silently dropped.
   This once meant `If-None-Match` was never actually sent, so the ETag/304
   conditional refresh did nothing and every TTL expiry re-downloaded 10–18 MB.
 - **The timeout option is `timeout` for Tinyish (not `max-time`).** Getting it wrong
   means no timeout at all: a stalled connection hangs forever (identical on Windows
   and WSL — it is not a platform issue).
-- **HTTP::Tiny has no timeout, so we add one.** `HTTPTiny` runs each request on a
-  thread and polls; past `max-time` it raises so the facade can retry / fall back.
-  The abandoned thread cannot be killed (it blocks on the socket read; Raku has no
-  thread cancellation) and lingers until the process exits — that does *not* stop a
-  normal process from exiting, but it does hang a **test process**, so the test uses a
-  "very slow response" fake server rather than one that never replies.
 
 ## The install pipeline
 

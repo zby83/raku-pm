@@ -347,6 +347,8 @@ my %ALLOWED = %(
     'localhost'    => 'IO::Socket::INET.new(:localhost)',
     'localport'    => 'IO::Socket::INET.new(:localport)',
     'listen'       => 'IO::Socket::INET.new(:listen)',
+    'host'         => 'IO::Socket::INET.new(:host) —— 连客户端（t/http-wire.t 的「哨兵连接」用来唤醒服务器线程的 accept）',
+    'port'         => 'IO::Socket::INET.new(:port) —— 连客户端（同上，t/http-wire.t 哨兵连接）',
 );
 
 # ============ 主入口 ============

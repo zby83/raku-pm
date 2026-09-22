@@ -11,13 +11,12 @@
     "runtime": {
       "requires": [
         "JSON::Fast",
-        "HTTP::Tiny",
         "HTTP::Tinyish",
         "URI"
       ]
     }
   },
-  "description": "一个教学用的 Raku 包管理器：多索引仓库、依赖解析、跨系统本地库(:from<native>)探测、内容寻址存储、锁文件、单版本激活、HTTP 客户端插件化、索引 TTL 与网络重试",
+  "description": "一个教学用的 Raku 包管理器：多索引仓库、依赖解析、跨系统本地库(:from<native>)探测、内容寻址存储、锁文件、单版本激活、单后端 HTTP 客户端（curl）、索引 TTL 与网络重试",
   "license": "Apache-2.0",
   "name": "RakuPM",
   "provides": {
@@ -38,7 +37,6 @@
     "RakuPM::Fs": "lib/RakuPM/Fs.rakumod",
     "RakuPM::HTTP": "lib/RakuPM/HTTP.rakumod",
     "RakuPM::HTTP::Backend": "lib/RakuPM/HTTP/Backend.rakumod",
-    "RakuPM::HTTP::HTTPTiny": "lib/RakuPM/HTTP/HTTPTiny.rakumod",
     "RakuPM::HTTP::Tinyish": "lib/RakuPM/HTTP/Tinyish.rakumod",
     "RakuPM::Help": "lib/RakuPM/Help.rakumod",
     "RakuPM::InstallOptions": "lib/RakuPM/InstallOptions.rakumod",
@@ -83,5 +81,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "0.81.0"
+  "version": "0.82.0"
 }

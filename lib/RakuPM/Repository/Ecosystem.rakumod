@@ -565,5 +565,5 @@ method !tar-exe(--> Str) {
     'tar'
 }
 
-# 注意：HTTP 细节已全部抽到 RakuPM::HTTP 门面（HTTP::Tiny 单后端）；
+# 注意：HTTP 细节已全部抽到 RakuPM::HTTP 门面（单后端：curl/Tinyish）；
 # 本地索引文件由 Ecosystem 直接读 IO::Path，不再内联任何 HTTP / curl 细节。

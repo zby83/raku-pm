@@ -2,53 +2,36 @@ use RakuPM::HTTP::Backend;
 use RakuPM::Net;
 use JSON::Fast;               # post-json 用 to-json 构造 JSON 请求体
 
-# RakuPM::HTTP — 网络层门面（双后端：HTTP::Tinyish 优先 + HTTP::Tiny 兜底 + 重试 + 代理 + TTL）。
+# RakuPM::HTTP — 网络层门面（单后端：HTTP::Tinyish，底层走系统 curl；+ 重试 + 代理 + TTL）。
 #
-# 设计目标（来自对比文档「索引 TTL + 网络重试/代理」与「把 HTTP 客户端抽象成一层」）：
+# 设计目标：
 #
-#   1) 双后端（顺序可配）：
-#      · tinyish  —— 首选。HTTP::Tinyish 底层走系统 curl，TLS / 代理（含 HTTPS 走
-#        代理的 CONNECT 隧道）最稳，能拉通纯 Raku 的 HTTP::Tiny 在「代理拦截 TLS」
-#        环境下会报 status=599 / sslv3 alert handshake failure 的源。
-#      · httptiny —— 兜底。纯 Raku 的 HTTP::Tiny，无外部进程依赖；tinyish 不可用时
-#        （比如机器上没装 curl）仍能发请求。
-#      两者都实现 RakuPM::HTTP::Backend 接口，默认顺序 ('tinyish','httptiny')；
-#      RAKUPM_HTTP_BACKEND 可覆盖（逗号串，如 "tinyish" 或 "httptiny"），
-#      也可在代码里 RakuPM::HTTP.register-backend('myclient', MyClient) 注册自定义实现。
-#      注意：与已删除的自管 curl 子进程（旧 Curl.rakumod，曾因 run() 管道句柄泄漏
-#      挂死）不同，本方案整个网络由成熟依赖 HTTP::Tinyish 自己管子进程，不会重蹈覆辙。
-#   2) 韧性：每一次调用都被 !with-retry 包裹（指数退避 + 抖动），
-#      全部后端失败才抛错；单次请求超时透传 :max-time。
-#   3) 代理：从环境 HTTPS_PROXY/HTTP_PROXY（及小写变体）读取，或构造时 :proxy
-#      传入，透传给后端（HTTP::Tinyish 还会自己读环境代理）。
+#   1) 单后端（curl）：读路径（拉索引 / 下 tar / 条件 GET）全部经 RakuPM::HTTP::Tinyish，
+#      底层是系统 curl —— TLS / 代理（含 HTTPS 走代理的 CONNECT 隧道）最稳。
+#      【0.82.0 起不再有第二后端】：曾同时带一个纯 Raku 的 HTTP::Tiny 兜底 + 自动回退
+#      顺序 + 可插拔注册表（RAKUPM_HTTP_BACKEND / register-backend），但那份「插件化」
+#      对单机教学场景收益低、维护面大，已整体移除。与已删除的自管 curl 子进程（旧
+#      Curl.rakumod，曾因 run() 管道句柄泄漏挂死）不同，这里整个网络由成熟依赖
+#      HTTP::Tinyish 自己管子进程，raku-pm 不碰 run()。
+#      测试若需替身，用构造器 :backend 注入一个实现了 RakuPM::HTTP::Backend 的假后端即可。
+#   2) 韧性：每一次调用都被 !with-retry 包裹（指数退避 + 抖动），最后一击失败才抛错；
+#      单次请求超时透传 :max-time。
+#   3) 代理：从环境 HTTPS_PROXY/HTTP_PROXY（及小写变体）读取，或构造时 :proxy 传入。
 #   4) 门面只管网络：HTTP/HTTPS 之外的地址（本地索引文件）不进本门面，
 #      由调用方（Ecosystem）直接用 IO::Path 读取，零外部进程依赖。
-#
-# 注：后端类名以 Str 形式登记时是【懒加载】——首次用到才 require，避免无谓拉起依赖。
 unit class RakuPM::HTTP;
 
-# 默认注册表：名字 → 模块名（Str，懒加载）或类型（测试里直接注册）
-my %REGISTRY =
-    tinyish  => 'RakuPM::HTTP::Tinyish',
-    httptiny => 'RakuPM::HTTP::HTTPTiny';
-
-has Str      @.order;                             # 后端尝试顺序（BUILD 里归一化）
+has $.backend;                                    # 单个后端实例；未显式注入则首次用到时懒建 Tinyish
 has Str      $.proxy;                             # 代理 URL（空串=不代理）
-has Int      $.attempts   = 3;                     # 每个后端最多重试几次
+has Int      $.attempts   = 3;                     # 最多重试几次
 has Numeric  $.base-delay = 1;                     # 退避基数（秒），第 i 次失败后等 base*2**i
 has Numeric  $.max-time   = 120;                   # 单次请求超时（秒）
 has Bool     $.debug      = False;                 # debug 级日志开关（默认关；详见 !dbg）
 
-# 注册/覆盖一个后端。两种形态都支持：
-#   · $backend 是 Str  → 视作模块名，首次用到时才 require（懒加载）
-#   · $backend 是类型 → 直接使用（测试里注册假后端最方便）
-method register-backend(Str $name, $backend) { %REGISTRY{$name} = $backend }
-method backend-names(--> List) { %REGISTRY.keys.List }
-
-submethod BUILD(:$order, :$proxy, :$attempts, :$base-delay, :$max-time, :$debug) {
+submethod BUILD(:$backend, :$proxy, :$attempts, :$base-delay, :$max-time, :$debug) {
     # 注意：默认值不放签名里（签名默认值在编译期求值，不能前向引用私有方法），
     # 统一在方法体里按「未传则取默认」处理。
-    @!order      = self!coerce-order($order.defined ?? $order !! self!default-order);
+    $!backend    = $backend;      # 仅测试注入替身时才给；生产留空 → 首次用到时懒建 Tinyish
     $!proxy      = ($proxy.defined && $proxy.chars) ?? $proxy !! self!proxy-from-env;
     $!attempts   = $attempts   // 3;
     $!base-delay = $base-delay // 1;
@@ -70,21 +53,6 @@ submethod BUILD(:$order, :$proxy, :$attempts, :$base-delay, :$max-time, :$debug)
     };
 }
 
-# 后端顺序可传 List（['httptiny']）或逗号串（'httptiny'）
-method !coerce-order($o --> List) {
-    return self!default-order unless $o.defined;
-    return $o.split(',').map(*.trim).grep(*.chars).List if $o ~~ Str;
-    return $o.List if $o ~~ Positional;
-    ($o.Str,).List
-}
-
-method !default-order(--> List) {
-    my $e = %*ENV<RAKUPM_HTTP_BACKEND>;
-    return $e.defined && $e.chars
-        ?? $e.split(',').map(*.trim).grep(*.chars).List
-        !! ('tinyish', 'httptiny');
-}
-
 method !proxy-from-env(--> Str) {
     for <HTTPS_PROXY https_proxy HTTP_PROXY http_proxy> {
         return %*ENV{$_} if %*ENV{$_}:exists && %*ENV{$_}.chars;
@@ -101,99 +69,57 @@ method !proxy-from-env(--> Str) {
 # `!with-retry` 的 `  · HTTP 请求失败…` 风格一致，便于肉眼归类。
 #
 # 开的方式（双入口，互不冲突）：① 构造器 :$debug；② 环境变量 RAKUPM_HTTP_DEBUG。
-# 后者让【不改动任何调用点】就能打开排障（用户 / CI 设个环境变量即可），与
-# RAKUPM_HTTP_BACKEND 的覆盖机制同一思路。
+# 后者让【不改动任何调用点】就能打开排障（用户 / CI 设个环境变量即可）。
 method !dbg(Str $msg --> Nil) {
     return unless $!debug;
     note "  · http: {$msg}";
 }
 
-# 打印「这次请求打算走哪些后端」+ 顺序来源。三态：env 覆盖 / 显式指定 / 内置默认。
-# 集中在每个出口入口调一次，避免散落。
-method !dbg-backend-plan(--> Nil) {
-    my $e = %*ENV<RAKUPM_HTTP_BACKEND>;
-    my $suffix = $e.defined && $e.chars
-        ?? "  （覆盖来源：RAKUPM_HTTP_BACKEND={$e}）"
-        !! ( @!order eqv ('tinyish', 'httptiny')
-              ?? "  （默认 tinyish→httptiny）"
-              !! "  （显式指定）" );
-    self!dbg("后端顺序 = [{@!order.join(', ')}]{$suffix}");
+# 当前后端的标签（debug 用）：注入了替身就报它的类名，否则报将要懒建的 Tinyish。
+method !backend-label(--> Str) {
+    $!backend.defined ?? $!backend.^name !! 'RakuPM::HTTP::Tinyish';
 }
 
-# 按名字取出一个后端实例（带 proxy/max-time 配置）。未注册或加载失败返回 Nil。
-method !instance(Str $name) {
-    # 注意：注册的值可能是类型对象（测试直接注册），类型对象在 // 里算「未定义」，
-    # 所以必须用 :exists 判断键是否存在，不能写 %REGISTRY{$name} // ....
-    return Nil unless %REGISTRY{$name}:exists;
-    my $v = %REGISTRY{$name};
-    # $v 三种形态：Str(模块名,懒加载) / 类型(生产里注册,new 一个带配置实例) /
-    # 实例(测试里直接注册,复用)。类型对象在 Raku 里是「未定义」的，用 ~~ Mu:D 区分。
-    my $class = $v ~~ Str ?? do {
-        # 【关键陷阱（0.36.20 修复）】本 Rakudo 里 `try { … }` 失败时返回的是
-        # 【Nil】而不是 Failure（实测：`my $r = try { die "x" }` → $r 是未定义的
-        # Any，`$r ~~ Failure` 为 False）。所以下面那条 `~~ Failure` 守卫根本不
-        # 命中，加载失败时会走到 `Nil.new(...)` 直接抛错 —— 表现是「首选后端
-        # 加载不了时不回落到下一个后端，而是整个请求崩」。例如机器上没装
-        # HTTP::Tinyish 时（源码直跑场景很常见），默认顺序 tinyish,httptiny
-        # 本该回落到 HTTP::Tiny，实际却直接失败。
-        # 让 try 块显式返回 True，用「有没有定义」来区分加载成功 / 失败。
-        my $ok = try { require ::($v); True };
-        return Nil unless $ok.defined;
-        ::($v);
-    } !! $v;
-    return Nil if $class ~~ Failure;       # 兜底：某些 Rakudo 上确实会返回 Failure
-    return Nil unless $class.defined || $class ~~ Mu:U;   # 既不是实例也不是类型对象
-    return $class if $class ~~ Mu:D;       # 已注册的是实例 → 直接复用
-    # 注册的是类型对象 → new 一个带配置的实例。new 失败也当「该后端不可用」，
-    # 让门面回落到下一个，而不是把异常抛给调用方。
+# 取【唯一】后端实例：显式注入的先用；否则首次用到时懒建 Tinyish（带 proxy/max-time）并缓存。
+# 懒加载的意义：只用本地索引、从不联网的路径不必把 HTTP::Tinyish 拉起来。
+# 加载 / 构造失败一律 die —— 单后端没有「回落到下一个」了。
+method !backend-instance() {
+    return $!backend if $!backend.defined;
+    my Str $name = 'RakuPM::HTTP::Tinyish';
+    # 【关键陷阱（0.36.20 实测）】本 Rakudo 里 `try { … }` 失败返回的是【Nil】而不是
+    # Failure（`my $r = try { die "x" }` → $r 是未定义 Any，`$r ~~ Failure` 为 False）——
+    # 所以别用 `~~ Failure` 判加载失败；改用「try 块显式返回 True，看有没有定义」。
+    my $ok = try { require ::($name); True };
+    die "HTTP 后端不可用：无法加载 {$name}（raku-pm 网络层需要系统 curl + HTTP::Tinyish）"
+        unless $ok.defined;
+    my $class = ::($name);
     my $inst = try { $class.new(:proxy($!proxy), :max-time($!max-time)) };
-    return Nil unless $inst.defined;
-    $inst
+    die "HTTP 后端不可用：{$name}.new 失败" unless $inst.defined;
+    $!backend = $inst;    # 缓存实例，别每次请求都重建
+    $inst;
 }
 
 # 【离线硬闸门】三个请求出口的第一行都是 assert-online：离线时直接报错。
 #
 # 为什么放在门面这一层，而不是各调用点自己判断：
-#   · 后端有三个（tinyish / httptiny / 代码注册的自定义后端），调用点也有几处
-#     （拉索引、下 tarball、将来还会有别的）；
+#   · 调用点有几处（拉索引、下 tarball、将来还会有别的）；
 #   · 任何一处忘了判断，行为就变成「离线时偷偷联网」——最难查的一类问题
 #     （用户以为断网了，实际在慢慢超时；CI 以为确定性，实际打到了公网）。
 # 放在这里，漏判会立刻炸出来：吵，但方向明确。
 method get-text(Str $url --> Str) {
     self!dbg("GET {$url}  离线={ offline() ?? 'ON（assert-online 将硬拦，绝不静默联网）' !! 'off' }");
-    self!dbg-backend-plan;
     assert-online("HTTP GET {$url}");
-    for @!order -> $name {
-        self!dbg("尝试后端 {$name}");
-        my $be = self!instance($name);
-        unless $be.defined {
-            self!dbg("后端 {$name} 不可用（加载失败 / 未注册），落到下一个");
-            next;
-        }
-        self!dbg("用后端 {$name} 发请求");
-        return self!with-retry({ $be.get-text($url) });
-    }
-    self!dbg("所有后端都失败：[{@!order.join(', ')}]");
-    die "所有 HTTP 后端都失败，无法获取：$url";
+    my $be = self!backend-instance;
+    self!dbg("用后端 {self!backend-label} 发请求");
+    self!with-retry({ $be.get-text($url) })
 }
 
 method download(Str $url, IO::Path $dest --> Nil) {
     self!dbg("DOWNLOAD {$url}  离线={ offline() ?? 'ON（assert-online 将硬拦）' !! 'off' }");
-    self!dbg-backend-plan;
     assert-online("下载 {$url}");
-    for @!order -> $name {
-        self!dbg("尝试后端 {$name}");
-        my $be = self!instance($name);
-        unless $be.defined {
-            self!dbg("后端 {$name} 不可用（加载失败 / 未注册），落到下一个");
-            next;
-        }
-        self!dbg("用后端 {$name} 下载到 {$dest}");
-        self!with-retry({ $be.download($url, $dest); True });
-        return;
-    }
-    self!dbg("所有后端都失败：[{@!order.join(', ')}]");
-    die "所有 HTTP 后端都失败，无法下载：$url";
+    my $be = self!backend-instance;
+    self!dbg("用后端 {self!backend-label} 下载到 {$dest}");
+    self!with-retry({ $be.download($url, $dest); True });
 }
 
 # 条件 GET：带 If-None-Match 去拉索引，远端未变回 304（调用方复用缓存、跳过下载）。
@@ -202,31 +128,21 @@ method get-text-conditional(Str $url, Str :$if-none-match = ''
                             --> RakuPM::HTTP::ConditionalResponse) {
     self!dbg("条件 GET {$url}{ $if-none-match.chars ?? "  If-None-Match={$if-none-match}" !! '' }"
         ~ "  离线={ offline() ?? 'ON（assert-online 将硬拦）' !! 'off' }");
-    self!dbg-backend-plan;
     assert-online("条件获取 {$url}");
-    for @!order -> $name {
-        self!dbg("尝试后端 {$name}");
-        my $be = self!instance($name);
-        unless $be.defined {
-            self!dbg("后端 {$name} 不可用（加载失败 / 未注册），落到下一个");
-            next;
-        }
-        self!dbg("用后端 {$name} 发条件请求");
-        my $resp = self!with-retry({
-            $be.can('get-text-conditional')
-                ?? $be.get-text-conditional($url, :if-none-match($if-none-match))
-                !! RakuPM::HTTP::ConditionalResponse.new(:status(200), :body($be.get-text($url)))
-        });
-        # 统一「缓存命中」措辞：304 = 命中本地缓存、不重新下载；其余 = 拿到新内容。
-        # 这条口径与 Net.offline() 的「三出口」一致 —— HTTP / 生态索引都经本门面，
-        # 命中缓存即「离线也能用」，git 走的是另一条子进程出口（不在本层）。
-        self!dbg($resp.not-modified
-            ?? "条件获取结果：304 命中本地缓存（Not Modified，复用本地，不重新下载）"
-            !! "条件获取结果：{$resp.status} 有新内容（已下载）");
-        return $resp;
-    }
-    self!dbg("所有后端都失败：[{@!order.join(', ')}]");
-    die "所有 HTTP 后端都失败，无法条件获取：$url";
+    my $be = self!backend-instance;
+    self!dbg("用后端 {self!backend-label} 发条件请求");
+    my $resp = self!with-retry({
+        $be.can('get-text-conditional')
+            ?? $be.get-text-conditional($url, :if-none-match($if-none-match))
+            !! RakuPM::HTTP::ConditionalResponse.new(:status(200), :body($be.get-text($url)))
+    });
+    # 统一「缓存命中」措辞：304 = 命中本地缓存、不重新下载；其余 = 拿到新内容。
+    # 这条口径与 Net.offline() 的「三出口」一致 —— HTTP / 生态索引都经本门面，
+    # 命中缓存即「离线也能用」，git 走的是另一条子进程出口（不在本层）。
+    self!dbg($resp.not-modified
+        ?? "条件获取结果：304 命中本地缓存（Not Modified，复用本地，不重新下载）"
+        !! "条件获取结果：{$resp.status} 有新内容（已下载）");
+    $resp
 }
 
 # 上行请求（raku-pm 唯一的上行路径，其余都是 GET）：multipart/form POST。
