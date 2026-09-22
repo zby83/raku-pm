@@ -478,7 +478,11 @@ Three habits that keep you safe:
 
 - Run tests only via `raku tools/run-suite.raku`: it passes `-I<worktree>/lib` to every
   test and **self-checks** that the chain head really is the worktree, aborting if not
-  (no false green);
+  (no false green). Besides running tests it carries three static gates: **named-argument
+  check**, **docs discipline** (version consistency across three places / provides
+  completeness / bin / Changes) and **personal-trace check** (nothing that ships in the
+  package may contain the local user name or an absolute path — this class of leak
+  recurs in new disguises, so it is pinned as a gate; `--docs-only` runs it in seconds);
 - Run a single file as `raku -Ilib t/<x>.t` (`-I` always comes before `RAKULIB`);
 - To see which copy plain `raku` would use: `raku-pm which RakuPM::Version`
   (it also lists the shadowed ones);

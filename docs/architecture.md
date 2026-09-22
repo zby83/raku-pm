@@ -410,6 +410,9 @@ raku-pm --target=./projB/.raku-env install Foo    # B 项目的，版本可以�
 
 - 跑测试只用 `raku tools/run-suite.raku`：它给每个测试传 `-I<工作树>/lib`，
   并在跑之前**自检**链首确实是工作树，不是就**直接中止**（不产生假绿）；
+  除跑测试外它还带三道静态闸门：**具名实参检查**、**文档纪律校验**（版本号三处一致 /
+  provides 完整性 / bin / Changes）、**个人痕迹检查**（会进发布包的内容里不该出现本机
+  用户名或绝对路径 —— 这类泄漏会「换个写法复发」，故钉成闸门；`--docs-only` 秒级可跑）；
 - 单独跑某个文件用 `raku -Ilib t/<x>.t`（`-I` 永远排在 `RAKULIB` 之前）；
 - 想知道「此刻裸 `raku` 会用哪一份」：`raku-pm which RakuPM::Version`
   （链上多份时会把被遮蔽的都列出来）；

@@ -13,11 +13,11 @@
 # 本脚本是**唯一**的判定口径：本地跑它、CI 跑它，是同一条代码路径。
 #
 # 【用法】
-#   raku tools/run-suite.raku                  # t/ + xt/ + 文档纪律（默认）
+#   raku tools/run-suite.raku                  # t/ + xt/ + 静态检查 + 文档纪律 + 个人痕迹
 #   raku tools/run-suite.raku --no-xt          # 跳过 xt/（网络/重测试）
 #   raku tools/run-suite.raku --only=t         # 只跑 t/
-#   raku tools/run-suite.raku --docs-only      # 只做文档纪律校验（秒级）
-#   raku tools/run-suite.raku --precommit      # 预提交门禁：文档纪律 + 编译暂存文件
+#   raku tools/run-suite.raku --docs-only      # 只做静态检查 + 文档纪律 + 个人痕迹（秒级）
+#   raku tools/run-suite.raku --precommit      # 预提交门禁：上者 + 编译暂存文件
 #   raku tools/run-suite.raku --filter=native  # 只跑文件名含 native 的
 #   raku tools/run-suite.raku --jobs=4         # 并行度（默认 1 = 串行，见下）
 #
@@ -79,16 +79,16 @@ $jobs max= 1;
 # --------------------------------- 小工具 -------------------------------------
 sub usage-text(--> Str) {
     q:to/USAGE/;
-    raku tools/run-suite.raku — raku-pm 本地全量回归 + 静态检查 + 文档纪律校验
+    raku tools/run-suite.raku — raku-pm 本地全量回归 + 静态检查 + 文档纪律 + 个人痕迹检查
 
-      （无参数）        t/ + xt/ + 具名实参检查 + 文档纪律
+      （无参数）        t/ + xt/ + 具名实参检查 + 文档纪律 + 个人痕迹
       --no-xt           跳过 xt/（网络 / 重 / 故意失败的集成测试）
       --no-t            跳过 t/
       --only=t          只跑 t/
       --only=xt         只跑 xt/
-      --docs-only       只做静态检查 + 文档纪律（秒级，适合预提交）
-      --precommit       静态检查 + 文档纪律 + 编译暂存的 .rakumod/bin 文件（快，适合 git hook）
-      --no-docs         不做文档纪律校验
+      --docs-only       只做静态检查 + 文档纪律 + 个人痕迹（秒级，适合预提交）
+      --precommit       静态检查 + 文档纪律 + 个人痕迹 + 编译暂存的 .rakumod/bin 文件（快，适合 git hook）
+      --no-docs         不做文档纪律校验（个人痕迹检查也随之跳过）
       --no-static       不做具名实参检查（tools/check-named-args.raku）
       --filter=SUBSTR   只跑文件名含 SUBSTR 的用例
       --jobs=N          t/ 并发度（默认按 CPU 核数、上限 8；设 1 则完全串行）
@@ -404,6 +404,97 @@ sub check-staged-compile(--> List) {
     @fails.List
 }
 
+# ------------------------------ 个人痕迹检查 ----------------------------------
+#
+# 【为什么需要它 · 血的教训】这类泄漏会以「换个写法再写一遍」的形式复发：
+#   · 0.74.1 清掉了历史文档里的个人用户名；
+#   · 0.75.0 的 Changes 在说明「我清理了那个用户名」时，又把该用户名原样写了进去
+#     —— 语义上是在报告修复，效果上等于换个地方把它发到公开生态；
+#   · 0.75.1 的条目描述「本机用户名 → 中性占位」时，又把本机用户名写了回来。
+# 靠人「发版前记得 grep 一下」不可靠，故钉进门禁 —— 它在 --docs-only / --precommit /
+# 全量门禁三种口径下都会跑。
+#
+# 【本函数里的黑名单不能写字面量】要禁的字符串若在此出现字面量，本文件自己就成了
+# 泄漏源（tools/ 同样会进 sdist）。故一律用 `'a' ~ 'b'` 拼接构造。
+#
+# 扫描范围 = **会进发布包的内容**：跳过 dot 目录（打包层已确认 .git/.precomp/
+# .workbuddy 等不进 sdist）与 blib，并跳过 `.distignore` 里列出的条目 —— 否则
+# 内部文档（CODEBUDDY.md 之类）里的路径会把门禁误报成红。
+sub walk-shipped(IO::Path $d --> List) {
+    return () unless $d.d;
+    my @out;
+    for $d.dir.sort({ .basename }) -> $e {
+        if $e.d {
+            next if $e.basename.starts-with('.') || $e.basename eq 'blib';
+            @out.append(walk-shipped($e));
+        }
+        else {
+            @out.push($e);
+        }
+    }
+    @out.List
+}
+
+sub dist-ignored-entries(--> List) {
+    my $f = $root.add('.distignore');
+    return () unless $f.f;
+    my @out;
+    for $f.lines -> $line {
+        my Str $s = $line.trim;
+        next unless $s.chars;
+        next if $s.starts-with('#');
+        # 行尾注释：`#` 前须有空白（与 .gitignore 同款语义；Author.!dist-ignores 同规则）
+        $s = $s.subst(/ \s+ '#' .* $ /, '').trim;
+        next unless $s.chars;
+        @out.push($s.subst('\\', '/', :g).subst(/^ '.\/' /, '').subst(/\/+$/, ''));
+    }
+    @out.List
+}
+
+sub check-personal-traces(--> List) {
+    my @fails;
+    my $workspace = 'Work' ~ 'Buddy';   # ① 本机工作区根目录名
+    my $legacy    = 'z' ~ 'by';         # ② 历史遗留的短用户名
+    # ③ 中性占位白名单：这些「名字」是技术示例，允许出现在路径里
+    my @neutral = <user User USER username foo bar baz x X tester test me
+                   example sample alice bob someone name public nobody>;
+
+    my @ignores = dist-ignored-entries();
+    my @ext-ok = <md rakumod raku t json yml yaml txt pm ps1 bat sh
+                  gitignore gitattributes distignore>;
+    my @scan = walk-shipped($root).grep(-> IO::Path $f {
+        my Str $rel = rel-str($f);
+        my Bool $ignored = so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
+        !$ignored && ($f.extension (elem) @ext-ok || $f.basename eq 'Changes')
+    }).List;
+
+    my @hit-path; my @hit-legacy; my @hit-user;
+    for @scan -> $f {
+        my Str $text = (try { $f.slurp } // '');
+        next unless $text.chars;
+        my Str $rel = rel-str($f);
+        for $text.lines.kv -> $i, $line {
+            my Int $n = $i + 1;
+            @hit-path.push("{$rel}:{$n}") if $line.contains($workspace);
+            @hit-legacy.push("{$rel}:{$n}") if $line.contains($legacy);
+            for ($line.match(/ 'Users' <[\\\/]>+ (\w+) /, :g) // ()) -> $m {
+                my Str $who = ~$m[0];
+                @hit-user.push("{$rel}:{$n}（Users\\{$who}）") unless $who (elem) @neutral;
+            }
+        }
+    }
+
+    # 注意必须显式 `.List`：`Seq` 不是 Positional，`append` 不会展平它，会把它当
+    # 【单个元素】塞进去（元素 stringify 成内容拼接，空 Seq 就是空串）—— 症状是
+    # 「明明命中 3 处、打印出来却是 3 行空白」。踩过一次，别再省这个 `.List`。
+    my @all;
+    @all.append(@hit-path.map({ "① 本机工作区绝对路径痕迹：{$_}" }).List);
+    @all.append(@hit-legacy.map({ "② 历史遗留用户名痕迹：{$_}" }).List);
+    @all.append(@hit-user.map({ "③ 非中性占位的 Windows 用户名：{$_}" }).List);
+    return @all.List if @all.elems <= 15;
+    @all.head(15).List.push("…另有 {@all.elems - 15} 处（全部：grep -rn 手工确认）");
+}
+
 # ---------------------------------- 主流程 ------------------------------------
 my @failed;
 
@@ -463,6 +554,18 @@ if $do-docs {
     }
     if @*ARGS.grep({ $_ eq '--precommit' }).elems {
         @failed.append(check-staged-compile());
+    }
+
+    say "";
+    say "===== 个人痕迹检查（会进发布包的内容里，不该有本机用户名 / 绝对路径） =====";
+    my @pf = check-personal-traces();
+    if !@pf.elems {
+        say "  ok    没有本机工作区路径 / 历史用户名 / 非中性 Windows 用户名";
+    }
+    else {
+        for @pf -> $m { say "  FAIL  {$m}" }
+        @failed.append("个人痕迹检查（{@pf.elems} 处。改成中性占位：user / foo / tester 之类；"
+                     ~ "路径示例写 C:\\Users\\user\\）");
     }
 }
 
