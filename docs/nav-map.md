@@ -1,0 +1,105 @@
+# raku-pm 上手与排障地图（贡献者速查）
+
+> 目标：让你改代码或排查问题时，**第一眼就知道该打开哪个文件**。
+> 配套详细设计见 `docs/architecture.md`（更密，适合通读）；本文件是「速查表」。
+
+---
+
+## 0. 一句话心智模型
+
+把 raku-pm 想成 **一辆自行车 + 一堆可拆的摩托车附件**：
+
+- **自行车本体（核心链路，每次必走）**：`bin 薄壳 → CLI 派发 → Resolver 解析 → Repository 取包 → Store 缓存 → Installer 装进 site/ → Ledger/Lock 记账`。约 7 个模块，是「装个包」真正需要的全部。
+- **摩托车附件（重型子系统）**：事务/世代回滚、跨进程文件锁、双 HTTP 后端、测试并发+flake 复验、`verify`/`doctor` 诊断、自我升级、作者侧发布、本地库探测。
+
+**你「觉得复杂、不敢动」的根因**：附件太多，且最大的那个模块以前叫 `Reporter` 却装着写命令（名字骗人）。
+
+---
+
+## 1. 改动 X / 出了问题 → 去哪个文件
+
+| 你想改 / 症状 | 文件 | 行数(约) |
+|---|---|---|
+| 命令列表、别名、`help` 文案 | `lib/RakuPM/CliSpec.rakumod` + `lib/RakuPM/Help.rakumod` + `lib/RakuPM/CLI.rakumod`（派发） | 297 / 628 / 975 |
+| 解析 / 依赖 / 版本约束（`Foo:ver<1.0+>`） | `lib/RakuPM/Resolver.rakumod` + `Version` + `Spec` + `Repository/Matching` | 586 / 165 / 130 / 65 |
+| 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`Tinyish`/`HTTPTiny`) + `Repositories` | 569 / 378 / 285 |
+| 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1205 / 162 / 693 |
+| 事务 / 世代回滚 / 账本 | `Installer::Generations` + `Ledger` | 141 / 152 |
+| 测试并发 / 超时 / 进度 / 偶发失败 | `Client/Tester` | 557 |
+| **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1261+ |
+| **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1588 |
+| 清理 / 全清 | `Cleaner` + `Client/Flusher` | 381 / 203 |
+| 锁 / 并发写入 / 子进程令牌 | `FileLock` | 231 |
+| 发布 / 打包 / bump / 登录 | `Author` | 1228 |
+| native 库检测 | `NativeLib` | 503 |
+| 自我升级 | `Client/SelfManager` | 474 |
+| 平台差异（路径/进程/后缀/强杀） | `Platform`（**唯一出处**，别处不准写） | 418 |
+| 启动入口 / 早期旗标 | `bin/raku-pm.raku` + `CLI.run-cli` | 13 |
+| 门禁 / 测试纪律 | `tools/run-suite.raku` + `t/` `xt/` | — |
+
+> **命名约定（0.79.4 起）**：原 `Client::Reporter` 改名 `Client::Query`。
+> 它**只装只读查询 + 诊断 + native 检查**；`uninstall` / `rollback` / `autoremove`
+> 三个写命令已挪回 `Client`（编排器）。所以「改查询去 Query，改写操作去 Client」。
+
+---
+
+## 2. 端到端：`raku-pm install Foo` 走了什么
+
+```
+你敲命令
+  → bin/raku-pm.raku（13 行薄壳，只解析 --target/--offline 早期旗标）
+  → RakuPM::CLI.run-cli 派发到 install
+  → Client 抢跨进程文件锁（FileLock，防并发写坏 store）
+  → 解析仓库配置 + 目标前缀（Repositories / Prefix）
+  → Resolver：找能提供 Foo 的发行版，按约束挑最高版，递归展开依赖 → 拓扑排序
+  → 对每个发行版串行执行：
+       fetch    （Repository 下载 tar → cache/dist）
+       build    （Builder 跑 Build.pm，native 包在此编 .so/.dll）
+       store    （Store 算 MD5 指纹，存进 store/）
+       test     （Tester 跑 t/*.t，默认串行；失败则整树回滚）
+       install  （Installer 交给 CUR::Installation 装进 site/，写 bin wrapper）
+  → 整段包在事务里：成功落一个「世代」，失败回滚到执行前
+  → Ledger 写 installed.json + Lock 写 raku-pm.lock
+  → Query 负责把「计划 / 结果」打印出来（show-* 系列）
+```
+
+**一句话**：核心链路是「解析 → 取 → 存 → 装 → 记」五步；灰色附件全是「让这五步更稳/更快/更可诊断」才套上去的。
+
+---
+
+## 3. 模块分层与「哪些可砍」
+
+| 类别 | 模块 | 对「自行车」是否必要 |
+|---|---|---|
+| 核心链路 5 模块 | Resolver / Repository / Store / Installer / Ledger | ✅ 必留（本体） |
+| 多版本共存（CUR）+ 与 zef 共存 | Installer 内 | ✅ 必留，Raku 包管理命脉 |
+| 平台抽象 | `Platform` | ✅ 必留且已是最佳实践（唯一出处） |
+| 事务 / 世代回滚 | `Installer::Generations` + `Ledger` | ⚠️ 高级但值——半装态是真痛点 |
+| verify / doctor | 在 `Query` | ✅ 值得留，就是「坏了能查」的工具 |
+| 文件锁 | `FileLock` | ⚠️ 防御性，去掉会真损坏 store |
+| 双 HTTP 后端 + 仓库降级 | `HTTP` + `Repository` | 边际低，可只留 curl（tinyish） |
+| 测试并发 + flake 复验 | `Client/Tester` | 边际低，默认串行，可砍大半 |
+| 作者侧 | `Author`（1228 行） | 对装包用户非必要，建议 `raku-pm author ...` 独立命名空间 |
+| NativeLib 检测 | `NativeLib` | 非 native 包用不到，可降级为按需 |
+| self-upgrade 三路径 | `Client/SelfManager` | 对开发者有用，可简化 |
+
+---
+
+## 4. 命令分类（41 个命令里，大多数很便宜）
+
+- **查询 / 诊断（都在 `Query`）**：`list` `which` `why` `depends` `rdepends` `locate` `browse` `info` `store` `doctor` `verify` `search` `list-available` `env` `lock` `generations`。
+- **写操作（都在 `Client`）**：`install` `upgrade` `reinstall` `test` `build` `uninstall` `rollback` `autoremove` `self-upgrade` `publish`（publish 在 `Author`）。
+
+---
+
+## 5. 本地怎么验证改动没搞坏
+
+```bash
+raku tools/run-suite.raku --docs-only     # 秒级：版本号/provides/个人痕迹
+raku tools/run-suite.raku --no-xt         # 跑 t/ 全量（不跑 xt/）
+raku tools/run-suite.raku                 # 全量（含 xt/，较慢）
+```
+
+提交前务必跑 `--no-xt`（与预提交钩子同一口径）。并发 `--jobs>1` 在套件里会死锁，**永远串行**。
+
+门禁纪律见 `docs/architecture.md` 与 `tools/run-suite.raku` 顶部注释。

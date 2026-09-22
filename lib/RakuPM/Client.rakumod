@@ -24,15 +24,16 @@ use RakuPM::Prefix;
 use RakuPM::Client::SelfManager;
 use RakuPM::Client::Tester;
 use RakuPM::Client::Git;
-use RakuPM::Client::Reporter;
+use RakuPM::Client::Query;
 use RakuPM::Client::Flusher;
 use RakuPM::Cleaner;
+use RakuPM::Message;
 
 unit class RakuPM::Client
     does RakuPM::Client::SelfManager
     does RakuPM::Client::Tester
     does RakuPM::Client::Git
-    does RakuPM::Client::Reporter
+    does RakuPM::Client::Query
     does RakuPM::Client::Flusher;
 
 has RakuPM::Repository @.repos;
@@ -1258,4 +1259,132 @@ method !dist-names-for-module(Str $module --> List) {
         @out.append(|$repo.find-providers($module));
     }
     @out.unique.List
+}
+
+# ============================================================
+# 写命令：卸载 / 回滚 / 回收
+# 从原 RakuPM::Client::Reporter（现已改名 Query）拆分而来 ——
+# 写操作集中到 Client（编排器），只读 / 诊断命令留在 Query role。
+# ============================================================
+
+# 回滚。:to 为空 → 退到「上一个」世代（不是当前这个）；否则退到指定世代。
+method rollback(Str $to = '' --> Nil) {
+    my @gens = self.installer.list-generations;
+    unless @gens.elems {
+        note "还没有任何世代，无法回滚";
+        return;
+    }
+    my $target-id = $to.trim;
+    if $target-id eq '' {
+        # 上一个世代 = 当前世代往前一个；没有 current 就取最后一个
+        my $cur = self.installer.current-generation;
+        my $idx = $cur.chars
+            ?? @gens.first({ .<id> eq $cur }, :k)
+            !! (@gens.elems - 1);
+        $idx = @gens.elems - 1 unless $idx.defined;
+        if $idx <= 0 {
+            note "已经在最早的世代（{@gens[0]<id>}），没有更早的可退";
+            return;
+        }
+        $target-id = @gens[$idx - 1]<id>;
+    }
+    say "==> 退回到世代 {$target-id}…";
+    self.installer.rollback-to($target-id);
+    say "✓ 已退回到世代 {$target-id}（当前世代：{self.installer.current-generation}）";
+}
+# :$version 为空 → 整包卸载（所有版本）；指定 → 只卸那一个版本，其余保留。
+# :$force     明知道还有包依赖它也照卸（会留下坏掉的依赖，自己负责）。
+# :$recursive 把依赖它的包也一并卸掉。
+method uninstall(Str $name, Str :$version = '', Bool :$force = False,
+                  Bool :$recursive = False, Bool :$keep-store = False --> Nil) {
+    my $ver = $version.trim;
+
+    # ---- 卸载前：反向依赖检查 ----
+    # 只在【会删光该包全部已装版本】时检查：只卸某个版本 / 范围只卸一部分时，
+    # 剩余版本还在，未必会弄坏依赖方。范围（如 "<1.0"）若删掉最后一个版本，
+    # 等价于整包卸载，同样要拦。
+    my $whole = do {
+        my @all = self.installer.installed-versions($name);
+        @all.elems
+          && @all.grep({ RakuPM::Version.from-string($_).satisfies($ver) }).elems == @all.elems;
+    };
+    if $whole {
+        my @rdeps = self.installer.reverse-dependencies($name);
+        if @rdeps.elems {
+            my @names = @rdeps.map(*<name>).unique.sort;
+            if $recursive {
+                say "==> 以下包依赖 {$name}，一并卸载：{@names.join('、')}";
+                for @names -> $n { self.uninstall($n, :$force) }
+            }
+            elsif !$force {
+                msg-warn "✗ 没有卸载 {$name}：还有 {@names.elems} 个已装包依赖它：";
+                for @rdeps -> %r {
+                    msg-hint "    · {%r<name>} {%r<version>} 依赖 {%r<module>}"
+                       ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! '');
+                }
+                msg-hint "  先卸掉上面这些，或 --recursive 一并卸载，"
+                   ~ "或 --force 强行卸载（会留下坏掉的依赖）。";
+                return;
+            }
+            else {
+                msg-warn "⚠ 强行卸载 {$name}：以下包会因此坏掉 —— {@names.join('、')}";
+            }
+        }
+    }
+
+    # 注意必须写 `version => $ver`，不能写 `:$ver`：
+    # Installer.uninstall 的形参叫 `:version`，而本机 Rakudo 上【方法会静默忽略
+    # 未知具名参数】（sub 才不会）。写错的话这里会传了个空气 —— 版本约束丢失，
+    # `uninstall Foo --version=1.0.0` 会把 Foo 的【所有版本】都卸掉，
+    # 却照样打印「已卸载 Foo 1.0」。实测确认过。
+    self.installer.uninstall($name, version => $ver,
+                              :opts(RakuPM::InstallOptions.new(:$keep-store)));
+    # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
+    self.lock.remove($name) unless $ver.chars;
+    say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";
+
+    # ---- 卸载后：提示「不再被依赖」的包（依赖回收） ----
+    self!report-orphans;
+}
+
+# 报告（只提示、不删）已经没人依赖、且当初是作为依赖装进来的包。
+method !report-orphans(--> Nil) {
+    my @orphans = self.installer.orphaned-dependencies;
+    return unless @orphans.elems;
+    say "";
+    say "以下 {@orphans.elems} 个包不再被任何已装包依赖（当初是作为依赖装进来的）：";
+    for @orphans -> %o {
+        say "  · {%o<name>} {self.installer.installed-version(%o<name>)}";
+    }
+    say "  raku-pm autoremove        可以把它们一起清掉";
+    say "  raku-pm autoremove --dry  只看不动";
+}
+# 回收孤儿依赖。卸一个可能带出新的孤儿（A 只被 B 依赖，B 卸了 A 也变孤儿），
+# 所以循环到收敛。
+method autoremove(Bool :$dry = False --> Nil) {
+    my @first = self.installer.orphaned-dependencies;
+    unless @first.elems {
+        say "没有可回收的依赖（都还有人依赖，或者是你自己点名装的）";
+        return;
+    }
+    say $dry ?? "--dry：以下 {@first.elems} 个包可被回收（未实际删除）"
+             !! "将回收 {@first.elems} 个不再被依赖的包：";
+    for @first -> %o {
+        say "  · {%o<name>} {self.installer.installed-version(%o<name>)}";
+    }
+    return if $dry;
+
+    say "";
+    my %done;
+    loop {
+        my @next = self.installer.orphaned-dependencies.grep({ !%done{.<name>} });
+        last unless @next.elems;
+        for @next -> %o {
+            %done{%o<name>} = True;
+            self.installer.uninstall(%o<name>);
+            self.lock.remove(%o<name>);
+            say "  已回收 {%o<name>}";
+        }
+    }
+    say "✓ 回收完成，共 {%done.elems} 个";
 }

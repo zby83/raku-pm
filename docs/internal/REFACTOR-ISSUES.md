@@ -185,7 +185,7 @@
 
 ### 改动范围
 - `lib/RakuPM/Resolver.rakumod`
-- `lib/RakuPM/Client/Reporter.rakumod`
+- `lib/RakuPM/Client/Query.rakumod`
 - `bin/raku-pm.raku`（命令注册；若 Issue 2 已做，则改 `RakuPM::CliSpec`）
 
 ### 任务

@@ -1,6 +1,6 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
-use RakuPM::Client::Reporter;
+use RakuPM::Client::Query;
 use RakuPM::Fs;
 
 # `raku-pm env` 的「敲 raku-pm 实际跑哪一份」判定。
@@ -21,11 +21,11 @@ use RakuPM::Fs;
 # 错在**测试把宿主当成了被验对象**。现在两套语义都用 `:os('win32'/'linux')` 注入，
 # 于是：任何宿主上都能验两个方向；Windows 分支不再只能靠「恰好在这台机器上」验证。
 #
-# Reporter 是 role，直接构造宿主即可（只需要 target 访问器）。
+# Query 是 role，直接构造宿主即可（只需要 target 访问器）。
 # 注意 `:dirs([...])` 要显式写成数组：`:dirs($a, $b)` 会被解析成单个参数
 # 传给 slurpy 数组、类型检查失败（写这条测试时踩到）。
 
-class BinProbe does RakuPM::Client::Reporter {
+class BinProbe does RakuPM::Client::Query {
     has IO::Path $.target is required;
 }
 

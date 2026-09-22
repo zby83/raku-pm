@@ -479,6 +479,7 @@ sub check-shipped-docs(--> List) {
         docs/MANUAL.md docs/MANUAL.en.md
         docs/architecture.md docs/architecture.en.md
         docs/quickstart.md docs/quickstart.en.md
+        docs/nav-map.md
     >;
     for @public -> $rn {
         @fails.push("公开文档白名单里的 {$rn} 不存在（白名单过期）")

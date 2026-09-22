@@ -1,5 +1,16 @@
 # Changes
 
+## 0.79.4 - 2026-09-22
+
+- **重命名 `Client::Reporter` → `Client::Query` 并拆分写命令（可读性重构）**：
+  原 `Reporter` 名字误导（里面其实装着 `uninstall` / `rollback` / `autoremove`
+  等写命令）。现在这三个写命令挪回 `Client`（编排器），`Query` role 从此只承载
+  只读查询 + 诊断（`list` / `which` / `why` / `depends` / `doctor` / `verify` 等）
+  + native 库检查。所有 `use`/`does` 引用、测试、文档同步更新，`provides` 登记
+  同步改名。零功能损失（方法逐字搬移，已通过加载 + 三个相关测试 + CLI 冒烟）。
+- **新增 `docs/nav-map.md`（贡献者速查）**：「改动 X → 去哪个文件」排障地图 +
+  端到端流程 + 模块分层与「哪些可砍」清单，并登记进发布包公开白名单。
+
 ## 0.79.3 - 2026-09-22
 
 - **内部笔记迁移 + 脱敏**：把根目录的 `CODEBUDDY.md` / `REFACTOR-ISSUES.md` /

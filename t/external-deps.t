@@ -2,7 +2,7 @@ use Test;
 use JSON::Fast;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
-use RakuPM::Client::Reporter;
+use RakuPM::Client::Query;
 
 # 外部依赖（zef 的 :from<bin> / :from<Perl5>）—— 不是 Raku 包，不能当模块解析。
 # 生态里的真实例子：Doc::TypeGraph 2.x 依赖 graphviz 的 `dot:from<bin>`、
@@ -70,7 +70,7 @@ sub split3(Str $json --> List) {
 
 # ---------- 7. Reporter 汇总 + PATH 探测 ----------
 {
-    my class Probe does RakuPM::Client::Reporter { }
+    my class Probe does RakuPM::Client::Query { }
     my $probe = Probe.new;
 
     my $d1 = RakuPM::Distribution.new(:name<A>, :version<1>, :depends({}), :external-deps(['dot', 'definitely-not-a-real-command-xyz']));

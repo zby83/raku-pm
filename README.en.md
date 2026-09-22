@@ -163,7 +163,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.79.3>:auth<zef:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.79.4>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -508,7 +508,7 @@ raku -Ilib bin/raku-pm.raku env            # how to set RAKULIB
 
 > **One matching rule, shared by search / store / installed / install**
 > (`RakuPM::Repository::Matching`, a repository-layer role; both
-> `RakuPM::Repository` and `RakuPM::Client::Reporter` `does` it, so one edit
+> `RakuPM::Repository` and `RakuPM::Client::Query` `does` it, so one edit
 > keeps all four in sync). A keyword matches only the **dist name + provided
 > module names** — description is *not* scanned, because descriptions often say
 > "provides method xxx", which would drag method names into the results

@@ -134,7 +134,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.79.3>:auth<zef:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.79.4>:auth<zef:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -443,7 +443,7 @@ raku -Ilib bin/raku-pm.raku verify      # 校验已装包是否被篡改
 
 > **匹配口径：search / store / installed / install 共用一份实现**
 > （`RakuPM::Repository::Matching`，仓库层 role；`RakuPM::Repository` 与
-> `RakuPM::Client::Reporter` 都 `does` 它，改一处四处同步）。
+> `RakuPM::Client::Query` 都 `does` 它，改一处四处同步）。
 > 关键词只匹配【发行版名 + provided 模块名】，**不扫 description** ——
 > 描述里常写 "provides method xxx"，扫它会把方法名也当成匹配项
 > （早先 `search method` 能搜到一堆包就是这个原因）。

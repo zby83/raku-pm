@@ -74,7 +74,7 @@ ok $plat-src.contains('$*DISTRO'), 'Platform 自己确实在读 $*DISTRO（否�
 ok $plat-src.contains('$*KERNEL'), 'Platform 也在读 $*KERNEL（by-kernel.name 用）';
 
 # Platform 必须被真正用起来：至少这些模块要 use 它（防止有人绕开它自己实现一份）
-for <MD5 NativeLib Client Distribution Installer Client/Tester Client/Reporter Client/SelfManager> -> $m {
+for <MD5 NativeLib Client Distribution Installer Client/Tester Client/Query Client/SelfManager> -> $m {
     my $f = $root.add("lib/RakuPM/$m.rakumod");
     next unless $f.f;
     ok $f.slurp.contains('use RakuPM::Platform'),

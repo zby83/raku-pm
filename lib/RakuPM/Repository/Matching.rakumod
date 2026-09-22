@@ -8,7 +8,7 @@
 #   这类不一致（用户实测反馈过）。
 #
 #   归一之后：RakuPM::Repository 基 role `does` 本 role，**所有仓库自动获得**；
-#   RakuPM::Client::Reporter 也 `does` 它（查询命令 side）。search / store /
+#   RakuPM::Client::Query 也 `does` 它（查询命令 side）。search / store /
 #   installed / install 的「匹配」从此只有这一份定义。
 #
 # 纯函数式、零依赖：入参只有 (发行名, provided 模块名列表, 关键词)，

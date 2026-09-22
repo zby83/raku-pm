@@ -947,7 +947,7 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 method uninstall(Str $name, Str :$version = '',
                   RakuPM::InstallOptions :$opts, Bool :$keep-store = False --> Nil) {
     my $ver = $version.trim;
-    # 兼容两种入口：Reporter 走 :$opts（含 keep-store 字段），测试 / 内部回滚仍可用
+    # 兼容两种入口：Client 的 uninstall 走 :$opts（含 keep-store 字段），测试 / 内部回滚仍可用
     # 裸 :$keep-store。统一进 $o 后只认这一个载体（Issue 9 收口）。
     my $o = $opts // RakuPM::InstallOptions.new(:$keep-store);
 

@@ -30,7 +30,7 @@
     "RakuPM::Client": "lib/RakuPM/Client.rakumod",
     "RakuPM::Client::Flusher": "lib/RakuPM/Client/Flusher.rakumod",
     "RakuPM::Client::Git": "lib/RakuPM/Client/Git.rakumod",
-    "RakuPM::Client::Reporter": "lib/RakuPM/Client/Reporter.rakumod",
+    "RakuPM::Client::Query": "lib/RakuPM/Client/Query.rakumod",
     "RakuPM::Client::SelfManager": "lib/RakuPM/Client/SelfManager.rakumod",
     "RakuPM::Client::Tester": "lib/RakuPM/Client/Tester.rakumod",
     "RakuPM::Distribution": "lib/RakuPM/Distribution.rakumod",
@@ -83,5 +83,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "0.79.3"
+  "version": "0.79.4"
 }
