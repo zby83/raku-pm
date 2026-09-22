@@ -89,6 +89,54 @@ RakuPM::Author            producer side (authoring): works on a distribution dir
 > so the orchestrator doesn't grow into a thousand-line god class.
 > External behavior is unchanged.
 
+## Startup time: measured breakdown, and what we evaluated and *did not* do (0.79.1)
+
+How fast startup is, why, and **which optimisations were evaluated and rejected** — recorded
+here so the argument does not have to be re-litigated. Measured on one machine
+(`raku -Ilib -e …`, best of 7 runs):
+
+| Step | Cost | Avoidable? |
+|------|------|------------|
+| raku interpreter start (`raku -e 1` baseline) | **0.148s** | No |
+| Loading the **first** precomp module | **+0.20s (fixed cost)** | No — CLI must load |
+| **Each additional** module after that | **+0.011s each** | Only if it isn't needed |
+| Full `RakuPM::CLI` (with its 10 deps) | 0.379s (+0.231s) | — |
+| The whole heavy `RakuPM::Client` graph | **~80ms** more than CLI alone | see below |
+
+**Key finding: loading a precomp module costs "one fixed charge + a tiny per-module
+increment", independent of module size.** `RakuPM::Installer` (1205 lines) and
+`RakuPM::Net` (a tiny zero-dependency module) take almost the same time to load alone
+(0.395s vs 0.342s) — the "big module = slow" intuition does not hold here; what is actually
+expensive is the **module-loading machinery itself**. This is also the real reason the 0.79.0
+refactor worked: it did not save "lines of code", it moved bin from
+**impossible to cache** to **cacheable**.
+
+### Evaluated and **not** done: splitting / lazifying the heavy `RakuPM::Client` graph
+
+The idea: keep read-only commands (`list` / `installed` / `which` / `env` / `lock` /
+`outdated` / `doctor`) from loading `Installer` / `Builder` / `Tester`. Verdict: **not done**,
+for three reasons:
+
+1. **The ceiling is only ~80ms** (the 0.231s → 0.292s gap), and it only matters for pure
+   query commands; for `install` (seconds to minutes) it is noise at the 0.1% level.
+2. **Cost and payoff are asymmetric**: `Client`'s attributes carry compile-time type
+   constraints (`has RakuPM::Installer $.installer;`), it `new`s
+   Installer / Builder / Store / Lock in `TWEAK`, and it is composed of 5 roles. Actually
+   keeping read commands from loading those would require **dropping the type constraints
+   and switching to lazy accessors** — i.e. giving up the compile-time guarantees of the
+   **most safety-critical class** in the project (whole-tree transactional install).
+3. **It is a different kind of change from 0.79.0**: that one had an architectural payoff
+   (bin can never get precomp); this one has none — `Client` is **already lazily
+   `require`d (CLI:513) and already precomp'd**, so splitting it only breaks something
+   already cheap into smaller pieces.
+
+**One suspicious item ruled out too**: CLI's top-level `use JSON::Fast` (used exactly once,
+by `raku-pm version` to read `META6.json`) looks like it could be dropped, but `RakuPM::Spec`
+already does `use JSON::Fast` — **the transitive import is unavoidable**, and the measured
+marginal cost is just **0.020s**.
+
+What remains — raku start plus the first module load — is a fixed, unavoidable cost.
+
 ## HTTP layer: two backends (curl first, pure Raku as fallback)
 
 All network traffic goes through the `RakuPM::HTTP` facade; a backend implements
@@ -948,6 +996,33 @@ Key points (locked-in defaults as of 0.38.3):
   `--test-jobs=1` to avoid it.
 - The **known-platform-bug soft-pass** (`Log::Async`'s `t/12-context.rakutest` on
   Windows, etc.) and **missing-compiler-tool** hint are unchanged and still apply.
+
+### Concurrency vs. install success: what the two nets do and do not cover (0.79.1)
+
+The defaults above are "locked in", but "can concurrency break an install?" deserves its own
+explanation — when a user follows a failure hint to `log/` and finds the directory emptied by
+the rollback (which is what happened before 0.78.1), this causal chain is exactly what they
+need.
+
+- **Where the boundary is**: only the *test* phase is concurrent. Resolve / download / build /
+  store / stage / promote are **fully serial** (`Client.!install-chain-inner` is a plain
+  `for @order -> $dist`, bottom-up). Concurrency was never a property of the install chain
+  itself — it is only a speed-up for the test phase.
+- **What each net fixes**: ① serial precomp warm-up → removes the **concurrent first-compile
+  race** (the bogus `===SORRY!===`); ② one serial re-verify of failures → filters out both
+  transient concurrent failures and **upstream flakiness**.
+- **What neither net can fix** (residual risks, recorded honestly):
+  - re-verify also fails → judged a real failure → **whole chain rolls back** (dependencies
+    already built in this run are discarded too);
+  - an upstream flaky case fails serially as well — unrelated to concurrency
+    (`Concurrent::Stack 1.3`'s stress case was measured failing 3 runs out of 10);
+  - **the test uses shared resources itself** (fixed temp filename / fixed port / shared DB
+    file): warm-up cannot prevent this — such dists pass with `--test-jobs=1` and fail with
+    `>1`, which is the one genuine use for `--test-jobs=1`;
+  - CPU contention stretches wall-clock time → may hit `--test-timeout`.
+- **Knobs**: `--test-jobs=N` / `--test-timeout=S` / `--allow-test-failure` / `--no-test`;
+  env vars `RAKUPM_TEST_JOBS` / `RAKUPM_TEST_TIMEOUT` / `RAKUPM_NO_PRECOMP_WARMUP`. Full
+  user-facing description is in `MANUAL.en.md` §15.
 
 ## Cache cleanup: `raku-pm clean`
 

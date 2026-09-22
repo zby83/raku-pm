@@ -958,6 +958,62 @@ $ raku-pm install Foo          # while another terminal installs something else
 | Child-process token | Random token passed to child processes; they skip the lock |
 | Escape hatch | `--no-lock` or `RAKUPM_NO_LOCK=1` (dangerous; use only when sure nothing else is running) |
 
+### Can concurrent tests decide whether an install succeeds?
+
+Yes — which is why concurrency is confined to the *test* phase and guarded by two safety
+nets. Every other phase is **fully serial**.
+
+| Phase | Concurrent? |
+|-------|-------------|
+| Resolve / download / build / store / stage / promote to site | **Serial** (one distribution at a time, bottom-up) |
+| **Running test files** | **Concurrent**: `--test-jobs`, default `min(CPU cores, files, 8)` |
+| Cross-process (two `raku-pm` runs at once) | Serial — via the file lock above |
+
+Concurrency exists only in the test phase, and each test file runs in its **own subprocess**
+(process-isolated, but not sandboxed). A semaphore (a `Channel` slot pool) keeps the number
+of live subprocesses at or below `--test-jobs`; nothing is spawned all at once.
+
+**Two safety nets**
+
+1. **Serial precomp warm-up** (enabled automatically when `--test-jobs>1` and there is more
+   than one file): every test file is compiled serially with `raku -c` first, so all
+   "first compiles" happen up front. This removes the root cause of the rakudo precomp cache
+   race — several subprocesses compiling the same `lib/*.rakumod` for the first time
+   simultaneously — whose symptom is a **bogus** `===SORRY!=== Error while compiling`.
+   Skip it with `RAKUPM_NO_PRECOMP_WARMUP=1`.
+2. **Failed cases are re-verified serially once**: a case that failed the concurrent run is
+   re-run serially, and only counts as a real failure if it fails again. This filters out
+   both transient concurrent failures and cases that are flaky upstream. The re-verify log
+   is written to `<name>.flake.log` and does **not** overwrite the first-run failure log.
+
+**Residual risks (stated honestly)**
+
+| Risk | What it means | Caused by concurrency? |
+|------|---------------|------------------------|
+| Re-verify also fails → judged a real failure → **whole chain rolls back** | Dependencies already built in this run are discarded too (store versions remain) | Yes, but the two nets make it very unlikely |
+| The upstream test is itself flaky | e.g. `Concurrent::Stack 1.3`'s stress case fails 3 runs out of 10 (an upstream race) | **No** — it fails serially too |
+| The test uses shared resources itself (fixed temp filename / fixed port / shared DB file) | Concurrent runs step on each other | Yes, and **warm-up cannot prevent it** |
+| Timeout misjudgement | CPU contention stretches wall-clock time, possibly hitting `--test-timeout` (300s default) | Yes |
+
+The third row is the one classic "passes serially, fails concurrently" case — reach for
+`--test-jobs=1` when you hit it.
+
+**Knobs**
+
+```bash
+raku-pm install Foo --test-jobs=1         # fully serial (safest; no speed-up)
+raku-pm install Foo --test-timeout=900    # relax the per-file timeout
+raku-pm install Foo --allow-test-failure  # install even if tests fail (soft pass)
+raku-pm install Foo --no-test             # skip tests entirely
+```
+
+Env vars: `RAKUPM_TEST_JOBS` / `RAKUPM_TEST_TIMEOUT` / `RAKUPM_NO_PRECOMP_WARMUP`.
+
+> Two further soft-pass paths are **unrelated to concurrency**: explicit
+> `--allow-test-failure`, and failures recognised as a *known Windows upstream bug* (a
+> deliberately narrow match: specific dist + specific test file + failure signature) — the
+> latter does not hide real bugs.
+
 ---
 
 ## 16. HTTP Layer
