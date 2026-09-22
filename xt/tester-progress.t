@@ -5,7 +5,8 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # 测试阶段「实时进度」（避免长静默被误认为卡死）的集成回归。
 #
 # 行为契约：
-#   · RAKUPM_TEST_PROGRESS=1 → 跑测试期间在 stderr 上刷「预热 i/N」「测试 i/N pct%」进度行；
+#   · RAKUPM_TEST_PROGRESS=1 → 跑测试期间在 stderr 上刷「测试 i/N pct%」进度行
+#     （0.80.0 起测试串行、预热已移除，故不再有「预热 i/N」进度行）；
 #   · RAKUPM_TEST_PROGRESS=0 → 完全静默（进度一行都不出）；
 #   · 二者都【不影响 stdout】：成功汇总仍是 `✓ <basename>`，安装照常成功。
 #
@@ -73,8 +74,6 @@ sub run-child(Str $progress-mode, Str $suffix --> List) {
 
 my ($code-on, $err-on, $out-on) = run-child('1', 'on');
 is $code-on, 0, 'PROGRESS=1：安装成功（退出码 0）';
-ok $err-on.contains('预热 1/3'), 'PROGRESS=1：预热阶段有进度行（计数）；stderr 实为：'
-    ~ ($err-on.contains('预热') ?? '有' !! '无');
 ok $err-on.contains('测试 1/3'), 'PROGRESS=1：跑测试阶段有进度行';
 ok $err-on.contains('100%'),    'PROGRESS=1：进度行含百分比，且能走到 100%';
 ok $out-on.contains('✓ 1-step.rakutest'), 'PROGRESS=1：stdout 汇总仍是 ✓（进度不影响 stdout）';
@@ -82,7 +81,6 @@ ok $out-on.contains('✓ 1-step.rakutest'), 'PROGRESS=1：stdout 汇总仍是 �
 my ($code-off, $err-off, $out-off) = run-child('0', 'off');
 is $code-off, 0, 'PROGRESS=0：安装成功（退出码 0）';
 nok $err-off.contains('测试 1/3'), 'PROGRESS=0：进度完全静默（stderr 无进度行）';
-nok $err-off.contains('预热 1/3'), 'PROGRESS=0：预热进度也静默';
 ok $out-off.contains('✓ 1-step.rakutest'), 'PROGRESS=0：不影响 stdout 的 ✓ 汇总';
 
 done-testing;

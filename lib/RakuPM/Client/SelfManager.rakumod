@@ -242,8 +242,7 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
     # :force($force || $need) —— 「版本相同但内容已变」这个场景必须 force，
     # 否则 install-chain 的「已安装跳过」会把这次重装拦掉；用户显式 --force 同理。
     self.install-from-git($url, :$dry, :force($force || $need),
-                          :preserve-version, :$no-test, :$no-native-check,
-                          :test-jobs(1));
+                          :preserve-version, :$no-test, :$no-native-check);
     # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
     self!prune-old-self-versions(:$dry);
     say "";
@@ -321,12 +320,7 @@ method !install-self-from(IO::Path $dir, Bool :$dry = False, Bool :$force = Fals
     # :force(True) —— self-upgrade 的语义是覆盖安装，不受 --force 是否给过影响。
     # 注意别写 `:force`：本方法形参里就有 $force，那样会传成「用户的 --force 值」，
     # 不给 --force 时就不再覆盖，反而静默变成「已安装就跳过」。
-    # :test-jobs(1) —— self-upgrade 装的是 raku-pm 自己，会跑本项目 t/。并行首跑时
-    # 多个 raku 子进程同时首次编译 lib/*.rakumod 偶发触发预编译缓存竞态（Tester 的
-    # 串行复验会吸收，升级仍成功），但前台会先打出一个吓人但良性的 `✗ <某测试>.t`。
-    # self-upgrade 很低频，串行足够快，且从根上消除该竞态、不再出现假失败噪音。
-    self.install-from-dir($dir, :$dry, :force(True), :$no-test, :$no-native-check,
-                           :test-jobs(1));
+    self.install-from-dir($dir, :$dry, :force(True), :$no-test, :$no-native-check);
     # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
     self!prune-old-self-versions(:$dry);
     say "";
@@ -361,8 +355,7 @@ method !upgrade-from-git(Str $repo-dir, Bool :$dry = False, Bool :$no-test = Fal
     }
 
     # 2) 从本地源码重装（:force 保证覆盖，即便版本号未变也同步最新代码）。
-    self.install-from-dir($repo-dir.IO, :$dry, :force, :$no-test, :$no-native-check,
-                           :test-jobs(1));
+    self.install-from-dir($repo-dir.IO, :$dry, :force, :$no-test, :$no-native-check);
     # 覆盖安装语义：装完自动清掉 RakuPM 的旧版本，免得升级完还得手动 uninstall。
     self!prune-old-self-versions(:$dry);
     say "";

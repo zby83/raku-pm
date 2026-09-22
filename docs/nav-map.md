@@ -10,7 +10,7 @@
 把 raku-pm 想成 **一辆自行车 + 一堆可拆的摩托车附件**：
 
 - **自行车本体（核心链路，每次必走）**：`bin 薄壳 → CLI 派发 → Resolver 解析 → Repository 取包 → Store 缓存 → Installer 装进 site/ → Ledger/Lock 记账`。约 7 个模块，是「装个包」真正需要的全部。
-- **摩托车附件（重型子系统）**：事务/世代回滚、跨进程文件锁、双 HTTP 后端、测试并发+flake 复验、`verify`/`doctor` 诊断、自我升级、作者侧发布、本地库探测。
+- **摩托车附件（重型子系统）**：事务/世代回滚、跨进程文件锁、双 HTTP 后端、测试超时+失败复验、`verify`/`doctor` 诊断、自我升级、作者侧发布、本地库探测。
 
 **你「觉得复杂、不敢动」的根因**：附件太多，且最大的那个模块以前叫 `Reporter` 却装着写命令（名字骗人）。
 
@@ -25,8 +25,8 @@
 | 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`Tinyish`/`HTTPTiny`) + `Repositories` | 569 / 378 / 285 |
 | 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1205 / 162 / 693 |
 | 事务 / 世代回滚 / 账本 | `Installer::Generations` + `Ledger` | 141 / 152 |
-| 测试并发 / 超时 / 进度 / 偶发失败 | `Client/Tester` | 557 |
-| **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1261+ |
+| 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 455 |
+| **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1390 |
 | **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1588 |
 | 清理 / 全清 | `Cleaner` + `Client/Flusher` | 381 / 203 |
 | 锁 / 并发写入 / 子进程令牌 | `FileLock` | 231 |
@@ -56,7 +56,7 @@
        fetch    （Repository 下载 tar → cache/dist）
        build    （Builder 跑 Build.pm，native 包在此编 .so/.dll）
        store    （Store 算 MD5 指纹，存进 store/）
-       test     （Tester 跑 t/*.t，默认串行；失败则整树回滚）
+       test     （Tester 串行跑 t/*.t；失败则整树回滚）
        install  （Installer 交给 CUR::Installation 装进 site/，写 bin wrapper）
   → 整段包在事务里：成功落一个「世代」，失败回滚到执行前
   → Ledger 写 installed.json + Lock 写 raku-pm.lock
@@ -78,7 +78,7 @@
 | verify / doctor | 在 `Query` | ✅ 值得留，就是「坏了能查」的工具 |
 | 文件锁 | `FileLock` | ⚠️ 防御性，去掉会真损坏 store |
 | 双 HTTP 后端 + 仓库降级 | `HTTP` + `Repository` | 边际低，可只留 curl（tinyish） |
-| 测试并发 + flake 复验 | `Client/Tester` | 边际低，默认串行，可砍大半 |
+| 测试执行 | `Client/Tester` | ✅ 已简化（0.80.0）：并发机制 + 预热已删，只留串行 + 失败复验 |
 | 作者侧 | `Author`（1228 行） | 对装包用户非必要，建议 `raku-pm author ...` 独立命名空间 |
 | NativeLib 检测 | `NativeLib` | 非 native 包用不到，可降级为按需 |
 | self-upgrade 三路径 | `Client/SelfManager` | 对开发者有用，可简化 |
@@ -100,6 +100,6 @@ raku tools/run-suite.raku --no-xt         # 跑 t/ 全量（不跑 xt/）
 raku tools/run-suite.raku                 # 全量（含 xt/，较慢）
 ```
 
-提交前务必跑 `--no-xt`（与预提交钩子同一口径）。并发 `--jobs>1` 在套件里会死锁，**永远串行**。
+提交前务必跑 `--no-xt`（与预提交钩子同一口径）。套件**默认并行**（按 CPU 核数、上限 8；跑前预热 precomp + 跑完对失败用例串行复验），**别加 `--jobs=1`**（那是把多核当单核用）。
 
 门禁纪律见 `docs/architecture.md` 与 `tools/run-suite.raku` 顶部注释。

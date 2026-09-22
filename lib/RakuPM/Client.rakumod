@@ -53,10 +53,10 @@ has RakuPM::Lock      $.lock;
 # 自动策略只能推给每个调用方自己算，于是「什么算默认前缀」又多出若干份实现。
 # `has Bool $.x;` 读出的是未定义的 Bool（实测），正好当「未指定」用。
 has Bool $.promote-bin;
-# 测试并发度 / 单测试超时不再存为 Client 实例属性：统一由 RakuPM::InstallOptions
-# 承载（test-jobs / test-timeout 字段），经 install* 入口合并进 $opts，最终在
-# RakuPM::Client::Tester.!run-tests 消费（含 RAKUPM_TEST_JOBS / RAKUPM_TEST_TIMEOUT
-# 环境变量的 auto 回退）。这样「散落策略」只剩 InstallOptions 这一个载体。
+# 单测试超时不再存为 Client 实例属性：统一由 RakuPM::InstallOptions 承载
+# （test-timeout 字段），经 install* 入口合并进 $opts，最终在
+# RakuPM::Client::Tester.!run-tests 消费（含 RAKUPM_TEST_TIMEOUT 环境变量的回退）。
+# 这样「散落策略」只剩 InstallOptions 这一个载体。
 # 自装 raku-pm 时的 RAKULIB 遮蔽警告：每个进程只提示一次，避免重复刷屏
 # 同时让测试可以断言「确实出了警告」而不是 grep stderr。
 # 标记、提示方法都是 public，便于测试访问；项目本身只在自己内部调用。
@@ -227,14 +227,14 @@ method install(Str $module, Str $constraint = '',
                Bool :$no-test-deps = False,
                Bool :$no-native-check = False, Bool :$force = False,
                Bool :$allow-test-failure = False,
-               Int :$test-jobs = 0, Int :$test-timeout = 0, :%pins --> Nil) {
+               Int :$test-timeout = 0, :%pins --> Nil) {
 
     # 把这一堆开关收成一个对象往下传（链上 6 层不再各抄一遍，见 InstallOptions 注释）。
-    # 并发度 / 超时 / pin 表也并入 $opts，统一由 Tester / Resolver 在链上消费。
+    # 超时 / pin 表也并入 $opts，统一由 Tester / Resolver 在链上消费。
     my $opts = RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
         :$no-native-check, :$force, :$allow-test-failure,
-        :pins(%pins), :$test-jobs, :$test-timeout,
+        :pins(%pins), :$test-timeout,
     );
 
     # --locked 要求锁文件已存在（对齐 Cargo 语义）：没有锁直接报错，而不是静默放行。
@@ -309,7 +309,7 @@ method reinstall(Str $module, Str $constraint = '',
                  Bool :$no-test = False, Bool :$no-build = False,
                  Bool :$no-test-deps = False, Bool :$no-native-check = False,
                  Bool :$allow-test-failure = False,
-                 Int :$test-jobs = 0, Int :$test-timeout = 0, :%pins --> Nil) {
+                 Int :$test-timeout = 0, :%pins --> Nil) {
     # 找当前已装的版本：按包名或它提供的模块名匹配（兼容 Foo 与 Foo::Bar 两种叫法）
     my @entries = self.installer.list-installed;
     my @have = @entries.grep({
@@ -340,7 +340,7 @@ method reinstall(Str $module, Str $constraint = '',
                          :dry($dry), :no-test($no-test), :no-build($no-build),
                          :no-test-deps($no-test-deps), :no-native-check($no-native-check),
                          :force(True), :allow-test-failure($allow-test-failure),
-                         :test-jobs($test-jobs), :test-timeout($test-timeout), :%pins);
+                         :test-timeout($test-timeout), :%pins);
         }
         say "✓ 重装完成：{$module}（{@have.elems} 个版本）";
     }
@@ -350,7 +350,7 @@ method reinstall(Str $module, Str $constraint = '',
                      :dry($dry), :no-test($no-test), :no-build($no-build),
                      :no-test-deps($no-test-deps), :no-native-check($no-native-check),
                      :force($force), :allow-test-failure($allow-test-failure),
-                     :test-jobs($test-jobs), :test-timeout($test-timeout), :%pins);
+                     :test-timeout($test-timeout), :%pins);
     }
 }
 
@@ -1122,7 +1122,7 @@ method !report-missing-phase-deps(RakuPM::Distribution $dist, Str $phase --> Nil
 }
 # 只跑测试（raku-pm test <路径>）。
 method test-dir(IO::Path $dir, Bool :$allow-test-failure = False,
-                Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+                Int :$test-timeout = 0 --> Nil) {
     my $path = $dir.absolute.IO;
     my $dist = self!dist-from-dir($path);
 
@@ -1137,7 +1137,7 @@ method test-dir(IO::Path $dir, Bool :$allow-test-failure = False,
     # !run-tests 的语义正好是我们要的：任一用例失败即 die（→ 非零退出码），
     # 「命令的成败 = 测试的成败」。它自己会打印每个文件的成败与日志位置。
     self!run-tests($dist, $path, :$allow-test-failure,
-                   :opts(RakuPM::InstallOptions.new(:$test-jobs, :$test-timeout)));
+                   :opts(RakuPM::InstallOptions.new(:$test-timeout)));
     say "✓ 测试通过：{$dist.name} {$dist.version}";
 }
 # 只跑构建（raku-pm build <路径>），不安装。
@@ -1168,7 +1168,7 @@ method build-dir(IO::Path $dir --> Nil) {
 # 这与 `zef smoke` 默认测全部已装一致，但可能很慢，按需使用。
 # !source-dir-for 对生态发行版要联网下载（离线会被 try 兜住 → 计为跳过）。
 method smoke(*@specs, Bool :$allow-test-failure = False,
-             Int :$test-jobs = 0, Int :$test-timeout = 0 --> Nil) {
+             Int :$test-timeout = 0 --> Nil) {
     my @targets = @specs.elems
         ?? @specs.map(*.Str).unique.List
         !! self.installer.list-installed.map(*<name>).unique.List;
@@ -1192,7 +1192,7 @@ method smoke(*@specs, Bool :$allow-test-failure = False,
         }
         # test-dir 默认「任一用例失败即 die」→ 被 try 兜住计为失败；
         # --allow-test-failure 时它不 die，正常结束计为通过。
-        my $res = try { self.test-dir($dir, :$allow-test-failure, :$test-jobs, :$test-timeout); True };
+        my $res = try { self.test-dir($dir, :$allow-test-failure, :$test-timeout); True };
         if $res.defined {
             say "  ✓ {$dist.name} {$dist.version}";
             $pass++;

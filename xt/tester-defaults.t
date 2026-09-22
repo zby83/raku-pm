@@ -2,10 +2,9 @@ use Test;
 use JSON::Fast;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 
-# 集成测试（0.38.3）：钉死「异步 tester 的 4 个默认值」——这些在 0.38.0 实现时
-# 各自落了具体值，但当时没正式确认、也没写进文档。本测试把它们锁死，防止日后
-# 静默改掉：
-#   ① 并发度默认 auto = 按 CPU 核数并行（上限 8；--test-jobs=1 才强制串行）；
+# 集成测试（0.38.3 / 修订 0.80.0）：钉死「tester 的默认值」——这些在实现时各自
+# 落了具体值，但当时没正式确认、也没写进文档。本测试把它们锁死，防止日后静默改掉：
+#   ① 测试【串行】执行（0.80.0 起取消并发；输出行标明「N 个文件，串行」）；
 #   ② 日志默认落在 <目标>/log/<包>/<版本>/，设 RAKUPM_TEST_LOG_DIR 可改根目录；
 #   ③ 前台只印失败首行（唯一例外：嵌套编译错误会印出最内层病因行，见场景4），完整输出落日志；
 #   ④ 超时默认 300s（已由 xt/tester-async.t 场景3 覆盖，本文件不重复）。
@@ -60,12 +59,8 @@ sub run-cli(IO::Path $target, IO::Path $src, *@extra --> List) {
 
 plan 12;
 
-# ---------- 场景 1：并发度默认 auto = 按 CPU 核数并行（上限 8）----------
-# 0.64.4 起默认并行：auto = min(CPU 核数, 8)。并行会让多个 raku 子进程同时首次
-# 编译同一份 lib/*.rakumod，偶发触发 rakudo 预编译缓存竞态 —— 但已用两道安全网
-# 兜住（① 并发前串行预热 precomp；② 失败用例串行复验），故可默认并行加速。
-# 要强制串行用 --test-jobs=1。期望值与 Tester 里的公式保持一致。
-my $exp-jobs = min($*KERNEL.cpu-cores // 4, 8);
+# ---------- 场景 1：测试【串行】执行，输出标明文件数 ----------
+# 0.80.0 起取消测试并发：一律串行。运行行形如「运行测试：Foo 0.1.0（3 个文件，串行）」。
 my $srcPass = mk-dist('DefaultPass',
     tests => [
         '01.rakutest' => "use Test; plan 1; ok 1, 'a';\n",
@@ -74,12 +69,8 @@ my $srcPass = mk-dist('DefaultPass',
     ]);
 my ($ec1, $out1, $err1) = run-cli($tmp.add('tPass'), $srcPass);
 is $ec1, 0, '场景1：3 个通过的测试 → 安装成功（exit 0）';
-if $out1 ~~ / '并发 ' (\d+) / {
-    is +$0, $exp-jobs, "场景1：默认并发度 = min(CPU 核数, 8) = $exp-jobs";
-}
-else {
-    flunk '场景1：输出里没找到「并发 N」行';
-}
+ok ($out1 ~ $err1) ~~ / '3 个文件，串行' /,
+   '场景1：运行行标明「3 个文件，串行」';
 
 # ---------- 场景 2：失败首行 + 日志落 <目标>/log/<包>/<版本>/ ----------
 # 失败测试：stdout 第一行是 RAKUPM_FIRST_LINE，后面还有 RAKUPM_SECOND_LINE；
@@ -139,7 +130,7 @@ my $srcNest = mk-dist('NestFail',
         '01.rakutest' => "use NestFail;\nuse Test; plan 1; ok 1, 'never';\n",
     ]);
 my ($ec4, $out4, $err4) = run-cli($tmp.add('tNest'), $srcNest,
-                                  '--test-jobs=1', '--allow-test-failure');
+                                  '--allow-test-failure');
 my $fg4 = $out4 ~ $err4;
 ok $fg4.contains('Could not find NoSuch::Module'),
    '场景4：嵌套编译错误 → 前台印出最内层病因行（不再只印 ===SORRY!=== 外壳）';

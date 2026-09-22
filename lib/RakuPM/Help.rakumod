@@ -38,7 +38,7 @@ TXT
 %CMD-HELP<install> = q:to/TXT/;
 install <模块> [约束] [--version=X] [--pin=Mod@ver] [--locked]
         [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry]
-        [--allow-test-failure] [--test-jobs=N] [--test-timeout=N] [--lock-file=路径]
+        [--allow-test-failure] [--test-timeout=N] [--lock-file=路径]
   安装模块及依赖。默认从已配置的仓库按模块名解析、下载 tar 包、递归解析依赖，
   自底向上【构建 → 跑测试 → 入库 → 装进 site/】。多个索引的候选会合并，取满足
   约束的最高版本。锁默认写到当前目录 raku-pm.lock（可随项目提交）。
@@ -146,7 +146,7 @@ outdated
 TXT
 
 %CMD-HELP<smoke> = q:to/TXT/;
-smoke [包或模块名…] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
+smoke [包或模块名…] [--allow-test-failure] [--test-timeout=N]
   冒烟测试：取源码并跑测试（不给规格 = 测全部已装，可能很慢）。
 TXT
 
@@ -280,7 +280,7 @@ self-remove [--dry]
 TXT
 
 %CMD-HELP<test> = q:to/TXT/;
-test [路径] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
+test [路径] [--allow-test-failure] [--test-timeout=N]
   只跑测试、不安装（默认路径 = 当前目录）。
 TXT
 

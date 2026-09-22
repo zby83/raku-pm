@@ -1,5 +1,26 @@
 # Changes
 
+## 0.80.0 - 2026-09-23
+- **测试改为串行；移除测试并发机制 —— `--test-jobs` 开关随之取消（CLI 不兼容变更）。**
+  此前默认按 CPU 核数并行跑 `t/`，而为了让并发不误伤安装，还得额外配「串行预热 precomp」+
+  「失败用例串行复验」两道安全网。这份复杂度对单机教学场景不划算（且 `self-upgrade` 早已
+  单独强制串行），故整体移除：`Client::Tester` 删掉 worker 池（Channel 信号量 + Lock）、
+  `!warmup-precomp` 与 `RAKUPM_TEST_JOBS`，退化为纯串行循环 `!run-tests-serial`；运行行由
+  「N 个文件，并发 J」改为「N 个文件，串行」。
+  **保留**「失败用例串行复验」（防上游 flaky，如 `Concurrent::Stack 1.3` stress 连跑 10 挂 3）、
+  超时看门狗与实时进度。
+- 整条 CLI 链同步移除 `test-jobs`：`CliSpec`（install / reinstall / smoke / test 四处旗标集）、
+  `InstallOptions`（去掉 `$.test-jobs` 字段与 describe 行）、`CLI` / `Client` / `Git` /
+  `SelfManager`（去掉 `:test-jobs` 形参与透传）、`Help`（去掉 `[--test-jobs=N]`）。
+- 测试调整：删 `xt/tester-warmup.t`（专测已移除的预热）；`xt/tester-async.t` 删并发场景
+  （保留失败首行 + 日志 + 超时）；`xt/tester-defaults.t` 场景1 改断言「3 个文件，串行」；
+  `t/install-options.t` 去掉 test-jobs 断言（plan 15→11）。
+- 文档：`MANUAL{,.en}.md` §15 的「测试并发」小节改写为串行版、环境变量表去掉
+  `RAKUPM_TEST_JOBS` 与 `RAKUPM_NO_PRECOMP_WARMUP`；`architecture{,.en}.md` 的「测试并发」
+  章节改写并更正因果；`nav-map.md` 同步（并纠正其中「套件并集会死锁」的错误说法 —— 套件
+  现为默认并行 + 预热 + 复验）。
+- 不兼容提示：`raku-pm install X --test-jobs=N` 现在报「未知选项」（原先被接受）。
+
 ## 0.79.4 - 2026-09-22
 
 - **重命名 `Client::Reporter` → `Client::Query` 并拆分写命令（可读性重构）**：

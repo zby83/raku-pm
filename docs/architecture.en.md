@@ -947,28 +947,35 @@ JSON file — and the victim is the **next** command, long after the evidence is
 It now writes a temp file and `rename`s it into place (atomic within a filesystem),
 so readers only ever see the old file or the new one.
 
-## Concurrent tests (0.38.0)
+## Test execution: serial (as of 0.80.0; 0.38.0–0.79.x ran concurrently)
 
-When installing, the `t/` tests run **concurrently by default**: each test file in its
-own `raku` subprocess (process-isolated, but not sandboxed), with a concurrency of
-`auto = min(CPU cores, number of test files, 8)`. Concurrency only speeds things up —
-it never changes an individual test's result.
+When installing, the `t/` tests run **serially, file by file**: each test file in its own
+`raku` subprocess (process-isolated, but not sandboxed), one after another. The zef ecosystem
+itself runs tests serially, so this is the form closest to the ecosystem default.
 
 ```
 $ raku-pm install Foo
-  · Running tests: Foo 0.1.0 (3 files, 3 concurrent)
+  · Running tests: Foo 0.1.0 (3 files, serial)
     ✓ 01-basic.rakutest
     ✗ 02-race.rakutest
     | Failed test 'concurrent push' at …/02-race.rakutest line 12
-    ↻ Re-verifying 1 failed case serially once (timing-sensitive cases may fail intermittently)
-    ✓ 02-race.rakutest (passed re-verify — this case is just flaky)
+    ↻ Re-verifying 1 failed case serially once (flaky upstream / transient environment issues)
+    ✓ 02-race.rakutest (passed re-verify — the first-run failure was a false negative, ignored; the first-run log is kept at 02-race.rakutest.log)
 ```
+
+**Why we went back from concurrent to serial (0.80.0)**: running tests concurrently is fine
+in itself; the problem is that keeping it from *harming installs* required two extra safety
+nets — ① a serial precomp warm-up (removing the rakudo precomp-cache race caused by several
+subprocesses first-compiling the same `lib/*.rakumod` at once, whose symptom is a bogus
+`===SORRY!===`); ② a serial re-verify of failures. That complexity does not pay off for a
+single-machine teaching tool, and `self-upgrade` had already forced serial on its own for
+this reason, so 0.80.0 removed the whole concurrency mechanism (and the `--test-jobs` flag
+with it), keeping only the "serial re-verify of failures" — it guards against **upstream
+flakiness**, unrelated to concurrency.
 
 Key points (locked-in defaults as of 0.38.3):
 
-- **① Concurrency defaults to `auto`**: `auto = min(CPU cores, number of test files, 8)`
-  (the cap of 8 prevents saturating the machine); `--test-jobs=N` (`1` = fully serial)
-  or `RAKUPM_TEST_JOBS` override it.
+- **① Serial execution**: file by file, process-isolated. No parallelism knob any more.
 - **② Log location defaults to the install target**: full output goes to
   `<target>/log/<dist-name>/<version>/<test-file>.log` (`<target>` defaults to
   `~/.raku-pm`); **reinstall overwrites, no retention** (naturally isolated per
@@ -983,46 +990,37 @@ Key points (locked-in defaults as of 0.38.3):
   test file; on timeout the subprocess is `kill`ed and the file counts as failed (still
   goes through the serial re-verify below).
 - **⑤ Live progress (terminal only)**: while testing, a single line is redrawn in place on
-  `stderr` — `warmup i/N` and `test i/N pct% + current file`. The serial warm-up and the
-  concurrent run can each go minutes without other output, so silence looks like a hang.
-  **Non-TTY (pipe / redirect / test capture) stays silent**, leaving `stdout` and the log
-  files untouched; `RAKUPM_TEST_PROGRESS=0` forces it off, `=1` forces it on.
-- **Concurrent failures are auto re-verified serially once**: timing-sensitive cases
-  (e.g. `stress.rakutest`) fail intermittently; a re-verify pass means it's a flake
-  and won't abort the install on a one-off probability.
-- **Concurrency**: `--test-jobs=N` sets the parallelism (`1` = fully serial, same as
-  old behaviour); env var `RAKUPM_TEST_JOBS` works the same. A handful of dists fail
-  intermittently from "concurrent temp-file / port contention" — drop to
-  `--test-jobs=1` to avoid it.
+  `stderr` — `test i/N pct% + current file`. Compiling and running each file can go minutes
+  without other output, so silence looks like a hang. **Non-TTY (pipe / redirect / test
+  capture) stays silent**, leaving `stdout` and the log files untouched;
+  `RAKUPM_TEST_PROGRESS=0` forces it off, `=1` forces it on.
+- **Failures are auto re-verified serially once**: upstream flaky cases (e.g.
+  `stress.rakutest`) fail intermittently; a re-verify pass means it's a false negative
+  and won't abort the install on a one-off probability. The re-verify log goes to
+  `<name>.flake.log`, without overwriting the first-run failure log.
 - The **known-platform-bug soft-pass** (`Log::Async`'s `t/12-context.rakutest` on
   Windows, etc.) and **missing-compiler-tool** hint are unchanged and still apply.
 
-### Concurrency vs. install success: what the two nets do and do not cover (0.79.1)
+### Test phase vs. install success: the causal chain (0.79.1 / revised 0.80.0)
 
-The defaults above are "locked in", but "can concurrency break an install?" deserves its own
-explanation — when a user follows a failure hint to `log/` and finds the directory emptied by
-the rollback (which is what happened before 0.78.1), this causal chain is exactly what they
-need.
+When a user follows a failure hint to `log/` and finds the directory emptied by the rollback
+(which is what happened before 0.78.1), this causal chain is exactly what they need.
 
-- **Where the boundary is**: only the *test* phase is concurrent. Resolve / download / build /
-  store / stage / promote are **fully serial** (`Client.!install-chain-inner` is a plain
-  `for @order -> $dist`, bottom-up). Concurrency was never a property of the install chain
-  itself — it is only a speed-up for the test phase.
-- **What each net fixes**: ① serial precomp warm-up → removes the **concurrent first-compile
-  race** (the bogus `===SORRY!===`); ② one serial re-verify of failures → filters out both
-  transient concurrent failures and **upstream flakiness**.
-- **What neither net can fix** (residual risks, recorded honestly):
+- **Where the boundary is**: as of 0.80.0 the test phase is **serial** too; resolve / download /
+  build / store / stage / promote are **fully serial** (`Client.!install-chain-inner` is a plain
+  `for @order -> $dist`, bottom-up). The only cross-process concurrency is "two `raku-pm` runs at
+  once", serialized by `FileLock`.
+- **What the serial re-verify fixes**: **upstream flaky** cases (`Concurrent::Stack 1.3`'s stress
+  case was measured failing 3 runs out of 10), giving the user one retry. The re-verify log goes
+  to `<name>.flake.log`, without overwriting the first-run log.
+- **What it cannot fix** (residual risks, recorded honestly):
   - re-verify also fails → judged a real failure → **whole chain rolls back** (dependencies
     already built in this run are discarded too);
-  - an upstream flaky case fails serially as well — unrelated to concurrency
-    (`Concurrent::Stack 1.3`'s stress case was measured failing 3 runs out of 10);
-  - **the test uses shared resources itself** (fixed temp filename / fixed port / shared DB
-    file): warm-up cannot prevent this — such dists pass with `--test-jobs=1` and fail with
-    `>1`, which is the one genuine use for `--test-jobs=1`;
-  - CPU contention stretches wall-clock time → may hit `--test-timeout`.
-- **Knobs**: `--test-jobs=N` / `--test-timeout=S` / `--allow-test-failure` / `--no-test`;
-  env vars `RAKUPM_TEST_JOBS` / `RAKUPM_TEST_TIMEOUT` / `RAKUPM_NO_PRECOMP_WARMUP`. Full
-  user-facing description is in `MANUAL.en.md` §15.
+  - an upstream flaky case that fails both times still fails (re-verify only gives one retry);
+  - a single slow test file: serially, slow cases add up wall-clock time → may hit
+    `--test-timeout`.
+- **Knobs**: `--test-timeout=S` / `--allow-test-failure` / `--no-test`;
+  env var `RAKUPM_TEST_TIMEOUT`. Full user-facing description is in `MANUAL.en.md` §15.
 
 ## Cache cleanup: `raku-pm clean`
 

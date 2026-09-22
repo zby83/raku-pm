@@ -21,18 +21,18 @@ method install-from-git(Str $url,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$preserve-version = False,
                         Bool :$allow-test-failure = False,
-                        Int :$test-jobs = 0, Int :$test-timeout = 0,
+                        Int :$test-timeout = 0,
                         RakuPM::InstallOptions :$opts, :%pins --> Nil) {
     die "找不到 git 命令，请先安装 Git 并加入 PATH" unless self!has-git;
 
     # :$opts 是【安装链内部】的通道 —— !ensure-git-deps 会把整份选项透传下来
     # （这样 git 依赖的子链也认用户的每个开关）。外部调用（CLI / SelfManager /
     # 测试）走上面那组布尔开关，这里按同名字段组一份 —— 两条入口共用同一条链，
-    # 不需要在链上各抄一遍参数。并发度 / 超时 / pin 表一并并入 $o。
+    # 不需要在链上各抄一遍参数。超时 / pin 表一并并入 $o。
     my $o = ($opts // RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
         :$no-native-check, :$force, :$allow-test-failure,
-        :$test-jobs, :$test-timeout)).with(:pins(%pins));
+        :$test-timeout)).with(:pins(%pins));
 
     # clone（或复用已有 clone）并读出 META6.json
     my $cache-dir = self!ensure-git-clone($url);
@@ -68,7 +68,7 @@ method install-from-dir(IO::Path $dir,
                         Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
                         Bool :$allow-test-failure = False,
-                        Int :$test-jobs = 0, Int :$test-timeout = 0,
+                        Int :$test-timeout = 0,
                         RakuPM::InstallOptions :$opts, :%pins --> Nil) {
     my $path = $dir.absolute.IO;
     die "目录不存在：{$path}" unless $path.d;
@@ -76,7 +76,7 @@ method install-from-dir(IO::Path $dir,
     my $o = ($opts // RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
         :$no-native-check, :$force, :$allow-test-failure,
-        :$test-jobs, :$test-timeout)).with(:pins(%pins));
+        :$test-timeout)).with(:pins(%pins));
 
     my $meta = self!find-meta-file($path);
     die "{$path} 里找不到 META6.json，无法识别为一个发行版"

@@ -552,7 +552,6 @@ our sub run-cli(*@args, *%early) is export {
                     :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
-                    :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
                     :%pins,
                 );
@@ -571,7 +570,6 @@ our sub run-cli(*@args, *%early) is export {
                     :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
-                    :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
                     :%pins,
                 );
@@ -602,7 +600,6 @@ our sub run-cli(*@args, *%early) is export {
                     :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
                     :allow-test-failure(?%opts<allow-test-failure>),
-                    :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
                     :%pins,
                 );
@@ -697,7 +694,6 @@ our sub run-cli(*@args, *%early) is export {
                     :no-test-deps(?%opts<no-test-deps>),
                     :no-native-check(?%opts<no-native-check>),
                     :allow-test-failure(?%opts<allow-test-failure>),
-                    :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
                     :%pins);
             });
@@ -721,7 +717,6 @@ our sub run-cli(*@args, *%early) is export {
             my $p = @positional.elems ?? @positional[0] !! '.';
             $client.test-dir($p.IO,
                 :allow-test-failure(?%opts<allow-test-failure>),
-                :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                 :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0));
         }
         when 'build' {
@@ -767,7 +762,6 @@ our sub run-cli(*@args, *%early) is export {
             my @specs = @positional.map(*.Str);
             $client.smoke(|@specs,
                 :allow-test-failure(?%opts<allow-test-failure>),
-                :test-jobs(%opts<test-jobs> ~~ Str ?? %opts<test-jobs>.Int !! 0),
                 :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0));
         }
         when 'autoremove' {

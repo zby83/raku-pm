@@ -4,8 +4,8 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
 use RakuPM::Repository::Local;
 
-# 回归：并发/时序敏感的测试会【偶发】失败（flaky test），不该让用户为一个
-# 概率装不上包。
+# 回归：上游 flaky 的测试会【偶发】失败（flaky test），不该让用户为一个
+# 概率装不上包。（0.80.0 起测试串行，此机制改为纯粹兜「上游 flaky」，与并发无关。）
 #
 # 上游真有这种情况 —— 实测 Concurrent::Stack 1.3 的 stress.rakutest
 # 连跑 10 次挂 3 次（3 个线程各 push 50000 再各 pop，报

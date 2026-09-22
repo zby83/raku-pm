@@ -49,7 +49,7 @@ raku-pm install <模块> [约束] [选项]
 raku-pm install <git-url> [选项]          # 从 git 仓库装（含依赖）
 raku-pm install <本地目录> [选项]         # 等同 zef install .
 ```
-选项：`--version=X` `--locked` `--no-test` `--no-build` `--no-test-deps` `--no-native-check` `--force` `--allow-test-failure` `--test-jobs=N` `--test-timeout=S` `--dry` `--lock-file` `--pin`
+选项：`--version=X` `--locked` `--no-test` `--no-build` `--no-test-deps` `--no-native-check` `--force` `--allow-test-failure` `--test-timeout=S` `--dry` `--lock-file` `--pin`
 
 - 规格串两种写法都认：`JSON::Fast:ver<1.2.3>:auth<zef:x>` 或 `JSON::Fast@1.2.3`。
 - 约束优先级：**规格串里的 `:ver<>` > 命令行位置参数 > `--version`**。

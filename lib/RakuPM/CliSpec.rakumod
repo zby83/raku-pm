@@ -33,7 +33,7 @@ sub common-flags(--> List) is export { @COMMON.List }
 my %CMD_FLAGS =
     # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
     'install'      => < locked dry no-test no-build no-test-deps no-native-check
-                        force allow-test-failure test-jobs test-timeout version
+                        force allow-test-failure test-timeout version
                         lock-file pin >,
         'upgrade'      => < dry version only >,
         'fetch'        => < to version >,
@@ -42,7 +42,7 @@ my %CMD_FLAGS =
         'uninstall'    => < version force recursive keep-store >,
         'reinstall'    => < version force recursive dry no-test no-build
                             no-test-deps no-native-check allow-test-failure
-                            test-jobs test-timeout pin >,
+                            test-timeout pin >,
         'autoremove'   => < dry >,
         'self-upgrade' => < from from-dir dry force no-test lock-file >,
         'self-remove'  => < dry >,
@@ -62,7 +62,7 @@ my %CMD_FLAGS =
         'browse'       => (),
         'locate'       => (),
         'why'          => < pin >,
-        'smoke'        => < allow-test-failure test-jobs test-timeout >,
+        'smoke'        => < allow-test-failure test-timeout >,
         'list'         => (),
         'installed'    => (),
         'env'          => (),
@@ -76,7 +76,7 @@ my %CMD_FLAGS =
         'completions'  => < shell >,
         'help'         => (),
         # 本地发行版的单阶段执行（只读：不装、不改账本、不写锁）
-        'test'         => < allow-test-failure test-jobs test-timeout >,
+        'test'         => < allow-test-failure test-timeout >,
         'build'        => (),
         # 仓库级提交前检查：跑本仓库的文档纪律 + 具名实参 + t/（内部调 tools/run-suite.raku，
         # 与预提交钩子共用同一份门禁实现，不另起一套）。--filter / --jobs 透传给 run-suite，
