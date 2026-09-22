@@ -918,6 +918,11 @@ Key points (locked-in defaults as of 0.38.3):
 - **④ Timeout defaults to 300s**: `--test-timeout=N` or `RAKUPM_TEST_TIMEOUT` caps each
   test file; on timeout the subprocess is `kill`ed and the file counts as failed (still
   goes through the serial re-verify below).
+- **⑤ Live progress (terminal only)**: while testing, a single line is redrawn in place on
+  `stderr` — `warmup i/N` and `test i/N pct% + current file`. The serial warm-up and the
+  concurrent run can each go minutes without other output, so silence looks like a hang.
+  **Non-TTY (pipe / redirect / test capture) stays silent**, leaving `stdout` and the log
+  files untouched; `RAKUPM_TEST_PROGRESS=0` forces it off, `=1` forces it on.
 - **Concurrent failures are auto re-verified serially once**: timing-sensitive cases
   (e.g. `stress.rakutest`) fail intermittently; a re-verify pass means it's a flake
   and won't abort the install on a one-off probability.

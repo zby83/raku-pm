@@ -80,6 +80,44 @@ sub is-known-windows-test-failure(Str $dist-name, Str $test-basename, Str $outpu
 use RakuPM::Fs;
 use JSON::Fast;
 unit role RakuPM::Client::Tester;
+
+# ---------------- 测试阶段实时进度（只碰 stderr，绝不改 stdout / 日志）----------------
+# 【为什么需要】测试阶段有两段「长静默」：① 串行预热预编译（逐文件 -c，无输出）；
+# ② 并发跑测试（结果先收集、跑完才汇总打印）。合起来可能几分钟毫无动静，用户会
+# 以为卡死。这里在 stderr 上用 `\r` **原地重画一行**进度（计数 + 百分比 + 当前文件），
+# 让终端始终有动静。
+# 【为什么零风险】只有 stderr 是终端（真人在终端里跑）才显示 —— 管道 / 重定向 /
+# 测试捕获（$*ERR.t 为 False）时整段静默，stdout 与既有断言、日志文件都不受影响。
+# RAKUPM_TEST_PROGRESS=1 强制开、=0 强制关（CI 里想显式关掉时用）。
+method !progress-on(--> Bool) {
+    my Str $env = (%*ENV<RAKUPM_TEST_PROGRESS> // '').trim;
+    return False if $env eq '0';
+    return True  if $env eq '1';
+    (try { $*ERR.t }) // False
+}
+
+# 在 stderr 上原地重画一行；返回本次文本，供下次清除时算需要覆盖的宽度。
+method !progress-line(Str $text, Str $prev --> Str) {
+    my Int $pad = $prev.chars > $text.chars ?? $prev.chars - $text.chars !! 0;
+    $*ERR.print("\r" ~ $text ~ (' ' x $pad));
+    $*ERR.flush;
+    $text
+}
+
+# 擦掉进度行（留白覆盖 + 光标归位），免得残影盖住随后 stdout 的正常输出。
+method !progress-clear(Str $prev --> Nil) {
+    return unless $prev.chars;
+    $*ERR.print("\r" ~ (' ' x $prev.chars) ~ "\r");
+    $*ERR.flush;
+}
+
+# 组装一行进度文本：`测试 3/12  25%  ✓ 02-gc.rakutest`
+method !progress-text(Int $done, Int $total, %r --> Str) {
+    my Int $pct = $total > 0 ?? (100 * $done / $total).round !! 100;
+    my Str $mark = (%r<ok> // False) ?? '✓' !! '✗';
+    "    测试 {$done}/{$total}  {$pct}%  {$mark} {%r<test>.basename}"
+}
+
 # 在源码目录上运行 t/ 下的测试（用 raku -I 同时加载源码 lib 与已装依赖）。
 # 任一测试失败即中止安装（除非调用方已传 :no-test 跳过，或 :allow-test-failure
 # 软通过 —— 后者只打 warning 不中断，给已知平台 bug 留逃生口）。
@@ -109,7 +147,12 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     my $env-timeout = (try (%*ENV<RAKUPM_TEST_TIMEOUT> // 300).Int) // 300;
     my $timeout = $opts.test-timeout > 0 ?? $opts.test-timeout !! $env-timeout;
 
+    # 终端里显示实时进度（stderr 原地重画一行；非 TTY 自动静默 —— 见 !progress-on）。
+    my Bool $progress = self!progress-on();
+
     say "  · 运行测试：{$dist.name} {$dist.version}（{@tests.elems} 个文件，并发 $jobs）";
+    # 立刻刷出这一行：否则块缓冲会把它压到随后的进度行之后（看起来像「先跑后说」）。
+    $*OUT.flush if $progress;
     my $lib       = $source.add('lib');
     # 依赖从 CUR::Installation 里加载（inst# 前缀不可省，否则读不到多版本元数据）
     my $repo-spec = self.installer.raku-lib-spec;
@@ -152,11 +195,11 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 写热、从根上消除竞态。用户显式 `--test-jobs=1` 或设 RAKUPM_NO_PRECOMP_WARMUP
     # 时这段才跳过。
     if $jobs > 1 && @tests.elems > 1 {
-        self!warmup-precomp(@tests, @inc, $source);
+        self!warmup-precomp(@tests, @inc, $source, :$progress);
     }
 
     # 并发跑所有测试文件（每文件一个独立子进程，进程隔离但非沙箱）
-    my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs, :test-timeout($timeout));
+    my @results = self!run-tests-concurrent(@tests, @inc, $source, $log-dir, $jobs, :test-timeout($timeout), :$progress);
 
     # ---- 前台汇总：通过打 ✓；失败只印第一行（其余进日志）----
     my @fails;        # 收集「复验也挂」的用例文件名
@@ -267,10 +310,21 @@ method test-files(IO::Path $source --> List) {
 # 每个文件交给 !run-one-test-async（异步、进程隔离、带超时）；返回结果列表。
 # $jobs <= 1 时退化为纯串行（与旧版行为一致，便于对照/调试）。
 method !run-tests-concurrent(@tests, @inc, IO::Path $source, IO::Path $log-dir,
-                             Int $jobs, :$test-timeout --> Array) {
-    return @tests.map(-> $test {
-        self!run-one-test-async($test, @inc, $source, $log-dir, :test-timeout($test-timeout))
-    }).Array if $jobs <= 1;
+                             Int $jobs, :$test-timeout, Bool :$progress = False --> Array) {
+    my Int $total = @tests.elems;
+
+    # 串行路径（--test-jobs=1）：逐文件跑、逐文件刷新进度。
+    if $jobs <= 1 {
+        my @rs;
+        my Str $cur = '';
+        for @tests.kv -> $i, $test {
+            my %r = self!run-one-test-async($test, @inc, $source, $log-dir, :test-timeout($test-timeout));
+            @rs.push(%r);
+            $cur = self!progress-line(self!progress-text($i + 1, $total, %r), $cur) if $progress;
+        }
+        self!progress-clear($cur) if $progress;
+        return @rs.Array;
+    }
 
     # worker 池：先放 $jobs 个空闲槽，派发时取一个、子进程跑完释放一个，
     # 从而把并发数稳定压在 $jobs 以内（不会因为 @tests 多就一次性全开）。
@@ -279,15 +333,28 @@ method !run-tests-concurrent(@tests, @inc, IO::Path $source, IO::Path $log-dir,
     my $slots = Channel.new;
     $slots.send(True) for ^$jobs;
     my @promises;
+    # 进度计数：多个 worker 线程都会自增，用 Lock 把「自增 + 原地重画一行」这一对
+    # 操作保护起来，保证同一时刻只有一个线程在写那一行、且计数不丢。
+    my $lock = Lock.new;
+    my Int $done = 0;
+    my Str $cur = '';
     for @tests -> $test {
         $slots.receive;     # 阻塞等一个空闲槽
         @promises.push: start {
             LEAVE $slots.send(True);  # 跑完释放槽
-            self!run-one-test-async($test, @inc, $source, $log-dir, :test-timeout($test-timeout));
+            my %r = self!run-one-test-async($test, @inc, $source, $log-dir, :test-timeout($test-timeout));
+            if $progress {
+                $lock.protect({
+                    $done++;
+                    $cur = self!progress-line(self!progress-text($done, $total, %r), $cur);
+                });
+            }
+            %r;
         }
     }
     my @results = await @promises;
     $slots.close;
+    self!progress-clear($cur) if $progress;
     @results;
 }
 # 防御性预热：串行编译每个测试文件（仅编译、不执行），把共享模块与依赖的 precomp
@@ -298,10 +365,15 @@ method !run-tests-concurrent(@tests, @inc, IO::Path $source, IO::Path $log-dir,
 # 预热让所有首次编译都发生在【串行】阶段，真实并发轮只读已暖热的缓存，从根上消除
 # 这类竞态。预热本身的非致命编译错误不在此拦截（真实测试轮会照样报出并决定是否阻断）。
 # 用 -c（compile-only）而非真跑：既暖缓存，又不会重复执行测试、不产生 TAP 输出。
-method !warmup-precomp(@tests, @inc, IO::Path $source --> Nil) {
+method !warmup-precomp(@tests, @inc, IO::Path $source, Bool :$progress = False --> Nil) {
     return if %*ENV<RAKUPM_NO_PRECOMP_WARMUP>:exists;
     say "    · 预热预编译（串行，{@tests.elems} 个文件，避免并发首编竞态）";
-    for @tests -> $test {
+    $*OUT.flush if $progress;
+    my Str $cur = '';
+    for @tests.kv -> $i, $test {
+        # 预热是「串行且全程无输出」最长的一段；逐文件刷一行进度，用户才知道没卡死。
+        $cur = self!progress-line(
+            "    预热 {($i + 1)}/{@tests.elems} … {$test.basename}", $cur) if $progress;
         # 复用与真实测试轮完全一致的相对调用形态与 :cwd，确保写进的 precomp 缓存
         # 键（编译器 id + 源路径 + 包含路径）与真实轮可复用。
         my $rel  = self.test-invocation-rel-path($test, $source);
@@ -320,6 +392,7 @@ method !warmup-precomp(@tests, @inc, IO::Path $source --> Nil) {
         # 预热失败（如模块真有编译错误）不致命：真实测试轮会用同一文件再次编译并
         # 按正常逻辑报出 / 软通过；这里不打日志，避免安装日志被预热噪声污染。
     }
+    self!progress-clear($cur) if $progress;
 }
 # 计算测试文件的【调用路径】（相对发行版根目录，zef 语义）。
 # 公开方法（无 !）：让回归测试能直接钉死这个契约，不依赖真去跑一个子进程

@@ -362,6 +362,9 @@ sub help-text() {
   RAKUPM_TEST_JOBS / RAKUPM_TEST_TIMEOUT 设置；日志根目录默认随安装目标，设
   RAKUPM_TEST_LOG_DIR 可改到全局位置（如 ~/.raku-pm）集中查看。并行失败时
   会自动串行复验一次，确认不是偶发假失败（时序敏感用例常偶发）。
+  终端里跑测试时，stderr 上会原地刷「预热 / 测试 i/N 百分比」实时进度 —— 串行
+  预热与并发执行两段可能好几分钟没有别的输出，没有进度会让人以为卡死。非 TTY
+  （管道 / 重定向）自动静默；设 RAKUPM_TEST_PROGRESS=0 可关掉、=1 可强制开启。
   构建阶段：包里有 Build.pm（约定 class Build 的 build 方法）或 META6 写了
   "builder" 字段（如 Distribution::Builder::MakeFromJSON）时会先执行构建，
   native 包常用它编译 C 源生成 resources/libraries/*.so。
@@ -503,10 +506,19 @@ sub MAIN(*@args, *%early) {
     # 横幅与 help 配色。命令位之后的 --no-color 由 @args 里的字面量兜住。
     ui-set-rich(False) if (%early<no-color> // False) || @args.grep({ $_ eq '--no-color' }).elems;
     unless @args {
-        # `raku-pm` / `raku-pm --help` / `raku-pm -h` → 帮助；其它旗标要明确报错，
-        # 不能静默打印帮助（那会让用户以为命令执行了）。
+        # `raku-pm` / `raku-pm --help` / `raku-pm -h` → 帮助；其它【未知】旗标要明确
+        # 报错，不能静默打印帮助（那会让用户以为命令执行了）。
         # 注意 `-h` 会被 Raku MAIN 归成短选项 `h` 收进 %early。
-        my @bad = %early.keys.grep({ $_ ne 'help' && $_ ne 'help-' && $_ ne 'h' }).sort;
+        #
+        # 【公共旗标必须放行】发行版的 wrapper 每次都会隐式注入 `--target=<前缀>`
+        # （见 RakuPM::Installer::ShellTemplates 三份模板都是 `exec raku "$SRC"
+        # '--target=…' "$@"`），所以「没有位置参数」不等于「没有旗标」。此前只放行
+        # help/-h，导致敲裸 `raku-pm`（wrapper 形态）得到的是「未知选项：--target」
+        # 而不是帮助（真实 bug，用户实测）。公共旗标（target / no-lock /
+        # promote-bin / no-promote-bin / offline / no-color）都不蕴含某个命令，
+        # 故一律放行；只有真·拼错的旗标才报错（防「拼错却静默跑出帮助」）。
+        my %common = common-flags().map({ $_ => True });
+        my @bad = %early.keys.grep({ !%common{$_} && $_ ne 'help' && $_ ne 'help-' && $_ ne 'h' }).sort;
         if @bad {
             msg-error "未知选项：{@bad.map({ '--' ~ $_ }).join(', ')}";
             msg-hint  "  完整帮助：raku-pm help";

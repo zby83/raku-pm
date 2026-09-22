@@ -56,6 +56,23 @@ LEAVE { rmrf($tmp) }
     ok ($out ~ $err).contains('未知选项'), '只有未知旗标时也说明是未知选项';
 }
 
+# ---- 回归：只带【公共旗标】、不给命令 → 应显示帮助（而不是「未知选项」）----
+# 发行版 wrapper 每次都会隐式注入 `--target=<前缀>`（见 ShellTemplates），所以敲裸
+# `raku-pm` 的真实形态其实是 `raku-pm --target=…`。曾经它被当成「未知选项」报错，
+# 症状就是「不带参数输入 raku-pm 不显示 help」（用户实测）。公共旗标不蕴含命令，
+# 故一律放行；`--dry` 这种每命令旗标无命令时仍应报错（见下面那条）。
+{
+    for '--target=/tmp/xyz', '--no-color', '--offline' -> $f {
+        my ($code, $out, $err) = run-cli($f);
+        is $code, 0, "只带公共旗标 `{$f}`（无命令）退出码 0";
+        ok ($out ~ $err).contains('用法：raku-pm'),
+           "只带公共旗标 `{$f}`（无命令）显示帮助（wrapper 裸调用回归）";
+    }
+    my ($cd, $od, $ed) = run-cli('--dry');
+    isnt $cd, 0, '每命令旗标 `--dry` 无命令时仍非 0 退出（不放行）';
+    ok ($od ~ $ed).contains('未知选项'), '`--dry` 无命令时仍报「未知选项」';
+}
+
 # ---- 合法旗标：两种位置都要能跑到命令本身 ----
 {
     my $tgt = $tmp.add('target').absolute.Str;
