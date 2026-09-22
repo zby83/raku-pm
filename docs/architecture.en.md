@@ -7,7 +7,16 @@
 ## Architecture
 
 ```
-bin/raku-pm.raku          CLI entry (argument parsing)
+bin/raku-pm.raku          Thin entry shell (just forwards args to RakuPM::CLI)
+        │
+        ▼
+RakuPM::CLI               CLI body: command dispatch + every command implementation
+        │                 (the 900+ lines that used to live in bin)
+        │                 ※ It is a module for one reason only — precomp: bin
+        │                   scripts get NO precompilation and are fully recompiled
+        │                   on every invocation (~0.75s measured); with the body in
+        │                   a module only the thin shell is compiled, cutting
+        │                   startup by 0.6~0.8s (0.79.0)
         │
         ▼
 RakuPM::Client            orchestrator (à la Zef::Client — coordinates only)

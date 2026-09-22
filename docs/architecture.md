@@ -7,7 +7,13 @@
 ## 架构总览
 
 ```
-bin/raku-pm.raku          CLI 入口（解析命令行）
+bin/raku-pm.raku          薄壳入口（仅把参数转交给 RakuPM::CLI）
+        │
+        ▼
+RakuPM::CLI               CLI 主体：命令派发 + 各命令实现（原先 bin 里的 900+ 行）
+        │                 ※ 单独成模块【只为 precomp】：bin 脚本不享受预编译，
+        │                   每次调用都被整体编译（实测 ~0.75s）；搬进模块后只剩
+        │                   薄壳要编译，启动实测量省 0.6~0.8s（0.79.0）
         │
         ▼
 RakuPM::Client            编排器（仿 Zef::Client，只负责协调）

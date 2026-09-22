@@ -83,10 +83,12 @@ is $client.installer.list-installed.elems, 1,
 # 断言的是「调用形式」，因为问题恰恰出在形式上 —— `:$src` 与 `source => $src`
 # 在编译器眼里毫无区别，只有运行时才知道名字对不上。
 {
-    my IO::Path $bin = $*PROGRAM.parent.parent.add('bin/raku-pm.raku');
-    ok $bin.f, 'bin/raku-pm.raku 存在';
+    # 0.79.0：CLI 主体已从 bin 搬进 RakuPM::CLI（bin 退化成薄壳，见该模块头部说明），
+    # 故文本级断言要指向模块 —— 代码在哪就查哪，别钉死 bin。
+    my IO::Path $code = $*PROGRAM.parent.parent.add('lib/RakuPM/CLI.rakumod');
+    ok $code.f, 'lib/RakuPM/CLI.rakumod 存在';
 
-    my Str $src = $bin.slurp;
+    my Str $src = $code.slurp;
     ok $src.contains('source => $src'),
        'self-upgrade 用 `source => $src` 传参'
        ~ '（形参叫 :source；写 `:$src` 会被静默丢弃，'

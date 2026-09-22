@@ -23,6 +23,7 @@
   "provides": {
     "RakuPM::Author": "lib/RakuPM/Author.rakumod",
     "RakuPM::Builder": "lib/RakuPM/Builder.rakumod",
+    "RakuPM::CLI": "lib/RakuPM/CLI.rakumod",
     "RakuPM::Cleaner": "lib/RakuPM/Cleaner.rakumod",
     "RakuPM::CliCheck": "lib/RakuPM/CliCheck.rakumod",
     "RakuPM::CliSpec": "lib/RakuPM/CliSpec.rakumod",
@@ -82,5 +83,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "0.78.1"
+  "version": "0.79.0"
 }

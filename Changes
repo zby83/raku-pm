@@ -1,5 +1,25 @@
 # Changes
 
+## 0.79.0 - 2026-09-22
+
+- **CLI 主体从 bin 搬进 `RakuPM::CLI`、bin 退化成薄壳 —— 启动实测量快 0.6~0.8s**。
+  根本原因：**bin 脚本不享受 precomp**，raku 每次运行都要把它整体编译一遍；实测
+  `raku -c bin/raku-pm.raku` 要 1.267s（空脚本基线才 0.516s），即光编译 bin 就 ~0.75s。
+  把逻辑搬进普通模块后，每次只编译那十几行薄壳，其余走模块的 precomp 缓存。
+  实测（同机同命令，Git Bash）：`version` 1.72s → **1.14s**、`help` 1.91s → **1.10s**；
+  PowerShell 端重构后约 **1.00s**。raku 解释器自身启动那 ~0.55s 无法消除。
+- **验收三条**：① 全量门禁 `--no-xt` 全绿；② **xt/ 全部 39 个文件全绿**；
+  ③ **新旧 CLI 输出逐字节相同** —— 用 `git archive` 取 0.78.1 旧树，对 12 个纯输出场景
+  （version / help / help all / help <命令> / 4 种 shell 补全 / 裸调用 / --help / 未知命令）
+  比对 stdout+stderr+退出码的 md5：**12/12 完全相同**。
+- 附带修复：入口刻意叫 `run-cli` 而**不是** `run` —— 叫 `run` 会把 Raku 内建的 `run()`
+  （本模块内多处用它起子进程）遮蔽掉，令 `preflight` 转调 run-suite 变成
+  `raku-pm raku tools/run-suite.raku …`。这个坑由 `xt/preflight.t` 抓到（`--no-xt` 口径
+  覆盖不到，说明大重构必须额外跑 xt/）。
+- `t/named-arg-wiring.t` 的文本级断言改指 `lib/RakuPM/CLI.rakumod`（代码搬了家）；
+  provides 新增 `RakuPM::CLI`；架构文档（中英）的层级图补上该模块与「薄壳」说明。
+- 版本：0.78.1 → 0.79.0（minor：新增模块 / 磁盘布局变化；CLI 行为不变）。
+
 ## 0.78.1 - 2026-09-22
 
 - **测试失败的病因不再被外壳藏住**：Raku 编译失败时 stderr 是嵌套的 ——
