@@ -33,7 +33,7 @@ raku-pm install https://github.com/raku-community-modules/File-Temp.git
 zef uninstall RakuPM               # 卸载
 ```
 
-> **小坑**：遗留的 **zef 包装器**（`raku-pm.exe`）会用 `*%` 命名参数吃掉 `--help`，于是 `raku-pm --help` 只剩 Raku 的默认 `Usage:` 提示。**raku-pm 自己生成的包装器没有这个问题**（实测 `raku-pm --help` / `-h` 都正常进帮助，退出码 0）。推荐一律用 `raku-pm help`——任何包装器形态下都可靠。默认输出是紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令，`raku-pm help all` 看完整手册。
+> **小坑**：遗留的 **zef 包装器**（`raku-pm.exe`）会用 `*%` 命名参数吃掉 `--help`，于是 `raku-pm --help` 只剩 Raku 的默认 `Usage:` 提示。**raku-pm 自己生成的包装器没有这个问题**（实测 `raku-pm --help` / `-h` 都正常进帮助，退出码 0）。推荐一律用 `raku-pm help`——任何包装器形态下都可靠。默认输出是紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令，`raku-pm help <组名>` 看某一组（如 `raku-pm help author` 看发布相关命令），`raku-pm help all` 看完整手册。
 
 ### 推荐：直接跑源码，不用 zef 装
 
@@ -134,7 +134,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.83.0>:auth<zef:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.84.0>:auth<zef:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl，唯一 HTTP 后端）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`

@@ -20,7 +20,7 @@
 
 | 你想改 / 症状 | 文件 | 行数(约) |
 |---|---|---|
-| 命令列表、别名、`help` 文案 | `lib/RakuPM/CliSpec.rakumod` + `lib/RakuPM/Help.rakumod` + `lib/RakuPM/CLI.rakumod`（派发） | 297 / 628 / 975 |
+| 命令列表、别名、`help` 文案 | `lib/RakuPM/CliSpec.rakumod` + `lib/RakuPM/Help.rakumod` + `lib/RakuPM/CLI.rakumod`（派发） | 297 / 718 / 970 |
 | 解析 / 依赖 / 版本约束（`Foo:ver<1.0+>`） | `lib/RakuPM/Resolver.rakumod` + `Version` + `Spec` + `Repository/Matching` | 586 / 165 / 130 / 65 |
 | 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`HTTP/Tinyish`) + `Repositories` | 569 / 294 / 285 |
 | 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1205 / 162 / 693 |

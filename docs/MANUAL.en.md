@@ -127,7 +127,10 @@ zef install .
 
 This gives you a `raku-pm` command on PATH. On Windows, zef generates `raku-pm.exe` under `site/bin`.
 
-> **Gotcha:** a legacy zef wrapper swallows `raku-pm --help` (its `*%` named-parameter signature takes `--help` for itself); the wrapper raku-pm generates itself does not (see the section at the end of §17). **Prefer `raku-pm help`.** The default output is a compact command index (one screen); `raku-pm help <command>` shows one command, and `raku-pm help all` the full manual.
+> **Gotcha:** a legacy zef wrapper swallows `raku-pm --help` (its `*%` named-parameter signature takes `--help` for itself); the wrapper raku-pm generates itself does not (see the section at the end of §17). **Prefer `raku-pm help`.** The default output is a compact command index (one
+screen); `raku-pm help <command>` shows one command, `raku-pm help <group>` shows a
+whole group (e.g. `raku-pm help author` for the publishing commands), and
+`raku-pm help all` the full manual.
 
 ### Set environment variables
 
@@ -1161,7 +1164,7 @@ claims `--help` for itself) swallows it — that `.exe` is renamed to `<name>.ze
 at install/upgrade time, see the next section.
 
 **Prefer `raku-pm help`**: it works under every wrapper flavour and supports the
-levels (`raku-pm help <command>` / `raku-pm help all`).
+levels (`raku-pm help <command>` / `raku-pm help <group>` / `raku-pm help all`).
 
 ### `raku-pm version` shows the old version after upgrade
 

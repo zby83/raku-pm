@@ -41,8 +41,9 @@ zef uninstall RakuPM               # uninstall
 > wrapper raku-pm generates itself does **not** have this problem (measured:
 > `raku-pm --help` / `-h` print help and exit 0). Prefer `raku-pm help` — it works
 > under every wrapper flavour. The default output is a compact command index (one
-> screen); `raku-pm help <command>` shows one command and `raku-pm help all` the
-> full manual.
+> screen); `raku-pm help <command>` shows one command, `raku-pm help <group>` shows a
+> whole group (e.g. `raku-pm help author` for the publishing commands), and
+> `raku-pm help all` the full manual.
 
 ### Recommended: run from source, skip zef entirely
 
@@ -163,7 +164,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.83.0>:auth<zef:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.84.0>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path

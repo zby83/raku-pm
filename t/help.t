@@ -31,6 +31,29 @@ is @miss-alias.join(', '), '', "summary：列出全部别名（漏：{@miss-alia
 # 幂等：同一进程内两次调用字节一致
 is help-summary(), $s, 'summary：幂等（两次字节一致）';
 
+# ---- 索引里的分组导航（0.84.0）----
+# 动机：author（8 个发布相关命令）/ dev 两组对「只装别人包」的用户是纯噪声，
+# 但删命令是破坏性的。折中是两层导航：① 索引里给这两个组一句注记（这组要不要看）；
+# ② `raku-pm help <组名>` 给分组总览。这里守住「注记与入口确实在」。
+ok $s.contains('只装别人包不需要'), 'summary：作者侧有「这组要不要看」的注记';
+ok $s.contains('help <组名>'),     'summary：给出分组总览的入口提示';
+
+# ---- help-group：分组总览（`raku-pm help author`）----
+my $ga = help-group('author');
+ok $ga.chars > 0, 'help-group：author 有内容';
+ok $ga.contains('作者侧'), 'help-group：标题用中文组名';
+ok $ga.contains('发布'),   'help-group：说清这组是发布/打包用的';
+
+# 完备性：组内每个命令都出现在总览里（组内命令从 CliSpec 现取，漏一个即红）
+my @author-cmds = cmd-flags().keys.grep({ command-group($_) eq 'author' }).sort;
+my @miss-g = @author-cmds.grep({ !$ga.contains($_) }).sort;
+is @miss-g.join(', '), '', "help-group：author 总览列出全部组内命令（漏：{@miss-g.join(', ') || '无'}）";
+
+is help-group('作者侧'), $ga, 'help-group：中文标题与英文组名等价';
+is help-group('author'), $ga, 'help-group：幂等（两次字节一致）';
+is help-group('nosuch'), '', 'help-group：未知分组返回空';
+ok help-group('packages').chars > 0, 'help-group：packages 也有总览（不是只给 author 特判）';
+
 # ---- help-command：单命令详情 ----
 ok help-command('install').chars > 0, 'help-command：install 有内容';
 ok help-command('install').contains('install'), 'help-command：install 详情含命令名';

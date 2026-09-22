@@ -1,5 +1,21 @@
 # Changes
 
+## 0.84.0 - 2026-09-23
+- **help 增加「分组总览」这一层（纯导航；命令面零变化）**：新增 `raku-pm help <组名>`
+  （如 `raku-pm help author`，中文标题同样认：`raku-pm help 作者侧`），列出该组的定位
+  一句话 + 组内命令与各自用法行。此前 `help <命令>` 只能看单个命令、`help` 摘要只给
+  名字，中间缺「这组是干嘛的、我要不要看」——只装别人包的用户看到索引里 `作者侧` 那 8 个
+  发布相关命令平铺着，容易以为必须搞懂它们才能用。
+- `raku-pm help` 摘要给 `作者侧` / `开发门禁` 两个重型组各加一句注记
+  （「发布/打包用，只装别人包不需要」），并在末尾提示 `raku-pm help <组名>`。
+  索引完备性不变：命令与别名照旧一个不漏（`t/help.t` + `xt/cli-output-stability.t` 守着）。
+- 未知参数报错细化：「没有名为 'x' 的命令」→「没有名为 'x' 的命令或分组」，并多给
+  一行分组入口提示。
+- 命令面**未动**：`raku-pm publish` / `bump` / `check` … 仍是一等公民，CliSpec 未改。
+  本次只在 Help 新增 `help-group` / `%GROUP-HELP` / `%GROUP-NOTE`，以及 CLI 的
+  `print-help` 里一条「不是命令就试分组名」的分支（命令优先）。
+- 文档：README×2 / MANUAL×2 的 help 分级说明补上 `<组名>` 一层；nav-map 行数更新。
+
 ## 0.83.0 - 2026-09-23
 - **self-upgrade 从三条路径收敛到两条（不兼容变更）**：删掉「当前这份在 git 仓库里 →
   就地 `git pull` 你的工作树」那条（删 `!upgrade-from-git` 与 `self-upgrade` 的 `:$source`

@@ -136,7 +136,7 @@ sub print-help(*@topic) {
     # 注：Raku 的 require 之后【全限定名】调不到 is export 的 sub（实测
     # `RakuPM::Help::help-summary()` 报 Could not find symbol），必须带导入列表
     # 把符号拉进本作用域。
-    require RakuPM::Help <&help-summary &help-command &help-all>;
+    require RakuPM::Help <&help-summary &help-command &help-all &help-group>;
     if @topic.elems && @topic[0] eq 'all' {
         print ui-banner() ~ ui-colorize-help(help-all());
         return;
@@ -148,8 +148,16 @@ sub print-help(*@topic) {
             print ui-banner() ~ ui-colorize-help($text);
             return;
         }
-        msg-error "没有名为 '{$c}' 的命令";
+        # 不是命令？再试分组名（author / 作者侧 / dev …）—— `raku-pm help author`
+        # 给该组总览。命令优先：将来若真出现与组名同名的命令，命令语义更具体，先赢。
+        my Str $grp = help-group($c);
+        if $grp.chars {
+            print ui-banner() ~ ui-colorize-help($grp);
+            return;
+        }
+        msg-error "没有名为 '{$c}' 的命令或分组";
         msg-hint  "  查看全部命令：raku-pm help";
+        msg-hint  "  查看某一组：raku-pm help author（也可 packages / repos / env / self / dev）";
         exit EXIT-FAIL;
     }
     print ui-banner() ~ ui-colorize-help(help-summary());

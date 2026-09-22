@@ -522,6 +522,33 @@ my %GROUP-TITLE =
 ;
 
 # ---------------------------------------------------------------------------
+# 分组总述（`raku-pm help <组名>` 的内容）。
+# 为什么需要这一层：`help` 摘要只给名字、`help <命令>` 只给单个命令的用法，
+# 中间缺「这一组是干嘛的、我要不要看」——尤其 author 组的 8 个命令平铺在索引里，
+# 只装别人包的用户很容易以为「必须搞懂这些才能用 raku-pm」。这层就是那层导航。
+# 注：这里只说「组的定位」，不重复命令说明（后者唯一事实来源仍是 %CMD-HELP）。
+# ---------------------------------------------------------------------------
+my %GROUP-HELP =
+    packages => '日常装包与查包。绝大多数用户只需要这一组。',
+    repos    => '索引仓库的增删与刷新。默认已配好 zef / CPAN / rea，一般不用动。',
+    env      => '环境与健康诊断：看路径、验证安装完整性、清理缓存、回滚世代、定位本地库。',
+    self     => 'raku-pm 管理自己：升级自己 / 卸载自己。',
+    meta     => '帮助与 shell 补全等元信息命令。',
+    author   => '【发布/打包用】给自己的发行版做元数据、检查、打包、发到生态。'
+              ~ '只装别人包的用户用不到这一组。',
+    dev      => '本地发行版的单阶段执行（跑测试 / 构建），以及提交前门禁。'
+              ~ '改 raku-pm 本身、或在试装某个发行版时才需要。',
+    other    => '未归类的命令。',
+;
+
+# 索引里给某些组追加的「一句话导航注记」：只说「这组要不要看」，
+# 不重复命令说明。放在组行下方（缩进 + └），不参与 78 列折行计算。
+my %GROUP-NOTE =
+    author => '发布/打包用，只装别人包不需要',
+    dev    => '改 raku-pm 本身或试装本地发行版时才用',
+;
+
+# ---------------------------------------------------------------------------
 # 命令清单 / 别名清单 —— 一律从 CliSpec 现取，保证与单一事实来源同步。
 # ---------------------------------------------------------------------------
 sub canonical-cmds(--> List) {
@@ -533,6 +560,63 @@ sub cmds-by-group(--> Hash) {
     my %g;
     for canonical-cmds() -> $c { %g{command-group($c)}.push: $c }
     %g
+}
+
+# 把用户输入的分组名归一化成组键：既认英文键（author / dev），也认索引里
+# 显示的中文标题（作者侧 / 开发门禁）—— 用户看到的是标题，敲的可能是任一种。
+sub group-key(Str $g --> Str) {
+    my Str $t = $g.trim;
+    return '' unless $t.chars;
+    return $t if %GROUP-TITLE{$t}:exists;
+    for %GROUP-TITLE.pairs -> $p {
+        return $p.key if $p.value eq $t;
+    }
+    ''
+}
+
+# 取某命令用法行的「参数部分」（剥掉开头的命令名）。
+# 刻意【不】另建一份「一句话摘要」表：那需要为 40+ 命令手写并长期同步，
+# 正是漂移的来源。用法行第一行的尾部（`<模块>… [选项]`）本身就是最有信息量的一行。
+sub help-usage-tail(Str $cmd --> Str) {
+    return '' unless %CMD-HELP{$cmd}:exists;
+    my Str $first = (%CMD-HELP{$cmd}.lines[0] // '').trim;
+    $first.subst(/^ $cmd \s*/, '').trim
+}
+
+# ---------------------------------------------------------------------------
+# 分组总览：`raku-pm help <组名>`（如 `raku-pm help author`）。
+# 单命令 help 只能看「一个命令」，summary 只给名字 —— 这一层补上「这组是干嘛的」：
+# 组定位一句话 + 组内命令一览（每行一条用法）+ 下一步提示。
+# 内容全部从 CliSpec 与 %CMD-HELP 现取，命令增删自动跟上，不会出现第三份清单。
+# ---------------------------------------------------------------------------
+sub help-group(Str $g --> Str) is export {
+    my Str $key = group-key($g);
+    return '' unless $key.chars;
+    my @cmds = cmd-flags().keys.grep({ command-group($_) eq $key }).sort;
+    return '' unless @cmds.elems;
+
+    my @lines;
+    @lines.push: "{%GROUP-TITLE{$key} // $key}（{$key}）—— 共 {@cmds.elems} 个命令";
+
+    my Str $desc = %GROUP-HELP{$key} // '';
+    if $desc.chars {
+        @lines.push: '';
+        @lines.push: $desc;
+    }
+
+    @lines.push: '';
+    @lines.push: '组内命令：';
+    my Int $w = (max(@cmds.map({ $_.chars })) max 8) + 2;
+    for @cmds -> $c {
+        my Str $tail = help-usage-tail($c);
+        # trim-trailing：无参数的命令（如 logout）剥掉名字后 tail 为空，
+        # 不去尾会留一串对齐空格。
+        @lines.push: ('  ' ~ ui-pad($c, $w) ~ $tail).trim-trailing;
+    }
+
+    @lines.push: '';
+    @lines.push: "看单个命令的用法：raku-pm help <命令>   例：raku-pm help {@cmds[0]}";
+    @lines.join("\n").trim-trailing ~ "\n"
 }
 
 # ---------------------------------------------------------------------------
@@ -569,6 +653,9 @@ sub help-summary(--> Str) is export {
         @chunks.push($cur) if $cur.chars;
         @lines.push($title ~ @chunks.shift);
         for @chunks -> $ch { @lines.push((' ' x $indent) ~ $ch) }
+        # 「这组要不要看」的一句注记（见 %GROUP-NOTE）：author / dev 这两个重型组
+        # 对只装别人包的用户是纯噪声；一句话说清比删命令温和，也不动索引完备性。
+        @lines.push((' ' x $indent) ~ '└ ' ~ %GROUP-NOTE{$g}) if %GROUP-NOTE{$g}:exists;
     }
 
     @lines.push: '';
@@ -585,6 +672,10 @@ sub help-summary(--> Str) is export {
         }
     }
     @lines.push('  ' ~ $cur) if $cur.chars;
+
+    # 分组导航的入口提示：上面只列「名字」，想知道某组是干嘛的用这一条。
+    @lines.push: '';
+    @lines.push: '看某一组是干嘛的：raku-pm help <组名>（如 raku-pm help author）';
 
     @lines.join("\n") ~ "\n"
 }
