@@ -1,5 +1,15 @@
 # Changes
 
+## 0.79.3 - 2026-09-22
+
+- **内部笔记迁移 + 脱敏**：把根目录的 `CODEBUDDY.md` / `REFACTOR-ISSUES.md` /
+  `COMMANDS-WIKI.md` 三份开发笔记搬进 `docs/internal/`，与公开文档（`MANUAL` /
+  `architecture` / `quickstart` …）分开；`.distignore` 相应改为排除 `docs/internal/`
+  整棵子树（继续不进发布包）。笔记里的 gitee 个人账号 `skyter10086` 统一替换为
+  `<发布者>`（包身份 `auth<zef:skyter10086>` 属已发布元数据，保持不变）。
+  CLI 行为与发布内容均不变。
+- 版本：0.79.2 → 0.79.3（patch：内部文档 relocation + 脱敏；无功能变更）。
+
 ## 0.79.2 - 2026-09-22
 
 - **修：发布包（sdist）里混进了内部文档** —— `docs/refactor-roadmap.md`（内部重构路线图）

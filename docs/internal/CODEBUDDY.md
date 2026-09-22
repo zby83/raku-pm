@@ -4,7 +4,7 @@ This file provides guidance to CodeBuddy Code when working with code in this rep
 
 ## 仓库是什么
 
-`RakuPM`（`META6.json` 里的 `name`；**版本号以 `META6.json` 为唯一事实来源，别在本文里硬编码**）——仿 Raku 官方包管理器 zef 分层架构的**教学用**包管理器。分两半：**消费侧**（找包/解析/下载/构建/测试/安装/升级/卸载/回收）与**生产侧**（作者侧，面向一个发行版目录，目前只有 `refresh`）。约 1 万行 Raku（`lib/`），模块清单以 `META6.json` 的 `provides` 为准（当前 30 个）+ 1 个 CLI。远端 `gitee.com/skyter10086/raku-pm`（master，公开仓库）。
+`RakuPM`（`META6.json` 里的 `name`；**版本号以 `META6.json` 为唯一事实来源，别在本文里硬编码**）——仿 Raku 官方包管理器 zef 分层架构的**教学用**包管理器。分两半：**消费侧**（找包/解析/下载/构建/测试/安装/升级/卸载/回收）与**生产侧**（作者侧，面向一个发行版目录，目前只有 `refresh`）。约 1 万行 Raku（`lib/`），模块清单以 `META6.json` 的 `provides` 为准（当前 30 个）+ 1 个 CLI。远端 `gitee.com/<发布者>/raku-pm`（master，公开仓库）。
 
 不是玩具壳子：依赖解析、内容寻址存储、事务/世代回滚、`:from<native>` 跨系统探测、多索引合并都是真跑通的实现。README.md（中文）/ README.en.md（英文）是主要设计文档，架构、目录布局、设计取舍都写在里面，动手前先读对应章节。
 

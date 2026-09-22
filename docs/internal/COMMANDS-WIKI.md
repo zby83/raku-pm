@@ -63,7 +63,7 @@ raku-pm install Hash::Ordered --no-test
 
 **场景**：从 gitee 装某个固定版本的分支仓库
 ```
-raku-pm install https://gitee.com/skyter10086/foo.git --version=0.3.0
+raku-pm install https://gitee.com/<发布者>/foo.git --version=0.3.0
 ```
 
 ### 1.2 `fetch` — 只取源码不安装
@@ -226,7 +226,7 @@ raku-pm login [--username=] [--password=] [--api-key=] [--quiet]   # 换 api-key
 raku-pm logout                      # 清凭据
 ```
 - `check --remote`：真实路径对 zef 索引 GET，已发布则报错「版本已发布」、未发布放行（0.64.2 已真实验证）。
-- `login`：**登录 handle 是裸用户名**（`skyter10086`），`zef:`/`gitee:` 前缀是包 identity 的 auth 命名空间（写进 META6 `auth`），不是登录账号。
+- `login`：**登录 handle 是裸用户名**（即发布者账号），`zef:`/`gitee:` 前缀是包 identity 的 auth 命名空间（写进 META6 `auth`），不是登录账号。
 - `publish --remote`：`42.zef.pm/upload` 走 multipart；`login` 走 `application/json`（`42.zef.pm/login` 只认 JSON，0.64.1 修的 wire 契约）。
 
 ---

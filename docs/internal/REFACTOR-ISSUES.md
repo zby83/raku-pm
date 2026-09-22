@@ -1,6 +1,6 @@
 # raku-pm 重构 Issue 拆单（校正版）
 
-> **目标平台：Gitee**（远端 `git@gitee.com:skyter10086/raku-pm.git`，master 分支）。
+> **目标平台：Gitee**（远端 `git@gitee.com:<发布者>/raku-pm.git`，master 分支）。
 > 原版模板为 GitHub 用语；本版改为 Gitee 用语，并逐条对照**当前代码现状**校正。
 > 每条下的「**本版修正**」说明与原版的差异；无该段即原样保留。
 
