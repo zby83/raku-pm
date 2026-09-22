@@ -445,7 +445,8 @@ sub help-text() {
                        打包 sdist（发布前必需，默认当前目录）：先跑 check 门禁
                        （有硬错误直接拒），再可选跑 Build.pm 构建阶段（--no-build
                        跳过），最后打成 <name>-<version>.tar.gz 源分发（排除
-                       .git/blib/.precomp 等；自动排除自身）。是 publish 的输入物
+                       .git/blib/.precomp 与 . 开头的隐藏项；自动排除自身；发行版
+                       根有 .distignore 则再按其清单排除）。是 publish 的输入物
   publish [路径] [--to=<repo-dir>] [--from=<tar.gz>] [--no-build] [--force] [--dry] [--remote] [--quiet]
                        部署到本地目录仓库（fez publish 的本地/教学等价物）：把 sdist
                        解包进 --to 指定的目录仓库（或 RAKUPM_PUBLISH_REPO），使其立

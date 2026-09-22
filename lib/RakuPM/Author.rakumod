@@ -1103,11 +1103,40 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
         $f.relative($dir).Str.subst('\\', '/', :g).split('/')
             .first({ .starts-with('.') }).defined
     };
+    # 【0.75.0 新增】用户可自定义的排除清单：发行版根下的 `.distignore`。
+    # 隐藏项过滤能挡住「以 . 开头」的东西，但挡不住【非隐藏的内部文件】——
+    # 例如仓库里放着的 AI 指令 / 重构路线图 / 内部手册，它们名字正常、却不该
+    # 发到公开生态。作者在 `.distignore` 里逐条列出即可（保留在仓库、不进包）。
+    # 注意 `.distignore` 自身以 . 开头，所以按上面的规则本就不会进包。
+    my @ignores = self!dist-ignores($dir);
+    my &ignored = -> IO::Path $f {
+        my Str $rel = $f.relative($dir).Str.subst('\\', '/', :g);
+        # 匹配 = 相对路径【恰好相等】或以【条目/】开头（于是目录条目自动覆盖其子树）
+        so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
+    };
     # 额外排除：备份文件、以及 raku-pm 自己的锁文件（作者若在发行版目录里跑过
     # `raku-pm install`，cwd 就会留下 raku-pm.lock —— 那是本地状态，不该进发布包）。
-    my @files = walk-files($dir, :skip-names(['.DS_Store', 'META6.json.bak', 'raku-pm.lock']))
+    my @walked = walk-files($dir, :skip-names(['.DS_Store', 'META6.json.bak', 'raku-pm.lock']))
         .grep({ .absolute.Str ne $out.absolute.Str })
+        .List;
+
+    # 安全网：.distignore 里写了、却在发行版里找不到任何对应条目的行，八成是笔误
+    # （文件名拼错 / 路径写歪）。静默忽略会让【本该排除的文件照样发出去】——
+    # 这正是这套机制最该避免的事故，所以显式提示（不致命，不阻断打包）。
+    if @ignores.elems {
+        my @rels = @walked.map({ .relative($dir).Str.subst('\\', '/', :g) }).List;
+        my @unmatched = @ignores.grep(-> $e {
+            !@rels.first({ $_ eq $e || $_.starts-with("{$e}/") })
+        }).sort.List;
+        if @unmatched.elems {
+            note "⚠  .distignore 里有 {@unmatched.elems} 条没有匹配到任何文件"
+               ~ "（可能拼错了，本次打包不会排除它们）：{@unmatched.join('、')}";
+        }
+    }
+
+    my @files = @walked
         .grep({ !hidden-component($_) })
+        .grep({ !ignored($_) })
         .map({ self!tar-path(.relative($dir).Str).subst(/^ '.\/' /, '') })
         .List;
     return False unless @files.elems;
@@ -1137,6 +1166,35 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
         return False;
     }
     return True;
+}
+
+# 读发行版根下的 `.distignore`（可选），返回【相对路径条目】列表供 !tar-gz 过滤。
+# 语法刻意做得很小、很可预测：
+#   · 一行一条，相对发行版根的路径，统一用 `/` 分隔；
+#   · 空行、以及以 `#` 开头的行忽略（可写注释）；行尾注释也认 —— `#` 前面
+#     必须有空白（与 .gitignore 同款语义），否则整行原样当路径。**这条很关键**：
+#     不剥行尾注释的话，「`FOO.md   # 内部文档`」会被当成一个含空格的长文件名而
+#     静默失配 —— 正好是这套机制最该避免的事故；
+#   · 行首 `./` 与行尾多余的 `/` 会被剥掉（目录写法两种都收）；
+#   · 匹配 = 相对路径恰好相等，或以 `<条目>/` 开头（目录条目覆盖整棵子树）；
+#   · **不支持通配符** —— 刻意如此：`*` 在一个包管理器里容易造成「以为排除了、
+#     其实没有」的静默事故，宁可要求作者逐条写清楚。
+# 文件不存在 → 空清单（零成本、零行为变化）。
+method !dist-ignores(IO::Path $dir --> List) {
+    my $f = $dir.add('.distignore');
+    return () unless $f.f;
+    my @out;
+    for $f.lines -> $line {
+        my Str $s = $line.trim;
+        next unless $s.chars;
+        next if $s.starts-with('#');
+        # 行尾注释：`#` 前必须有空白，否则整行都算路径（与 .gitignore 语义一致）
+        $s = $s.subst(/ \s+ '#' .* $ /, '').trim;
+        next unless $s.chars;
+        $s = $s.subst('\\', '/', :g).subst(/^ '.\/' /, '').subst(/\/+$/, '');
+        @out.push($s) if $s.chars;
+    }
+    @out.List;
 }
 
 # 把 sdist 源分发解包进目标目录（publish 用）。成员是相对路径、无顶层前缀

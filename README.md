@@ -132,7 +132,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.74.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.75.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -657,6 +657,11 @@ CI 发布门禁。`--remote` 查不到（离线 / 索引拉取失败）只告警
   等，并**排除任何以 `.` 开头的隐藏项**（`.workbuddy` / `.workflow` / `.vscode` /
   `.gitignore` …）—— 免得被 `.gitignore` 掉的私有目录随发布包发出去。
   **自动排除正在生成的 tar 包自身**，所以重复跑不会把旧包卷进新包。
+- **`.distignore` 自定义排除清单**：隐藏项过滤挡不住「名字正常的内部文件」
+  （AI 指令、内部路线图、内部手册…）。在发行版根放一个 `.distignore`，一行一条
+  相对路径（支持 `#` 注释、行尾注释、目录条目 `dir/` 覆盖整棵子树、不支持通配符），
+  这些文件就**保留在仓库、但不进发布包**。列了却匹配不到任何文件的条目会提示到
+  stderr —— 防止拼错文件名导致「以为排除了、其实发了出去」。
 - **产物是源码分发**：生态只传源码，消费者在自己机器上编译，因此不打预编译字节。
 - 归档默认放**当前目录**，`--to=<目录>` 指定别的落点；`--dry` 只预览不改文件。
 

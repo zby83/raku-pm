@@ -157,7 +157,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.74.1>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.75.0>:auth<gitee:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -734,6 +734,13 @@ fails pre-flight) → optionally run the **build phase** → write the tar.gz.
   `.workflow` / `.vscode` / `.gitignore` … — so a `.gitignore`d private dir never
   leaks into a published package. **The tarball being generated is excluded
   automatically**, so re-running never rolls an old package into the new one.
+- **`.distignore` custom exclude list**: the hidden-entry filter cannot stop
+  *normally-named internal files* (AI instructions, internal roadmap, internal
+  handbook…). Drop a `.distignore` in the distribution root — one relative path per
+  line (supports `#` comments, trailing comments, `dir/` entries covering a whole
+  subtree; no globs) — and those files **stay in the repo but never enter the
+  published package**. Entries that match nothing get reported on stderr, so a
+  typo'd filename never silently ships a file you meant to exclude.
 - **The product is a source distribution**: ecosystems ship source only and consumers
   compile on their own machine, so precompiled bytecode is not included.
 - The archive lands in the **current directory** by default; `--to=<dir>` points it
