@@ -34,7 +34,7 @@ sub q(Str $p --> Str) { &quote($builder, $p) }
        '单引号被转义成反斜杠+引号';
 
     # 普通 Unix 路径不受影响（没有反斜杠也没有引号 → 原样返回）
-    is q('/home/zby/pkg'), '/home/zby/pkg', '普通 Unix 路径原样返回';
+    is q('/home/user/pkg'), '/home/user/pkg', '普通 Unix 路径原样返回';
 
     # 顺序不能反：先 \ 后 '。若先转义 ' 再把 \ 双写，刚生成的 \' 会变成 \\'
     ok q("a'b").contains("\\'"), "转义结果含 \\'（顺序正确：先 \\ 后 '）";
@@ -46,7 +46,7 @@ for (
     "C:\\Users\\Admin\\",            # 结尾反斜杠（原实现在这里炸）
     "C:\\Users\\Admin",              # 普通 Windows 路径
     "C:\\path\\with'single",         # 含单引号
-    '/home/zby/pkg',                 # 普通 Unix 路径
+    '/home/user/pkg',                 # 普通 Unix 路径
     'C:\\',                          # 盘符根
 ) -> $path {
     my $esc = q($path);

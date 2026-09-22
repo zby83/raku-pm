@@ -520,7 +520,7 @@ git 安装走同一条流水线，唯一差别是「目标包源码从哪来」�
 
 - **`Reporter.detect-bin-on-path` 的 `&key` 无条件折小写（Linux 上不严谨）**：
   `my &key = -> $p { $p.absolute.Str.subst('\\','/',:g).lc }` —— 小写折叠只在
-  Windows/macOS（大小写不敏感）上正确；Linux 上 `${prefix}/bin` 与 `/Home/Zby/.../bin`
+  Windows/macOS（大小写不敏感）上正确；Linux 上 `${prefix}/bin` 与 `/Home/User/.../bin`
   这类只差大小写的路径会被误判成同一处，于是 `raku-pm env` 可能把别处的候选标成
   「← 自装的（本次）」。**后果纯属显示层**（不影响解析与安装），且要触发得先在 PATH 上
   真的存在只差大小写的两个目录，所以一直没碰。真要修就照 `RakuPM::Prefix.canonical`

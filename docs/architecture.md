@@ -747,7 +747,7 @@ raku-pm install --locked        # 严格复用锁里的版本；锁缺失 / 漂�
 
 ```
 $ raku-pm install Foo          # 另一个终端同时装别的包
-⏳ 另一个 raku-pm 正在写入 /home/zby/.raku-pm，等待它结束…
+⏳ 另一个 raku-pm 正在写入 /home/user/.raku-pm，等待它结束…
 ```
 
 细节（都在 `RakuPM::FileLock`）：

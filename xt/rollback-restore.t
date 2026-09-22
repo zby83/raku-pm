@@ -7,7 +7,7 @@ use RakuPM::Installer;
 
 # 回滚只能补【激活版本】，不能把 versions[] 里的历史版本挨个重装。
 #
-# 现场（zby，LibXML 缺 libxml2-dev 导致构建失败 → 回滚）：
+# 现场（用户，LibXML 缺 libxml2-dev 导致构建失败 → 回滚）：
 # 回滚会调 !restore-missing-from-store 补回「账本里有、CUR 里没有」的版本。
 # 而账本的 versions[] 是【历史】（raku-pm 自己每次 self-upgrade 就多一条），
 # 里面很多版本早就不在 CUR 里了。按 versions[] 逐个装回的结果是：

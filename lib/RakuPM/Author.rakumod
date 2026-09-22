@@ -404,7 +404,7 @@ method check(IO::Path $root, Bool :$remote = False, Bool :$quiet = False,
 # raku-pm dist [路径] [--to=目录] [--no-build] [--dry] [--quiet]
 #   —— 打包 sdist（发布前必需）：把校验过的发行版卷成可上传的【源码】归档
 #   <name>-<version>.tar.gz（含 META6 + lib/ + bin/ + t/ + resources + LICENSE +
-#   README 等，排除 .git / blib / .precomp / .DS_Store 等）。它是 publish 的输入物。
+#   README 等，排除 .git / blib / .precomp / .DS_Store 等以及任何 . 开头的隐藏项）。它是 publish 的输入物。
 #   顺序：
 #     1) 先跑 check 门禁（硬错误直接拒，绝不打包一个过不了预检的包）；
 #     2) 可选地跑构建阶段（发现 Build.pm 才跑；--no-build 跳过）—— 原生扩展类
@@ -1091,8 +1091,23 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
     # 因此同一份内容每次打包得到的成员清单一致。
     # 相对路径交给 !tar-path 转成当前 tar 认得的形态（GNU tar 要 /c/…、
     # Windows 自带 bsdtar 要原生 C:/…），这两种都验过。
-    my @files = walk-files($dir, :skip-names(['.DS_Store', 'META6.json.bak']))
+    # 排除「相对发行版根、路径中含隐藏分量（以 . 开头）」的条目 —— 覆盖 VCS 元数据、
+    # 私有工作目录（.workbuddy）、CI 配置（.workflow）、编辑器目录（.vscode/.idea），
+    # 以及根级 dot 文件（.gitignore/.gitattributes）。
+    # 【为什么在 dist 这层收紧、而不是改 walk-files 的默认跳过集】walk-files 还用于
+    # 内容指纹（Store）与 provides 扫描 —— 动它的默认跳过集会改变既有包的指纹；
+    # 只在打包这层过滤，影响面最小。
+    # 【背景 · 0.74.1 修】dist 是按【目录】扫描、**不读 .gitignore**，所以被 gitignore
+    # 的私有目录（如仓库里的 .workbuddy/ 工作记忆）此前会被打进发布包发到公开生态。
+    my &hidden-component = -> IO::Path $f {
+        $f.relative($dir).Str.subst('\\', '/', :g).split('/')
+            .first({ .starts-with('.') }).defined
+    };
+    # 额外排除：备份文件、以及 raku-pm 自己的锁文件（作者若在发行版目录里跑过
+    # `raku-pm install`，cwd 就会留下 raku-pm.lock —— 那是本地状态，不该进发布包）。
+    my @files = walk-files($dir, :skip-names(['.DS_Store', 'META6.json.bak', 'raku-pm.lock']))
         .grep({ .absolute.Str ne $out.absolute.Str })
+        .grep({ !hidden-component($_) })
         .map({ self!tar-path(.relative($dir).Str).subst(/^ '.\/' /, '') })
         .List;
     return False unless @files.elems;

@@ -849,7 +849,7 @@ and any other raku-pm queues up:
 
 ```
 $ raku-pm install Foo          # while another terminal installs something else
-⏳ 另一个 raku-pm 正在写入 /home/zby/.raku-pm，等待它结束…
+⏳ 另一个 raku-pm 正在写入 /home/user/.raku-pm，等待它结束…
 ```
 
 Details (all in `RakuPM::FileLock`):

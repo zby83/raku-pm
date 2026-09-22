@@ -156,7 +156,7 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
     my $ok = $proc.exitcode == 0;
     # 失败时给一句人话提示：native 包最常见的失败原因是缺 -dev 系统包，
     # 但报错只有一行 "fatal error: libxml/tree.h: No such file or directory"，
-    # 不看明白的人只会以为包坏了（zby 的 LibXML 现场：缺 libxml2-dev）。
+    # 不看明白的人只会以为包坏了（用户的 LibXML 现场：缺 libxml2-dev）。
     self!hint-missing-dev-deps($out-text ~ "\n" ~ $err-text) unless $ok || $quiet;
     $ok
 }

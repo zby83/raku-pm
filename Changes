@@ -1,5 +1,28 @@
 # Changes
 
+## 0.74.1 - 2026-09-22
+
+- **修 `dist` 打包泄漏：不再把隐藏项（`.` 开头）打进 sdist。** `dist` 是按【目录】扫描
+  （走 `RakuPM::Fs.walk-files`，只跳 `.git/.hg/.svn/.precomp/blib`），**不读 `.gitignore`**
+  —— 于是仓库里被 gitignore 的私有目录（如 `.workbuddy/` 工作记忆、`.workflow/` CI 配置）
+  会被打进发布包发到公开生态（发布前审计实测到）。现于打包这一层额外排除「相对发行版根、
+  路径中含隐藏分量」的一切条目（`.workbuddy` / `.workflow` / `.vscode` / `.idea` /
+  `.gitignore` / `.gitattributes` …）。
+  【为什么在 dist 层过滤、而不改 `walk-files` 的默认跳过集】后者还用于内容指纹（`Store`）
+  与 provides 扫描；改默认集会让既有包指纹漂移，只在打包层收紧影响面最小。
+  另把 `raku-pm.lock` 也一并排除（作者在发行版目录里跑过 `raku-pm install` 时，cwd 会留下
+  这个本地锁文件，属于本地状态、不该进发布包）。
+- **新增 `LICENSE`（Apache License 2.0 全文）**：`META6.json` 的 `license` 由 `Artistic-2.0`
+  改为 `Apache-2.0`（此前声明了 license 却一直没有 LICENSE 文件）。
+- **清理个人用户名痕迹**：`zby` / `Zby` → 中性占位（路径 `/home/zby`→`/home/user`、
+  `/Home/Zby`→`/Home/User`；中文注释「zby 的 X 现场」→「用户的 X 现场」），涉及
+  `Changes` / `docs/architecture.md`(与 `.en.md`) / `CODEBUDDY.md` /
+  `lib/RakuPM/{Builder,Installer}.rakumod` / `t/builder-quote.t` / `xt/rollback-restore.t`。
+- 测试：`t/author-dist.t` 增场景 6（4 断言）——断言 `.workbuddy/` / `.workflow/` /
+  根级 dot 文件都不进包、而常规文件照常进包（plan 10 → 14）。
+- 文档：两份 README 的「打包内容」补一句「排除任何 `.` 开头的隐藏项」。
+- 版本纪律：0.74.0 → **0.74.1**（patch：修 bug）；双语文档版本示例同步。
+
 ## 0.74.0 - 2026-09-22
 
 - **测试阶段实时进度**（治「跑测试时长时间黑屏、像卡死」）：`RakuPM::Client::Tester`
@@ -885,9 +908,9 @@ RAKULIB / 多个 site（cur/home/vendor）指向旧版 raku-pm，导致跑着旧
 
 | 链序 | 仓库 | `RakuPM::Version` |
 |------|------|-------------------|
-| [0] | `/home/zby/.raku-pm/site` | **0.36.14** ← 过期副本，且排在最前 |
-| [1] | `/home/zby/.raku` | 0.46.1 |
-| [2] | `/home/zby/rakudo/share/perl6/site` | 0.46.1 |
+| [0] | `/home/user/.raku-pm/site` | **0.36.14** ← 过期副本，且排在最前 |
+| [1] | `/home/user/.raku` | 0.46.1 |
+| [2] | `/home/user/rakudo/share/perl6/site` | 0.46.1 |
 
 后果是**逐模块的版本混用**，比整份旧版更难认：`RakuPM::Author` 在 0.36.14 里还不存在
 （作者侧是 0.41.0 才加的），于是 `use RakuPM::Author` 落到 [1] 的 0.46.1

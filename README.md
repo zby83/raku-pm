@@ -132,7 +132,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.74.0>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.74.1>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -654,7 +654,9 @@ CI 发布门禁。`--remote` 查不到（离线 / 索引拉取失败）只告警
   可强制跳过构建。
 - **打包内容**：META6 + `lib/` + `bin/` + `t/` + `resources/` + `LICENSE` +
   `README` 等；排除 `.git` / `.hg` / `.svn` / `blib` / `.precomp` / `.DS_Store`
-  等。**自动排除正在生成的 tar 包自身**，所以重复跑不会把旧包卷进新包。
+  等，并**排除任何以 `.` 开头的隐藏项**（`.workbuddy` / `.workflow` / `.vscode` /
+  `.gitignore` …）—— 免得被 `.gitignore` 掉的私有目录随发布包发出去。
+  **自动排除正在生成的 tar 包自身**，所以重复跑不会把旧包卷进新包。
 - **产物是源码分发**：生态只传源码，消费者在自己机器上编译，因此不打预编译字节。
 - 归档默认放**当前目录**，`--to=<目录>` 指定别的落点；`--dry` 只预览不改文件。
 

@@ -156,7 +156,7 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
     # 在 $*REPO 链上）再懒预编译 —— 与 zef 装 native 包同源机理（zef 把目标
     # CUR 注册进仓库链，所以它能预编译；这里退一步用懒预编译，效果等价）。
     # 同版本重装前先摘掉 CUR 里的旧条目。
-    # 理由（zby 的 GDBM 现场）：上一次安装可能留下「sources/<hash> 还在、
+    # 理由（用户的 GDBM 现场）：上一次安装可能留下「sources/<hash> 还在、
     # dist/<id> 却没了」的半截条目。这时 use 会解析到那份旧源码，而
     # %?RESOURCES 指向已不存在的 site/dist/<id> → 报 "Failed to open file
     # .../site/dist/<id>"。install(:force) 并不总能覆盖干净这种残缺状态，
@@ -390,7 +390,7 @@ method rollback-transaction(--> Nil) {
 # 所以这里本就只会碰到激活版本；按它装回不会把历史版本重装一遍。
 # 若按 versions[] 逐个装回，就会把历史上每个版本都重装一遍：
 #   · 每装一次就重写一遍 bin wrapper（自包含 wrapper 带版本号）→ 输出刷屏，
-#     看着像死循环（zby 的 LibXML 现场：构建失败后回滚，刷了几十行
+#     看着像死循环（用户的 LibXML 现场：构建失败后回滚，刷了几十行
 #     "bin/raku-pm ← 自包含 bash wrapper"，只能 ^C）；
 #   · 更糟的是 wrapper 最后可能指向一个【旧版本】的 raku-pm。
 # 回滚的目标是「恢复成事务前的样子」，而那个样子就是当时的【激活版本】。
