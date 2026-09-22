@@ -127,7 +127,7 @@ zef install .
 
 安装后 `raku-pm` 命令会出现在 PATH 上。在 Windows 上，zef 会在 `site/bin` 下生成 `raku-pm.exe`。
 
-> **注意：** 在 PowerShell 中，`raku-pm --help` 可能被 zef 包装器吞掉（其 `*%` 命名参数签名会吃掉 `--help`）。请使用 `raku-pm help` 或直接运行 `raku-pm`。默认输出是紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令的详细用法，`raku-pm help all` 看完整手册。
+> **注意：** 遗留的 zef 包装器会把 `raku-pm --help` 吞掉（其 `*%` 命名参数签名吃掉了 `--help`）；raku-pm 自己生成的包装器没这问题（详见 §17 末尾那节）。**推荐一律用 `raku-pm help`**。默认输出是紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令的详细用法，`raku-pm help all` 看完整手册。
 
 ### 设置环境变量
 
@@ -1167,9 +1167,16 @@ export RAKULIB="inst#$HOME/.raku-pm/site"   # 正确
 # 错误：export RAKULIB="$HOME/.raku-pm/site"
 ```
 
-### 在 PowerShell 中 `raku-pm --help` 被吞掉
+### 在 PowerShell 中 `raku-pm --help` 可能被吞掉
 
-zef 包装器的 `*%` 命名参数签名会吃掉 `--help`。请使用 `raku-pm help` 或直接运行 `raku-pm`。默认输出为紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令，`raku-pm help all` 看完整手册。
+先说结论：**raku-pm 自己生成的包装器下 `--help` 是可用的** —— 实测 `raku-pm --help`、
+`raku-pm -h` 都正常进入帮助、退出码 0（本机 wrapper 为 `site/bin/raku-pm.ps1`，
+它把 `@args` 原样转发给入口）。会被吞掉的只有**遗留的 zef 包装器**（`raku-pm.exe`，
+其 `*%` 命名参数签名把 `--help` 当自己的参数收走）—— 那个 `.exe` 会在安装/升级时被
+重命名为 `<name>.zef-old`，见下一节。
+
+**推荐一律用 `raku-pm help`**：它在任何包装器形态下都可靠，且能分级
+（`raku-pm help <命令>` / `raku-pm help all`）。
 
 ### 升级后 `raku-pm version` 仍显示旧版本
 

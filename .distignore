@@ -17,5 +17,7 @@
 CODEBUDDY.md        # AI 助手项目指令 / 内部笔记
 REFACTOR-ISSUES.md  # 内部重构路线图
 COMMANDS-WIKI.md    # 内部命令手册
+docs/refactor-roadmap.md        # 内部重构路线图（REFACTOR-ISSUES 的 docs/ 版本）
+docs/github-issue-templates.md  # 内部 issue / PR 模板说明（.github/ 本身也自动排除）
 
 # 注意：repo/ 是 t/store-lock.t 的测试夹具，**不要**排除（装包后要跑 t/）。

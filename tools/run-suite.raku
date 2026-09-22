@@ -365,6 +365,10 @@ sub check-docs(--> List) {
             unless $r.defined && $r.Str.trim.chars;
     }
 
+    # 6) 发布包内容纪律：哪些 .md 允许进包 / .distignore 条目是否还有效
+    #    （独立成 sub：它要复用 walk-shipped / dist-ignored-entries，那两个在下面定义）
+    @fails.append(check-shipped-docs());
+
     @fails.List
 }
 
@@ -449,6 +453,47 @@ sub dist-ignored-entries(--> List) {
         @out.push($s.subst('\\', '/', :g).subst(/^ '.\/' /, '').subst(/\/+$/, ''));
     }
     @out.List
+}
+
+# ------------------- 发布包内容纪律（内部文档不许静默进包） --------------------
+#
+# 【为什么需要它 · 血的教训】`.distignore` 的注释写着「内部开发文档不宜发到公开生态」，
+# 但它的匹配是**按路径**的：REFACTOR-ISSUES.md 一直被排除着，而它的 docs/ 版本
+# `docs/refactor-roadmap.md`（298 行）是后来新增/搬家的 —— 没人补 .distignore，
+# 于是它**静默进了 sdist**（写本条时实测 `tar -tzf` 清单里确有其名）。
+# 这类泄漏不会让任何测试变红：它只在发布那一刻才生效，事后无从察觉。
+#
+# 故把「哪些 .md 允许进包」改成**显式白名单**：新增一个 .md 时二者必居其一 ——
+#   · 登记进本函数的 @public（＝决定公开）；或
+#   · 写进 .distignore（＝内部文件）；
+# 否则门禁红。
+#
+# 【刻意不查「.distignore 的条目是否指向真实存在的文件」】—— 那条规则已经有人管了：
+# Author 打包时对「写了却匹配不到任何文件」的条目会往 stderr 喷 ⚠（见
+# xt/dist-ignore.t 场景 3）。同一条规则实现两遍＝日后改一处忘一处，故这里不复刻。
+sub check-shipped-docs(--> List) {
+    my @fails;
+    # 允许进发布包的文档（＝有意公开）。新增公开文档时在此登记。
+    my @public = <
+        README.md README.en.md
+        docs/MANUAL.md docs/MANUAL.en.md
+        docs/architecture.md docs/architecture.en.md
+        docs/quickstart.md docs/quickstart.en.md
+    >;
+    for @public -> $rn {
+        @fails.push("公开文档白名单里的 {$rn} 不存在（白名单过期）")
+            unless $root.add($rn).f;
+    }
+    my @ignores = dist-ignored-entries();
+    for walk-shipped($root).grep({ .extension.lc eq 'md' }) -> $f {
+        my Str $rel = rel-str($f);
+        next if $rel (elem) @public;
+        my Bool $ignored = so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
+        next if $ignored;
+        @fails.push("{$rel} 会进发布包，却不在公开文档白名单里："
+            ~ "要公开就登记进 tools/run-suite.raku 的 @public，要内部就写进 .distignore");
+    }
+    @fails.List
 }
 
 sub check-personal-traces(--> List) {

@@ -10,12 +10,21 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 #
 # 注意：只调 --docs-only（不递归跑 t/，否则无限套娃；门禁脚本的子进程只做校验）。
 
-plan 3;
+plan 4;
 
 my $root   = $*PROGRAM.parent.parent;
 my $runner = $root.add('tools/run-suite.raku');
 
 ok $runner.f, 'tools/run-suite.raku 存在（回归门禁脚本不许被删）';
+
+# 接线断言（同 t/named-arg-wiring.t 的路子：这类「静默失效」编译器不会报）。
+# 「内部文档不许进发布包」的检查必须**真的被 check-docs 调到**，否则它只是个
+# 死函数：删除调用点不会有任何测试变红，而泄漏只在发布那一刻生效。
+# 断言写成「有【一整行】恰好是这个调用」而不是 .contains：后者对
+# `# @fails.append(check-shipped-docs())` 这种【被注释掉】的接线同样成立 ——
+# 变异验证时实测漏判过（把接线注释掉、测试照样绿）。
+ok $runner.slurp.lines.grep({ .trim eq '@fails.append(check-shipped-docs());' }).elems == 1,
+   '发布包内容纪律检查（check-shipped-docs）仍作为独立一行接在 check-docs 上';
 
 my $p = run($*EXECUTABLE.Str, $runner.absolute.Str, '--docs-only',
             :out, :err, :cwd($root.Str));

@@ -128,7 +128,7 @@ zef install .
 
 This gives you a `raku-pm` command on PATH. On Windows, zef generates `raku-pm.exe` under `site/bin`.
 
-> **Gotcha:** under PowerShell, `raku-pm --help` may be swallowed by the zef wrapper (its `*%` named-parameter signature eats `--help`). Use `raku-pm help` or plain `raku-pm`. The default output is a compact command index (one screen); `raku-pm help <command>` shows one command, and `raku-pm help all` the full manual.
+> **Gotcha:** a legacy zef wrapper swallows `raku-pm --help` (its `*%` named-parameter signature takes `--help` for itself); the wrapper raku-pm generates itself does not (see the section at the end of §17). **Prefer `raku-pm help`.** The default output is a compact command index (one screen); `raku-pm help <command>` shows one command, and `raku-pm help all` the full manual.
 
 ### Set environment variables
 
@@ -1175,9 +1175,17 @@ export RAKULIB="inst#$HOME/.raku-pm/site"   # correct
 # NOT: export RAKULIB="$HOME/.raku-pm/site"  # wrong
 ```
 
-### `raku-pm --help` swallowed under PowerShell
+### `raku-pm --help` may be swallowed under PowerShell
 
-The zef wrapper's `*%` named-parameter signature eats `--help`. Use `raku-pm help` or plain `raku-pm` instead.
+Bottom line first: **`--help` works with the wrapper raku-pm generates itself** —
+measured, `raku-pm --help` and `raku-pm -h` both print help and exit 0 (the local
+wrapper is `site/bin/raku-pm.ps1`, which forwards `@args` verbatim to the entry).
+Only a **legacy zef wrapper** (`raku-pm.exe`, whose `*%` named-parameter signature
+claims `--help` for itself) swallows it — that `.exe` is renamed to `<name>.zef-old`
+at install/upgrade time, see the next section.
+
+**Prefer `raku-pm help`**: it works under every wrapper flavour and supports the
+levels (`raku-pm help <command>` / `raku-pm help all`).
 
 ### `raku-pm version` shows the old version after upgrade
 

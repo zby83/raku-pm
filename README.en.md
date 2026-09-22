@@ -36,11 +36,13 @@ raku-pm install https://github.com/raku-community-modules/File-Temp.git
 zef uninstall RakuPM               # uninstall
 ```
 
-> **Gotcha:** under PowerShell, `raku-pm --help` gets swallowed by the zef wrapper
-> (its `*%` named-parameter signature eats `--help`), so you see Raku's default
-> "Usage: ..." instead. Use `raku-pm help` or plain `raku-pm`. The default output is
-> a compact command index (one screen); `raku-pm help <command>` shows one command
-> and `raku-pm help all` the full manual.
+> **Gotcha:** a legacy **zef wrapper** (`raku-pm.exe`) eats `--help` with its `*%`
+> named-parameter signature, leaving only Raku's default "Usage: ..." message. The
+> wrapper raku-pm generates itself does **not** have this problem (measured:
+> `raku-pm --help` / `-h` print help and exit 0). Prefer `raku-pm help` — it works
+> under every wrapper flavour. The default output is a compact command index (one
+> screen); `raku-pm help <command>` shows one command and `raku-pm help all` the
+> full manual.
 
 ### Recommended: run from source, skip zef entirely
 
@@ -161,7 +163,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.79.1>:auth<zef:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.79.2>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path

@@ -1,5 +1,36 @@
 # Changes
 
+## 0.79.2 - 2026-09-22
+
+- **修：发布包（sdist）里混进了内部文档** —— `docs/refactor-roadmap.md`（内部重构路线图）
+  与 `docs/github-issue-templates.md` 会随 `dist` / `publish --remote` 一起发到公开生态。
+  `.distignore` 的注释早就写明「内部开发文档不宜发到公开生态」，但它的匹配是**按路径**的：
+  根目录的 `REFACTOR-ISSUES.md` 一直被排除着，而它的 **docs/ 版本是后来新增/搬家**的 ——
+  没人补 `.distignore`，于是静默进包（实测 `tar -tzf RakuPM-0.79.1.tar.gz` 清单里确有其名）。
+  现已把两条补进 `.distignore`，并实测重打包后的 tar 清单只剩 8 份公开文档。
+- **新增门禁：`check-shipped-docs`（挂进 `check-docs`，故 `--docs-only` / `--precommit` /
+  全量三种口径都跑）** —— 这类泄漏**不会让任何测试变红**（它只在发布那一刻生效），
+  所以必须前移到门禁：
+  - 「**哪些 .md 允许进发布包**」改成**显式白名单**：新增一个 .md 时二者必居其一 ——
+    登记进 `tools/run-suite.raku` 的 `@public`（＝决定公开），或写进 `.distignore`
+    （＝内部文件）；否则门禁红。
+  - 白名单条目必须存在（防清单过期）。
+  - **刻意不复刻「`.distignore` 条目是否指向存在的文件」**：那条规则 `Author` 打包时
+    已经在对「写了却匹配不到任何文件」的条目喷 ⚠（见 `xt/dist-ignore.t` 场景 3），
+    同一规则实现两遍＝日后改一处忘一处。
+- **变异验证**（不会变红的门禁等于没有）：① 去掉新排除项＝复现原 bug → 门禁如期变红并
+  点名 `docs/refactor-roadmap.md`；② 新增一个未登记的 `docs/*.md` → 变红；
+  ③ 删掉/注释掉门禁接线 → `t/run-suite-docs.t` 变红。为此在 `t/run-suite-docs.t`
+  加了一条**接线断言**（plan 3 → 4）—— 且断言写成「有【一整行】恰好是这个调用」而非
+  `.contains`：后者对**被注释掉**的接线同样成立，变异时实测漏判过。
+- **文档纠错：`--help` 在 PowerShell 下是否可用**。此前 4 处措辞称「`raku-pm --help`
+  会被 zef wrapper 吞掉」，实测**已不准确**：本机 wrapper 是 raku-pm 自己生成的
+  `site/bin/raku-pm.ps1`，它把 `@args` 原样转发，`raku-pm --help` / `-h` 都正常进帮助
+  （退出码 0）。现改为明确区分**遗留 zef 包装器**（`raku-pm.exe`，其 `*%` 会吃掉
+  `--help`，且会在安装/升级时被改名 `<name>.zef-old`）与 **raku-pm 自生成的包装器**，
+  并保留「推荐一律用 `raku-pm help`」这条跨形态都成立的建议。
+- 版本：0.79.1 → 0.79.2（patch：修发布泄漏 + 加门禁 + 文档纠错；CLI 行为不变）。
+
 ## 0.79.1 - 2026-09-22
 
 - **文档：把「安装时的测试并发会不会影响安装成败」写清**（`MANUAL{,.en}.md` §15）。
