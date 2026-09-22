@@ -25,8 +25,10 @@ This gives you a `raku-pm` command (on Windows, `zef` generates `raku-pm.exe`
 under `site/bin`):
 
 ```bash
-raku-pm                            # no args: print help, exit 0
+raku-pm                            # no args: print the command index (one screen), exit 0
 raku-pm help                       # same thing (recommended)
+raku-pm help install               # detailed usage of one command
+raku-pm help all                   # full manual (lock file / concurrency / env vars…)
 raku-pm install Web::App           # install by module name (from the local repo)
 RAKUPM_REPO=repo raku-pm install Web::App   # explicit repo root
 raku-pm install https://github.com/raku-community-modules/File-Temp.git
@@ -36,7 +38,9 @@ zef uninstall RakuPM               # uninstall
 
 > **Gotcha:** under PowerShell, `raku-pm --help` gets swallowed by the zef wrapper
 > (its `*%` named-parameter signature eats `--help`), so you see Raku's default
-> "Usage: ..." instead. Use `raku-pm help` or plain `raku-pm` for the full help.
+> "Usage: ..." instead. Use `raku-pm help` or plain `raku-pm`. The default output is
+> a compact command index (one screen); `raku-pm help <command>` shows one command
+> and `raku-pm help all` the full manual.
 
 ### Recommended: run from source, skip zef entirely
 
@@ -157,7 +161,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.77.0>:auth<zef:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.78.0>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path

@@ -116,11 +116,12 @@ LEAVE { rmrf($tmp) }
 }
 
 # ---- A8 回归：upgrade help 强调「不读锁、要可复现用 install --locked」 ----
+# 0.78.0 起 help 分级：默认 help 只给紧凑命令索引，upgrade 的详情在 help upgrade 里。
 {
-    my ($code, $out, $err) = run-cli('help');
-    is $code, 0, 'help 退出码 0';
+    my ($code, $out, $err) = run-cli('help', 'upgrade');
+    is $code, 0, 'help upgrade 退出码 0';
     ok ($out ~ $err).contains('要可复现请用 install --locked'),
-       'help 的 upgrade 段强调可复现提示（A8）';
+       'help upgrade 段强调可复现提示（A8）';
 }
 
 # ---- A7 回归：help 别名速查表须列出 rdeps / gens（这两个拼写实际可用） ----

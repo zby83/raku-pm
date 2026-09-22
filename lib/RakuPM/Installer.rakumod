@@ -891,11 +891,18 @@ method !write-bash-wrapper(IO::Path $dst, Str :$version --> Nil) {
     my $target-abs = $!target.absolute;
     # 三段平台 shell 模板已提到 RakuPM::Installer::ShellTemplates（纯字符串函数，
     # 不碰文件系统与 CUR，可单独单测）。这里只负责算路径、落盘、打印。
+    # entry-abs：写死入口（安装时版本已知），让 bash wrapper 不必每次运行时
+    # `ls | sort -V` 挑最新版 —— 那一句在 Windows/Git Bash 下要 ~0.7s。
+    # version 为空时不写死（传空串），wrapper 里 [ ! -f "" ] 成立 → 自动走探测 fallback。
+    my $entry-abs = $version.chars
+        ?? $!target.add('store', 'RakuPM', $version, 'bin', 'raku-pm.raku').absolute
+        !! '';
     my $body = bash-wrapper-body(
         $target-abs,
         $!target.add('store', 'RakuPM').absolute,
         $!target.add('site').absolute,
         $*EXECUTABLE.absolute,
+        $entry-abs,
     );
 
     # 覆盖旧 wrapper

@@ -15,7 +15,8 @@ use RakuPM::Installer::ShellTemplates;
 plan 12;
 
 my $site = 'C:/tgt/site';
-my $bash = bash-wrapper-body('C:/tgt', 'C:/tgt/store/RakuPM', $site, 'C:/rakudo/bin/raku.exe');
+my $bash = bash-wrapper-body('C:/tgt', 'C:/tgt/store/RakuPM', $site, 'C:/rakudo/bin/raku.exe',
+                             'C:/tgt/store/RakuPM/9.9.9/bin/raku-pm.raku');
 my $bat  = win-bat-body('9.9.9', 'C:/tgt', $site, 'C:/rakudo/bin/raku.exe',
                         'C:/tgt/store/RakuPM/9.9.9/bin/raku-pm.raku');
 my $ps1  = win-ps1-body('9.9.9', 'C:/tgt', $site, 'C:/rakudo/bin/raku.exe',

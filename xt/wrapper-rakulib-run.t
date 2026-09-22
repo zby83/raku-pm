@@ -59,7 +59,8 @@ $entry.spurt(
 my &fwd = -> $p { $p.absolute.Str.subst('\\', '/', :g) };
 my $site = fwd($root.add('site'));
 my $body = bash-wrapper-body(fwd($root), fwd($store), $site,
-                             $*EXECUTABLE.Str.subst('\\', '/', :g));
+                             $*EXECUTABLE.Str.subst('\\', '/', :g),
+                             fwd($entry));
 my $sh = $root.add('wrapper.sh');
 $sh.spurt($body);
 

@@ -1,5 +1,20 @@
 # Changes
 
+## 0.78.0 - 2026-09-22
+
+- **help 分级显示**：`raku-pm help` 默认只给紧凑命令索引（一屏内：命令按分组 +
+  别名速查），`raku-pm help <命令>` 看单个命令的用法，`raku-pm help all` 给完整手册。
+  原先 help 正文 358 行一次性刷屏、前面的内容被顶走，想看还得往回翻。
+- **help 正文抽到新模块 `RakuPM::Help`**：命令清单 / 分组 / 别名一律从 CliSpec 现取
+  并自动排版 —— 新增命令时索引自动跟上，不会「加了命令忘了写 help」。模块可 precomp，
+  bin 从 1304 行瘦到 ~970 行；bin 侧惰性 require（只有 help 才加载）。
+- **bash wrapper 启动优化**：入口路径改为安装时写死（与 .bat/.ps1 同款），不再每次
+  调用 `ls | sort -V | tail` 挑最新版本 —— 那一句在 Windows/Git Bash 下要 ~0.7s。
+  写死路径不在时（store 被 clean 清掉）才退回探测。
+- 测试：新增 `t/help.t`（18 断言）；`xt/cli-output-stability.t` 的 help 完备性断言
+  （首行含「用法」+ 全命令 + 全别名 + 幂等）继续成立；`t/installer-shell-templates.t`
+  补「入口写死 + fallback」断言。
+
 ## 0.77.0 - 2026-09-22
 
 - 新增中文/英文用户手册 `docs/MANUAL.md` 与 `docs/MANUAL.en.md`：覆盖安装、命令参考、依赖解析、原子安装与世代回滚、HTTP 层、作者工作流与发布等。

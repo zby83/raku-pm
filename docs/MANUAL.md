@@ -127,7 +127,7 @@ zef install .
 
 安装后 `raku-pm` 命令会出现在 PATH 上。在 Windows 上，zef 会在 `site/bin` 下生成 `raku-pm.exe`。
 
-> **注意：** 在 PowerShell 中，`raku-pm --help` 可能被 zef 包装器吞掉（其 `*%` 命名参数签名会吃掉 `--help`）。请使用 `raku-pm help` 或直接运行 `raku-pm` 来查看完整帮助。
+> **注意：** 在 PowerShell 中，`raku-pm --help` 可能被 zef 包装器吞掉（其 `*%` 命名参数签名会吃掉 `--help`）。请使用 `raku-pm help` 或直接运行 `raku-pm`。默认输出是紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令的详细用法，`raku-pm help all` 看完整手册。
 
 ### 设置环境变量
 
@@ -1120,7 +1120,7 @@ export RAKULIB="inst#$HOME/.raku-pm/site"   # 正确
 
 ### 在 PowerShell 中 `raku-pm --help` 被吞掉
 
-zef 包装器的 `*%` 命名参数签名会吃掉 `--help`。请使用 `raku-pm help` 或直接运行 `raku-pm`。
+zef 包装器的 `*%` 命名参数签名会吃掉 `--help`。请使用 `raku-pm help` 或直接运行 `raku-pm`。默认输出为紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令，`raku-pm help all` 看完整手册。
 
 ### 升级后 `raku-pm version` 仍显示旧版本
 

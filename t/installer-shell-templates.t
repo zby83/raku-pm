@@ -9,15 +9,22 @@ use RakuPM::Installer::ShellTemplates;
 # 好几轮（GNU vs BSD sort、cmd 的二次解析、PATHEXT、RAKUPM_RAKU 兜底），所以要用结构断言
 # 钉住。改模板必须同时更新这些断言 —— 那条「改分支就要有人为触发该分支的测试」的规则。
 
-my $bash = bash-wrapper-body('/tgt', '/tgt/store/RakuPM', '/tgt/site', '/opt/raku/bin/raku');
+# 0.78.0 起 bash wrapper 的入口写死为【安装时已知的版本路径】；写死路径不在时才
+# 退回探测最新版本目录。给一个真实存在的入口路径，断言写死 + fallback 两段都在。
+my $entry = '/tgt/store/RakuPM/1.2.3/bin/raku-pm.raku';
+my $bash = bash-wrapper-body('/tgt', '/tgt/store/RakuPM', '/tgt/site', '/opt/raku/bin/raku', $entry);
 
 ok $bash.starts-with('#!/usr/bin/env bash'), 'bash：以 shebang 开头（否则 exec 不了）';
 nok $bash.contains("\r"), 'bash：必须是 LF（带 CR 会让 Unix 上的 exec 失败）';
 ok $bash.contains("/tgt/store/RakuPM"), 'bash：内嵌 store 绝对路径（不靠符号链接解析）';
 ok $bash.contains('export RAKULIB="inst#/tgt/site"'),
     'bash：设 RAKULIB 且带 inst# 前缀（少了它 Rakudo 读不出多版本元数据）';
-ok $bash.contains('sort -V'), 'bash：优先用 GNU sort -V 挑最新版本';
-ok $bash.contains('sort | tail -1'), 'bash：BSD sort 没有 -V 时退回字典序';
+ok $bash.contains("SRC='{$entry}'"),
+    'bash：入口写死为安装时的版本（0.78.0 起免掉每次调用 ls|sort -V 的外部进程开销）';
+ok $bash.contains('if [ ! -f "$SRC" ]'),
+    'bash：写死入口不在时才退回探测最新版本（fallback）';
+ok $bash.contains('sort -V'), 'bash：fallback 里优先用 GNU sort -V 挑最新版本';
+ok $bash.contains('sort | tail -1'), 'bash：fallback 里 BSD sort 没有 -V 时退回字典序';
 ok $bash.contains('command -v raku'), 'bash：优先用 PATH 上的 raku（跟系统更新走）';
 ok $bash.contains("/opt/raku/bin/raku"),
     'bash：PATH 找不到 raku 时兜底到安装时的绝对路径（zef install 场景实测 exit 127）';

@@ -22,8 +22,10 @@ zef install .          # 先 --dry 干跑也行
 装完会多出一个 `raku-pm` 命令（Windows 下 zef 生成 `raku-pm.exe`，在 `site/bin` 里）：
 
 ```bash
-raku-pm                            # 无参数：打印帮助，退出码 0
+raku-pm                            # 无参数：打印命令索引（一屏内），退出码 0
 raku-pm help                       # 同上（推荐）
+raku-pm help install               # 看某个命令的详细用法
+raku-pm help all                   # 完整手册（锁文件 / 并发 / 环境变量…）
 raku-pm install Web::App           # 按模块名装（从本地仓库）
 RAKUPM_REPO=repo raku-pm install Web::App   # 显式指定仓库根
 raku-pm install https://github.com/raku-community-modules/File-Temp.git
@@ -31,7 +33,7 @@ raku-pm install https://github.com/raku-community-modules/File-Temp.git
 zef uninstall RakuPM               # 卸载
 ```
 
-> **小坑**：`raku-pm --help` 在 PowerShell 下会被 zef wrapper 拦截成"Usage: ..."的默认提示（wrapper 用 `*%` 命名参数吃掉了 `--help`），所以推荐用 `raku-pm help` 或直接 `raku-pm` 看完整帮助。
+> **小坑**：`raku-pm --help` 在 PowerShell 下会被 zef wrapper 拦截成"Usage: ..."的默认提示（wrapper 用 `*%` 命名参数吃掉了 `--help`），所以推荐用 `raku-pm help` 或直接 `raku-pm`。默认输出是紧凑命令索引（一屏内）；`raku-pm help <命令>` 看单个命令，`raku-pm help all` 看完整手册。
 
 ### 推荐：直接跑源码，不用 zef 装
 
@@ -132,7 +134,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.77.0>:auth<zef:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.78.0>:auth<zef:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`

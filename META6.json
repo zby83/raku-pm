@@ -39,6 +39,7 @@
     "RakuPM::HTTP::Backend": "lib/RakuPM/HTTP/Backend.rakumod",
     "RakuPM::HTTP::HTTPTiny": "lib/RakuPM/HTTP/HTTPTiny.rakumod",
     "RakuPM::HTTP::Tinyish": "lib/RakuPM/HTTP/Tinyish.rakumod",
+    "RakuPM::Help": "lib/RakuPM/Help.rakumod",
     "RakuPM::InstallOptions": "lib/RakuPM/InstallOptions.rakumod",
     "RakuPM::Installer": "lib/RakuPM/Installer.rakumod",
     "RakuPM::Installer::Generations": "lib/RakuPM/Installer/Generations.rakumod",
@@ -81,5 +82,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "0.77.0"
+  "version": "0.78.0"
 }

@@ -128,7 +128,7 @@ zef install .
 
 This gives you a `raku-pm` command on PATH. On Windows, zef generates `raku-pm.exe` under `site/bin`.
 
-> **Gotcha:** under PowerShell, `raku-pm --help` may be swallowed by the zef wrapper (its `*%` named-parameter signature eats `--help`). Use `raku-pm help` or plain `raku-pm` for the full help.
+> **Gotcha:** under PowerShell, `raku-pm --help` may be swallowed by the zef wrapper (its `*%` named-parameter signature eats `--help`). Use `raku-pm help` or plain `raku-pm`. The default output is a compact command index (one screen); `raku-pm help <command>` shows one command, and `raku-pm help all` the full manual.
 
 ### Set environment variables
 

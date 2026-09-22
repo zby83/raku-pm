@@ -35,7 +35,12 @@ unit module RakuPM::Installer::ShellTemplates;
 # RAKUPM_RAKU fallback：bash 子进程在某些场景（zef install 流程、WSL Git Bash
 # 隔离）PATH 里可能找不到 raku —— 实测 exit 127。直接用安装时的 raku 绝对路径
 # 兜底，不调 which（which 在跨平台/断链时不可靠，是 0.18.0~0.19.0 一连串 bug 的根源）。
-sub bash-wrapper-body(Str $target-abs, Str $store-abs, Str $site-abs, Str $raku-abs --> Str) is export {
+# 【入口写死版本】$entry-abs 是「安装时算好的 store/<版本>/bin/raku-pm.raku」绝对路径。
+# 早期实现每次调用都 `ls -1 $STORE | sort -V | tail -1` 挑最新版本，光这一句在
+# Windows/Git Bash 下就要 ~0.7s（起 ls / sort / tail 三个外部进程，且 ls 一个
+# Windows 目录本就慢）。版本在生成 wrapper 时已知，直接写死即可（.bat/.ps1 早就
+# 这么做）；写死路径万一不在（store 被 clean 清掉）才退回探测。
+sub bash-wrapper-body(Str $target-abs, Str $store-abs, Str $site-abs, Str $raku-abs, Str $entry-abs --> Str) is export {
     "#!/usr/bin/env bash\n" ~
     "# raku-pm 自包含 wrapper —— 不管软链还是复制都能跑\n" ~
     "# 自动从 store 里挑最新版的 raku-pm，设好 RAKULIB 后 exec。\n" ~
@@ -54,20 +59,20 @@ sub bash-wrapper-body(Str $target-abs, Str $store-abs, Str $site-abs, Str $raku-
     "if [ -n \"\$RAKUPM_PREV_LIB\" ]; then\n" ~
     "    export RAKULIB=\"inst#{$site-abs},\$RAKUPM_PREV_LIB\"\n" ~
     "    fi\n" ~
-    "# 找 store 里 RakuPM 的最新版本（版本目录名是运行时才挑得出的，\n" ~
-    "# 所以只有这一小段在 bash 里拼）。\n" ~
+    "# 入口写死为【安装时的版本】（与 .bat / .ps1 同款）。版本号在生成 wrapper 时\n" ~
+    "# 已知，直接写死即可 —— 升级 / 重装会重写本文件。\n" ~
+    "SRC='{$entry-abs}'\n" ~
+    "# 写死路径不在时（store 被 clean 清掉 / 手工删）再退回探测最新版本目录；\n" ~
+    "# 这条 fallback 才会用到外部进程，正常路径零开销。\n" ~
     "# GNU sort 支持 -V（semver）；macOS 自带的 BSD sort 没有 -V，报错且无输出\n" ~
     "# → 出错时退回字典序（store 里的版本目录足够近似，升级重装会重写 wrapper）\n" ~
-    "LATEST=\$(ls -1 \"\$STORE\" 2>/dev/null | sort -V 2>/dev/null | tail -1)\n" ~
-    "if [ -z \"\$LATEST\" ]; then\n" ~
-    "    LATEST=\$(ls -1 \"\$STORE\" 2>/dev/null | sort | tail -1)\n" ~
+    "if [ ! -f \"\$SRC\" ]; then\n" ~
+    "    LATEST=\$(ls -1 \"\$STORE\" 2>/dev/null | sort -V 2>/dev/null | tail -1)\n" ~
+    "    if [ -z \"\$LATEST\" ]; then\n" ~
+    "        LATEST=\$(ls -1 \"\$STORE\" 2>/dev/null | sort | tail -1)\n" ~
+    "        fi\n" ~
+    "    SRC=\"\$STORE/\$LATEST/bin/raku-pm.raku\"\n" ~
     "    fi\n" ~
-    "if [ -z \"\$LATEST\" ]; then\n" ~
-    "    echo \"raku-pm wrapper: \$STORE 里没找到 RakuPM\" >&2\n" ~
-    "    echo \"试试：rm -rf \$TARGET && 重新跑 zef install .\" >&2\n" ~
-    "    exit 1\n" ~
-    "    fi\n" ~
-    "SRC=\"\$STORE/\$LATEST/bin/raku-pm.raku\"\n" ~
     "if [ ! -f \"\$SRC\" ]; then\n" ~
     "    echo \"raku-pm wrapper: \$SRC 不存在\" >&2\n" ~
     "    exit 1\n" ~

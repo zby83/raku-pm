@@ -68,7 +68,8 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # Installer / Builder / Lock / …），冷编译要好几秒。`raku-pm version` / help
 # 根本用不到它，却在每次调用都付这笔钱 —— 这正是 version 卡顿（每次升级后
 # 新 store 快照目录的首跑都要冷编译）的主因。改为在 MAIN 里确定需要时 require
-# （见 $client 构造点）；version / help 在那之前就 exit，一个模块都不编。
+# （见 $client 构造点）；version 在那之前就 exit（一个模块都不编），help 只加载
+# 轻量的 RakuPM::Help（不碰 Client 那条重图）。
 use RakuPM::NativeLib;
 use RakuPM::Platform;  # --os 的取值校验（零依赖，冷启动无负担）
 use RakuPM::Spec;      # 规格串解析（Foo:ver<1.2.3> / Foo@1.2.3）—— 零依赖，冷启动无负担
@@ -128,364 +129,30 @@ sub looks-like-path(Str $s --> Bool) {
 }
 
 
-sub help-text() {
-    q:to/HELP/;
-用法：raku-pm <命令> [参数]
-
-命令：
-  version                                              显示 raku-pm 版本号
-  version <模块>                                       查该模块已装版本与激活版本（可带：version 'Foo:ver<1.0>'）
-  install <模块> [约束] [--version=X] [--pin=Mod@ver] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N] [--lock-file=路径]
-                                                        安装模块及依赖（锁默认写到当前目录 raku-pm.lock，可提交）
-  install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从 git 仓库安装（含依赖）
-  install <路径>    [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]   从本地目录安装，如 install .
-  native <本地库>…                                      检查系统本地库是否可用
-  native --installed                                    扫描已装发行版声明的本地库
-  fetch <模块> [--version=X] [--to=<目录>]                取源码到指定目录（不安装），用来搭本地仓库
-  look <模块> [--version=X] [--shell]                     取源码并给出目录路径（--shell 才进交互 shell）
-  depends <模块>                                          显示完整依赖树（已装 / 待装 / 找不到一眼看清）
-  test [路径] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
-                                                        只跑测试、不安装（默认路径 = 当前目录）
-  build [路径]                                            只跑构建、不安装（默认路径 = 当前目录）
-  preflight [--filter=子串] [--jobs=N]
-                                                          提交前检查（须在 raku-pm 源码仓库里跑）：文档纪律 + 具名实参 + t/ 全绿
-                                                          才给出「可以提交了」；与预提交钩子共用同一份门禁实现
-  search  <关键词>                                      搜索发行版（仓库索引 + 本地已装的包）
-                                                        关键词可带版本：search 'Foo:ver<1.0+>'
-  repos                                                 列出已配置的仓库
-  repos add <别名|URL|本地目录> [--name=名字]              添加索引或本地目录仓库（给目录=本地仓库）
-  repos remove <名字|URL|本地目录>                        移除仓库
-  repos update [名字|URL]                                刷新索引缓存（不加名 = 全部）
-  upgrade [--dry]                                        升级所有已装包（不加名 = 全部，同 zef/apt）
-  upgrade <模块名> [--version=X] [--only] [--dry]          升级/降级到 X（不加 --version = 最新）
-  ※ upgrade 取【最新版】、不读锁文件（--locked 才会钉死）；要可复现请用 install --locked
-  uninstall <模块名> [--version=X] [--keep-store]         卸载（不给 --version = 卸掉所有版本）
-                                                        默认连 store 源码快照一起清，不用再 clean；--keep-store 才保留
-                                                        还有包依赖它时会拒绝，--recursive 一并卸、--force 强卸
-  reinstall <模块名> [--version=X] [--dry]                重装：卸掉再按完全相同版本装回（没装过=退化为 install）
-                                                        --dry 只预览（不卸载）
-  update [仓库名字|URL]                                   刷新仓库索引（= repos update；不加名=全部）
-  rdepends <包或模块名>                                   反查谁依赖了它（反向依赖）
-  info <包或模块名>                                      显示发行版详情（版本/描述/依赖/源码地址，仿 zef info）
-  browse <包或模块名>                                    在浏览器打开主页 / 源码（仿 zef browse）
-  locate <模块名>                                        定位模块在磁盘上的真实文件位置（仿 zef locate）
-  why <模块> [<模块> ...]                                 诊断依赖解析（为什么是这个版本 / 冲突的双方约束）
-  smoke [包或模块名…] [--allow-test-failure] [--test-jobs=N] [--test-timeout=N]
-                                                        冒烟测试：取源码并跑测试（不给规格 = 测全部已装，可能很慢）
-  autoremove [--dry]                                      回收不再被依赖的包（当初作为依赖装进来的那些）
-  self-upgrade [--from=<git-url>] [--from-dir=<目录>] [--dry] [--force] [--no-test]
-                                                        升级 raku-pm 自身。源码来源：--from <git-url>（默认 gitee 上游）
-                                                        / --from-dir <目录>（直接用本地源码）/ 在 git 仓库里跑则 pull 当前仓库
-                                                        --force 强制重装；--no-test 升级时不跑测试
-                                                        升级走【两阶段自举】：先把源码取到 git-cache 并判断是否需要升，
-                                                        再用【取到的新版代码】执行安装 —— 这样即便新版改了安装链行为，
-                                                        也不会出现「旧版装不动新版」的死循环；自举不可用时回退用当前版本装
-                                                        默认跳过运行时本地库检查（raku-pm 是纯 Raku、无 native 依赖，且其文档样例会被旧扫描器误报）
-  self-remove [--dry]                                     卸载 raku-pm 自身（含 store 快照与 bin wrapper）
-  list                                                  列出仓库可安装的包
-  installed [模块名]                                     列出已安装（多版本全列；给模块名只看它的版本）
-                                                        模块名可带版本/作者：installed 'Foo:ver<1.0>'
-  env                                                   打印 RAKULIB/PATH 该怎么设
-                                                        （含：敲 raku-pm 实际会跑哪一份 wrapper）
-  shell [--shell=bash|fish|pwsh|cmd]                    只打印可 eval 的环境赋值，灌进当前 shell（eval "$(raku-pm shell)"）
-  which [模块名]                                        查「这个包到底从哪加载」：给模块名 = 实际命中的仓库
-                                                        与版本（多份会全列出）；不给 = 跨仓库冲突总览
-                                                        （zef 与 raku-pm 装了同名包时用它定位）
-  store [模块名] [--verify]                              查看本地存储（给模块名只看它，附各版本完整路径）
-                                                        模块名可带版本：store 'Foo@1.0'
-                                                          --verify 才重算内容指纹（默认不校验：很慢）
-  lock [--lock-file=路径]                               查看锁文件（默认当前目录的 raku-pm.lock）
-  generations                                            列出安装世代（每次成功安装留一个，可回滚）
-  rollback [世代号]                                       退回上一世代（不给世代号 = 上一个；给 = 指定那个）
-  verify [--content] [--fix]                          校验：内容完整性 + 安装一致性
-                                                      （账本 / CUR / store / resources 是否对得上）
-  outdated                                              列出可升级的已装包（当前版本 → 生态最新版；只读）
-  doctor                                                一次性体检：RAKULIB / PATH 顺序 / 残留暂存 /
-                                                      账本↔CUR 一致性 / rakudo 版本，给修复建议
-  completions <bash|zsh|fish|pwsh>                     生成对应 shell 的补全脚本（输出到 stdout，source 即可）
-
-命令简写别名（少打字）：i=install  un/rm=uninstall  up=upgrade  upd=update
-  ri=reinstall  ls=list  li=installed  inf=info  dep=depends  rdep/rdeps=rdepends
-  s=search  t=test  b=build  f=fetch  doc=doctor  out=outdated  gen/gens=generations
-  rb=rollback  ar=autoremove  nat=native  vfy=verify  st=store  w=which  e=env
-  sh=shell  loc=locate  br=browse  wh=why  su=self-upgrade  sr=self-remove  repo=repos
-  lk=lock  sm=smoke
-  clean [--all] [--yes] [--older-than=N] [--name=模块]     回收缓存（默认只试算，--yes 才真删）
-  gc                                                    clean 的别名
-  flush [--yes]                                         清空当前前缀（含 raku-pm 自己），回到
-                                                        可重装状态。默认只试算，--yes 才真删
-
-离线模式（--offline，对所有会联网的命令都生效）：
-  --offline                                            等价于环境变量 RAKUPM_OFFLINE=1：本轮不联网，
-                                                       只用本地缓存 / 已装内容 / 本地目录仓库。
-                                                       索引与 git 缓存有就复用（可能不是最新），
-                                                       没有就明确报错 —— 绝不会静默改成联网。
-                                                       用途：网络受限环境、CI 要确定性、离线复现。
-                                                       看当前状态：raku-pm env
-
-输出样式（--no-color，对所有命令都生效）：
-  --no-color                                           关闭彩色与表格，回到纯文本输出。
-                                                       非 TTY（管道 / 重定向 / 测试捕获）时本就自动
-                                                       降级为纯文本；也可用 NO_COLOR 环境变量（业界惯例）。
-                                                       installed / list / info 已用表格 + 色彩展示。
-
-装完之后：包在 <前缀>/site/ 里，要让 raku 找得到必须设 RAKULIB；
-<前缀>/bin/ 里是 raku-pm 的自包含 wrapper，加到 PATH 就能直接敲 `raku-pm`：
-  raku-pm env                      打印下面这两行（直接复制执行即可）
-  export RAKULIB="inst#<前缀>/site"
-  export PATH="<前缀>/bin:$PATH"
-  # 嫌复制麻烦？直接灌进当前 shell（自动识别 shell 类型，可 eval）：
-  raku-pm shell                    # → 打印 export RAKULIB=… / export PATH=…
-  eval "$(raku-pm shell)"          # bash / zsh / Git Bash / sh 立刻生效
-  raku-pm shell --shell=pwsh | Invoke-Expression   # PowerShell
-  raku-pm shell --shell=fish | source              # fish
-  # 提示：要把 <前缀>/bin 放到 PATH 最前，在 rakudo site/bin 之前 —— 否则旧版
-  # zef 装的 raku-pm wrapper 可能排在前面让你敲到错的版本。
-  # 这一条在 Windows 上同样是关键：跨目录是「PATH 顺序」说了算，只有同一个
-  # 目录内部才轮到 PATHEXT 比扩展名 —— 所以 bin 排最前就能赢过 zef 目录里的
-  # <命令名>.exe，不必去改别人的文件（早先的入口体检改名只是在补救）。
-  # 另一条路是完全不写全局 site/bin（--no-promote-bin）：不在前缀外留任何
-  # 文件，升级/重装 rakudo 也不会被清掉，代价是自己配一次 PATH。
-
-  `inst#` 前缀不能省 —— 少了它 Rakudo 会把 site/ 当普通目录，
-  多版本元数据就读不出来，use Foo:ver<1.2.3> 也就失效了。
-  装了多个版本后可以用 `use Foo:ver<1.2.3>` 精确挑版本。
-
-仓库（可配置多个，按优先级从上到下依次查找）：
-  repos                     列出已配置的仓库
-  repos add <别名|URL>      添加生态索引，别名支持：
-                              zef   https://360.zef.pm                     当前版本，约 8k 个发行版
-                              rea   …/Raku/REA/main/META.json              生态存档，约 15k，含历史版本
-                              cpan  …/Perl6-ecosystems/master/cpan1.json   CPAN 上的 Perl6 模块
-                              p6c   …/Perl6-ecosystems/master/p6c1.json    旧生态存档
-  repos remove <名字|URL|本地目录>   移除仓库
-  repos update [名字|URL]   强制刷新索引缓存（zef update 同款；不加名 = 全部）
-
-本地目录仓库（不需要任何索引文件）：
-  一个目录下挂多个「发行版子目录」，每个子目录里放 META6.json + lib/ 即被收录：
-    ~/my-dists/
-      ├── HTTP-Client/{META6.json, lib/...}
-      └── Web-App/{META6.json, lib/...}
-  配置它：raku-pm repos add ~/my-dists        （给的是目录 → 自动识别为本地仓库）
-  填内容：raku-pm fetch HTTP::Client --to=~/my-dists   或自己把包目录放/软链进去
-  之后：  install / search / 依赖解析 都会认这个仓库里的包。
-  注意：本地仓库是【源码来源】，不是已安装的包 —— 已装的在 $RAKUPM_TARGET/site/。
-  单个正在开发的包不必建仓库，直接 raku-pm install ./my-pkg 即可（会自动装依赖）。
-
-安装位置（前缀）：
-  --target=<路径> 指定安装前缀（优先于环境变量 RAKUPM_TARGET，默认 ~/.raku-pm）。
-  RAKUPM_TARGET 是等价的环境变量写法。路径里的前导 `~` 会被展开。
-  ★ 一个前缀就是一份独立的包环境：--target=<项目>/.raku-env 之后，装进来的
-    东西只属于这个前缀，不跟别的项目或系统里的包串味（RAKULIB 指向它、
-    <前缀>/bin 放在 PATH 最前即可）。
-  ★ 前缀自洽：<前缀>/bin 里的 wrapper 会把前缀显式传给 CLI —— 敲哪个前缀的
-    wrapper 就在哪个前缀里干活，跟 venv 的 <venv>/bin/python 同一语义。
-    所以「用哪个环境」= 「用哪个 wrapper」/「PATH 里哪个 bin 排在前面」。
-
-  --promote-bin / --no-promote-bin
-      装完要不要把 wrapper 也复制进全局 site/bin（<rakudo>/share/perl6/site/bin，
-      zef 用的那个目录，在 PATH 上）：
-        默认前缀   → 复制（zef 同款：装完命令立即可用，不必改 PATH）
-        自定义前缀 → 不复制（免得局部安装污染整机环境、多个前缀互相覆盖）
-      想显式覆盖默认就加这两个旗标（互斥）。
-
-锁文件（可提交，0.54.0 起默认落在项目目录）：
-  raku-pm 解析依赖后把「精确版本」钉进锁文件 raku-pm.lock（格式仿 Cargo.lock）。
-  默认位置 = 当前工作目录，所以它能随项目提交进版本库，实现可复现安装：
-    仓库根目录放 raku-pm.lock → git add raku-pm.lock 提交 → 队友 raku-pm install --locked
-    装出的版本与你完全一致（--locked 下锁缺失或与解析结果不符会直接报错）。
-  --lock-file=<路径> 可改位置（CI 常用）；install / reinstall / self-upgrade / lock 都认。
-  锁描述的是「项目的依赖闭包」，与安装位置（--target）无关 —— 即使把包装到
-  .raku-env 这种独立前缀，锁仍写在项目根，提交的是锁、不是前缀。
-  锁文件默认被 .gitignore 忽略（避免开发残留污染），要在项目里提交可复现锁请用
-  `git add -f raku-pm.lock`（或在该项目 .gitignore 加 `!raku-pm.lock` 取消忽略）。
-
-并发保护：
-  install / uninstall / upgrade / fetch / self-upgrade / repos 等写命令会先拿一把
-  跨进程文件锁（目标目录下的 .raku-pm.run.lock，flock 实现），别的 raku-pm 只能
-  排队等 —— 两个进程同时写 store 与 installed.json 会互相覆盖，必须串行。
-  默认最多等 600 秒（RAKUPM_LOCK_TIMEOUT 可调），超时会明确报错而不是无限等。
-  确认无并发时可加 --no-lock（或 RAKUPM_NO_LOCK=1）跳过；进程被 kill 时锁由
-  操作系统回收，不会留下卡死的陈旧锁。
-  持锁期间会给子进程下一张随机凭证（RAKUPM_LOCK_TOKEN，锁旁的 .token 文件），
-  让包的 Build.pm 里再调 raku-pm 时不至于等自己父进程的锁（自锁）；该凭证只在
-  锁确实被占时才有效，父进程一放锁即作废，别的进程伪造不了。
-
-缓存回收（store 只增不减，攒久了会有几百 MB）：
-  raku-pm clean                     试算：列出可以回收什么（默认不删任何文件）
-  raku-pm clean --yes               确认后真删
-  raku-pm clean --all --yes         连索引缓存与 git 克隆缓存一并回收
-  raku-pm clean --older-than=30     只回收 30 天没动过的
-  raku-pm clean --name=RakuPM       只看某一个发行版
-
-  回收四类：store 里的旧版本快照、入库中断的残骸、store 里的 .precomp
-  预编译产物、cache/dist 下已下载的源码包与解压目录。
-  --all 才追加索引缓存（cache/index-*.json）与 git 克隆缓存（git-cache/）——
-  这两个重建要重新下载/克隆，默认留着。
-
-  【安全边界】只删「没有被任何地方引用」的版本。受保护的有三类：
-    · installed.json 账本里记的版本（多版本共存的全部版本）；
-    · 自家 site/ 里真实装着的版本；
-    · raku-pm.lock 锁定的版本。
-  site/ 里已装的内容不受影响（它跟 store 是两份拷贝），删掉 store 条目
-  最坏的结果是下次重装时重新下载，不会让已装好的包失效。
-
-从零重来（flush）：
-  clean 是**有保护**的回收（每条规则都是「什么不能删」）；要从零重来用 flush：
-    raku-pm flush           试算：列出会删什么（默认不做任何删除）
-    raku-pm flush --yes     真删
-  它清掉前缀里 raku-pm 装过的一切（store/ site/ 缓存 日志 世代 账本 锁文件 bin/），
-  以及【自装入口】—— 全局 site/bin 下 raku-pm 自己写的那几份 wrapper。
-  两道保险：
-    · 目录必须「看起来就是 raku-pm 前缀」（store/ 、site/ 、installed.json 至少有一个），
-      且不是家目录本身、不是文件系统根 —— 否则拒绝执行（--target 打错时能兜住）；
-    · 只删【认得的】条目名，前缀里别的东西一律不动（会列出来给你看）。
-  它**不动**别的包管理器：zef 装的 RakuPM 不在本前缀内（要清就 `zef uninstall RakuPM`），
-  也不删 `<名>.exe.zef-old`（那是 zef 入口的唯一备份）—— 都只提示，不动手。
-
-说明：
-  install 默认从已配置的仓库（可用 RAKUPM_ECOSYSTEM 覆盖，支持逗号分隔多个）
-  按模块名解析、下载 tar 包、递归解析依赖，自底向上 构建→跑测试→入库→装进 site/。
-  多个索引的候选会合并，取满足约束的最高版本。
-  已安装过的包（raku-pm 或 zef 装的，版本完全一致）自动跳过；已在 store 的
-  包跳过构建与测试。--force 强制全部重跑。
-  依赖解析失败、构建失败或测试不通过会中止（--no-build / --no-test / --no-test-deps
-                            可分别跳过；--allow-test-failure 允许测试失败但继续安装，详见 Tester.rakumod 注释）。
-  测试默认【按 CPU 核数并行】执行（auto = 并行，上限 8；此前为躲预编译竞态而
-  保守串行，浪费多核）。并发会让多个 raku 子进程同时首次编译同一份 lib/*.rakumod，
-  偶发触发 rakudo 预编译缓存竞态、报 "===SORRY!=== Error while compiling" 假失败；
-  现已由「跑前预热 precomp + 跑后失败串行复验」两道安全网吸收，故可默认并行。
-  每个测试文件一个独立 raku 子进程，进程隔离；失败详情只在前台印首行，完整
-  输出落 <目标>/log/<包名>/<版本>/<测试文件>.log（重装覆盖，无保留份数）。
-  --test-jobs=N 指定并发数（默认 0 = 按 CPU 核数自动并行；设 1 则完全串行），--test-timeout=N 设
-  单测试超时秒数（默认 300，超时杀子进程并判失败）。两参数也可用环境变量
-  RAKUPM_TEST_JOBS / RAKUPM_TEST_TIMEOUT 设置；日志根目录默认随安装目标，设
-  RAKUPM_TEST_LOG_DIR 可改到全局位置（如 ~/.raku-pm）集中查看。并行失败时
-  会自动串行复验一次，确认不是偶发假失败（时序敏感用例常偶发）。
-  终端里跑测试时，stderr 上会原地刷「预热 / 测试 i/N 百分比」实时进度 —— 串行
-  预热与并发执行两段可能好几分钟没有别的输出，没有进度会让人以为卡死。非 TTY
-  （管道 / 重定向）自动静默；设 RAKUPM_TEST_PROGRESS=0 可关掉、=1 可强制开启。
-  构建阶段：包里有 Build.pm（约定 class Build 的 build 方法）或 META6 写了
-  "builder" 字段（如 Distribution::Builder::MakeFromJSON）时会先执行构建，
-  native 包常用它编译 C 源生成 resources/libraries/*.so。
-  预编译由 CompUnit::Repository::Installation 负责（它就是 zef 装包用的那套）。
-
-指定版本（三种写法等价，跟 zef 一致）：
-  raku-pm install 'Foo:ver<1.2.3>'      精确 1.2.3
-  raku-pm install 'Foo@1.2.3'           @ 简写，等价上面
-  raku-pm install Foo --version=1.2.3   传统写法
-
-  raku-pm install 'Foo:ver<1.2+>'      至少 1.2（zef 的 + 后缀，挑满足的最高版）
-  raku-pm install 'Foo:ver<1.2.3>:auth<zef:someone>'
-                                       再按作者过滤；auth 对不上会报错，
-                                       不会偷偷给你装另一份
-  raku-pm install 'Foo:ver<1.2.3>:auth<zef:x>:api<1>'
-                                       版本 + 作者 + api
-
-  优先级：--version > 规格串里的 :ver<> > 位置参数约束。
-
-  这套规格写法不止 install 认 —— 查询/取源码命令同样支持：
-  raku-pm search 'Foo:ver<1.2+>'        搜索时按版本筛（同名在满足约束的版本里取最高）
-  raku-pm installed 'Foo:ver<1.0>'      已装列表只看满足约束的版本
-  raku-pm store 'Foo@1.0'               store 缓存只看满足约束的版本
-  raku-pm version 'Foo:ver<1.0>'        查询已装版本时按约束筛
-  raku-pm fetch 'Foo:ver<1.2+>'         取源码时按约束挑版本（--version 仍为精确语义）
-
-  <> 是 shell 重定向符，各平台怎么写：
-  · bash / zsh —— 整串加引号即可：search 'Foo:ver<1.2+>'
-  · Windows cmd —— 加引号也不够：.bat 会对 %* 二次解析，引号在传进来前
-    就被剥掉了，照样报「命令语法不正确」。改用不带尖括号的 @ 写法，
-    与 :ver<> 完全等价且任何 shell 都不用转义：
-      raku-pm search Foo@1.2+
-      raku-pm installed Foo@1.0
-
-  install <本地路径> 装当前目录这个发行版（对应 zef 的 `zef install .`）：
-  raku-pm install .                      装当前目录
-  raku-pm install ./some-dist            装指定子目录
-  raku-pm install /abs/path/to/dist      绝对路径也行
-
-  它会读目录里的 META6.json 认出发行版，然后
-  【递归解析依赖】→ 自底向上装依赖 → 最后装这个包。
-  目录里没有 META6.json 会直接报错。
-
-  ※ 不能用 `RAKUPM_REPO=<发行版根目录>` 来替代：Local 仓库的布局是
-    「一个仓库目录下挂多个发行版子目录」（repo/DistA/META6.json），
-    它只扫子目录，而发行版的 META6.json 就在自己根目录上，扫不到。
-
-  install <git-url> 走同一套流程：clone → 读 META6.json → 用其 depends
-  【递归解析依赖】→ 自底向上把依赖逐个装完 → 最后装 git 上的这个包。
-  该包自己提供的模块不会被当成外部依赖，也不会再装一份。
-
-本地库（:from<native>）——同一个逻辑名在不同系统上是不同的文件：
-  native sqlite3              检查本机有没有（Windows 找 sqlite3.dll，
-                              macOS 找 libsqlite3.dylib，Linux 找 libsqlite3.so）
-  native ssl curl --paths     一次查多个，--paths 顺便打印搜索路径
-  native --installed          扫锁文件，列出已装发行版声明的全部本地库
-  native sqlite3 --os=linux --distro=ubuntu
-                              不切机器也能查「另一台机器该装什么」
-
-生产侧（作者侧）——直接作用于【当前这个发行版目录】，与安装目标无关：
-  new <模块名> [--into=目录] [--auth=...] [--version=X] [--with-readme] [--bin=<x>] [--force] [--dry]
-                       创建新发行版骨架（作者侧起点）：生成 META6.json +
-                       lib/<模块>.rakumod + t/01-basic.rakutest + Changes + .gitignore；
-                       --with-readme 再给 README.md、--bin=<x> 给 bin/<x>.raku。
-                       目录名默认 模块名 ::→-（--into= 显式指定；. = 当前目录）。
-                       auth 默认 RAKUPM_AUTHOR_AUTH 或 zef:skyter10086、version 0.1.0。
-  refresh [路径]       以磁盘为准重建 META6.json 的 provides（默认当前目录）
-                       lib/ 下新增/改名的模块会加入；声明里有、磁盘上没有的
-                       会剔除（写了也装不上）；其余字段原样保留
-  refresh --dry        只预览将要发生的改动，不写文件
-  check [路径]         发布前预检（上架前安全闸门，默认当前目录）
-                       校验 META6 合法、name 合法模块名、version≠*、auth 与
-                       RAKUPM_AUTHOR_AUTH 一致、provides 与磁盘 lib/ 一致、bin
-                       文件存在、license/description/authors 齐全；任何硬错误都
-                       以非零退出。加 --remote 再联网查同版本是否已发布
-                       （同版本不可重传；离线或查不到只告警、不阻断）
-  dist [路径] [--to=目录] [--no-build] [--dry]
-                       打包 sdist（发布前必需，默认当前目录）：先跑 check 门禁
-                       （有硬错误直接拒），再可选跑 Build.pm 构建阶段（--no-build
-                       跳过），最后打成 <name>-<version>.tar.gz 源分发（排除
-                       .git/blib/.precomp 与 . 开头的隐藏项；自动排除自身；发行版
-                       根有 .distignore 则再按其清单排除）。是 publish 的输入物
-  publish [路径] [--to=<repo-dir>] [--from=<tar.gz>] [--no-build] [--force] [--dry] [--remote] [--quiet]
-                       部署到本地目录仓库（fez publish 的本地/教学等价物）：把 sdist
-                       解包进 --to 指定的目录仓库（或 RAKUPM_PUBLISH_REPO），使其立
-                       即可被 `raku-pm install` 解析。默认先跑 check + 打包（--from
-                       复用现成包）；同版本目录已存在会被拦（先 bump，或 --force 覆盖）；
-                       --remote 走真实生态上传（multipart PUT 到 42.zef.pm/upload，
-                       需先 login 或设 RAKUPM_API_KEY），--dry 只预览不发网。落点
-                       <repo>/<name>-<version>/（仅不带 --remote 时生效，--remote 只上传）。
-  login [--api-key=<key>] [--username=<u> --password=<p>]
-                       生产侧凭据管理：把生态 api-key 存到 ~/.raku-pm/credentials.json
-                       （仅属主可读），供 publish --remote 自动读取。--api-key 直接导入
-                       一把已有 key（与 fez 共用同一把）；--username/--password 真实联网
-                       登录 42.zef.pm/login 换 key（密码不落盘）。也可不设凭据、直接
-                       RAKUPM_API_KEY 环境变量读取。
-  logout                                              注销：删除本地凭据文件（与 login 配对）。
-                       本来就没凭据文件时只提示「没有已登录的会话」，不报错。
-  bump [路径] [--to=X.Y.Z | --major | --minor] [--date=YYYY-MM-DD] [--dry] [--no-sync-docs]
-                       版本编排：一次做完「递增版本」的三件事 —— 按 semver 递增
-                       META6 version（默认 --patch，或 --minor/--major/--to= 精确指定）、
-                       Changes 顶部加 ## X.Y.Z - DATE 版本头、把文档里的
-                       <name>:ver<旧> 示例同步为新版（--no-sync-docs 关掉，发布
-                       第三方包时用）；位置参数像版本号时当 --to，否则当目录
-
-  等价 mi6 的 `mi6 build`（重生成 provides）+ fez 的 `fez build` 拆出的「打包」半截；
-  生产侧已覆盖 new / refresh / check / dist / publish / bump / login / logout；
-  真实生态上传（publish --remote，multipart PUT 到 42.zef.pm/upload）已落地（0.57.0）。
-
-环境变量：
-  RAKUPM_ECOSYSTEM   生态索引地址，逗号/分号分隔多个      默认: https://360.zef.pm
-  RAKUPM_REPO        本地仓库根（扫描其下 META6.json）    默认: 当前目录
-                     ※ 调用级设置，会覆盖 repositories.json 里存的本地路径
-  RAKUPM_TARGET      安装前缀（等价于 --target=）          默认: ~/.raku-pm
-                     （store/ + site/ + bin/ + git-cache/ + 锁文件）
-
-  RAKULIB            ★ 要让 raku 找得到装好的包，得把它设成
-                     inst#<RAKUPM_TARGET>/site    （用 `raku-pm env` 生成）
-  RAKUPM_API_KEY     真实生态上传用的 api-key（login 也可写入本地凭据文件）  默认: 空
-                     ※ publish --remote 用它或 ~/.raku-pm/credentials.json 里的 key
-HELP
+# help 分级渲染：默认紧凑命令索引；给命令名看它的详情；all 给完整手册。
+# 惰性 require RakuPM::Help —— help 正文已抽到该模块（可 precomp；bin 因此瘦身，
+# 冷编译更快）。别的命令走不到这里，不会为它付加载成本。
+sub print-help(*@topic) {
+    # 注：Raku 的 require 之后【全限定名】调不到 is export 的 sub（实测
+    # `RakuPM::Help::help-summary()` 报 Could not find symbol），必须带导入列表
+    # 把符号拉进本作用域。
+    require RakuPM::Help <&help-summary &help-command &help-all>;
+    if @topic.elems && @topic[0] eq 'all' {
+        print ui-banner() ~ ui-colorize-help(help-all());
+        return;
+    }
+    if @topic.elems {
+        my Str $c    = @topic[0];
+        my Str $text = help-command($c);
+        if $text.chars {
+            print ui-banner() ~ ui-colorize-help($text);
+            return;
+        }
+        msg-error "没有名为 '{$c}' 的命令";
+        msg-hint  "  查看全部命令：raku-pm help";
+        exit EXIT-FAIL;
+    }
+    print ui-banner() ~ ui-colorize-help(help-summary());
 }
 
 sub MAIN(*@args, *%early) {
@@ -525,7 +192,7 @@ sub MAIN(*@args, *%early) {
             msg-hint  "  完整帮助：raku-pm help";
             exit EXIT-FAIL;
         }
-        print ui-banner() ~ ui-colorize-help(help-text());
+        print-help();
         exit EXIT-OK;
     }
 
@@ -541,7 +208,7 @@ sub MAIN(*@args, *%early) {
     # 默认 USAGE，传不进来）；直接跑本脚本时则由上面的 *%early 接住。所以这两种
     # 情形与 `help` 子命令都要走帮助。
     if $cmd eq 'help' | '?' | '--help-' | '--help' | '-h' {
-        print ui-banner() ~ ui-colorize-help(help-text());
+        print-help(|@args);
         exit EXIT-OK;
     }
 
@@ -573,7 +240,7 @@ sub MAIN(*@args, *%early) {
     # 所以约定用 `--help-` 绕过它 —— 见 help 文案）。
     # `-h` 会被 MAIN 归成短选项 h 收进 %early。
     if %opts<help> || %opts<help-> || %opts<h> {
-        print ui-banner() ~ ui-colorize-help(help-text());
+        print-help();
         exit EXIT-OK;
     }
 
