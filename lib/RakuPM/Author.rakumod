@@ -138,7 +138,7 @@ method scaffold(Str $name,
     # auth 默认顺序：显式 --auth > 环境变量 RAKUPM_AUTHOR_AUTH > 项目作者惯例
     my $auth-final = ($auth.defined && $auth.trim.chars)
         ?? $auth.trim
-        !! (%*ENV<RAKUPM_AUTHOR_AUTH> // 'gitee:skyter10086');
+        !! (%*ENV<RAKUPM_AUTHOR_AUTH> // 'zef:skyter10086');
     my $version-final = ($version.defined && $version.trim.chars)
         ?? $version.trim
         !! '0.1.0';
@@ -160,7 +160,7 @@ method scaffold(Str $name,
     # 主模块相对路径：lib/<段>/<段>.rakumod
     my $mod-rel = 'lib/' ~ $name.split('::').join('/') ~ '.rakumod';
 
-    # 作者名：从 auth 的 ':' 后取（gitee:skyter10086 → skyter10086）；auth 空则空数组
+    # 作者名：从 auth 的 ':' 后取（zef:skyter10086 → skyter10086）；auth 空则空数组
     my @authors = $auth-final.chars
         ?? [ ($auth-final.split(':', 2))[1] // $auth-final ]
         !! [];

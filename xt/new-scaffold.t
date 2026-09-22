@@ -65,7 +65,7 @@ plan 23;
     my %m = meta-of($d);
     is %m<name>,    'Foo::Bar',        '场景1：META6 name = Foo::Bar';
     is %m<version>, '0.1.0',           '场景1：META6 version 默认 0.1.0';
-    # auth 默认取 RAKUPM_AUTHOR_AUTH 或 gitee:skyter10086（任一都非空且含 ':'）；
+    # auth 默认取 RAKUPM_AUTHOR_AUTH 或 zef:skyter10086（任一都非空且含 ':'）；
     # 不绑定具体值，避免 CI 环境自带该变量的干扰。
     ok (%m<auth> ~~ Str && %m<auth>.chars && %m<auth> ~~ /':'/),
        '场景1：META6 auth 有默认且格式合法（含 :）';

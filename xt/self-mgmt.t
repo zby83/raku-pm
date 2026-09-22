@@ -87,7 +87,7 @@ sub capture(&block --> Str) {
     my $src = $base.add('up-git-src'); $src.mkdir; $src.add('.git').spurt('');
     $src.add('META6.json').spurt(q:to/JSON/);
 {
-  "name": "RakuPM", "version": "0.99.0", "auth": "gitee:skyter10086",
+  "name": "RakuPM", "version": "0.99.0", "auth": "zef:skyter10086",
   "description": "t", "license": "Artistic-2.0", "authors": ["t"],
   "provides": { "RakuPM": "lib/RakuPM.rakumod" }
 }

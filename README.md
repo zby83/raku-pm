@@ -132,7 +132,7 @@ clone 目录这一项。
 
 `META6.json` 就是 Raku 世界的"身份证"——zef 靠它知道这个发行版叫什么、有哪些模块、依赖什么。本项目声明了：
 
-- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.75.2>:auth<gitee:skyter10086>:api<1>`，这是包管理器的主键
+- `name/version/auth/api` → 组成 Identity `RakuPM:ver<0.76.0>:auth<zef:skyter10086>:api<1>`，这是包管理器的主键
 - `provides` → 模块名到文件的映射，zef 安装时据此把 `.rakumod` 放进模块搜索路径
 - `depends.runtime` → `JSON::Fast`、`HTTP::Tinyish`（走系统 curl）、`HTTP::Tiny`（纯 Raku 兜底）、`URI`（MD5 指纹由内置的纯 Raku `RakuPM::MD5` 提供，零生态依赖）
 - `bin` → `bin/raku-pm.raku`，装完软链（或复制）到 `<target>/bin/raku-pm`，把 `bin/` 加进 `PATH` 就能直接敲 `raku-pm`
@@ -557,7 +557,7 @@ $ raku -Ilib bin/raku-pm.raku install ADT
 `new` 是作者侧起点，在当前位置生成一个【全新】发行版目录。生成物：
 
 - `META6.json` —— name/version/auth/api/provides/depends/test-depends/bin 一应俱全
-  （version 默认 `0.1.0`，auth 默认 `RAKUPM_AUTHOR_AUTH` 或 `gitee:skyter10086`）
+  （version 默认 `0.1.0`，auth 默认 `RAKUPM_AUTHOR_AUTH` 或 `zef:skyter10086`）
 - `lib/<模块>.rakumod` —— 主模块占位（`unit module` + 一个 `our sub hello` 冒烟）
 - `t/01-basic.rakutest` —— `use-ok` 冒烟测试
 - `Changes` —— 初始版本头

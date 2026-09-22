@@ -1,5 +1,16 @@
 # Changes
 
+## 0.76.0 - 2026-09-22
+
+- **发布准备：auth 命名空间 `gitee:` → `zef:`，bump 0.75.2 → 0.76.0（minor）**：
+  为发布到 fez / 42.zef.pm 生态，META6 的 `auth` 须为 `zef:<用户名>`（官方要求），
+  原 `gitee:skyter10086` 会在上传时被拒或归属错误。故：
+  - `META6.json` auth → `zef:skyter10086`，version → 0.76.0；
+  - 两份 README 的 Identity 示例、help 文本、`Author.rakumod` 的 `RAKUPM_AUTHOR_AUTH`
+    默认值、相关 xt 测试 fixture 一并同步为 `zef:`；
+  - `check-preflight.t` 的 env auth 同步，门禁 auth 一致性检查恢复 0 警告。
+  （fez 用户名即 `skyter10086`；若注册时该名被占用需改用他名，发布前再改一次 auth 即可。）
+
 ## 0.75.2 - 2026-09-22
 
 - **把「个人痕迹」钉成门禁**（`tools/run-suite.raku` 新增 `check-personal-traces`）：

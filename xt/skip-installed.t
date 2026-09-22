@@ -360,7 +360,7 @@ LEAVE { rmrf($tmp) }
     $self-src.add('lib').mkdir;
     $self-src.add('lib').add('RakuPM.rakumod').spurt('unit module RakuPM;');
     $self-src.add('META6.json').spurt(to-json({
-        name => 'RakuPM', version => '0.13', auth => 'gitee:skyter10086',
+        name => 'RakuPM', version => '0.13', auth => 'zef:skyter10086',
         api => '1', description => 'self-test fixture',
         provides => { RakuPM => 'lib/RakuPM.rakumod' }, depends => {},
     }, :sorted-keys));

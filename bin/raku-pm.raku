@@ -430,7 +430,7 @@ sub help-text() {
                        lib/<模块>.rakumod + t/01-basic.rakutest + Changes + .gitignore；
                        --with-readme 再给 README.md、--bin=<x> 给 bin/<x>.raku。
                        目录名默认 模块名 ::→-（--into= 显式指定；. = 当前目录）。
-                       auth 默认 RAKUPM_AUTHOR_AUTH 或 gitee:skyter10086、version 0.1.0。
+                       auth 默认 RAKUPM_AUTHOR_AUTH 或 zef:skyter10086、version 0.1.0。
   refresh [路径]       以磁盘为准重建 META6.json 的 provides（默认当前目录）
                        lib/ 下新增/改名的模块会加入；声明里有、磁盘上没有的
                        会剔除（写了也装不上）；其余字段原样保留

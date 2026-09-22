@@ -157,7 +157,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<0.75.2>:auth<gitee:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<0.76.0>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path
@@ -623,7 +623,7 @@ actual upload can still be done with `fez`.
 distribution directory at the current location. Output:
 
 - `META6.json` — name/version/auth/api/provides/depends/test-depends/bin, all set
-  (version defaults to `0.1.0`; auth defaults to `RAKUPM_AUTHOR_AUTH` or `gitee:skyter10086`)
+  (version defaults to `0.1.0`; auth defaults to `RAKUPM_AUTHOR_AUTH` or `zef:skyter10086`)
 - `lib/<module>.rakumod` — main module stub (`unit module` + an `our sub hello` smoke)
 - `t/01-basic.rakutest` — `use-ok` smoke test
 - `Changes` — initial version header

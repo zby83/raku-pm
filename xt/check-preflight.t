@@ -43,7 +43,7 @@ ok $dist.add('META6.json').e, 'new 生成了 META6.json';
     my %m = meta-of($dist);
     %m<description> = 'A demo module for testing.';
     set-meta($dist, %m);
-    my ($code, $out) = run-check($dist, RAKUPM_AUTHOR_AUTH => 'gitee:skyter10086');
+    my ($code, $out) = run-check($dist, RAKUPM_AUTHOR_AUTH => 'zef:skyter10086');
     is $code, 0, '场景1：干净发行版 check 退出码为 0';
     ok $out.contains('一切就绪'), '场景1：报告含「一切就绪」';
 }

@@ -10,7 +10,7 @@ $tmp.add('installed.json').spurt: q:to/JSON/;
         "name": "RakuPM",
         "version": "0.25.0",
         "versions": ["0.25.0"],
-        "auth": "gitee:skyter10086",
+        "auth": "zef:skyter10086",
         "git-shas": { "0.25.0": "abc1234" }
       }
     ]
@@ -57,7 +57,7 @@ ok $client2.upgrade-needed('RakuPM', '0.25.0', 'abc1234'),
     $tmp3.add('installed.json').spurt: q:to/JSON/;
         [
           { "name": "RakuPM", "version": "0.27.0", "versions": ["0.27.0"],
-            "auth": "gitee:skyter10086" }
+            "auth": "zef:skyter10086" }
         ]
         JSON
 

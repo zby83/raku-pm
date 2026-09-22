@@ -1,6 +1,6 @@
 {
   "api": "1",
-  "auth": "gitee:skyter10086",
+  "auth": "zef:skyter10086",
   "authors": [
     "skyter10086"
   ],
@@ -81,5 +81,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "0.75.2"
+  "version": "0.76.0"
 }
