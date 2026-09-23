@@ -90,20 +90,68 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     # Raku 在「同一声明里混合 Hash 和 Array 解构」时遇到 Array 字面量会把它
     # 当作 hash initializer 的特殊元素，触发 "Odd number of elements"。
     my ($dep-hash, $native-list, $external-list, $git-list) = self!normalize-depends(%meta<depends> // {});
+    # name / version / description / builder 都是 Str 类型：类型不对时给【人话】报错，
+    # 而不是把裸的 "Type check failed" 甩给用户（见 !meta-str 的说明）。
+    # name / version 必填 —— 缺失时同样走这条明确报错。
+    my $src = "META 文件 {$path}";
     RakuPM::Distribution.new:
-        :name(%meta<name>),
-        :version(%meta<version>),
+        :name(self!meta-str(%meta, 'name',      $src, :required)),
+        :version(self!meta-str(%meta, 'version', $src, :required)),
         :auth(self!normalize-auth(%meta<auth>)),
-        :description(%meta<description> // ''),
+        :description(self!meta-str(%meta, 'description', $src)),
         :provides(self.normalize-provides(%meta<provides>)),
         :depends($dep-hash),
         :native-libs($native-list),
         :external-deps($external-list),
         :git-deps($git-list),
         :resources(self!normalize-resources(%meta<resources>)),
-        :builder(%meta<builder> // ''),
+        :builder(self!meta-str(%meta, 'builder', $src)),
         :build-depends(self.build-depends-from(%meta)),
         :test-depends(self.test-depends-from(%meta));
+}
+
+# 【0.88.1】把 META6 / 索引行里声明为字符串的字段取成字符串，不符预期就**明确报错**。
+#
+# 修复前这些字段是直接塞进构造器的（`:version(%meta<version>)`），类型不对（或缺字段）
+# 就抛裸的 Raku 内部异常：
+#   Type check failed in assignment to $!version; expected Str but got Rat (1.0)
+# 用户看不到是**哪个文件**的**哪个字段**，更看不出该怎么改 —— 而他只要给版本号
+# 加一对引号就好了。这是信息量最少的一类报错，比"文件加载失败"还难查。
+#
+# 【为什么这里报错，而不是像 auth 那样"归一"】
+# auth 只是备注信息，写错不影响任何决策；而 name / version 是发行版的**身份**
+# （会进 store 路径与账本），description / builder 也参与构建决策。更关键的是
+# 这些值**没法无损转成字符串**：`"version": 1.0`（JSON 数字）在 Raku 里是 Rat，
+# `~1.0` 得到的是 "1" 而不是 "1.0" —— 悄悄转成 "1" 会把用户装的东西记成另一个
+# 版本，比直接失败糟得多。失败要吵，要指名道姓。
+#
+# $src 是"这份数据来自哪里"的人话描述（文件名 / 索引行标识），用于报错定位 ——
+# 两个调用方（from-meta-file / from-index-row）各自给得出不同的信息。
+method !meta-str(Hash $meta, Str $key, Str $src,
+                 Bool :$required = False, Str :$default = '' --> Str) {
+    my $v = $meta{$key};
+
+    if !$v.defined {
+        return $default unless $required;
+        die "{$src} 缺少必填字段「{$key}」。\n"
+          ~ "  发行版的 {$key} 不能省 —— 它是 store 路径与账本的主键，猜一个就是记错账。\n"
+          ~ "  例：\"{$key}\": \"Foo::Bar\"";
+    }
+    return $v if $v ~~ Str;
+
+    # 【Numeric 分支不要"回显一个改好的字面量"】Rat 会归一化，`1.0` 的 gist 是 `1`
+    # —— 照着它给出 `"version": "1"` 的建议会把版本从 1.0 悄悄改成 1。用户写的原文
+    # 在这里已经拿不到了（JSON 解析时就丢了书写形式），所以只给方法，不给字面量。
+    my $hint = $v ~~ Numeric
+        ?? "JSON 里不加引号就是数值类型，请给整个值加一对引号让它成为字符串。\n"
+         ~ "  注意不能靠程序自动转：数值解析成 {$v.^name} 时已丢失书写形式"
+         ~ "（所以上面括号里的值与你的原文可能不一致）。"
+        !! ($v ~~ Positional
+                ?? "这个字段只接受单个字符串，现在是数组 —— 若是从 authors 之类抄来的，"
+                 ~ "取其中一个元素"
+                !! "请把它改成一个字符串");
+    die "{$src} 的「{$key}」字段类型不对：期望字符串，实际是 {$v.^name}（{$v.gist}）。\n"
+      ~ "  {$hint}";
 }
 
 # auth 在 META6 规范里是字符串，但生态里确实有包把它写成了数组 ——
@@ -132,7 +180,13 @@ method !normalize-auth($a --> Str) {
 method !normalize-resources($r --> List) {
     return () unless $r.defined;
     return $r.keys.sort.List       if $r ~~ Hash;
-    return $r.map(*.Str).sort.List if $r ~~ Positional;
+    # 【0.88.1】数组里可能有 null：真实索引实测 `"resources": [null]`
+    # （Config 1.3.0 / 1.3.1，cpan 与 rea 各 2 行）。直接 `.map(*.Str)` 会对 null 调
+    # `~Nil` → 喷 "Use of uninitialized value @result of type Any in string context"，
+    # **而且会把空串当成一个资源名塞进列表**（下游拿它去拼路径就是垃圾）。
+    # 所以先滤掉未定义与空的元素 —— `.defined && .Str.chars` 的短路顺序不能反，
+    # 否则 `.Str` 又会落在未定义值上。
+    return $r.grep({ .defined && .Str.chars }).map(*.Str).sort.List if $r ~~ Positional;
     ()                              # 其他形态（字符串、数字）当没有，别让整个解析挂掉
 }
 
@@ -186,11 +240,16 @@ method clone-with(*%over --> RakuPM::Distribution) {
 method from-index-row(%row --> RakuPM::Distribution) {
     my ($dep-hash, $native-libs, $external-deps, $git-deps) =
         self!normalize-depends(%row<depends> // {});
+    # 索引行同样是**外部数据**（远端索引生成），类型不对时也要给人话报错，而不是抛裸的
+    # Type check failed；$src 带上发行版名，便于定位到具体条目。
+    # （实测全量索引 25117 条里 name/version 全是字符串，这条属于兜底。）
+    my $label = %row<name>;
+    my $src = '生态索引行' ~ ($label ~~ Str && $label.chars ?? "（{$label}）" !! '');
     RakuPM::Distribution.new:
-        :name(%row<name>),
-        :version(%row<version>),
+        :name(self!meta-str(%row, 'name',      $src, :required)),
+        :version(self!meta-str(%row, 'version', $src, :required)),
         :auth(self.auth-of-row(%row)),
-        :description(%row<description> // ''),
+        :description(self!meta-str(%row, 'description', $src)),
         :provides(self.normalize-provides(%row<provides>)),
         :depends($dep-hash),
         :native-libs($native-libs),
@@ -202,7 +261,7 @@ method from-index-row(%row --> RakuPM::Distribution) {
         :resources(self!normalize-resources(%row<resources>)),
         # builder 不能省：少了它 needs-build 恒假 → 构建阶段被整个跳过 →
         # native 库（resources/libraries/*.so）根本没被编出来（GDBM）。
-        :builder(%row<builder> // ''),
+        :builder(self!meta-str(%row, 'builder', $src)),
         # build-depends / test-depends 不能省：前者决定构建前要不要先装 builder 类，
         # 后者决定跑测试前要不要先装 test-depends 里的包（use Test::META 之类）。
         :build-depends(self.build-depends-from(%row)),
@@ -216,7 +275,25 @@ method from-index-row(%row --> RakuPM::Distribution) {
 # depends 的归一同类，归属这个类；Ecosystem.search-rows 展示 auth 也要用它。
 method auth-of-row(%row --> Str) {
     my $a = %row<auth>;
-    return $a if $a.defined && $a.chars;
+
+    # 【0.88.1】auth 在真实索引行里有三种形态，别再只认字符串：
+    #   · 字符串      —— 常态，原样返回（与旧行为逐字一致）
+    #   · 数组        —— 实测 cpan 索引的 `Text::Sift4` 是 `["github:titsuki"]`。
+    #                    旧实现只判 `.defined && .chars`，数组【能通过判断】却被原样
+    #                    返回，撞上本方法的 `--> Str` 返回约束：
+    #                        Type check failed for return value; expected Str but got Array
+    #                    —— 一条真实存在的发行版就这样带着裸异常倒下（全量索引实测
+    #                    5 行命中，都是它）。而 `from-meta-file` 那条路**早就在**用
+    #                    `!normalize-auth` 处理数组形态了 —— 又是"同一件事两处实现、
+    #                    只补了其中一处"的老毛病。
+    #   · null / 缺失 —— 实测有 58 行是 `"auth": null`（JSON null → 未定义），
+    #                    这些【不报错】，要继续走下面从 `dist` 串里抠 auth 的路，
+    #                    所以不能在这里提前 return。
+    if $a.defined && !($a ~~ Str) {
+        my $n = self!normalize-auth($a);      # 与 from-meta-file 同一个归一函数
+        return $n unless $n eq 'unknown';
+    }
+    return $a if $a ~~ Str && $a.chars;
 
     my $d = (%row<dist> // '').Str;
     my $i = $d.index(':auth<');

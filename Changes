@@ -1,5 +1,74 @@
 # Changes
 
+## 0.88.1 - 2026-09-23
+- **外部数据的畸形形态：一律"人话报错 / 归一 / 滤除"，不再甩裸 Raku 异常**
+  （1.0 审查 P2 批最后一项，外加全量数据复核实测出的两处）。共同点是：用户拿到的
+  要么是看不懂的内部异常，要么是莫名噪音 —— 而原因往往只是"少了一对引号"。
+
+  **① `name` / `version` / `description` / `builder` 类型错或缺失 → 明确报错。**
+  修复前直接把这些值塞进构造器，类型不对就抛：
+
+  ```
+  Type check failed in assignment to $!version; expected Str but got Rat (1.0)
+  ```
+
+  没有文件名、没有字段上下文、也没有"该怎么改"。现在：
+
+  ```
+  META 文件 .../META6.json 的「version」字段类型不对：期望字符串，实际是 Rat（1）。
+    JSON 里不加引号就是数值类型，请给整个值加一对引号让它成为字符串。
+    注意不能靠程序自动转：数值解析成 Rat 时已丢失书写形式……
+  ```
+
+  **为什么不"归一"而是报错**：`name` / `version` 是发行版的**身份**（要进 store 路径
+  与账本），而且没法无损转 —— `"version": 1.0` 到 Raku 是 Rat，`~1.0` 得到 `"1"`，
+  悄悄转会把用户装的东西记成另一个版本，比失败糟得多。（`description` / `builder`
+  同理按严格处理；`auth` 早就单独归一了。）
+
+  **★ 一处自我纠正**：初版提示会回显"改好的字面量" `"version": "1"` —— 而 Rat 把
+  `1.0` 归一成了 `1`，用户照抄当场把版本从 1.0 改成 1。这是"照解析结果反推原文"
+  的经典错误，已改为只给方法（加引号）、不回显值，并加了**防回退断言**钉住它。
+
+  **② 索引行 `auth` 是数组 → 归一（既有 bug，本轮实测发现）。**
+  `from-meta-file` 那条路早就在用 `!normalize-auth` 处理数组形态，`from-index-row`
+  这条路只判 `.defined && .chars` —— 数组**能通过判断却被原样返回**，撞上
+  `auth-of-row(--> Str)` 的返回约束：
+
+  ```
+  Type check failed for return value; expected Str but got Array (["github:titsuki"])
+  ```
+
+  cpan 索引里的 **`Text::Sift4`**（5 行）就这样带着裸异常倒下。两条路现已共用同一个
+  归一实现。全量索引实测：63 行 `auth` 非字符串（58 行是 `"auth": null`，那类不崩）。
+
+  **③ `resources` 数组里的 `null` → 滤除（既有 bug）。** 真实索引里 `Config`
+  1.3.0 / 1.3.1（cpan 与 rea 共 4 行）是 `"resources": [null]`，旧实现
+  `.map(*.Str)` 对 null 调 `~Nil`：
+
+  ```
+  Use of uninitialized value @result of type Any in string context
+  ```
+
+  除了噪音，还会把**空串当成一个资源名**收进列表。现在先滤掉未定义/空元素。
+
+- 回归测试：新增 `t/meta-type-errors.t`（**51 条**）—— 4 个字符串字段的类型错矩阵
+  （断言报错点名文件 + 字段 + 期望/实际类型）、缺失与 `null`、**防回退**（不回显
+  有损字面量）、`from-index-row` 的可读报错、`resources` 含 null 不喷警告且不留空串、
+  `auth` 数组/null 两种形态归一，以及端到端（CLI rc=1 且 stderr 里能找到文件名与
+  字段名、不再出现 `Type check failed`）。
+- 变异验证：不校验类型 → **15 红**；回显有损字面量 → **2 红**（正好那两条防回退
+  断言）；缺失静默默认 → **9 红**；`resources` 的 null 不过滤 → **2 红**；
+  `auth` 退回只认字符串 → **2 红**（含 `expected Str but got Array` 原文）。
+- 全量真实数据复核（这是本轮几个结论的来源）：缓存里 **28 个已解包发行版**全部
+  解析成功；**全量索引 25117 行**全部通过，**0 误拒**；扫描过程中的
+  `Use of uninitialized value` 警告由 4 条降到 **0 条**。
+- 文档：双语 `docs/architecture{,.en}.md` 的「发行版 = 元数据文件」一节补一张
+  「畸形外部数据按**能不能无损修复**分三类」的对照表（报错 / 归一 / 滤除）与两条
+  纪律（索引与 META 两条路共用同一归一实现；报错要给可执行的改法但不回显字面量）；
+  `docs/nav-map.md` 同步 `Distribution` 行数。
+
+- Bump to 0.88.1.
+
 ## 0.88.0 - 2026-09-23
 - **Windows 保留字符改为「百分号编码」，不再放进路径**（1.0 审查 P2 批第三项）。
   动手前我对它的定性**错过一次**，先更正：`* ? " < > |` **不含路径分隔符、也不含
