@@ -400,7 +400,8 @@ All query commands are read-only and modify nothing on disk.
 > suspected tampering set `RAKUPM_VERIFY_NOCACHE=1` (and `RAKUPM_MD5=raku` to compare against
 > the pure-Raku implementation). **No OpenSSL installation is required**: the native path uses
 > the *system* `libcrypto` (bundled on macOS, present on most Linux distros via the curl/git
-> dependency chain, hit-or-miss on Windows) and silently falls back to pure Raku otherwise —
+> dependency chain, hit-or-miss on Windows — where it additionally tries the copy shipped with
+> **Git for Windows**, `libcrypto-3-x64.dll`) and silently falls back to pure Raku otherwise —
 > same digests, just slower. `--content` means "content check only, skip install-consistency".
 
 **Spec string support:** `search`, `installed`, `store`, `version`, and `fetch` all accept spec strings for version/author filtering:

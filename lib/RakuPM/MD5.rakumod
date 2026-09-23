@@ -56,6 +56,15 @@ sub md5-libcrypto-so(   Blob, size_t, Blob --> Pointer) is native('libcrypto.so'
 sub md5-libcrypto-dy3(  Blob, size_t, Blob --> Pointer) is native('libcrypto.3.dylib') is symbol('MD5') { * }
 sub md5-libcrypto-dy(   Blob, size_t, Blob --> Pointer) is native('libcrypto.dylib')   is symbol('MD5') { * }
 
+# Windows 补充候选：与 macOS/Linux 不同，**Windows 不自带** libcrypto，全新装机多半
+# 一个都命中不了（那也没关系 —— 探测失败就跳过，落纯 Raku + 清单兜底）。但
+# Git for Windows 几乎是人人都装的，它自带一份 libcrypto-3-x64.dll：既可能在 PATH 上
+# （裸名命中），也可能只在安装目录（绝对路径命中）。实测开发机上两者都能加载。
+# 单引号字符串不做转义，反斜杠就是字面量。
+sub md5-git-x64(        Blob, size_t, Blob --> Pointer) is native('C:\Program Files\Git\mingw64\bin\libcrypto-3-x64.dll')       is symbol('MD5') { * }
+sub md5-git-x86(        Blob, size_t, Blob --> Pointer) is native('C:\Program Files (x86)\Git\mingw64\bin\libcrypto-3-x64.dll') is symbol('MD5') { * }
+sub md5-git-name(       Blob, size_t, Blob --> Pointer) is native('libcrypto-3-x64.dll') is symbol('MD5') { * }
+
 # 首次调用时探测：逐个候选 + 用 RFC 1321 的 'abc' 向量自校验（防「库在、但符号
 # 行为不对」这类意外）。结果缓存（&fn 或 Nil）。**刻意不在模块 import 期探测** ——
 # 那会让每条命令的启动都付一次库加载钱，而多数命令根本不碰 MD5。
@@ -65,7 +74,8 @@ sub native-md5(--> Mu) {
         my Str  $want  = '900150983cd24fb0d6963f7d28e17f72';
         my $found;
         for &md5-libcrypto, &md5-libcrypto-so3, &md5-libcrypto-so11, &md5-libcrypto-so,
-            &md5-libcrypto-dy3, &md5-libcrypto-dy -> &f {
+            &md5-libcrypto-dy3, &md5-libcrypto-dy,
+            &md5-git-x64, &md5-git-x86, &md5-git-name -> &f {
             my $ok = (try {
                 my $out = buf8.allocate(16);
                 f($probe, $probe.elems, $out);

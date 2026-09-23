@@ -393,7 +393,8 @@ raku-pm build [路径]             # 默认为当前目录
 > 代价明说：**「改了内容、又把大小和修改时间都保持原样」的改动查不出来** —— 怀疑被篡改时
 > 设 `RAKUPM_VERIFY_NOCACHE=1`（要对照纯 Raku 实现用 `RAKUPM_MD5=raku`）。
 > **不需要额外安装 OpenSSL**：原生路径用的是**系统**里的 `libcrypto`（macOS 自带、
-> Linux 多数发行版随 curl/git 依赖装好、Windows 看机器），拿不到就自动回退纯 Raku，
+> Linux 多数发行版随 curl/git 依赖装好、Windows 看机器 —— 在 Windows 上还会额外尝试
+> **Git for Windows 自带**的那份 `libcrypto-3-x64.dll`），拿不到就自动回退纯 Raku，
 > 结果一致、只是慢些。
 > `--content` 表示只做内容校验、跳过安装一致性检查。
 

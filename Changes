@@ -1,5 +1,16 @@
 # Changes
 
+## 0.86.2 - 2026-09-23
+- **Windows 上给原生 MD5 增加 Git 候选**：与 macOS / Linux 不同，**Windows 不自带
+  `libcrypto`**，全新装机常常一个候选都命中不了（那时就走纯 Raku + 清单兜底）。但
+  **Git for Windows 几乎人人都有**，且自带一份 `libcrypto-3-x64.dll` —— 故补三个候选：
+  默认安装目录的绝对路径（`C:\Program Files\Git\mingw64\bin\…` 与 `(x86)` 那一支）
+  与裸名 `libcrypto-3-x64.dll`（Git 的 `mingw64\bin` 在 PATH 上时命中）。
+  实测本机两条都能加载（`abc` 向量正确）。探测失败照旧跳过，对其它平台零影响。
+- `.files.json` 清单缓存**保留**（按评估结论）：它是「原生库不可用」时的兜底 ——
+  在那种机器上把 `verify` 从约 10.9s 压到约 1.9s。
+- 文档：`MANUAL{,.en}.md` 的 verify 说明补充「Windows 上还会尝试 Git 自带的那份」。
+
 ## 0.86.1 - 2026-09-23
 - 文档补充（无功能变更）：说明**原生 MD5 不需要用户额外安装 OpenSSL**。
   `libcrypto` 是**系统库**、不是 raku-pm 的新依赖（META6 没加依赖、zef 也不会装它）；
