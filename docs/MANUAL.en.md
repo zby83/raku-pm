@@ -389,6 +389,17 @@ All query commands are read-only and modify nothing on disk.
 | `verify` | `raku-pm verify [--content] [--fix]` | Verify content integrity + install consistency |
 | `native` | `raku-pm native <lib> [--paths]` | Check if a system native library is present |
 
+> **`verify`'s content check uses a manifest cache (0.85.0).** It has to MD5 every file, and
+> pure-Raku MD5 runs at roughly 0.16 MB/s (296 files in a store take 10–13s the first time;
+> parallelism and multiple processes were both measured and do not help). So each store entry
+> keeps a `.files.json` sidecar listing every file's (size, mtime, MD5). On the next check,
+> **files whose size and mtime are unchanged reuse the MD5 computed last time** — only
+> changed/new files are re-hashed. Measured: ~13s the first time, ~**1.8s** afterwards.
+> The trade-off, stated plainly: **a modification that also restores the original size *and*
+> mtime will not be detected.** If you suspect tampering and want unconditional full hashing,
+> set `RAKUPM_VERIFY_NOCACHE=1` (or delete that entry's `.files.json`). `--content` means
+> "content check only, skip install-consistency".
+
 **Spec string support:** `search`, `installed`, `store`, `version`, and `fetch` all accept spec strings for version/author filtering:
 
 ```bash

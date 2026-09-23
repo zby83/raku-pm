@@ -403,26 +403,100 @@ method remove(Str $name, Str $version --> Nil) {
 # 在 store 目录里重新生成，不是发行版内容。指纹一旦把它算进去，正常重装/复用
 # 就会因 .precomp 漂移而误报「内容已被修改」（install 复用同一版本被拦死就是这个
 # 原因）。:include-precomp 仅用于 verify 对旧条目的兼容回退。
+# ---- 校验清单「旁车」（0.85.0）------------------------------------------------
+# 为什么需要：verify 的内容校验要逐文件算 MD5，而纯 Raku MD5 只有 ~0.16 MB/s
+# （296 个文件实测 10.7s；并行/多进程都救不了，实测 8 线程仅 1.18x —— 见
+# architecture 的「又一处：verify 的内容校验」）。既然绝大多数时候 store 内容
+# 根本没变，就没必要每次都重算：把每个文件的 (size, mtime, md5) 记在条目根目录的
+# 清单里，下次 size+mtime 都没变的文件直接复用上次算好的 md5。
+#
+# 位置与性质：与 `.digest` / `build.json` 同类 —— 是「校验加速用的缓存旁车」，
+# **不是发行版内容**。所以 ① !fingerprint 跳过它（否则自指、指纹永远对不上）；
+# ② Installer 布置 site 时只 symlink/copy lib/resources/bin 等子目录，不会把它
+# 带进安装点；③ 条目被删/重建时随之消失，不会留下跨版本的陈旧缓存。
+#
+# 取舍（明说）：命中判据是「size + mtime 都没变」。因此「改了内容、又把 size 与
+# mtime 都保持原样」的情况不会被发现 —— 对包管理器要防的「意外损坏 / 误改 / 半装」
+# 足够，且换来 verify 第二次起从十几秒降到亚秒级。要无条件全量哈希（如怀疑被篡改），
+# 设 RAKUPM_VERIFY_NOCACHE=1，或直接删掉条目里的本清单。
+my constant MANIFEST-NAME = '.files.json';
+
+method !manifest-path(IO::Path $dir --> IO::Path) { $dir.add(MANIFEST-NAME) }
+
+# 读清单：rel => [size, mtime, md5]。缺失 / 损坏 / 版本不符 / 被环境变量禁用 → 空 Hash
+# （调用方据此全量重算，再写回一份新的）。
+method !read-manifest(IO::Path $dir --> Hash) {
+    my %out;
+    return %out if %*ENV<RAKUPM_VERIFY_NOCACHE>:exists;   # 逃生门：强制全量
+    my $f = self!manifest-path($dir);
+    return %out unless $f.e;
+    my $obj = try { from-json($f.slurp) };
+    return %out unless $obj ~~ Hash && (($obj<v> // 0).Int == 1);
+    for ($obj<files> // %()).kv -> $rel, $v {
+        next unless $v ~~ Positional && $v.elems == 3;
+        next unless $v[0].defined && $v[1].defined && $v[2].defined;
+        %out{$rel} = [$v[0].Int, $v[1].Num, $v[2].Str];
+    }
+    %out
+}
+
+# 写清单。失败不影响校验（只是下次还得全量算）——store 可能只读或磁盘满，
+# 都不该让「校验」这个只读语义的动作失败。
+method !write-manifest(IO::Path $dir, %files --> Nil) {
+    try { self!manifest-path($dir).spurt(to-json({ v => 1, files => %files }, :sorted-keys)) }
+}
+
 method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
     # 遍历统一走 RakuPM::Fs.walk-files（急切收集目录句柄 + 按绝对路径稳定排序）。
     # 【跳过规则对历史条目逐字兼容】：只跳 .digest（自指）、.precomp（派生产物；
-    # :include-precomp 时连它一起收，供 verify 对老条目做兼容回退）与 build.json
+    # :include-precomp 时连它一起收，供 verify 对老条目做兼容回退）、build.json
     # （构建痕迹「旁车」——是「条目怎么产出的」的记录，不是发行版内容；它带时间戳，
-    # 计入指纹就会每次重算都漂移、误报「内容已被修改」）。
-    # 新增 build.json 到跳过名单【不会改变任何历史条目的指纹】——老条目里没有这个
-    # 文件，跳到不存在的东西等于没跳。故此处调整是安全的（与 0.41.x 那次不同）。
+    # 计入指纹就会每次重算都漂移、误报「内容已被修改」）与 .files.json（校验清单旁车，
+    # 同上理由，见上面对 MANIFEST-NAME 的说明）。
+    # 新增跳过名单【不会改变任何历史条目的指纹】——老条目里没有这些文件，
+    # 跳到不存在的东西等于没跳。故此处调整是安全的（与 0.41.x 那次不同）。
     # 刻意【不】套用 Fs 的默认 VCS 跳过 —— 内容指纹的值必须与历史条目逐位一致，
     # 否则所有已入库条目都会被判「内容已被修改」而触发全量重新入库。
     my @skip-dirs = $include-precomp ?? ().List !! ('.precomp',).List;
     my @files = walk-files($dir, :skip-dirs(@skip-dirs),
-                           :skip-names(['.digest', 'build.json']))
+                           :skip-names(['.digest', 'build.json', MANIFEST-NAME]))
                     .map({ .relative($dir).Str }).sort;
+
     my @parts;
-    for @files -> $rel {
-        @parts.push($rel);
-        # md5-file 是大文件加速的统一入口：≥64KB 走系统 md5 命令，否则纯 Raku，
-        # 见 RakuPM::MD5。指纹语义不变，只是不再对每个文件全量跑纯 Raku MD5。
-        @parts.push(md5-file($dir.add($rel)));
+    if $include-precomp {
+        # 旧条目兼容路径：.precomp 是派生产物、内容随加载漂移，清单对它无意义 → 全量算。
+        for @files -> $rel {
+            @parts.push($rel);
+            @parts.push(md5-file($dir.add($rel)));
+        }
+    }
+    else {
+        # 主路径：清单里 size + mtime 都没变的文件直接复用上次算好的 md5，
+        # 只对新增 / 变过的文件重算（md5-file 是统一入口：≥64KB 走系统命令）。
+        my %cached = self!read-manifest($dir);
+        my %fresh;
+        my Bool $dirty = False;
+        for @files -> $rel {
+            my $p   = $dir.add($rel);
+            my Int $sz = (try $p.s) // -1;
+            # mtime 用 Num（亚秒精度，约微秒）：**别用 .Int** —— 那会截断到秒，
+            # 于是「同一秒内先 verify 建清单、再改文件」会因 mtime「没变」而漏检
+            # （t/store-verify.t 的篡改场景就这么失败过）。
+            my Num $mt = (try $p.modified.Num) // 0e0;
+            my Str $md5;
+            if %cached{$rel}:exists && %cached{$rel}[0] == $sz && %cached{$rel}[1] == $mt {
+                $md5 = %cached{$rel}[2];
+            }
+            else {
+                $md5 = md5-file($p);
+                $dirty = True;
+            }
+            %fresh{$rel} = [$sz, $mt, $md5];
+            @parts.push($rel);
+            @parts.push($md5);
+        }
+        $dirty = True unless %cached.elems == %fresh.elems;   # 文件被增 / 删
+        self!write-manifest($dir, %fresh) if $dirty;
     }
     md5-hex(@parts.join("\0").encode('utf-8'))
 }

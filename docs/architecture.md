@@ -147,6 +147,14 @@ description 等搜索与信息需要的字段，预计 40MB → 数 MB）。代�
 并行**。（对照：并行解析索引 JSON 有效（4.32s → 3.31s），因为那条含 IO。）所以这里
 剩下的 10.7s 是纯 Raku MD5 约 **0.16 MB/s** 的固有成本，用并发救不了。
 
+**0.85.0 的对策：清单旁车 —— 少算，而不是算得快。** 既然并发救不了、纯 Raku MD5 又慢，
+那就只在**内容真的变过**时才算：每个 store 条目存一份 `.files.json`（与 `.digest` /
+`build.json` 同类的「旁车」，不计入内容指纹、也不会被 Installer 带进安装点），记下
+每个文件的 (size, mtime, md5)。下次校验时 size + mtime 都没变的文件**直接复用上次算好的
+md5**，只重算变过 / 新增的。实测 `verify`：首次 ~13s（建清单）→ 之后 **1.8s**（命中）。
+取舍明说：**「改了内容、又把 size 与 mtime 都保持原样」的改动查不出来**；要无条件全量
+哈希设 `RAKUPM_VERIFY_NOCACHE=1`（或删掉条目的 `.files.json`）。
+
 ### 评估后【不做】：拆开 / 惰性化 `RakuPM::Client` 的重模块图
 
 设想：让读命令（`list` / `installed` / `which` / `env` / `lock` / `outdated` / `doctor`）

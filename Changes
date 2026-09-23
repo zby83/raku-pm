@@ -1,5 +1,22 @@
 # Changes
 
+## 0.85.0 - 2026-09-23
+- **`verify` 的内容校验加「清单旁车」，少算而不是算得快**（首次 ~13s → 之后 **1.8s**）。
+  背景：内容校验要逐文件算 MD5，纯 Raku MD5 只有约 0.16 MB/s（store 296 个文件 10.7s），
+  而**并行 / 多进程实测都救不了**（8 线程仅 1.18x；多进程被每个 ~1s 的启动成本吃掉）。
+  做法：每个 store 条目在根目录存一份 `.files.json`，记下每个文件的 (size, mtime, md5)。
+  下次校验时 **size + mtime 都没变的文件直接复用上次算好的 md5**，只重算变过 / 新增的文件。
+  - 它是与 `.digest` / `build.json` 同类的「缓存旁车」：`!fingerprint` 跳过它（否则指纹自指），
+    Installer 布置 site 时只处理 lib/resources/bin 等子目录、不会把它带进安装点。
+  - **取舍明说**：「改了内容、又把 size 与 mtime 都保持原样」的改动查不出来。
+    要无条件全量哈希：`RAKUPM_VERIFY_NOCACHE=1`，或删掉条目里的 `.files.json`。
+  - 实测：`raku-pm verify` 首次 20.4s（建清单）→ 命中 **1.8s**；逃生门强制全量 11.7s。
+- `t/store-verify.t` 新增 5 条场景（4 → 9）：清单落盘且可解析、命中时确实复用旧 md5
+  （连同取舍一起断言）、`RAKUPM_VERIFY_NOCACHE=1` 强制全量后能正确判出「已修改」。
+  已做变异验证（让清单永不命中 → 第 8 条必红）。
+- 文档：`MANUAL{,.en}.md` 的 `verify` 条目补清单缓存与逃生门说明；
+  `architecture{,.en}.md` 性能节补 0.85.0 的对策与实测数据。
+
 ## 0.84.3 - 2026-09-23
 - **性能修复：中文 Windows 上「大文件走系统 md5」这条加速路径静默失效**（`verify` 19.3s → 13.5s）。
   `certutil -hashfile x MD5` 在中文 Windows 上输出的是 **GBK**（实测原始字节：

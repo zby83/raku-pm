@@ -165,6 +165,17 @@ hashing does not truly parallelise on MoarVM**. (Contrast: parsing the index JSO
 parallel *does* help (4.32s → 3.31s) because that path involves IO.) So the remaining 10.7s
 is the intrinsic cost of pure-Raku MD5 at roughly **0.16 MB/s**; concurrency will not save it.
 
+**The 0.85.0 answer: a manifest sidecar — hash less, not faster.** Since concurrency cannot
+help and pure-Raku MD5 is slow, only hash when the content *actually* changed: each store
+entry keeps a `.files.json` (a sidecar in the same class as `.digest` / `build.json` — not
+counted in the content fingerprint, and never copied into an install prefix by the
+Installer) recording every file's (size, mtime, md5). On the next check, files whose size and
+mtime are unchanged **reuse the md5 computed last time**; only changed/new files are re-hashed.
+Measured `verify`: ~13s the first time (building the manifest) → **1.8s** afterwards. The
+trade-off, stated plainly: **a modification that also restores the original size *and* mtime
+will not be detected**; for unconditional full hashing set `RAKUPM_VERIFY_NOCACHE=1` (or delete
+that entry's `.files.json`).
+
 ### Evaluated and **not** done: splitting / lazifying the heavy `RakuPM::Client` graph
 
 The idea: keep read-only commands (`list` / `installed` / `which` / `env` / `lock` /
