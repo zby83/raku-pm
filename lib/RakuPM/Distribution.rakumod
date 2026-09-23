@@ -593,14 +593,21 @@ method normalize-dependencies-and-native-libs($d --> List) {
     self!normalize-depends($d)
 }
 
-# 序列化成 META.json 内容
-method to-meta-json(--> Str) {
+# 序列化成 META.json 内容。
+#
+# :@provides 可覆盖写出的模块清单 —— Store 入库时传【生效的那份】
+# （0.87.1 起，声明缺失/失效时会从 lib/ 反推补齐），不传则用自己的声明值。
+# 为什么需要覆盖：这份 META.json 被 Store.provides-of（按模块名反查发行版）、
+# show-store、以及一堆「这个包提供哪些模块」的查询读；索引缺 provides 的发行版
+# 若这里仍写空，那些查询对它们会全部失灵。
+method to-meta-json(:@provides = () --> Str) {
+    my @p = @provides.elems ?? @provides.List !! @!provides.List;
     to-json({
         name        => $!name,
         version     => $!version,
         auth        => $!auth,
         description => $!description,
-        provides    => @!provides,
+        provides    => @p,
         depends     => %!depends,
     }, :sorted-keys);
 }
@@ -614,18 +621,35 @@ method to-meta-json(--> Str) {
 #   · 生产侧：将来的 refresh / check / dist 要用（重生成 META6.json）
 # 单一实现处，避免两边各抄一份再漂移（同 Repository::Matching 的理由）。
 
-# 模块名 -> META6 provides 需要的「发行版根相对路径」，如 Foo::Bar → lib/Foo/Bar.rakumod。
-# 两种扩展名都认（.rakumod 与 .pm6；老包用 .pm6）。找不到的模块直接跳过——
-# provides 里写了但文件不存在，写进 META6.json 只会让 CUR::Installation 装不上。
+# 模块源文件的扩展名 —— 全项目唯一口径（顺序即探测优先级）。
 #
-# 注意：.rakudoc 是 RakuDoc 文档文件，不是可加载模块，绝不能算进 provides——
-# 否则 Rakudo 的模块加载器会去"加载"一个文档文件而失败。所以扩展名列表里没有它。
+# 【0.87.1 收敛，别再内联字面量】这份列表原先在两处各写了一份
+# （provides-with-paths 的 `for` 循环、!walk-source-files 的 ends-with 判断），
+# 且都漏了 .pm —— 补的时候只要漏改一处就会复发。缺 provides 的发行版几乎全是
+# `.pm` 时代的老包（全量索引里缺的 146 条：rea 138 + cpan 8，现代 zef 索引 0），
+# 实测 `Cache::Memcached` 的模块就是 `lib/Cache/Memcached.pm`：旧代码完全认不出它，
+# 于是装完 `use` 永远找不到（幽灵安装的第二个独立成因）。
+# 跨模块的消费方走 module-extensions 取（Query 的 which 就是）。
+#
+# 为什么认 .pm：**Rakudo 自己就把 .pm 当 Raku 模块加载**（只打一条 deprecation
+# 提示，`inst#` 仓库下同样能加载），早期 Perl 6 时代这是主流写法；NativeLib 也早就
+# 把 pm 算作模块源，两处口径本就该一致。
+# .rakudoc 不在列表里 —— 它是文档，声明进 provides 会让 Rakudo 去「加载」一个
+# 文档文件而失败。
+my @MODULE-EXTS = '.rakumod', '.pm6', '.pm';
+
+# 【公开】模块源扩展名的只读视图（让别的模块复用同一口径）。
+method module-extensions(--> List) { @MODULE-EXTS.List }
+
+# 模块名 -> META6 provides 需要的「发行版根相对路径」，如 Foo::Bar → lib/Foo/Bar.rakumod。
+# 按 @MODULE-EXTS 逐个探测。找不到的模块直接跳过——provides 里写了但文件不存在，
+# 写进 META6.json 只会让 CUR::Installation 装不上。
 method provides-with-paths(IO::Path $root, @modules --> Hash) {
     my $lib = $root.add('lib');
     my %h;
     for @modules.unique -> $mod {
         my @parts = $mod.split('::');
-        for '.rakumod', '.pm6' -> $ext {
+        for @MODULE-EXTS -> $ext {
             my @seg  = 'lib', |@parts[0..*-2], @parts[*-1] ~ $ext;
             my $rel  = @seg.join('/');           # 统一正斜杠：Windows 的 \ 会让 Distribution::Path 拼错路径
             if $lib.add(@seg[1..*].join('/')).e {
@@ -643,7 +667,7 @@ method provides-with-paths(IO::Path $root, @modules --> Hash) {
 # 作者侧 refresh / new / check 需要它（等价于 mi6 的 AutoScanPackages）：
 # 把 lib/ 当真相，重生成 META6.json 的 provides。
 #
-# 只看 .rakumod / .pm6（.rakudoc 是文档不是模块）；跳过任何以 `.` 开头的路径段
+# 只看 @MODULE-EXTS（.rakudoc 是文档不是模块）；跳过任何以 `.` 开头的路径段
 # （典型 .precomp —— 那是 Rakudo 加载时生成的派生字节码，不是源码）。
 method scan-provides(IO::Path $root --> List) {
     my $lib = $root.add('lib');
@@ -661,6 +685,53 @@ method scan-provides(IO::Path $root --> List) {
     %seen.keys.sort.List
 }
 
+# 【0.87.1】最终写进 store META6.json 的 provides —— 带「声明不可用就按磁盘反推」的兜底。
+#
+# 【要解决的问题】`provides` 是 META6 里【可以缺】的字段，而生态里真有一批条目缺它
+# （本机全量索引实测：25117 条里缺 146 条 / 53 个发行版 —— 分布很说明问题：现代 zef
+# 索引 8060 条**一条不缺**，缺的全在 rea（138 条 / 53 个，手写 META.json 的 `.pm`
+# 时代）与 cpan（8 条，真正的 Perl 5 包，如 `IO-Compress-*`、`FindBin-libs`）。
+# 缺了它的旧行为是「照样写出一份 provides 为空的标准 META6.json」→ CUR::Installation
+# 一个模块都不挂 → install 报成功、账本记着已装、`installed` 列得出来，而 `use` 永远
+# 找不到。同一现象还有第二个成因：provides 被写成字符串
+# （"provides": "lib/Foo.rakumod"），会被 normalize-provides 归一成空列表。
+#
+# 【判定顺序】
+#   1. 有声明 → 用声明（且只保留磁盘上真有文件的项）—— 与旧行为逐字节一致；
+#   2. 声明为空、或声明的模块在磁盘上一个都对不上 → 以 lib/ 为准反推。
+#      lib/ 是这个发行版自己的内容，比一份缺失/写坏的元数据字段更可信。
+method provides-from-disk(IO::Path $root, @declared --> Hash) {
+    my %declared = self.provides-with-paths($root, @declared);
+    return %declared if %declared.elems;
+    self.provides-with-paths($root, self.scan-provides($root))
+}
+
+# 路径的【任何一级】是否以 `.` 开头（$root 自己不计）。
+method !dot-segment(IO::Path $p, IO::Path $root --> Bool) {
+    my $root-abs = $root.absolute.Str;
+    my $cur = $p;
+    loop {
+        last if $cur.absolute.Str eq $root-abs;   # 到 root 即停
+        return True if $cur.basename.starts-with('.');
+        my $up = $cur.parent;
+        last if $up eq $cur;                      # 已到文件系统根
+        $cur = $up;
+    }
+    False
+}
+
+# 【公开】lib/ 下是否存在任何「非点开头」的文件 —— 包括我们不认识扩展名的。
+#
+# 用途：把「这个发行版本来就没有模块」（合法，极罕见）与「lib/ 里有文件、但没有一个
+# 是我们认得的模块扩展名」（打包/元数据 bug）区分开。Store 的幽灵安装护栏用它判定：
+# 后者若放行，store 里就会多一个用不了的空条目。
+method has-files-under-lib(IO::Path $root --> Bool) {
+    my $lib = $root.add('lib');
+    return False unless $lib.d;
+    my @all = walk-files($lib);
+    so @all.grep(-> $f { my $dot = self!dot-segment($f, $lib); !$dot }).elems
+}
+
 # 递归收集目录下的模块源文件，跳过以 `.` 开头的路径段。
 #
 # 遍历走 RakuPM::Fs.walk-files（急切收集目录句柄 + 按绝对路径稳定排序），
@@ -668,26 +739,13 @@ method scan-provides(IO::Path $root --> List) {
 #   1) 丢弃【任何路径段】以 `.` 开头的文件 —— Fs 已按默认规则跳过
 #      .precomp/.git/.hg/.svn/blib 这些目录，这里再逐段确认，
 #      保持「点开头的路径段一律不算模块源」；
-#   2) 只保留 .rakumod / .pm6 —— .rakudoc 是文档不是可加载模块，绝不能算进
+#   2) 只保留 @MODULE-EXTS —— .rakudoc 是文档不是可加载模块，绝不能算进
 #      provides，否则 Rakudo 的加载器会去「加载」一个文档文件而失败。
 method !walk-source-files(IO::Path $dir --> List) {
-    # 从文件往上逐级看 basename，直到 root（root 自己不计）。
-    sub has-dot-segment(IO::Path $p, IO::Path $root --> Bool) {
-        my $root-abs = $root.absolute.Str;
-        my $cur = $p;
-        loop {
-            last if $cur.absolute.Str eq $root-abs;   # 到 root 即停
-            return True if $cur.basename.starts-with('.');
-            my $up = $cur.parent;
-            last if $up eq $cur;                      # 已到文件系统根
-            $cur = $up;
-        }
-        False
-    }
     # 注意：块里不能用 `return`（在 Raku 里会从外层方法返回），写成表达式。
     walk-files($dir).grep(-> $f {
-        my $b = $f.basename.lc;
-        !has-dot-segment($f, $dir)
-            && ($b.ends-with('.rakumod') || $b.ends-with('.pm6'))
+        my $b   = $f.basename.lc;
+        my $dot = self!dot-segment($f, $dir);
+        !$dot && so @MODULE-EXTS.first({ $b.ends-with($_) })
     }).List
 }

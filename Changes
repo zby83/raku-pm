@@ -1,5 +1,55 @@
 # Changes
 
+## 0.87.1 - 2026-09-23
+- **修掉「幽灵安装」：装完报成功、`use` 永远找不到（1.0 发布前审查的 F2 + F3）**。
+  症状最恶劣的一条链：`install` 返回 rc=0 → 账本记着已装 → `installed` 列得出来
+  → 而 `use` 报 "Could not find"，且 `verify` 还会说「✓ 没有不一致」，用户毫无线索。
+  两个独立成因，必须一起修：
+  ① **`provides` 缺失**（META6 里它是可选字段）。旧代码照样写出一份 provides 为**空**
+     的标准 META6.json → CUR::Installation 一个模块都不挂。全量索引实测：zef 索引
+     8060 条**一条不缺**，缺的全在 **rea（138 条 / 53 个发行版）与 cpan（8 条，
+     真正的 Perl 5 包）** —— 正好是 `.pm` 时代的老包。provides 被写成字符串
+     （`"provides": "lib/Foo.rakumod"`）也会被归一成空，同一个坑。
+  ② **`.pm` 不被认作模块源**。`provides-with-paths` / `scan-provides` 只试
+     `.rakumod` / `.pm6`；而 `.pm` 是 Rakudo 正式支持的模块扩展名（会打 deprecation
+     提示，`inst#` 下同样能加载），早期 Perl 6 时代是主流写法。实证 `Cache::Memcached`
+     的模块就是 `lib/Cache/Memcached.pm`，旧代码完全认不出。
+- 修法：
+  · 新增 `RakuPM::Distribution.provides-from-disk` —— **有声明就用声明（且只保留磁盘上
+    真有文件的项，与旧行为逐字节一致）；声明为空、或声明的模块一个都对不上磁盘，
+    就扫 `lib/` 反推**。`lib/` 是发行版自己的内容，比一份缺失/写坏的元数据字段更可信。
+  · 模块源扩展名收敛成**唯一一份** `@MODULE-EXTS`（`.rakumod` / `.pm6` / `.pm`），
+    跨模块经 `module-extensions` 取（`which` 也改成走它）——原先同一份清单在两处各写了
+    一遍、都漏了 `.pm`，正是这次漏的根。
+  · **幽灵安装护栏**：反推仍拿不到任何模块、而 `lib/` 里确有文件时，`Store.put`
+    **拒绝入库**（宁可不装，也不写一个 `use` 不到东西的空条目）。判定放在落盘**之前**，
+    所以拒绝时连目录都不会建。「只发 bin/资源、不含模块」的发行版仍按合法处理。
+  · `Store` 的 `META.json`（`Store.provides-of` / `show-store` 靠它按模块名反查发行版）
+    与账本条目都改记**生效的** provides，而不是索引行那份空声明——否则 `installed`
+    按模块名查、`autoremove` 的反向依赖图对这批包全部失灵。
+  · `verify` / `doctor` 新增第 ⑥ 段检查（issue kind = `ghost-provides`）：揪出**已经装在
+    机器上**的历史幽灵条目（store 的标准 META6.json 零声明、而 `lib/` 里有模块源），
+    并给出可执行的修复建议。`--fix` 修不了这类，只能重装（重装会走上面的反推）。
+- 回归守卫 `t/ghost-provides.t`（37 条）：反推判定矩阵 + `.pm` 识别 + 三类畸形元数据的
+  **真装 + 外部 raku 进程 `use`** 端到端 + 负控（拒绝入库、零残留）+ 事务性（失败不毁
+  已有账本）+ verify 能查出历史幽灵。变异验证：去掉反推 → 20 红；去掉 `.pm` → 9 红；
+  在 `Query` 里重新内联扩展名清单 → 静态守卫 1 红。
+- 实测（真实生态，均为索引里缺 `provides` 的 REA 老包）：`Cache::Memcached`（模块是
+  `.pm`）、`Compress::Snappy`、`C::Parser`、`Automata::Cellular`、`Clifford`、`Chess`、
+  `App::P6Dx` 现在都装得上且 provides 正确，前四者经外部 `raku` 进程 `use` 验证通过；
+  修复前它们全是幽灵安装。
+
+- **修掉门禁自身的一个死锁**（本轮顺带发现；不修就跑不完 `xt/` 那一半）：
+  `tools/run-suite.raku` 的 `run-one` 在 `run(..., :out, :err)` 之后是**先 slurp
+  stdout、再 slurp stderr**。子进程若把某一条流写满管道缓冲（Windows 上约 64KB），
+  它会阻塞在 write 上，而父进程永远等不到另一条流的 EOF → **双向死锁**。表现极具
+  欺骗性：**CPU 0%、无子进程、无限等待**，看起来只是「套件跑得慢」。实测 `xt/http.t`
+  的 stderr 有 258KB（stdout 仅 1.4KB），`--only=xt` 因此卡在它上面 23 分钟一动不动，
+  而单独跑该测试只要 **1 秒**、18/18 全绿。修法：新增 `capture()` helper **并发**抽干
+  两条流，5 处捕获点全部改走它（预热/编译/静态检查那几处同款隐患一并消除）。
+
+- Bump to 0.87.1.
+
 ## 0.87.0 - 2026-09-23
 - **安全修复：发行版名 / 版本号未消毒导致任意路径穿越写文件（1.0 发布前审查的 P0）**。
   `name` 与 `version` 来自**包自己的 META6.json / 生态索引行**（发布者可控），却被

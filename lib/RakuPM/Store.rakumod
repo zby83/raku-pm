@@ -118,6 +118,24 @@ method provides-of(Str $name --> List) {
     %seen.keys.List
 }
 
+# 某个 store 条目【生效的】provides —— 读标准 META6.json 里的 provides 键。
+#
+# 与 provides-of 的区别：provides-of 读我们自己的 META.json（把一个发行版各版本的
+# 模块并集起来，给「按模块名反查发行版」用）；这里读的是 CUR 真正消费的那份
+# （标准 META6.json），回答「这个条目到底让哪些模块变得可加载」。
+# 0.87.1 起入库时两份都会写生效值；对更早入库的条目，这里是判断幽灵安装的入口
+# （provides 为空、而 lib/ 里其实有模块 → 那是个 use 不到任何东西的空包）。
+method effective-provides(Str $name, Str $version --> List) {
+    my $mf = self.path-for($name, $version).add('META6.json');
+    return () unless $mf.e;
+    my $j = try from-json($mf.slurp);
+    return () if $j ~~ Failure || !$j.defined;
+    my $p = $j<provides>;
+    return $p.keys.sort.List         if $p ~~ Hash;
+    return $p.map({ .Str }).sort.List if $p ~~ Positional;
+    ()
+}
+
 # 物化：把一个源码目录收进 store（相当于"下载并解包"后的落盘）
 # 返回内容指纹
 #
@@ -129,14 +147,38 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     # 「落点必须在 store 根之内」。入口会随代码演进而增多，只要哪处漏做净化，
     # 这一行就会立刻把它变成一条明确报错，而不是一次静默的越界写入。
     assert-under($dest, $!root, :what("store 条目「{$dist.name} {$dist.version}」"));
-    mkdir-p($dest);
 
-    # 写入标准 META.json（规范化，保证之后能独立读取）
-    $dest.add('META.json').spurt($dist.to-meta-json);
-
-    # 复制 lib/
+    # lib/ 必须存在：store 的语义就是「一个发行版的源码快照」，没有 lib/ 无从入库。
+    # 判定放在最前面（任何落盘之前）—— 与下面的幽灵护栏同理，失败时不留半成品目录。
     my $src-lib = $source.add('lib');
     die "发行版 {$dist.name} 缺少 lib/ 目录" unless $src-lib.d;
+
+    # 【落盘之前先定 provides】——它同时喂给下面的幽灵护栏与 META6.json / META.json。
+    # 【0.87.1】声明缺失/写的形态不对时，provides-from-disk 会扫 lib/ 反推补齐，
+    # 而不是写出一份空 provides（那份空声明正是幽灵安装的根因）。
+    #
+    # 【为什么用 $source 而不是 $dest】判定必须在**落盘之前**完成：
+    #   · $source 的 lib/ 就是要复制进 store 的那份，内容一致；
+    #   · 提前判定 → 拒绝时连目录都不会建，不留半成品（原方案先 mkdir 再判，
+    #     失败后 store 里会剩下一个空壳目录）。
+    # 算好的 provides 一路传下去，避免 $dest 上再扫一遍算出一份可能不同的结果。
+    my %provides = RakuPM::Distribution.provides-from-disk($source, $dist.provides);
+
+    # 【0.87.1 幽灵安装护栏】provides 为空、lib/ 里却有文件，只可能是「有文件，
+    # 但没有一个是我们认得的模块扩展名」。放行的话 store 里会多一个
+    # 「装得上、use 不到」的空条目 —— install 报成功、账本记着已装、installed
+    # 列得出来，却永远加载不了东西，是最难查的一类故障。宁可在这里明确失败。
+    # 反过来「lib/ 里空无一物」的发行版（只发 bin/资源的）是合法的，不能误杀。
+    if !%provides.elems && RakuPM::Distribution.has-files-under-lib($source) {
+        die "拒绝入库：发行版 {$dist.name} {$dist.version} 的 lib/ 下有文件，"
+          ~ "但没有一个能被当作模块（认得的扩展名："
+          ~ "{RakuPM::Distribution.module-extensions.join(', ')}）。"
+          ~ "这样的包存进 store 只会装出一个 `use` 不到任何东西的空包";
+    }
+
+    mkdir-p($dest);
+
+    # 复制 lib/（$src-lib 已在上面校验过存在）
     my $dest-lib = $dest.add('lib');
     mkdir-p($dest-lib);
     copy-tree($src-lib, $dest-lib);
@@ -164,12 +206,24 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
         copy-tree($src-bin, $dest-bin);
     }
 
-    # 再写一份 Raku 标准 META6.json。
+    # 生成 Raku 标准 META6.json 的内容。
+    # provides 用上面在落盘【之前】算好的那份（%provides），不再对 $dest 重复扫一遍
+    # —— 既省一次目录遍历，也避免两次扫描得出不同结果这种诡异情形。
+    my %m6 = self!meta6-for($dist, $dest, $source, :%provides);
+
+    # 写一份 Raku 标准 META6.json。
     # 它是 CompUnit::Repository::Installation（zef 装包用的那套机制）唯一认的元数据，
     # 而且 provides 是「模块名 => 相对路径」——比我们的 META.json 多一样东西。
     # resources 也必须写进去，否则 CUR::Installation 不知道这个包带了资源，
     # %?RESOURCES 依然取不到（文件复制过去了也没用）。
-    $dest.add('META6.json').spurt(to-json(self!meta6-for($dist, $dest, $source), :sorted-keys));
+    $dest.add('META6.json').spurt(to-json(%m6, :sorted-keys));
+
+    # 再写我们自己的 META.json（规范化，保证之后能独立读取）。
+    # 【0.87.1】provides 记【生效的那份】（= 上面 META6.json 的模块清单）而不是
+    # $dist 声明的那份：索引行缺 provides 时声明是空的，把空写进去会让
+    # Store.provides-of（按模块名反查发行版）、show-store、各种「这个包提供哪些
+    # 模块」的查询对这类包全部失灵。
+    $dest.add('META.json').spurt($dist.to-meta-json(:provides(%m6<provides>.keys.sort.List)));
 
     # 构建痕迹「旁车」：记录构建阶段发生了什么，以及【声明过但磁盘上没有的资源】。
     # 必须放在这里 —— 资源已经复制完，!existing-resources 看到的就是最终状态；
@@ -189,15 +243,22 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
 #
 # :$source 传进来是为了在 META6.json 里保留 bin 字段（Distribution 没存它，
 # 我们从源码目录的 META6.json 直接读；bin 脚本本来在源码里也是必要的）。
-method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source? --> Hash) {
+method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source?, :%provides = %() --> Hash) {
     my %m =
         name      => $dist.name,
         version   => $dist.version,
         auth      => $dist.auth,
         api       => '1',
-        # 「模块名 → lib/ 相对路径」已上移到 RakuPM::Distribution（消费侧与生产侧
-        # 共用的单一实现处），这里只调用，不再自带一份私有实现。
-        provides  => RakuPM::Distribution.provides-with-paths($root, $dist.provides),
+        # 「模块名 → lib/ 相对路径」的单一实现处是 RakuPM::Distribution。
+        # 这里走 provides-from-disk（而不是 provides-with-paths）：多一层
+        # 「声明缺失/失效就扫 lib/ 反推」的兜底，否则索引里缺 provides 的发行版
+        # （实测 53 个）会写出一份空 provides → 装出一个 use 不到的空包。
+        #
+        # 通常由 put 在落盘【之前】算好传进来（同一份值还用于幽灵安装护栏，
+        # 提前算一次，这里不重复扫盘）；没传就自己算，兜住将来多出来的调用方。
+        provides  => %provides.elems
+                     ?? %provides
+                     !! RakuPM::Distribution.provides-from-disk($root, $dist.provides),
         # depends / build-depends / test-depends 必须【原样】保留上游声明的
         # 版本/作者约束，不能只写模块名——否则已安装 META6 退化成裸名，会：
         #   ① 让读 installed 元数据的包/测试拿到错误依赖（Identity::Utils 的

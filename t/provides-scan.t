@@ -11,6 +11,11 @@ use RakuPM::Distribution;
 # 两者原先一个藏在 Store 的私有方法里、一个根本不存在；现在都归到
 # RakuPM::Distribution，是唯一实现处（同 Repository::Matching 的收敛理由）。
 #
+# 【扩展名口径】.rakumod / .pm6 / .pm 自 0.87.1 起只有一处定义 ——
+# RakuPM::Distribution 里的 @MODULE-EXTS。别再往任何地方内联扩展名清单：
+# 那份清单原先在两处各写一遍、都漏了 .pm，直接造成生态里的 .pm 包装完 use 不到
+# （幽灵安装）。t/ghost-provides.t 里有一条静态守卫专门盯着这件事。
+#
 # 纯本地：不构造 Store、不碰网络、不安装任何东西。
 #
 # 注：断言里用标量 $scanned 接 List —— 赋给 `my @a` 会变成 Array，
@@ -40,6 +45,7 @@ $root.mkdir;
 mk($root.add('lib/Foo.rakumod'),                "unit module Foo;\n");
 mk($root.add('lib/Foo/Bar.rakumod'),            "unit module Foo::Bar;\n");
 mk($root.add('lib/Foo/Baz.pm6'),                "unit module Foo::Baz;\n");     # 老包用 .pm6
+mk($root.add('lib/Foo/Legacy.pm'),              "unit module Foo::Legacy;\n");  # 更老的包用 .pm（0.87.1 起才认）
 mk($root.add('lib/HTTP/Client.rakumod'),        "unit class HTTP::Client;\n");  # 多级目录
 mk($root.add('lib/Foo/Qux.rakudoc'),            "=begin pod\nQux docs\n=end pod\n");  # 文档，不是模块
 mk($root.add('lib/README.md'),                  "# not a module\n");            # 非模块文件
@@ -48,8 +54,8 @@ mk($root.add('lib/Deep/.hidden/X.rakumod'),     "unit module X;\n");            
 
 # ---------- scan-provides：扫 lib/ 反推模块名 ----------
 my $scanned = RakuPM::Distribution.scan-provides($root);
-is-deeply $scanned, ('Foo', 'Foo::Bar', 'Foo::Baz', 'HTTP::Client'),
-    'scan-provides：扫出全部模块（含多级目录与 .pm6 老包），顺序稳定';
+is-deeply $scanned, ('Foo', 'Foo::Bar', 'Foo::Baz', 'Foo::Legacy', 'HTTP::Client'),
+    'scan-provides：扫出全部模块（含多级目录与 .pm6 / .pm 老包），顺序稳定';
 nok $scanned.grep({ $_ eq 'Foo::Qux' }).elems,
     'scan-provides：.rakudoc 是文档，不算模块';
 nok $scanned.grep({ $_ eq 'Junk::Only' }).elems,
@@ -57,14 +63,15 @@ nok $scanned.grep({ $_ eq 'Junk::Only' }).elems,
 nok $scanned.grep({ $_ eq 'Deep::X' }).elems,
     'scan-provides：跳过以 . 开头的目录段（.hidden）';
 nok $scanned.grep({ .contains('README') }).elems,
-    'scan-provides：非 .rakumod/.pm6 文件不算';
+    'scan-provides：非模块扩展名（README.md）不算';
 
 # ---------- provides-with-paths：模块名 → 发行版根相对路径 ----------
 my %paths = RakuPM::Distribution.provides-with-paths($root,
-    ['Foo', 'Foo::Bar', 'Foo::Baz', 'HTTP::Client', 'Foo::Qux', 'Missing::Mod']);
+    ['Foo', 'Foo::Bar', 'Foo::Baz', 'Foo::Legacy', 'HTTP::Client', 'Foo::Qux', 'Missing::Mod']);
 is %paths<Foo>,          'lib/Foo.rakumod',         'provides-with-paths：Foo → lib/Foo.rakumod';
 is %paths<Foo::Bar>,     'lib/Foo/Bar.rakumod',     'provides-with-paths：Foo::Bar → lib/Foo/Bar.rakumod';
 is %paths<Foo::Baz>,     'lib/Foo/Baz.pm6',         'provides-with-paths：.pm6 老包也认';
+is %paths<Foo::Legacy>,  'lib/Foo/Legacy.pm',       'provides-with-paths：.pm 老包也认（0.87.1 补的第三个扩展名）';
 is %paths<HTTP::Client>, 'lib/HTTP/Client.rakumod', 'provides-with-paths：多级目录用正斜杠';
 nok (%paths<Foo::Qux>:exists),
     'provides-with-paths：.rakudoc 不进 provides（0.37.3 的 C 修复规则没丢）';

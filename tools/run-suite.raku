@@ -147,12 +147,32 @@ sub test-files(Str $dir, Str $filter --> List) {
 # 那个 FileSystem 仓库），不去解析具体模块 —— 便宜，且不依赖任何模块能否加载。
 # 已实测对照：带 -Ilib 时链首是本仓库 lib/；不带时链首直接是用户的 RAKULIB 目录，
 # 本仓库 lib/ 根本不在链上。
+# 起子进程并【并发】抽干 stdout / stderr → %( out, err, code )。
+#
+# 【为什么必须并发，别改回顺序 slurp】子进程若把某一条流写满管道缓冲（Windows 上约
+# 64KB），它会阻塞在 write 上；父进程若「先 slurp stdout 再 slurp stderr」，就永远等
+# 不到那条流的 EOF → **双向死锁**。表现极具欺骗性：CPU 0%、无子进程、无限等待，
+# 看起来只是"套件跑得慢"。0.87.1 实测：`xt/http.t` 的 stderr 有 258KB（stdout 仅
+# 1.4KB），用顺序版跑它 61 秒零进展、stderr 恰好停在管道容量 64777 字节，整份
+# `--only=xt` 因此卡在它上面 23 分钟一动不动。项目记忆里早已记过同一坑
+# （「捕获 + 孙进程继承同管道」会死锁）。
+sub capture(@argv, :$cwd = $root --> Hash) {
+    my $p = run(|@argv, :out, :err, :cwd($cwd));
+    my $out-p = start { $p.out.slurp(:close) };
+    my $err-p = start { $p.err.slurp(:close) };
+    # 先把两个 await 落到变量里再组 Hash —— 写成 `%( out => await $a, err => await $b )`
+    # 的话，`await` 是 slurpy，会把后面的 `err => …`/`code => …` 当成它自己的具名参数
+    # （实测报 "Cannot resolve caller await(Promise:D, :code(Int))"）。
+    my $out = await $out-p;
+    my $err = await $err-p;
+    %( out => $out, err => $err, code => $p.exitcode )
+}
+
 sub tests-see-worktree(--> Bool) {
     my $probe = q{my $h = $*REPO.repo-chain.head; say $h.defined ?? $h.Str !! ''};
-    my $p = run(|test-args('-e', $probe), :out, :err, :cwd($root));
-    my $out = $p.out.slurp(:close).trim;
-    $p.err.slurp(:close);
-    return False unless $p.exitcode == 0;
+    my %r = capture(test-args('-e', $probe));
+    my $out = %r<out>.trim;
+    return False unless %r<code> == 0;
     # 折大小写：Windows 上同一条路径的大小写形式可能不同；Linux 上两侧同时折也不出错。
     norm($out).lc eq norm($lib-abs).lc
 }
@@ -160,10 +180,10 @@ sub tests-see-worktree(--> Bool) {
 # ------------------------------- 跑一个测试文件 -------------------------------
 sub run-one(IO::Path $f, Bool $strict --> Hash) {
     my $rel = rel-str($f);
-    my $p = run(|test-args($rel), :out, :err, :cwd($root));
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
-    my $code = $p.exitcode;
+    my %r = capture(test-args($rel));
+    my $out = %r<out>;
+    my $err = %r<err>;
+    my $code = %r<code>;
     my $all = $out ~ $err;
     my @noise = $strict
         ?? $all.lines.grep({ $_.contains('⚠') || $_.contains('[RakuPM]') }).List
@@ -209,8 +229,7 @@ sub warmup-precomp(Int $jobs --> Nil) {
         my @batch = @queue.splice(0, $jobs);
         await @batch.map(-> $m {
             start {
-                my $p = run($raku, '-I' ~ $lib-abs, '-c', $m.Str, :out, :err, :cwd($root));
-                $p.out.slurp(:close); $p.err.slurp(:close);
+                capture([$raku, '-I' ~ $lib-abs, '-c', $m.Str]);
             }
         });
     }
@@ -374,11 +393,9 @@ sub check-docs(--> List) {
 
 # ---------------------------- 暂存文件的编译门禁 ------------------------------
 sub staged-source-files(--> List) {
-    my $p = run('git', 'diff', '--cached', '--name-only', '--diff-filter=ACM',
-                :out, :err, :cwd($root));
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
-    return ().List unless $p.exitcode == 0;
+    my %r = capture(['git', 'diff', '--cached', '--name-only', '--diff-filter=ACM']);
+    my $out = %r<out>;
+    return ().List unless %r<code> == 0;
     $out.lines.map(*.trim).grep({
         .chars && !.starts-with('#') &&
         (.ends-with('.rakumod') || .ends-with('.raku') || .ends-with('.pm6') ||
@@ -393,10 +410,10 @@ sub check-staged-compile(--> List) {
     say "";
     say "===== 编译暂存文件（{@files.elems} 个） =====";
     for @files -> $f {
-        my $p = run($raku, '-Ilib', '-c', $f, :out, :err, :cwd($root));
-        my $out = $p.out.slurp(:close);
-        my $err = $p.err.slurp(:close);
-        if $p.exitcode == 0 {
+        my %r = capture([$raku, '-Ilib', '-c', $f]);
+        my $out = %r<out>;
+        my $err = %r<err>;
+        if %r<code> == 0 {
             say "  ok    {$f}";
         }
         else {

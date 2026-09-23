@@ -1580,7 +1580,10 @@ method locate(Str $module = '' --> Nil) {
     my %top = @hits[0];
     my $rel = 'lib/' ~ $module.subst('::', '/', :g);
     my $file = '';
-    for '.rakumod', '.pm6' -> $ext {
+    # 扩展名口径统一走 Distribution（0.87.1 收敛成唯一一份）：.rakumod / .pm6 / .pm。
+    # 这里漏了 .pm 的话，`raku-pm which` 会对一个确实装好的模块报一个空的「文件：」
+    # —— 与 store 侧的识别口径必须一致，别再内联字面量。
+    for RakuPM::Distribution.module-extensions -> $ext {
         my $cand = (%top<prefix> // '').IO.add($rel ~ $ext);
         if $cand.e { $file = $cand.absolute; last }
     }

@@ -861,18 +861,65 @@ nothing else, and its `provides` is `module => relative path` — one thing more
 than our own `META.json` carries. The wrinkle: `RakuPM::Distribution.provides`
 only kept the *module names*; the paths were dropped while parsing the ecosystem
 index. So at admission time we **scan `lib/` and reconstruct them**
-(`Foo::Bar` → `lib/Foo/Bar.rakumod`, also `.pm6`; note `.rakudoc` is docs, not a
-module, so it is excluded), using forward
-slashes throughout (Windows backslashes make `Distribution::Path` build bogus
-paths). Modules declared in `provides` with no file behind them are skipped —
-including them would just make the install fail.
+(`Foo::Bar` → `lib/Foo/Bar.rakumod`; note `.rakudoc` is docs, not a module, so it
+is excluded), using forward slashes throughout (Windows backslashes make
+`Distribution::Path` build bogus paths). Modules declared in `provides` with no
+file behind them are skipped — including them would just make the install fail.
+
+Three extensions count as module sources: `.rakumod` / `.pm6` / `.pm`. That is not
+our own invention — **Rakudo itself loads `.pm` as a Raku module** (it prints a
+`deprecated` notice; the same works through an `inst#` repository), and `.pm` was
+the mainstream extension in the early Perl 6 era. This list is defined in **exactly
+one place** (`@MODULE-EXTS` in `RakuPM::Distribution`, read elsewhere via
+`module-extensions`) — do not inline it anywhere: it used to be written out twice
+(in `provides-with-paths` and `!walk-source-files`), both times missing `.pm`, so
+every distribution from the `.pm` era installed unusably.
+
+**3. Missing `provides` falls back to the disk (0.87.1).** `provides` is an
+**optional** field in META6, and a fair number of ecosystem entries omit it. A full
+index scan on this machine (25117 rows, 146 without `provides` / 53 distributions)
+is quite telling:
+
+| Index | Rows | Missing `provides` | What it is |
+| --- | --- | --- | --- |
+| zef (modern ecosystem) | 8060 | **0** | modern tooling always writes `provides` |
+| rea (old Perl 6 archive) | 15141 | 138 (53 distributions) | hand-written `META.json` era: `.pm` extensions, no `provides` |
+| cpan | 1916 | 8 | genuine **Perl 5** distributions (`IO-Compress-*`, `FindBin-libs`…), never Raku packages |
+
+So the entries missing `provides` are precisely the `.pm`-era distributions — both
+root causes (no declaration, `.pm` unrecognised) hit the same victims. Missing
+`provides` plus writing out an empty standard `META6` gave you a **ghost install**:
+
+```
+$ raku-pm install Automata::Cellular  → ✓ done (rc=0)
+$ raku-pm installed                   → it is listed
+$ raku -e 'use Automata::Cellular'    → Could not find …
+$ raku-pm verify                      → ✓ no inconsistencies   ← no clue at all
+```
+
+So admission now goes through `Distribution.provides-from-disk`: **if there is a
+declaration, use it (keeping only entries whose files really exist); if the
+declaration is empty, or none of the declared modules exists on disk, reconstruct
+from `lib/`**. `lib/` is the distribution's own content and deserves more trust
+than a missing or corrupted metadata field. If reconstruction still yields nothing
+while `lib/` does contain files, `Store.put` **refuses admission** (better to
+install nothing than to write an entry that `use` can never reach) — and that check
+runs *before* anything is written, so a refusal does not even create a directory.
 
 > Both directions now live in `RakuPM::Distribution`:
-> `provides-with-paths` (module name → path) and `scan-provides`
-> (scan `lib/` → module names). They used to be a private `Store` method
-> (and only the first direction existed). After the move, the consumer side
-> (admission writing `META6.json`) and the future producer side
-> (`refresh` / `check` / `dist`) share one implementation.
+> `provides-with-paths` (module name → path), `scan-provides`
+> (scan `lib/` → module names) and `provides-from-disk` (the fallback above).
+> They used to be a private `Store` method (and only the first direction existed).
+> After the move, the consumer side (admission writing `META6.json`) and the
+> producer side (`refresh` / `check`) share one implementation.
+
+> **Finding ghosts already on the machine**: check #6 of `verify` / `doctor`
+> (issue kind `ghost-provides`) — "the store's standard `META6.json` declares no
+> module at all while `lib/` does contain module sources". Those cannot be repaired
+> (`--fix` only back-fills the ledger); reinstalling is the fix (a reinstall goes
+> through the fallback above). The regression guard is `t/ghost-provides.t`,
+> including a real install plus an external `raku` process proving `use` works, and
+> three mutations (drop the fallback / drop `.pm` / re-inline the extension list).
 
 ### Coexisting with zef: two versions of the same module
 

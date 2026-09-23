@@ -23,12 +23,13 @@
 | 命令列表、别名、`help` 文案 | `lib/RakuPM/CliSpec.rakumod` + `lib/RakuPM/Help.rakumod` + `lib/RakuPM/CLI.rakumod`（派发） | 297 / 718 / 970 |
 | 解析 / 依赖 / 版本约束（`Foo:ver<1.0+>`） | `lib/RakuPM/Resolver.rakumod` + `Version` + `Spec` + `Repository/Matching` | 586 / 165 / 130 / 65 |
 | 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`HTTP/Tinyish`) + `Repositories` | 589 / 294 / 285 |
-| 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1205 / 162 / 693 |
+| 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1236 / 162 / 748 |
 | 事务 / 世代回滚 / 账本 | `Installer::Generations` + `Ledger` | 141 / 152 |
-| **路径拼装 / 内容寻址 store / 路径安全** | `Fs`（唯一净化入口 `path-component` + `assert-under`）+ `Store` | 192 / 535 |
+| **`provides` / 模块 ↔ 磁盘（幽灵安装）** | `Distribution`：`@MODULE-EXTS`（扩展名唯一口径）→ `scan-provides` / `provides-with-paths` / `provides-from-disk`；护栏在 `Store.put`；历史条目由 `verify`/`doctor` 第 ⑥ 段查 | — |
+| **路径拼装 / 内容寻址 store / 路径安全** | `Fs`（唯一净化入口 `path-component` + `assert-under`）+ `Store` | 192 / 596 |
 | 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 505 |
 | **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1390 |
-| **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1588 |
+| **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1600 |
 | 清理 / 全清 | `Cleaner` + `Client/Flusher` | 381 / 203 |
 | 锁 / 并发写入 / 子进程令牌 | `FileLock` | 231 |
 | 发布 / 打包 / bump / 登录 | `Author` | 1228 |
@@ -48,6 +49,12 @@
 > ③ `Repository/Ecosystem` 下载缓存；④ `Installer` 临时文件名；⑤ `Author` 归档名 / 发布落点；
 > ⑥ `Client/Git.!fetch-source` 的 `fetch --to` 输出目录。（另有 `Author.new` 一处**冗余**
 > 防御——那里的名字已被正则校验，留着是防日后放宽正则。）
+>
+> **模块源扩展名只有一份清单（0.87.1 起，别内联）**：`.rakumod` / `.pm6` / `.pm`
+> 定义在 `RakuPM::Distribution` 的 `@MODULE-EXTS`，跨模块经 `module-extensions` 取。
+> 这份清单原先写了两遍（`provides-with-paths`、`!walk-source-files`）且都漏了 `.pm`
+> —— 于是整个 `.pm` 时代的包全部幽灵安装。`t/ghost-provides.t` 有一条静态守卫盯着
+> 「别处不许再出现 `'.pm6'` 字面量」。
 > 落盘前再用 `assert-under` 断言"在根之内"。**加一处新路径 = 加一处净化**；
 > 回归守卫在 `t/path-safety.t`（含"旧实现的逃逸落点必须不存在"的端到端断言）。
 

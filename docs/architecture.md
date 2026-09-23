@@ -753,14 +753,55 @@ $env:RAKULIB = "inst#C:\Users\...\.raku-pm\site"
 `provides` 是「模块名 => 相对路径」，比我们自己的 META.json 多一样东西。
 麻烦在于 `RakuPM::Distribution.provides` 只保存了模块名列表 —— 路径在解析生态
 索引时就被丢掉了 —— 所以入库时要**扫一遍 `lib/` 把路径反推回来**
-（`Foo::Bar` → `lib/Foo/Bar.rakumod`，`.pm6` 也认；注意 `.rakudoc` 是文档不是模块，不计），
+（`Foo::Bar` → `lib/Foo/Bar.rakumod`；注意 `.rakudoc` 是文档不是模块，不计），
 并且统一用正斜杠（Windows 的反斜杠会让 `Distribution::Path` 拼错路径）。
 provides 里写了但文件不存在的模块会被跳过 —— 写进去只会让安装失败。
 
+模块源扩展名认三种：`.rakumod` / `.pm6` / `.pm`。这不是我们自定的口径 ——
+**Rakudo 本身就把 `.pm` 当 Raku 模块加载**（会打一条 `deprecated` 提示，`inst#` 仓库下
+同样能加载），老 Perl 6 时代 `.pm` 是主流扩展名。这份清单**只有一处定义**
+（`RakuPM::Distribution` 里的 `@MODULE-EXTS`；跨模块经 `module-extensions` 取），
+别再往任何地方内联：它原先在 `provides-with-paths` 与 `!walk-source-files` 里各写了
+一遍、且都漏了 `.pm`，于是整个 `.pm` 时代的包都装不上。
+
+**3. `provides` 缺失时按磁盘反推（0.87.1）。** `provides` 在 META6 里是**可选字段**，
+而生态里真有一批条目缺它。本机全量索引实测 25117 条里缺 146 条 / 53 个发行版，
+分布很有说服力：
+
+| 索引 | 条目数 | 缺 `provides` | 说明 |
+| --- | --- | --- | --- |
+| zef（现代生态） | 8060 | **0** | 一条不缺 —— 现代打包工具都会写 provides |
+| rea（老 Perl 6 归档） | 15141 | 138（53 个发行版） | 手写 META.json 的时代产物，`.pm` 扩展名 + 无 provides |
+| cpan | 1916 | 8 | 是真正的 **Perl 5** 发行版（`IO-Compress-*`、`FindBin-libs`…），本就不是 Raku 包 |
+
+也就是说这批缺 provides 的，恰好就是 `.pm` 时代的老包 —— 两个成因（缺声明 + 认不出
+`.pm`）指向同一批受害者。缺了 provides、又照直写出一份空的标准 META6，就会得到
+**幽灵安装**：
+
+```
+$ raku-pm install Automata::Cellular  → ✓ 完成（rc=0）
+$ raku-pm installed                   → 列得出来
+$ raku -e 'use Automata::Cellular'    → Could not find …
+$ raku-pm verify                      → ✓ 没有不一致        ← 用户拿不到任何线索
+```
+
+所以入库时走 `Distribution.provides-from-disk`：**有声明就用声明（且只保留磁盘上
+真有文件的项）；声明为空、或声明的模块一个都对不上磁盘，就以 `lib/` 为准反推**。
+`lib/` 是发行版自己的内容，比一份缺失/写坏的元数据字段更可信。反推仍拿不到任何
+模块、而 `lib/` 里确有文件时，`Store.put` 会**拒绝入库**（宁可不装，也不写一个
+`use` 不到东西的空条目）——判定刻意放在落盘**之前**，所以拒绝时连目录都不会建。
+
 > 这一对反向操作现在都归 `RakuPM::Distribution`：
-> `provides-with-paths`（模块名 → 路径）与 `scan-provides`（扫 `lib/` → 模块名）。
+> `provides-with-paths`（模块名 → 路径）、`scan-provides`（扫 `lib/` → 模块名）、
+> `provides-from-disk`（上面那条兜底）。
 > 它们原先是 `Store` 的私有实现（且只有单向前者），上移后消费侧（入库写
-> META6.json）与将来的生产侧（`refresh` / `check` / `dist`）共用一份实现。
+> META6.json）与生产侧（`refresh` / `check`）共用一份实现。
+
+> **已经装进机器里的幽灵条目怎么发现**：`verify` / `doctor` 的第 ⑥ 段检查
+> （issue kind = `ghost-provides`）——「store 的标准 META6.json 一个模块都没声明，
+> 而 `lib/` 里明明有模块源」。这类修不了（`--fix` 只补记账本），提示重装即可
+> （重装会走上面那条反推）。回归守卫在 `t/ghost-provides.t`（含真装 + 外部 raku
+> 进程 `use` 的端到端判据，以及「去掉反推 / 去掉 .pm / 重新内联扩展名清单」三种变异）。
 
 
 ### 与 zef 共存：同名包两个版本怎么办

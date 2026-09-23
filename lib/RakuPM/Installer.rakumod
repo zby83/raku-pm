@@ -562,6 +562,26 @@ method consistency-issues(--> List) {
         my $v = self!active-version-of(%e);
         @issues.push($_) for self!build-issues-for($name, $v);
     }
+
+    # ⑥ 幽灵安装：store 的标准 META6.json 一个模块都没声明，而 lib/ 里明明有模块源。
+    # 0.87.1 之前入库的条目会这样（provides 字段缺失、或写成字符串等形态 →
+    # 写出一份空 provides 的标准 META6 → CUR::Installation 挂不上任何模块）。
+    # 症状最恶劣：install 报成功、账本记着已装、`installed` 列得出来，而 `use`
+    # 永远找不到 —— 而且旧的 verify 会报「✓ 没有不一致」，用户拿不到任何线索。
+    # 【修不了】--fix 只补记账本；这类只能重装（重装会走 0.87.1 的磁盘反推）。
+    for self.list-installed -> %e {
+        my $name = %e<name> // next;
+        my $v = self!active-version-of(%e);
+        next unless $v.chars && $!store.has($name, $v);
+        next if $!store.effective-provides($name, $v).elems;
+        my @on-disk = RakuPM::Distribution.scan-provides($!store.path-for($name, $v));
+        next unless @on-disk.elems;
+        @issues.push(%( kind => 'ghost-provides', name => $name, version => $v,
+            detail => "标准 META6.json 一个模块都没声明，而 store 的 lib/ 里有 "
+                    ~ "{@on-disk.elems} 个模块（幽灵安装：`use` 不到任何东西）"
+                    ~ "——重装可修：raku-pm install {$name} --force",
+            fixable => False ));
+    }
     @issues.List
 }
 
@@ -1185,7 +1205,13 @@ method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '' 
         %entry<name>         = $dist.name;
         %entry<version>      = $dist.version;
         %entry<auth>         = $dist.auth;
-        %entry<provides>     = $dist.provides.List;
+        # provides 记【生效的那份】（store 标准 META6.json 里的模块清单），而不是
+        # 索引行 / 本地 META6 声明的那份 —— 0.87.1 起，声明缺失或形态不对时会由
+        # Store 扫 lib/ 反推补齐，此时声明侧是空的；照抄进账本会让「按模块名查已装包」
+        # （installed / list）与反向依赖图（autoremove）对这类包双双失灵。
+        # 取不到（store 条目异常）才退回声明值。
+        my @eff = $!store.effective-provides($dist.name, $dist.version);
+        %entry<provides>     = @eff.elems ?? @eff.List !! $dist.provides.List;
         # 补记的包可能不在 store 里（古早条目），digest 取不到就留空
         %entry<digest> = (try { $!store.digest-of($dist.name, $dist.version) }) // '';
         %entry<installed-at> = DateTime.now.Str;
