@@ -81,5 +81,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "0.88.7"
+  "version": "1.0.0"
 }
