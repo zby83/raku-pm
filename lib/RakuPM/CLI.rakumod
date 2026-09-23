@@ -692,7 +692,11 @@ our sub run-cli(*@args, *%early) is export {
             my %s = RakuPM::Spec.parse(@positional[0]);
             guarded("reinstall %s<module>", {
                 $client.reinstall(%s<module>, %s<ver>,
-                    :version(%opts<version> ~~ Str ?? %opts<version> !! ''),
+                    # 与上面 install 同款：没给 --version 时传【未定义】的 Str，而不是
+                    # 空串。Client 侧（reinstall 与 install 都是）用 `.defined` 判断
+                    # "有没有指定版本"，空串会被当成"指定了空版本" → 退化成 install
+                    # 时得到 `"= "` 约束 → 报"找不到模块"。
+                    :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
                     :auth(%s<auth>),
                     :force(?%opts<force>),
                     :recursive(?%opts<recursive>),

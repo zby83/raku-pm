@@ -345,8 +345,19 @@ method reinstall(Str $module, Str $constraint = '',
         say "✓ 重装完成：{$module}（{@have.elems} 个版本）";
     }
     else {
-        note "{$module} 当前未安装 —— 退化为一次全新安装";
-        self.install($module, $constraint, :version($version), :auth($auth),
+        # ★ 空串 version 绝不能往下传：install 用 `$version.defined` 判断"有没有指定
+        # 版本"，而空串是【已定义】的 → 于是得到 `"= "`（等于空版本）约束 → 解析器
+        # 谁都不匹配 → 「reinstall 一个没装过的包」直接报"找不到模块"（实测就是这个）。
+        # CLI 侧已同步改成传未定义值；这里再挡一道，因为这个 API 也可能被别处调用
+        # （老 CLI 正是传 ''，测试若要复现同样的调用形态也会传 ''）。
+        # 注意 `so (...)`：Raku 的 `&&` 返回的是【操作数本身】而不是 Bool
+        # （`True && 0` 得到 Int 0），直接 `my Bool $x = a && b` 会
+        # "Type check failed … expected Bool but got Int (0)"。
+        my Bool $has-ver = so ($version.defined && $version.chars);
+        note "{$has-ver ?? "{$module}:ver<{$version}>" !! $module}"
+           ~ " 当前未安装 —— 退化为一次全新安装";
+        my %ver-arg = $has-ver ?? (version => $version) !! ();
+        self.install($module, $constraint, |%ver-arg, :auth($auth),
                      :dry($dry), :no-test($no-test), :no-build($no-build),
                      :no-test-deps($no-test-deps), :no-native-check($no-native-check),
                      :force($force), :allow-test-failure($allow-test-failure),

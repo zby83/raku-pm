@@ -1,5 +1,37 @@
 # Changes
 
+## 0.88.4 - 2026-09-23
+- **修 `raku-pm reinstall <没装过的包>`（不带 `--version`）直接报"找不到模块"。**
+  用户现场：`raku-pm reinstall CSV::Table` → 「在所有已配置的仓库里都找不到模块
+  'CSV::Table' (约束 = )」。对照实验：同一个包 `raku-pm install CSV::Table` 能正常
+  解析出 9 个发行版，说明只是 reinstall 这条路坏了。
+
+  **根因是三处叠加的"空串 vs 未定义"语义错位**：
+  ① `Client.install` 的签名是 `Str :$version`（**没有默认值**），内部用
+     `$version.defined ?? "= $version" !! $constraint` 判断"有没有指定版本"；
+  ② CLI 在没给 `--version` 时把兜底值写成**空串** `''` —— 空串是【已定义】的，
+     于是 `$effective` 变成 `"= "`（等于空版本）→ 解析器谁都不匹配；
+  ③ `reinstall` 的"未安装 → 退化为 install"分支又把这个空串原样传给了 `install`，
+     于是"本该装最新版"变成"找不到模块"。
+
+  修法：CLI 与 `install` 对齐，兜底值传**未定义的 `Str`**；`Client.reinstall` 再加一道
+  —— 只在真的给了版本时才透传 `:version`，空串一律丢弃。两处都改，因为它们各自都
+  可能被单独回退（回归测试里各配了一条断言）。
+
+  **为什么既有测试没抓住它**：`t/reinstall.t` 里早就有「包未装过 → 退化为 install」的
+  用例，但走的是 **API 直调**（`$client.reinstall('FreshPkg', '')`，version 是未定义
+  值）—— 与 CLI 的形态不同，而这个洞**只**在 CLI 传空串时出现。新用例**照 CLI 修复前
+  的形态**传 `:version('')`，所以抓得住；另加一条静态守卫扫 CLI 里传给 `install` /
+  `reinstall` 的 `:version` 兜底值，并按**被调方语义**限定范围：`upgrade` /
+  `uninstall` / `fetch` / `look` 的签名是 `Str :$version = ''`，它们**就是**用空串表示
+  "没指定"，那几处 `!! ''` 是对的，一刀切禁掉反而会误报。
+
+  变异验证两组：去掉 `Client` 侧的加固 → 3 条红；把 CLI 兜底值改回空串 → 静态守卫红。
+
+- 顺带记录一处 Raku 陷阱（本次自己踩到）：`my Bool $x = $a.defined && $a.chars;` 会
+  `Type check failed … expected Bool but got Int (0)` —— **`&&` 返回的是操作数本身，
+  不是布尔值**。要写 `so (...)`。
+
 ## 0.88.3 - 2026-09-23
 - **门禁把 700s 往下压：`t/` 与 `xt/` 合并调度 + LPT 分桶（首次用实测数据做优化）。**
   0.88.2 的计时数据指出瓶颈不在进程启动（只占 2%），而在**分批方式**：旧实现按目录分开
