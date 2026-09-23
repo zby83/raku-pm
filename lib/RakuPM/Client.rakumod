@@ -1317,14 +1317,21 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
                 for @names -> $n { self.uninstall($n, :$force) }
             }
             elsif !$force {
-                msg-warn "✗ 没有卸载 {$name}：还有 {@names.elems} 个已装包依赖它：";
+                # 【0.87.3】改成 fail-die（把退出码带成 1），而不是「打印提示 + return」。
+                # 拒绝卸载是「命令没办成」——跟其它业务失败同性质，rc 必须是 1；
+                # 此前走 msg-warn + return 返回 rc=0，`raku-pm uninstall X && …` 这种
+                # 脚本会以为卸成功了继续往下跑（与「卸不存在的包也报成功」同一个坑）。
+                # 多行内容拼成一条消息（而不是分多次 msg-hint）：die 的正文与这些
+                # 提示必须连在一起，否则 Raku 的异常尾巴会插在提示之间。
+                my @lines;
+                @lines.push("✗ 没有卸载 {$name}：还有 {@names.elems} 个已装包依赖它：");
                 for @rdeps -> %r {
-                    msg-hint "    · {%r<name>} {%r<version>} 依赖 {%r<module>}"
-                       ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! '');
+                    @lines.push("    · {%r<name>} {%r<version>} 依赖 {%r<module>}"
+                       ~ ((%r<constraint> // '*') ne '*' ?? " {%r<constraint>}" !! ''));
                 }
-                msg-hint "  先卸掉上面这些，或 --recursive 一并卸载，"
-                   ~ "或 --force 强行卸载（会留下坏掉的依赖）。";
-                return;
+                @lines.push("  先卸掉上面这些，或 --recursive 一并卸载，"
+                   ~ "或 --force 强行卸载（会留下坏掉的依赖）。");
+                fail-die @lines.join("\n");
             }
             else {
                 msg-warn "⚠ 强行卸载 {$name}：以下包会因此坏掉 —— {@names.join('、')}";
@@ -1337,8 +1344,26 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
     # 未知具名参数】（sub 才不会）。写错的话这里会传了个空气 —— 版本约束丢失，
     # `uninstall Foo --version=1.0.0` 会把 Foo 的【所有版本】都卸掉，
     # 却照样打印「已卸载 Foo 1.0」。实测确认过。
-    self.installer.uninstall($name, version => $ver,
+    my @removed = self.installer.uninstall($name, version => $ver,
                               :opts(RakuPM::InstallOptions.new(:$keep-store)));
+
+    # 【0.87.3】「卸掉了」必须由【实际结果】判定，不能无条件宣告成功。
+    # 修复前这里不看返回值，直接打印「已卸载 Foo」—— 于是三种「其实什么都没发生」
+    # 的情形全都报成功 + rc=0：① 包根本没装；② 指定的版本不存在；③ 范围没匹配到
+    # 任何已装版本。脚本靠退出码判断卸载成败（`set -e`、`uninstall X && …`）
+    # 会被全部骗过，而且报的是「已卸载」，比不报还糟（用户以为干净了）。
+    unless @removed.elems {
+        my @have = self.installer.installed-versions($name);
+        my $msg = @have.elems
+            ?? "✗ 没有卸载 {$name}：已装版本是 {@have.join('、')}，"
+             ~ "没有匹配「{$ver}」的版本。\n"
+             ~ "  看这个包装了哪些版本：raku-pm installed {$name}"
+            !! "✗ 没有卸载 {$name}：{$name} 没有安装。\n"
+             ~ "  看已装清单：raku-pm installed"
+             ~ "（用 raku-pm which <模块名> 可以反查是哪个包提供的）";
+        fail-die $msg;
+    }
+
     # 锁文件按【包】记录：只卸单个版本时这个包还在用，锁条目要留着
     self.lock.remove($name) unless $ver.chars;
     say $ver.chars ?? "已卸载 $name $ver" !! "已卸载 $name";

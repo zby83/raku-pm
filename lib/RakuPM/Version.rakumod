@@ -19,6 +19,13 @@ method from-string(Str $s --> RakuPM::Version) {
     my $t = ($s // '').trim;
     $t ~~ s{^ <[vV]> } = '';                 # "v0.2" -> "0.2"
     my ($core, $pre) = $t.split('-', 2);
+    # semver：build metadata（`+build`）【不参与】优先级比较，必须先剥掉。
+    # 不剥的话 `1.0.0-alpha+1` 与 `1.0.0-alpha` 会被排成两个不同版本（实际比的是
+    # "+1" 这个字符串），而 semver 规定二者优先级【相同】。core 上也可能带
+    # （`1.0.0+build`）。剥掉的只是比较用的内部表示 —— 对外返回给用户的版本串
+    # 始终是原始字符串（pick-best 与各处展示都取原始串），所以不受影响。
+    $core = $core.split('+', 2)[0];
+    $pre  = ($pre // '').split('+', 2)[0];
     my @parts = $core.split('.');
     RakuPM::Version.new:
         :major(self!num-part(@parts[0])),
@@ -34,9 +41,34 @@ method !num-part($x --> Int) {
     $n ~~ /^ (\d+) / ?? +$0 !! 0
 }
 
-# 数值化：转成可比较的元组。正式版 > 预发布版（同 core 时）
+# 数值化：转成可比较的元组（cmp / sort-versions / pick-best 全走这里）。
+#
+# 第 4 位是【预发布段的比较键】，按 semver 2.0.0 §11 的优先级规则展开成可比较结构：
+#   · 正式版 > 同 core 的预发布版        → 正式版是 (1,)，预发布是 (0, …)
+#   · 数字标识符 < 字母数字标识符        → 数字 (0, N, '')，字母 (1, 0, S)
+#   · 同位数字比数值，同位字母比 ASCII
+#   · 前面的都相同则【字段少的更低】      → 1.0.0-alpha < 1.0.0-alpha.1
+#     （靠 List 的 cmp 天然满足：`(0,…) cmp (0,…,x)` 是 Less；已实测）
+#
+# 【0.87.3 修的坑】原实现是 `$!prerelease eq '' ?? 1 !! 0` —— 把整段预发布折成一个
+# 布尔，于是 alpha / beta / rc1 的 key **完全相同**、cmp 一律判 Same。它不报错、也不
+# 崩，而是给出「取决于输入顺序」的静默错答：
+#   pick-best("*", <1.0.0-alpha 1.0.0-beta 1.0.0-rc1>)  → 1.0.0-alpha   ← 错
+#   pick-best("*", <1.0.0-rc1 1.0.0-beta 1.0.0-alpha>)  → 1.0.0-rc1     ← 对（纯属运气）
+# 同一集合换个顺序就换答案，这比显式报错难查得多 —— 也正是「放宽/丢失精度类缺陷只能
+# 靠逐字断言抓」的又一例（旧的 `t/version.t` 对预发布只有一个 `> 0` 的存在性断言）。
 method key(--> List) {
-    ($!major, $!minor, $!patch, $!prerelease eq '' ?? 1 !! 0)
+    ($!major, $!minor, $!patch, |self!pre-key)
+}
+
+# 预发布段的比较键（规则见上面 key 的注释）。
+# 空（正式版）→ `(1,)`，比任何预发布键 `(0, …)` 都大。
+method !pre-key(--> List) {
+    return (1,) if $!prerelease eq '';
+    (0, |$!prerelease.split('.').map(-> $id {
+        # 纯数字 → 数值比较（rank 0）；其余 → ASCII 比较（rank 1，比数字大）
+        $id ~~ /^ \d+ $/ ?? (0, +$id, '') !! (1, 0, $id)
+    }).List)
 }
 
 # 三向比较：返回 Order::Less / Same / More

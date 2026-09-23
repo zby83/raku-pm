@@ -77,7 +77,20 @@ is $inst.orphaned-dependencies.elems, 0,
    '依赖图完整时没有可回收的孤儿';
 
 # ---------- 4) 卸载被依赖的包：默认拒绝（不留下坏掉的依赖） ----------
-$client.uninstall('Mid');
+#
+# 【0.87.3】拒绝现在是 **die**（把退出码带成 1），而不是「打印提示后静默 return」。
+# 理由：拒绝卸载是「命令没办成」，rc 必须是 1，否则 `raku-pm uninstall X && …`
+# 这种脚本会以为卸成功了继续往下跑（与「卸不存在的包也报成功」是同一个坑）。
+# 所以这里用裸块 + CATCH 接住它 —— 注意不能用 `try {} CATCH {}` 组合：
+# try 自己就把异常吞了，外层 CATCH 永不触发。
+{
+    my $rejected = False;
+    {
+        $client.uninstall('Mid');
+    }
+    CATCH { default { $rejected = True } }
+    ok $rejected, '被 Top 依赖时卸载 Mid 被拒绝（0.87.3 起以 die 表达 → CLI rc=1）';
+}
 is $inst.installed-versions('Mid').join(','), '1.0',
    '被 Top 依赖时卸载 Mid 被拒绝（Mid 仍在，不会留下坏依赖）';
 

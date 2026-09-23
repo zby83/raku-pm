@@ -969,8 +969,13 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 # :$version 为空（默认）→ 该发行版的所有版本都摘掉；
 # 指定版本 → 只摘那一个版本，其余保留（多版本共存下这是常见需求：
 #           只想清掉某个出问题的版本，而不是把整个包连根拔起）。
+#
+# 【返回值 0.87.3】本次【真的从 CUR 摘掉】的版本字符串列表（可能为空）。
+# Client.uninstall 靠它判断「卸载到底成没成」—— 此前本方法返回 Nil、调用方也不看，
+# 于是「卸一个根本没装的包」照样打印「已卸载 Foo」且 rc=0，脚本按退出码判断会被骗过。
+# 以 CUR 为准（而不是账本）：CUR 才是「装没装」的事实来源。
 method uninstall(Str $name, Str :$version = '',
-                  RakuPM::InstallOptions :$opts, Bool :$keep-store = False --> Nil) {
+                  RakuPM::InstallOptions :$opts, Bool :$keep-store = False --> List) {
     my $ver = $version.trim;
     # 兼容两种入口：Client 的 uninstall 走 :$opts（含 keep-store 字段），测试 / 内部回滚仍可用
     # 裸 :$keep-store。统一进 $o 后只认这一个载体（Issue 9 收口）。
@@ -980,9 +985,11 @@ method uninstall(Str $name, Str :$version = '',
     # 给精确版本（"1.0.0" / "1.0"）时退化为单版本匹配；给范围（"<1.0" /
     # ">=1.0, <2.0" / "^1.0" / "~1.2"）时卸载所有满足的版本——这就是
     # 「uninstall 支持 semver 范围」的承载点。
+    my @removed;
     for self!repo.installed.grep({ (.meta<name> // '') eq $name }) -> $d {
         next if $ver.chars
             && !RakuPM::Version.from-string($d.meta<version> // '').satisfies($ver);
+        @removed.push(($d.meta<version> // '').Str);
         self!repo.uninstall($d);
     }
 
@@ -1005,6 +1012,11 @@ method uninstall(Str $name, Str :$version = '',
     # 范围）。账本文件不存在就什么都不做 ——
     # 不能因为一次卸载就在 target 里凭空造出一个空账本。
     self!ledger.remove($name, :version($ver)) if self!ledger.exists;
+
+    # 只报告【CUR 里真的摘掉了】的版本（见方法头的说明）。注意：store 快照的清理
+    # 与账本更新是无条件的，所以返回空只代表「这个包在 CUR 里本来就不存在」，
+    # 不代表什么都没动（那种情况下的 store/账本本来也没东西可动）。
+    @removed.List
 }
 
 # 把 $name 在 CUR / store / 账本里的【除 $keep 外的所有版本】一次性清掉。

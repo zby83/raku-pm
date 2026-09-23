@@ -21,21 +21,21 @@
 | 你想改 / 症状 | 文件 | 行数(约) |
 |---|---|---|
 | 命令列表、别名、`help` 文案 | `lib/RakuPM/CliSpec.rakumod` + `lib/RakuPM/Help.rakumod` + `lib/RakuPM/CLI.rakumod`（派发） | 297 / 718 / 970 |
-| 解析 / 依赖 / 版本约束（`Foo:ver<1.0+>`） | `lib/RakuPM/Resolver.rakumod` + `Version` + `Spec` + `Repository/Matching` | 586 / 193 / 130 / 65 |
-| 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`HTTP/Tinyish`) + `Repositories` | 589 / 294 / 285 |
-| 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1236 / 162 / 748 |
+| 解析 / 依赖 / 版本约束（`Foo:ver<1.0+>`） | `lib/RakuPM/Resolver.rakumod` + `Version` + `Spec` + `Repository/Matching` | 586 / 225 / 130 / 65 |
+| 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`HTTP/Tinyish`) + `Repositories` | 595 / 294 / 285 |
+| 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1248 / 162 / 751 |
 | 事务 / 世代回滚 / 账本 | `Installer::Generations` + `Ledger` | 141 / 152 |
 | **`provides` / 模块 ↔ 磁盘（幽灵安装）** | `Distribution`：`@MODULE-EXTS`（扩展名唯一口径）→ `scan-provides` / `provides-with-paths` / `provides-from-disk`；护栏在 `Store.put`；历史条目由 `verify`/`doctor` 第 ⑥ 段查 | — |
 | **路径拼装 / 内容寻址 store / 路径安全** | `Fs`（唯一净化入口 `path-component` + `assert-under`）+ `Store` | 192 / 596 |
-| 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 505 |
-| **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1390 |
+| 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 511 |
+| **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1415 |
 | **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1600 |
 | 清理 / 全清 | `Cleaner` + `Client/Flusher` | 381 / 203 |
 | 锁 / 并发写入 / 子进程令牌 | `FileLock` | 231 |
-| 发布 / 打包 / bump / 登录 | `Author` | 1228 |
+| 发布 / 打包 / bump / 登录 | `Author` | 1236 |
 | native 库检测 | `NativeLib` | 503 |
-| 自我升级 | `Client/SelfManager` | 424 |
-| 平台差异（路径/进程/后缀/强杀） | `Platform`（**唯一出处**，别处不准写） | 418 |
+| 自我升级 | `Client/SelfManager` | 426 |
+| 平台差异（路径/进程/后缀/强杀） | `Platform`（**唯一出处**，别处不准写） | 390 |
 | 启动入口 / 早期旗标 | `bin/raku-pm.raku` + `CLI.run-cli` | 13 |
 | 门禁 / 测试纪律 | `tools/run-suite.raku` + `t/` `xt/` | — |
 

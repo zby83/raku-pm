@@ -143,4 +143,74 @@ nok RakuPM::Version.from-string("1.0.0").satisfies("<1.0"),       '<1.0 不含 1
 ok RakuPM::Version.from-string("1.2.0").satisfies(">=1.0, <2.0"), '区间 >=1.0,<2.0 含 1.2.0';
 nok RakuPM::Version.from-string("2.0.0").satisfies(">=1.0, <2.0"), '区间不含上界 2.0.0';
 
+# ===== 预发布版的比较与排序（semver 2.0.0 §11）=====
+#
+# 【为什么单独成块、而且必须断言「顺序无关」】0.87.3 修掉的是一个「**丢失精度**」
+# 类 bug：旧 key 把整个预发布段折成一个布尔（`$!prerelease eq '' ?? 1 !! 0`），
+# 于是 alpha / beta / rc1 的 key **完全相同**、cmp 一律判 Same —— 它不报错、不崩，
+# 而是给出「取决于输入顺序」的静默错答：
+#   pick-best("*", <1.0.0-alpha 1.0.0-beta 1.0.0-rc1>) → 1.0.0-alpha   ← 错
+#   pick-best("*", <1.0.0-rc1 1.0.0-beta 1.0.0-alpha>) → 1.0.0-rc1     ← 对（纯属运气）
+# 旧测试这里只有一条 `> 0` 式的存在性断言 —— 那种断言在修复前后**都为真**，
+# 所以整个 bug 在套件里隐形。要抓住它只能靠：① cmp 的三向结果逐对断言；
+# ② 同一集合**颠倒输入**后结果不变。下面两块都写上。
+{
+    # ---- ① cmp 的三向结果逐对断言（含 semver 的细节规则）----
+    # 「数字标识符 < 字母数字标识符」「同位数字比数值（不是字典序）」
+    # 「build metadata 不参与优先级」这三条是 semver §11 里最容易漏的。
+    my @pairs =
+        ('1.0.0-alpha',    '1.0.0-beta',   'Less'),
+        ('1.0.0-beta',     '1.0.0-rc1',    'Less'),
+        ('1.0.0-rc1',      '1.0.0',        'Less'),   # 正式版 > 预发布
+        ('1.0.0-rc1',      '1.0.0-beta',   'More'),   # 反向
+        ('1.0.0-alpha',    '1.0.0-alpha',  'Same'),
+        ('1.0.0-1',        '1.0.0-alpha',  'Less'),   # 数字标识符 < 字母数字标识符
+        ('1.0.0-2',        '1.0.0-11',     'Less'),   # 同位数比数值：2 < 11（字典序会反）
+        ('1.0.0-alpha',    '1.0.0-alpha.1','Less'),   # 前缀相同 → 字段少的更低
+        ('1.0.0+build',    '1.0.0',        'Same'),   # build metadata 不参与优先级
+        ('1.0.0-alpha+b1', '1.0.0-alpha',  'Same'),
+        ;
+    for @pairs -> ($a, $b, $want) {
+        is RakuPM::Version.from-string($a).cmp(RakuPM::Version.from-string($b)).gist, $want,
+           "cmp({$a}, {$b}) = {$want}";
+    }
+
+    # ---- ② semver 规范原文给的示例序列，整条严格升序 ----
+    # 单点断言容易互相掩盖；整条序列能把「某一对判 Same（顺序塌陷）」一并抓出来。
+    my @asc = <1.0.0-alpha 1.0.0-alpha.1 1.0.0-alpha.beta 1.0.0-beta
+               1.0.0-beta.2 1.0.0-beta.11 1.0.0-rc.1 1.0.0>;
+    my @violations;
+    for @asc.rotor(2 => -1) -> ($a, $b) {
+        my $o = RakuPM::Version.from-string($a).cmp(RakuPM::Version.from-string($b));
+        @violations.push("{$a} 应 < {$b}，实得 {$o.gist}") unless $o == Less;
+    }
+    ok @violations.elems == 0,
+       'semver §11 示例序列严格升序：alpha < alpha.1 < alpha.beta < beta < beta.2 < beta.11 < rc.1 < 正式版';
+    diag "  {$_}" for @violations;
+
+    # ---- ③ pick-best 必须与输入顺序无关（旧实现这里两次答案不同）----
+    for (<1.0.0-alpha 1.0.0-beta 1.0.0-rc1>, <1.0.0-rc1 1.0.0-beta 1.0.0-alpha>) -> @in {
+        is RakuPM::Version.new.pick-best('*', @in), '1.0.0-rc1',
+           "pick-best 取最高预发布版且与输入顺序无关（输入：{@in.join(' ')}）";
+    }
+    for (<1.0.0 1.0.0-rc1>, <1.0.0-rc1 1.0.0>) -> @in {
+        is RakuPM::Version.new.pick-best('^1.0', @in), '1.0.0',
+           "pick-best 在正式版与 rc 之间选正式版（semver：正式版 > 预发布）";
+    }
+
+    # ---- ④ sort-versions 同理 ----
+    # 期望串刻意让预发布之间也有序：旧实现会把三者判 Same、退化成输入顺序。
+    is RakuPM::Version.new.sort-versions(<1.0.0-rc1 1.0.0 1.0.0-alpha 1.0.0-beta>).join(', '),
+       '1.0.0-alpha, 1.0.0-beta, 1.0.0-rc1, 1.0.0',
+       'sort-versions：预发布按 semver 排在正式版之前，彼此也有序';
+
+    # ---- ⑤ satisfies 侧的一致性：预发布低于同 core 的正式版 ----
+    nok RakuPM::Version.from-string('1.0.0-alpha').satisfies('>= 1.0.0'),
+        '1.0.0-alpha 不满足 >= 1.0.0（semver：它低于 1.0.0）';
+    ok  RakuPM::Version.from-string('1.0.0-alpha').satisfies('>= 1.0.0-alpha'),
+        '1.0.0-alpha 满足 >= 1.0.0-alpha（下界闭）';
+    ok  RakuPM::Version.from-string('1.0.0').satisfies('>= 1.0.0-alpha'),
+        '1.0.0 满足 >= 1.0.0-alpha（正式版高于预发布）';
+}
+
 done-testing;

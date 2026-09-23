@@ -332,11 +332,21 @@ raku-pm uninstall <module> --force            # ignore reverse dependency checks
   Snapshots of the removed versions are deleted too (add `--keep-store` to keep them
   for instant reinstalls).
 - Reverse dependency check: by default, refuses if other packages depend on it. Use `--recursive` to remove dependents, or `--force` to break dependencies.
+- **Exit code (since 0.87.3)**: returns 0 only when something was **actually removed**.
+  All four cases below return **1** with the reason on stderr, so scripts can tell
+  (`raku-pm uninstall X && …` / `set -e`): package not installed, requested version
+  doesn't exist, range matched no installed version, refused because of reverse
+  dependencies. Before the fix all four printed "uninstalled X" and returned 0 —
+  a false success is worse than no message at all.
 
 > Sugar upper bounds follow npm semantics (one bound was computed too loosely and fixed
 > in 0.87.2): `^1.2.3` → `<2.0.0`, `^0.2.3` → `<0.3.0`, `^0.0.3` → `<0.0.4`;
 > `~1.2` and `~1.2.3` → `<1.3.0`, `~1` → `<2.0.0`.
 > The authoritative list is the sugar matrix in `t/version.t` (both bounds asserted).
+
+> Pre-release ordering (0.87.3) follows semver 2.0.0 §11:
+> `1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-beta < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0`.
+> When in doubt, `installed <module>` shows the resulting order.
 
 #### `reinstall`
 

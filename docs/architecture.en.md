@@ -756,6 +756,24 @@ build; the two are complementary.
   `use JSON:ver<1.0.0>` in your code.
 - **Uninstall one version**: `uninstall JSON --version=1.0.0` drops just that version
   and keeps the rest; without `--version` it removes the whole package (all versions).
+- **Pre-release ordering (since 0.87.3)**: follows semver 2.0.0 §11 —
+  `1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-beta < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0`
+  (numeric identifiers sort below alphanumeric ones; numeric identifiers compare
+  numerically rather than lexically; a release outranks any pre-release of the same
+  core; `+build` is ignored). There is **exactly one implementation** of this order:
+  `RakuPM::Version.key` (with `!pre-key` building the pre-release segment key), and
+  `cmp` / `sort-versions` / `pick-best` all go through it. **Do not go back to
+  folding the pre-release into a boolean**: then alpha/beta/rc1 all share one key,
+  `cmp` reports `Same`, and `pick-best` returns an answer that **depends on input
+  order** — no error, no crash, just silently wrong. Measured on the live ecosystem,
+  `Hey` would degrade from the correct `1.0.0-beta.9` to `1.0.0-beta.2`.
+- **Uninstall success is decided, not announced (since 0.87.3)**: `uninstall` goes by
+  what was **actually removed from the CUR** (`Installer.uninstall` returns the list of
+  removed versions). All four "nothing was removed" cases — package not installed,
+  version doesn't exist, range matched nothing, refused because of reverse
+  dependencies — now **error out with exit code 1** instead of printing
+  "uninstalled". Scripts judge by exit code, and a false success is worse than no
+  message at all.
 - **No implicit self-targeting**: `uninstall` never defaults to raku-pm itself —
   write `uninstall RakuPM` explicitly, so a missing argument can't delete your
   package manager.
