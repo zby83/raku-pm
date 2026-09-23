@@ -1330,10 +1330,12 @@ raku -Ilib t/version.t
 
 > **How the suite is scheduled**: `t/` and `xt/` sit in a **single pool** and are dispatched by
 > descending historical wall clock (LPT) — the longest test starts first and short tests fill the
-> gaps it leaves. As a result **tests appear interleaved in the log** (a per-directory summary is
-> printed at the end). The old "per-directory batches by filename" scheme let long tests land at the
-> tail of a batch while only one or two were still running: measured 2.83x with 8 jobs. Timings are
-> cached at `~/.raku-pm/suite-timings.json` and only affect dispatch order.
+> gaps it leaves; the pool is then split across lanes that **run independently** (there is no
+> "wait for the whole layer" barrier — whoever runs dry first picks up the next test). As a result
+> **tests appear interleaved in the log** (a per-directory summary is printed at the end). The old
+> "per-directory batches by filename" scheme let long tests land at the tail of a batch while only
+> one or two were still running: measured 2.83x with 8 jobs. Timings are cached at
+> `~/.raku-pm/suite-timings.json` and only affect dispatch order.
 
 ### Pre-commit hook
 
