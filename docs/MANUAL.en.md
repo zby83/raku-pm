@@ -1308,11 +1308,20 @@ raku tools/run-suite.raku --docs-only
 # Filter by name:
 raku tools/run-suite.raku --filter=native
 
+# Do not print per-test timings / slowest list (for clean CI logs):
+raku tools/run-suite.raku --no-timings
+
 # Single test file:
 raku -Ilib t/version.t
 ```
 
 > **Do NOT use `prove6` for test verdicts** — it false-flags harmless warnings. The only reliable signal is `raku tools/run-suite.raku`.
+
+> **To find out "why the gate is slow", run the full suite and read the timing summary at the end**:
+> by default the script prints each test's wall clock, the 15 slowest, the actual `t/` `xt/` wall
+> clock, the parallel speedup, and the `raku -e ''` startup baseline with its share of the total.
+> The key question is whether every test's time is close to that baseline — if so the bottleneck is
+> process count (merging test files is what helps); only a few outliers are worth optimizing.
 
 ### Pre-commit hook
 

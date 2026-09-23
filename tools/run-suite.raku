@@ -19,9 +19,20 @@
 #   raku tools/run-suite.raku --docs-only      # 只做静态检查 + 文档纪律 + 个人痕迹（秒级）
 #   raku tools/run-suite.raku --precommit      # 预提交门禁：上者 + 编译暂存文件
 #   raku tools/run-suite.raku --filter=native  # 只跑文件名含 native 的
-#   raku tools/run-suite.raku --jobs=4         # 并行度（默认 1 = 串行，见下）
+#   raku tools/run-suite.raku --jobs=4         # 并行度（默认按 CPU 核数、上限 8）
+#   raku tools/run-suite.raku --no-timings     # 不打印每用例耗时与最慢排行
 #
 # 退出码：0 全过 / 1 有失败 / 2 参数错。
+#
+# 【计时：为什么默认就打印】「门禁慢」是个长期抱怨，但"慢在哪"靠感觉是查不出来的：
+# 只有每个用例一行墙钟，才能区分三种完全不同的病因 ——
+#   ① 所有用例都≈同一个数（比如 2s）= 瓶颈是 **raku 进程启动**本身，优化方向是
+#      减少进程数（合并用例 / 复用进程），去抠某个测试的逻辑是白费力气；
+#   ② 少数用例显著高出一截 = 那几个才值得单独优化（通常是网络 / 大量子进程）；
+#   ③ 用例耗时之和远大于墙钟 = 并行在起作用；反过来接近 1x 就要看 jobs / 预热。
+# 故本脚本在结尾打印「最慢 15 个 + 串行合计 + 实际墙钟 + 启动基线占比」。
+# 启动基线（min of 3 次 `raku -e ''`）是关键分母：它把"启动开销"从"测试内容"里
+# 摘出来，否则任何优化都无从判断收益。--no-timings 可关掉（CI 日志想干净时）。
 #
 # 【为什么现在默认并行】此前为躲「并发首编译 lib 触发预编译竞态」而默认串行，但那
 # 等于把多核机当单核用（24 核只跑 1 个）。如今默认按 CPU 核数并行（上限 8），并加两
@@ -47,6 +58,7 @@ my Bool $do-t    = True;
 my Bool $do-xt   = True;
 my Bool $do-docs = True;
 my Bool $do-static = True;               # 具名实参静态检查（秒级，预提交也跑）
+my Bool $do-timings = True;              # 每用例耗时 + 最慢排行（见文件顶注释）
 my Str  $filter  = '';
 my Int  $jobs    = do { my $n = try ($*KERNEL.cpu-cores // 4) // 4; min($n, 8) }; # 默认按 CPU 核数并行，上限 8
 
@@ -65,6 +77,7 @@ while @argv.elems {
     elsif $a eq '--docs-only'   { $do-t  = False; $do-xt = False }
     elsif $a eq '--no-docs'     { $do-docs = False }
     elsif $a eq '--no-static'   { $do-static = False }
+    elsif $a eq '--no-timings'  { $do-timings = False }
     elsif $a eq '--precommit'   { $do-t = False; $do-xt = False; $do-docs = True }
     elsif $a ~~ /^ '--filter=' (.+) $/ { $filter  = ~$0 }
     elsif $a ~~ /^ '--jobs='   (\d+) $/ { $jobs    = +$0 }
@@ -77,6 +90,72 @@ while @argv.elems {
 $jobs max= 1;
 
 # --------------------------------- 小工具 -------------------------------------
+
+# ------------------------------- 计时（见文件顶注释） --------------------------
+my $script-t0 = now;            # 整个脚本的墙钟起点（含静态/文档检查）
+my @timings;                    # 每用例：%( rel, secs, retry )
+my @phase-secs;                 # 每个测试目录的墙钟：%( label, secs )
+my @warm-secs;                  # 预热预编译：%( label, secs )
+
+# 形参收 Real 而不是 Num：`$sum / @real.elems` 这类除法结果是 Rat，写成 Num 会
+# "Type check failed"。同理 `now - $t0` 得到的是 Duration，必须 `.Num` 才有数值
+# （Duration 直接返回会报 "expected Num but got Duration"）。
+sub fmt-secs(Real $s --> Str) { sprintf('%.2f', $s) }
+
+# raku 进程启动基线：min of 3 次 `raku -e ''`。
+# 【为什么是 min 而不是平均】这里要量的是"启动这件事本身的下限"；平均值会被磁盘
+# 抖动 / 首次触碰 exe 拉高，反而看不清地板在哪。取 min = 该机上单次启动的最优值。
+sub startup-baseline(--> Num) {
+    my @s;
+    for ^3 {
+        my $t0 = now;
+        capture([$raku, '-e', '']);
+        @s.push((now - $t0).Num);
+    }
+    @s.min
+}
+
+sub print-timings(--> Nil) {
+    return unless $do-timings;
+    my @real = @timings.grep({ !.<retry> });
+    return unless @real.elems;
+    say "";
+    say "===== 用例耗时（单文件墙钟，含 raku 启动；最慢 15 个） =====";
+    for @real.sort({ -.<secs> }).head(15) -> %t {
+        say sprintf('  %8s  %s', fmt-secs(%t<secs>) ~ 's', %t<rel>);
+    }
+    # 注意这些统计量一律【不加类型约束】：空列表的 `.sum` 返回 Int 0，写成
+    # `my Num $x` 会 "Type check failed … expected Num but got Int (0)"（实测踩过）。
+    my $sum = @real.map(*.<secs>).sum;
+    say "";
+    say "  用例耗时合计（= 若串行跑一遍的下限）: {fmt-secs($sum)}s（{@real.elems} 个用例，"
+      ~ "平均 {fmt-secs($sum / @real.elems)}s）";
+    for @phase-secs -> %p {
+        say "  {sprintf('%-3s', %p<label>)} 实际墙钟: {fmt-secs(%p<secs>)}s";
+    }
+    my $wall = @phase-secs.map(*.<secs>).sum;
+    # 单个用例时"加速比"没有意义（预热/自检占比还很高），别让它误导人。
+    if @real.elems > 1 && $wall > 0 {
+        say "  并行加速比: {sprintf('%.2f', $sum / $wall)}x（用例合计 ÷ 墙钟；"
+          ~ "墙钟含预热/串行复验/自检）";
+    }
+    for @warm-secs -> %w {
+        say "  ↳ 其中 {%w<label>} 预热预编译: {fmt-secs(%w<secs>)}s（已含在墙钟内）";
+    }
+    my $retry-sum = @timings.grep({ .<retry> }).map(*.<secs>).sum;
+    if $retry-sum > 0 {
+        say "  ↳ 其中串行复验: {fmt-secs($retry-sum)}s"
+          ~ "（{@timings.grep({ .<retry> }).elems} 个用例，已含在墙钟内）";
+    }
+    my $base = startup-baseline();
+    my Int $n = @real.elems;
+    say "  raku 启动基线（min of 3 × `raku -e \"\"`）: {fmt-secs($base)}s";
+    say "  → 光启动就占用例合计的 {sprintf('%.0f', 100 * $base * $n / $sum)}%"
+      ~ "（{$n} × {fmt-secs($base)}s = {fmt-secs($base * $n)}s）"
+      ~ "；用例内容本身的净耗时约 {fmt-secs($sum - $base * $n)}s";
+    say "  注：加速比看用例合计 ÷ 墙钟（>1 说明并行确实省时）；若各用例耗时都贴近启动基线，"
+      ~ "瓶颈就是进程数 —— 合并用例文件比优化测试逻辑更有效。";
+}
 sub usage-text(--> Str) {
     q:to/USAGE/;
     raku tools/run-suite.raku — raku-pm 本地全量回归 + 静态检查 + 文档纪律 + 个人痕迹检查
@@ -91,7 +170,8 @@ sub usage-text(--> Str) {
       --no-docs         不做文档纪律校验（个人痕迹检查也随之跳过）
       --no-static       不做具名实参检查（tools/check-named-args.raku）
       --filter=SUBSTR   只跑文件名含 SUBSTR 的用例
-      --jobs=N          t/ 并发度（默认按 CPU 核数、上限 8；设 1 则完全串行）
+      --jobs=N          t/ xt/ 并发度（默认按 CPU 核数、上限 8；设 1 则完全串行）
+      --no-timings      不打印每用例耗时 / 最慢排行 / 启动基线（CI 日志求干净时用）
       -h, --help        本帮助
 
     退出码：0 全过 / 1 有失败 / 2 参数错。
@@ -180,7 +260,11 @@ sub tests-see-worktree(--> Bool) {
 # ------------------------------- 跑一个测试文件 -------------------------------
 sub run-one(IO::Path $f, Bool $strict --> Hash) {
     my $rel = rel-str($f);
+    my $t0 = now;
     my %r = capture(test-args($rel));
+    # 计时覆盖"起进程 → 退出"的整段（含 raku 启动与 precomp 检查）：这正是门禁
+    # 真正付出的代价。别改成只计时测试体内的部分 —— 那会低估到失去意义（见顶注释）。
+    my Num $secs = (now - $t0).Num;
     my $out = %r<out>;
     my $err = %r<err>;
     my $code = %r<code>;
@@ -194,15 +278,17 @@ sub run-one(IO::Path $f, Bool $strict --> Hash) {
         noise => @noise,
         ok    => ($code == 0 && !@noise.elems),
         tail  => $all.lines.tail(25).join("\n"),
+        secs  => $secs,
     )
 }
 
 sub report(%r, Bool $strict --> Nil) {
+    my Str $t = $do-timings ?? '（' ~ fmt-secs(%r<secs>) ~ 's）' !! '';
     if %r<ok> {
-        say "  ok    {%r<rel>}";
+        say "  ok    {%r<rel>}{$t}";
         return;
     }
-    say "  FAIL  {%r<rel>}";
+    say "  FAIL  {%r<rel>}{$t}";
     say "        （退出码 {%r<code>}）" if %r<code> != 0;
     if %r<noise>.elems {
         say "        （喷了生产级警告 ⚠ / [RakuPM]，会搞乱 zef install 日志）：";
@@ -218,12 +304,13 @@ sub report(%r, Bool $strict --> Nil) {
 # 以 $jobs 并发编译，避免后续测试进程并发首跑同一份模块触发 rakudo 预编译竞态
 # （表现为偶发的 ===SORRY!=== Error while compiling 假失败）。RAKUPM_NO_PRECOMP_WARMUP
 # 可跳过（回归/调试用）。
-sub warmup-precomp(Int $jobs --> Nil) {
+sub warmup-precomp(Int $jobs --> Num) {
     my @mods = walk-files($root.add('lib'))
         .grep({ .extension.lc eq 'rakumod' })
         .sort({ .basename });
-    return unless @mods.elems;
+    return 0e0 unless @mods.elems;
     say "  （预热 lib 预编译缓存：{@mods.elems} 个模块，并发 {$jobs}）";
+    my $t0 = now;
     my @queue = @mods.list;
     while @queue.elems {
         my @batch = @queue.splice(0, $jobs);
@@ -233,6 +320,7 @@ sub warmup-precomp(Int $jobs --> Nil) {
             }
         });
     }
+    (now - $t0).Num
 }
 
 sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
@@ -243,12 +331,14 @@ sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
         say "  （没有匹配的用例{$filter.chars ?? "（filter=$filter）" !! ''}）";
         return ().List;
     }
+    my $suite-t0 = now;
 
     # 并发（jobs>1）前先预热共享 lib 的 precomp 缓存：避免多个 raku 子进程同时
     # 首次编译同一份 lib/*.rakumod 触发预编译竞态假失败。单进程串行（jobs==1）
     # 无此风险，跳过预热。RAKUPM_NO_PRECOMP_WARMUP 可强制跳过。
     if $jobs > 1 && !(%*ENV<RAKUPM_NO_PRECOMP_WARMUP> // '').chars {
-        warmup-precomp($jobs);
+        my Num $w = warmup-precomp($jobs);
+        @warm-secs.push(%( label => "{$dir}/", secs => $w )) if $do-timings && $w > 0;
     }
 
     # 统一用「分批 + 每批并发 $jobs 个」跑：jobs==1 时退化为纯串行，jobs>1 时
@@ -258,7 +348,11 @@ sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
     while @queue.elems {
         my @batch = @queue.splice(0, $jobs);
         my @rs = await @batch.map(-> $f { start { run-one($f, $strict) } });
-        for @rs -> %r { report(%r, $strict); @failed.push(%r<rel>) unless %r<ok> }
+        for @rs -> %r {
+            report(%r, $strict);
+            @timings.push(%( rel => %r<rel>, secs => %r<secs>, retry => False )) if $do-timings;
+            @failed.push(%r<rel>) unless %r<ok>;
+        }
     }
 
     # 并发模式下的假失败兜底：把失败的用例【串行复验】一次。并行竞态 / 时序敏感的
@@ -267,6 +361,7 @@ sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
         my @still;
         for @failed -> $rel {
             my %r = run-one($root.add($rel), $strict);
+            @timings.push(%( rel => %r<rel>, secs => %r<secs>, retry => True )) if $do-timings;
             if %r<ok> {
                 say "    ↻ 串行复验通过（疑似并发假失败，已从失败清单剔除）：{$rel}";
             }
@@ -276,6 +371,7 @@ sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
         }
         @failed = @still;
     }
+    @phase-secs.push(%( label => "{$dir}/", secs => (now - $suite-t0).Num )) if $do-timings;
     @failed.List
 }
 
@@ -633,6 +729,8 @@ if $do-docs {
 }
 
 # ---------------------------------- 汇总 --------------------------------------
+print-timings();
+
 say "";
 say "=========================== 汇总 ===========================";
 if @failed.elems {
@@ -643,4 +741,6 @@ if @failed.elems {
     exit 1;
 }
 say "全部通过 ✅（串行判定口径；jobs={$jobs}）";
+my Num $total = (now - $script-t0).Num;
+say "总墙钟：{fmt-secs($total)}s（本次脚本从启动到退出，含静态/文档检查）" if $do-timings;
 exit 0;

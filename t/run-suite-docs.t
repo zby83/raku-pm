@@ -10,7 +10,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 #
 # 注意：只调 --docs-only（不递归跑 t/，否则无限套娃；门禁脚本的子进程只做校验）。
 
-plan 4;
+plan 6;
 
 my $root   = $*PROGRAM.parent.parent;
 my $runner = $root.add('tools/run-suite.raku');
@@ -38,3 +38,17 @@ diag $all if $rc != 0;
 
 is $all.lines.grep({ .trim.starts-with('FAIL') }).elems, 0,
     '文档纪律校验没有 FAIL 项（版本号三处一致 / provides 与 lib 互为全集）';
+
+# 耗时小结的接线断言（同上面 check-shipped-docs 的路子）。
+# 「默认打印每用例耗时 + 最慢排行」是排查"门禁为什么慢"的唯一依据：一旦有人把
+# `print-timings();` 这行删掉/注释掉，计时数据会**静默消失**，编译器不报、
+# 套件照样全绿 —— 而下次再问"为什么慢"时又只能靠猜。故钉住"有【一整行】恰好是
+# 这个调用"（用 .contains 的话，注释掉的那行也能让它为真）。
+my Str $src = $runner.slurp;
+ok $src.lines.grep({ .trim eq 'print-timings();' }).elems == 1,
+   '耗时小结（print-timings）仍作为独立一行被调用';
+
+# 旗标必须同时出现在参数解析与帮助文本里：只在解析里加、忘了写 usage，用户就无从
+# 得知；只在 usage 里写、解析里没有，则 --no-timings 会被当成「未知选项」直接 exit 2。
+ok $src.contains('--no-timings') && $src.contains("'--no-timings'"),
+   '--no-timings 既在帮助文本里、也在参数解析里（两处缺一都是坑）';

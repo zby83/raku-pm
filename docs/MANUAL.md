@@ -1291,11 +1291,19 @@ raku tools/run-suite.raku --docs-only
 # 按名称过滤：
 raku tools/run-suite.raku --filter=native
 
+# 不打印每用例耗时 / 最慢排行（CI 日志求干净时）：
+raku tools/run-suite.raku --no-timings
+
 # 单个测试文件：
 raku -Ilib t/version.t
 ```
 
 > **不要使用 `prove6` 判定测试结果**——它会误报无害的警告。唯一可靠的结果来源是 `raku tools/run-suite.raku`。
+
+> **想知道"门禁为什么慢"就跑一次全量，看结尾的耗时小结**：脚本默认打印每个用例的墙钟、
+> 最慢 15 个排行、`t/` `xt/` 实际墙钟、并行加速比，以及 `raku -e ''` 的启动基线及其占比。
+> 关键判据是「各用例耗时是否都贴近启动基线」——如果都贴在基线上，瓶颈是进程数（合并用例
+> 文件才有用）；只有少数几个明显高出一截，才值得去优化那几个测试的逻辑。
 
 ### Git 预提交钩子
 
