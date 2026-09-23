@@ -1,5 +1,13 @@
 # Changes
 
+## 0.86.1 - 2026-09-23
+- 文档补充（无功能变更）：说明**原生 MD5 不需要用户额外安装 OpenSSL**。
+  `libcrypto` 是**系统库**、不是 raku-pm 的新依赖（META6 没加依赖、zef 也不会装它）；
+  设计是「有就用、没有就自动回退纯 Raku」，两边指纹逐位一致，只是快慢不同。
+  各平台实际情况写进 `MANUAL{,.en}.md` 与 `RakuPM::MD5` 头注释：
+  macOS 系统自带 `libcrypto.dylib`（LibreSSL）、Linux 多数发行版随 curl/git 依赖装好
+  `libcrypto.so.3`、Windows 不保证（开发机上那份实测是 LibreSSL 3.8.2，随某软件带进来）。
+
 ## 0.86.0 - 2026-09-23
 - **MD5 改用原生实现（NativeCall 绑系统 libcrypto），并把「系统命令」那一层删掉**。
   起因：用户提出「CPU 密集还是要系统程序来做」。实测证实：

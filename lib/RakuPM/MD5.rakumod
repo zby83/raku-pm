@@ -22,6 +22,16 @@
 #      （见 RakuPM::Store 的 .files.json）也只在「内容真的变过」时才付这笔钱。
 # RAKUPM_MD5=raku 可强制走纯 Raku（调试 / 与原生路径对照用）。
 #
+# 【要不要额外装 OpenSSL？不用。】libcrypto 是**系统库**，不是 raku-pm 的新依赖 ——
+# META6.json 里没加任何依赖，zef 也不会去装它。设计是「有就用、没有就自动回退纯 Raku」，
+# 两边算出的指纹逐位一致，只是慢一点。各平台实际情况：
+#   · macOS：系统自带 /usr/lib/libcrypto.dylib（Apple 的 LibreSSL）—— 开箱可用；
+#   · Linux：libcrypto.so.3 通常随 openssl 包，绝大多数发行版默认已装
+#     （curl / git / ssh 的依赖链）—— 基本开箱可用；
+#   · Windows：**不保证**。有的机器 system32（或某个软件目录）里有 libcrypto.dll
+#     （本项目开发机实测是 LibreSSL 3.8.2，随某个软件带进来的），全新装机可能没有 ——
+#     那就走纯 Raku + 校验清单旁车兜底（约 1.9s，见 RakuPM::Store）。
+#
 # 【历史】0.85.0 及以前还有一条中间层「≥64KB 的文件走系统 md5 命令」
 # （Windows certutil -hashfile / Linux md5sum / macOS md5 -q）。0.86.0 删掉：
 #   · 原生绑定在 Linux/macOS 上普遍可用、且快得多（0.25s 一次算完全部文件，

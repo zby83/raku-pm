@@ -398,8 +398,10 @@ All query commands are read-only and modify nothing on disk.
 > 11.7s → **2.9s**, ~**1.9s** when the manifest hits. The trade-off, stated plainly: **a
 > modification that also restores the original size *and* mtime is not detected** — for
 > suspected tampering set `RAKUPM_VERIFY_NOCACHE=1` (and `RAKUPM_MD5=raku` to compare against
-> the pure-Raku implementation). `--content` means "content check only, skip
-> install-consistency".
+> the pure-Raku implementation). **No OpenSSL installation is required**: the native path uses
+> the *system* `libcrypto` (bundled on macOS, present on most Linux distros via the curl/git
+> dependency chain, hit-or-miss on Windows) and silently falls back to pure Raku otherwise —
+> same digests, just slower. `--content` means "content check only, skip install-consistency".
 
 **Spec string support:** `search`, `installed`, `store`, `version`, and `fetch` all accept spec strings for version/author filtering:
 
