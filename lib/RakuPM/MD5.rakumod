@@ -139,7 +139,29 @@ sub slurp-bytes(IO::Path $path --> Buf) {
 # 这里曾经写 `$*DISTRO.is-macosx`（Distro 根本没这个方法），Windows 上
 # is-win 为真、elsif 短路，全套测试全绿；一到 Linux 就崩在 Store 的指纹计算上。
 
+# 从系统 md5 命令的【原始字节】里取出十六进制摘要（返回 Str，可能为 ''）。
+# 单独抽出来是为了**可测**：真正的坑在「命令输出的编码随系统区域设置变化」——
+# 直接 `slurp` 会因非法 UTF-8 抛错并被吞掉，静默回退纯 Raku（详见 system-md5 注释）。
+# 这里固定成：按 latin-1 解码（字节↔字符一一对应，非 UTF-8 字节也不抛错）→ 再按平台
+# 取摘要。测试可用任意字节序列构造，不依赖本机装没装 certutil。
+sub parse-md5-bytes(Blob $raw, Str $os = '' --> Str) is export {
+    my Str $text = ($raw.defined && $raw.elems) ?? $raw.decode('latin-1') !! '';
+    parse-md5-output($text, $os).trim.lc
+}
+
 # 用系统 md5 命令算文件指纹；失败/格式不对返回 ''。
+#
+# 【0.84.3 修复：输出必须按字节读（:bin），不能直接 slurp】
+# 系统命令的 stdout 编码取决于系统区域设置，**不一定是 UTF-8**。实测中文 Windows 上
+# `certutil -hashfile x MD5` 输出的是 GBK：
+#     b'MD5 \xb5\xc4 C:\\...\\licenses.json \xb9\xfe\xcf\xa3:\r\n92a17166...'
+# 而 `$proc.out.slurp(:close)` 默认按 UTF-8 解码，遇到 0xb5 直接抛 "Malformed UTF-8"，
+# 被下面的 `try` 吞掉 → $out 变成 '' → 解析失败 → **静默回退纯 Raku**。
+# 后果：中文 Windows 上「≥64KB 文件走系统命令」这条加速路径**从未生效**，而且每个
+# 大文件都白起一次 certutil（0.25s）再跑一遍慢速纯 Raku（331KB 实测 2.07s），比
+# 直接用纯 Raku 还慢（合计 2.5s）。store 内容校验因此多花好几秒。
+# 改为 :bin 读字节、按 latin-1 解码（字节↔字符一一对应，非 UTF-8 字节也不会抛错）——
+# 说明文字变乱码无所谓，我们只要从行里取 ASCII 十六进制摘要。
 sub system-md5(IO::Path $path --> Str) {
     # 只探测一次：一次调用里平台不会变，旧实现分两处各判一次。
     my $os = os-key();
@@ -148,14 +170,18 @@ sub system-md5(IO::Path $path --> Str) {
 
     my $proc = try { run(@cmd, :out, :err) };
     return '' unless $proc ~~ Proc;
-    my $out = try { $proc.out.slurp(:close) } // '';
-    try { $proc.err.slurp(:close) };
+    # 见上方注释：按字节读，别让非 UTF-8 的输出把整条系统命令路径打回纯 Raku。
+    my $raw = try { $proc.out.slurp(:close, :bin) } // Buf.new;
+    try { $proc.err.slurp(:close, :bin) };   # 同样按字节 drain（stderr 也可能是本地编码）
     my $code = try { $proc.exitcode } // -1;
     return '' unless $code == 0;
 
     # 输出格式各平台不同（certutil 第二行 / md5 -q 第一行 / md5sum 第一个词），
-    # 由 Platform.parse-md5-output 按平台取 —— 那边可被遮蔽测试覆盖。
-    my $hex = parse-md5-output($out, $os).trim.lc;
+    # 由 Platform.parse-md5-output 按平台取 —— 那边可被遮蔽测试覆盖；编码处理在
+    # parse-md5-bytes 里（也可单测）。
+    # 外面包 try：解析环节出任何意外都只意味着「这条系统命令这次不可用」，
+    # 必须回退纯 Raku，而不是把异常抛给 Store 的指纹计算（verify 不该因此崩）。
+    my $hex = try { parse-md5-bytes($raw, $os) } // '';
     return '' unless $hex ~~ /^ <[0..9 a..f]> ** 32 $/;
     $hex
 }

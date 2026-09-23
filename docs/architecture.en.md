@@ -144,6 +144,27 @@ new cache format, invalidation logic and migration of old caches, and buys about
 **evaluated and not done**: complexity traded for time, which conflicts with the
 "bicycle, not motorbike" principle.
 
+### Another hotspot: `verify`'s content check (0.84.3 measurement + fix)
+
+Measuring the rest of the commands the same way, `verify` is the next hotspot: of its 19.3s,
+**17.6s goes into per-file MD5** (33 installed entries / 296 files / 2.1 MB). One of its
+optimisations — "files ≥64KB go to the system md5 command" — **silently stopped working on
+Chinese Windows**: `certutil -hashfile x MD5` prints **GBK** (`MD5 \xb5\xc4 … 哈希:`), and
+`$proc.out.slurp(:close)` decodes as UTF-8, throws "Malformed UTF-8", and has that error
+swallowed by the surrounding `try` → empty output → fall back to pure Raku. So **every big
+file paid for a doomed certutil run (0.25s) plus the slow pure-Raku hash (331KB measured at
+2.07s)** — 2.5s total, *slower* than pure Raku alone. The fix: read bytes
+(`slurp(:close, :bin)`) and decode as latin-1 (byte↔char one-to-one, non-UTF-8 bytes cannot
+throw), extracted into the testable `RakuPM::MD5.parse-md5-bytes`. Measured: a 331KB file
+went 2.5s → **0.25s**; whole-store md5 17.6s → **10.7s**; `verify` 19.3s → **13.5s**, with
+both paths (system command / pure Raku) producing identical digests.
+
+**Parallelism: measured useless, recorded so nobody retries it.** Splitting 296 files across
+8 threads buys only **1.1x** (19.8s → 17.5s, results bit-identical to serial) — **pure-Raku
+hashing does not truly parallelise on MoarVM**. (Contrast: parsing the index JSONs in
+parallel *does* help (4.32s → 3.31s) because that path involves IO.) So the remaining 10.7s
+is the intrinsic cost of pure-Raku MD5 at roughly **0.16 MB/s**; concurrency will not save it.
+
 ### Evaluated and **not** done: splitting / lazifying the heavy `RakuPM::Client` graph
 
 The idea: keep read-only commands (`list` / `installed` / `which` / `env` / `lock` /

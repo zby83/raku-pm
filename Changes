@@ -1,5 +1,28 @@
 # Changes
 
+## 0.84.3 - 2026-09-23
+- **性能修复：中文 Windows 上「大文件走系统 md5」这条加速路径静默失效**（`verify` 19.3s → 13.5s）。
+  `certutil -hashfile x MD5` 在中文 Windows 上输出的是 **GBK**（实测原始字节：
+  `MD5 \xb5\xc4 C:\…\licenses.json \xb9\xfe\xcf\xa3:`），而 `$proc.out.slurp(:close)`
+  默认按 UTF-8 解码 → 抛 "Malformed UTF-8" → 被外层 `try` 吞掉 → 返回空 →
+  **静默回退纯 Raku**。后果：每个 ≥64KB 的文件都白起一次 certutil（0.25s）再跑一遍
+  慢速纯 Raku（331KB 实测 2.07s），合计 2.5s —— 比直接用纯 Raku 还慢。
+  修法：按字节读（`slurp(:close, :bin)`）+ latin-1 解码（字节↔字符一一对应，
+  非 UTF-8 字节不会抛错），抽成可单测的 `RakuPM::MD5.parse-md5-bytes(Blob, $os)`；
+  `system-md5` 外层仍包 `try` 兜底（解析出意外只意味着「这次系统命令不可用」，
+  回退纯 Raku，绝不把异常抛给 Store 的指纹计算）。
+  实测：331KB 文件 `md5-file` 2.5s → **0.25s**；store 全量 md5 17.6s → **10.7s**
+  （平均 59.5 → 36.1ms/文件，>300ms 的慢文件清零）；`raku-pm verify` 19.3s → **13.5s**；
+  两条路径（系统命令 / 纯 Raku）哈希值一致。
+- `t/md5.t` 新增场景：用 latin-1 造出真实的 GBK 字节（`chr(0xB5)` 等）断言
+  `parse-md5-bytes` 仍能解析出摘要。**原有的用例抓不到这个坑**——它只断言「不抛异常 +
+  结果一致」，而静默回退恰好两条都满足。已做变异验证（把 latin-1 改回 utf-8 → 必红）。
+- **记档（实测否定的方向）**：**并行算 store 指纹没有收益**——8 线程只有 1.1x
+  （19.8s → 17.5s，结果与串行逐位一致）。纯 Raku 的哈希计算在 MoarVM 上不能真并行
+  （对照：并行解析索引 JSON 有效，4.32s → 3.31s，因为那条含 IO）。剩下的 10.7s 是
+  纯 Raku MD5 约 0.16 MB/s 的固有成本，加并发救不了。
+- `architecture{,.en}.md` 性能章节新增「又一处：`verify` 的内容校验」小节。
+
 ## 0.84.2 - 2026-09-23
 - **性能修复：索引缓存被重复解析一遍**（`search` / `info` 等查询命令快约 4.3s，约 −36%）。
   `Ecosystem.!read-fetched-at` 原先 `slurp + from-json` **整个索引缓存**，只为读一个

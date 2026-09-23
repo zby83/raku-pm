@@ -65,4 +65,43 @@ is md5-hex('raku-pm' x 40), md5-hex('raku-pm' x 40), '同输入两次结果稳�
     }
 }
 
+# ---- 系统命令输出的编码：中文 Windows 的 certutil 输出不是 UTF-8（0.84.3 回归）----
+#
+# 实测（本机中文 Windows）`certutil -hashfile x MD5` 的 stdout 是 **GBK**：
+#     b'MD5 \xb5\xc4 C:\\...\\licenses.json \xb9\xfe\xcf\xa3:\r\n92a17166...'
+# 而 `$proc.out.slurp(:close)` 默认按 UTF-8 解码 → 抛 "Malformed UTF-8" → 被 try 吞掉
+# → 返回空 → **静默回退纯 Raku**。后果：中文 Windows 上「≥64KB 文件走系统命令」这条
+# 加速路径**从未生效**，每个大文件还白起一次 certutil（331KB：2.5s vs 修复后 0.25s）。
+# 修法 = 按字节读 + latin-1 解码（`RakuPM::MD5.parse-md5-bytes`）。
+#
+# 上面那个场景抓不到这个坑：它只断言「不抛异常 + 结果一致」，而静默回退恰好两条都满足。
+{
+    my Str $hex  = '92a17166687756544c40d9d622ad99ba';
+    # 用 latin-1 编码造出真实的 GBK 字节（0xB5 0xC4 =「的」，0xB9 0xFE 0xCF 0xA3 =「哈希」）
+    my Str $fake = 'MD5 ' ~ chr(0xB5) ~ chr(0xC4) ~ ' C:\\x\\licenses.json '
+                 ~ chr(0xB9) ~ chr(0xFE) ~ chr(0xCF) ~ chr(0xA3) ~ ":\r\n"
+                 ~ $hex ~ "\r\n"
+                 ~ 'CertUtil: -hashfile ' ~ chr(0xC3) ~ chr(0xFC) ~ chr(0xC1) ~ chr(0xEE) ~ "\r\n";
+    my Blob $raw = $fake.encode('latin-1');
+
+    # 前提：这段字节确实「不是合法 UTF-8」（否则这条测试就没在测那个坑）
+    my Bool $utf8-ok = True;
+    { $raw.decode('utf-8'); CATCH { default { $utf8-ok = False } } }
+    ok (!$utf8-ok) || ($raw.decode('utf-8') ne $raw.decode('latin-1')),
+       '前提：模拟的 certutil 输出不是合法 UTF-8（解码会失败或产生替换字符）';
+
+    is parse-md5-bytes($raw, 'win32'), $hex,
+       'certutil 的非 UTF-8 输出仍能解析出 MD5（0.84.3 前会静默回退纯 Raku）';
+
+    # md5sum / md5 -q 形态：文件名也可能带非 UTF-8 字节
+    my Blob $raw2 = ($hex ~ '  ' ~ chr(0xB5) ~ chr(0xC4) ~ ".tar.gz\n").encode('latin-1');
+    is parse-md5-bytes($raw2, 'linux'),  $hex, 'md5sum 形态同样不受编码影响';
+    # md5 -q 的输出是【纯 hex 一行】（不带文件名）
+    my Blob $raw3 = ($hex ~ "\n").encode('latin-1');
+    is parse-md5-bytes($raw3, 'darwin'), $hex, 'md5 -q 形态（纯 hex 一行）同样不受编码影响';
+
+    # 空输入 / 垃圾输入不能炸（system-md5 靠 '' 判定「系统命令不可用」并回退）
+    is parse-md5-bytes(Buf.new, 'win32'), '', '空输出返回空串（触发回退，不炸）';
+}
+
 done-testing;
