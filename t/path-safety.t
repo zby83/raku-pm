@@ -26,7 +26,7 @@ use JSON::Fast;
 # 安装链根本没走到拼路径那一步（比如 META6 没被识别），否定断言照样通过。
 # 所以先断言"合法名字**确实**装成了"，后面的否定断言才有意义。
 
-plan 69;
+plan 85;
 
 my $root = $*TMPDIR.add("rakupm-path-safety-{$*PID}");
 LEAVE { rm-tree($root) if $root.defined && $root.e }
@@ -43,6 +43,10 @@ sub client(IO::Path $target) {
 
 # 造一个最小发行版目录（name/version 原样写进 META6.json，不做任何转义）
 sub make-dist(IO::Path $parent, Str $dir-name, Str $name, Str $version --> IO::Path) {
+    # 【注意】发行版的**内容**是与 $name 无关的固定模块（lib/Legit/Mod.rakumod）：
+    # 只把 $name / $version 写进 META6。这是刻意的 —— 负控用例会传 `../../evil`
+    # 这类名字，若拿它去拼磁盘路径，造测试数据这一步自己就穿越了。
+    # 代价：写断言时不能想当然按 $name 推路径（我踩过），要按这里的实际内容推。
     my $d = $parent.add($dir-name);
     mkdir-p($d.add('lib'));
     $d.add('META6.json').spurt: to-json(
@@ -134,6 +138,45 @@ sub quiet(&code) {
     }
 }
 
+# ---- 归一（编码）侧：Windows 保留字符 → 百分号编码，而不是拒绝 ----
+#
+# 【为什么既不是"接受原样"也不是"拒绝"】`* ? " < > |` 不含路径分隔符、也不含
+# `.`/`..`，**拼不出目标之外的路径**，所以没有安全含义；它们唯一的后果是
+# 「这个文件名 Windows 建不出来」。旧行为把它们原样放进路径 → Windows 上报
+# `Invalid argument`（重试 3 次后回滚，报错完全看不出真因）、其它平台则造出一个
+# 名字就是 `*` 的垃圾文件（还会被 shell 的 glob 展开）。0.87.4 起按百分号编码归一。
+{
+    my %encode =
+        '*' => '%2A', '?' => '%3F', '"' => '%22',
+        '<' => '%3C', '>' => '%3E', '|' => '%7C', '%' => '%25';
+    for %encode.kv -> $in, $want {
+        is path-component($in), $want,
+           "Windows 保留字符「{$in}」编码成「{$want}」（不拒绝，理由见上）";
+    }
+    is path-component('1.0*'),  '1.0%2A',    '版本占位符 1.0* → 1.0%2A';
+    is path-component('v<1>'),  'v%3C1%3E',  'v<1> → v%3C1%3E';
+    is path-component('a?b|c'), 'a%3Fb%7Cc', '多个保留字符逐个编码';
+
+    # ★ 单射性：编码必须**一一对应**，否则两个不同分量会撞进同一个目录 ——
+    #   那正是"静默清理"最危险的地方（也是这里选编码而非替换成 `_` 的原因）。
+    #   · `%` 一起编码是为这条服务的：字面量 "%2A" 必须与"编码后的 *"落在不同目录；
+    #   · 输入里**必须带上 `_` 类样本**：若有人把 `*` 换成 `_` 这类"好看"的替换，
+    #     就会与真实存在的 `_` 撞车 —— 没有这些样本，那种错误实现是抓不到的。
+    my @in = '*', '%2A', '%', '?', '%3F', 'a*', 'a%2A', 'a%25', 'A*B',
+             '_', 'a_', 'A_B';
+    my %out;
+    my @collide;
+    for @in -> $i {
+        my $o = path-component($i);
+        if %out{$o}:exists { @collide.push("{$i} 与 {%out{$o}} 都 → {$o}") }
+        else { %out{$o} = $i }
+    }
+    is @collide.join('; '), '', '单射性：上述 12 个不同输入没有任何一对撞车（含 `_` 类样本）';
+    is %out.elems, @in.elems, '输出个数 == 输入个数（编码没有把两个输入合并成一个）';
+    isnt path-component('*'), path-component('%2A'),
+         '「*」与字面量「%2A」映射到不同结果（这就是 % 必须一起编码的原因）';
+}
+
 # ---- assert-under：containment 第二道防线 ----
 {
     my $base = $root.add('contain');
@@ -184,6 +227,37 @@ sub snapshot(IO::Path $d --> List) {
        '正控：内容确实落进了 <target>/store/<name>/<version>（证明安装链走到了拼路径那一步）';
     is-deeply snapshot($case), $before.sort.List,
        '正控：只有预期的目录，父目录无额外条目';
+}
+
+# ---- 真实生态形态：版本号是占位符 `*`（109 条）必须装得成 ----
+#
+# 实测（全量索引 25117 条）：version 恰为 `*` 的有 **109 个发行版**
+# （Add / Algorithm::Viterbi / Apache::LogFormat…）。它们的 source-url 本身是好的
+# （URL 里是 `%2A` 编码），坏的只有本地路径 —— 所以这里必须**端到端**钉住
+# 「装得成 + 落在编码后的目录名里」，只测净化函数证明不了这一层。
+{
+    my $case = $work.add('winstar');
+    my $tgt  = $case.add('tgt');
+    mkdir-p($tgt);
+    my $dist = make-dist($case, 'src', 'WinStar', '*');
+
+    my ($died, $msg) = try-catch({
+        quiet({ client($tgt).install-from-dir($dist, :no-build, :no-test) })
+    });
+    ok !$died,
+       '版本号是占位符 `*` 的发行版装得成（修复前在 Windows 上报 Invalid argument）'
+       ~ ($died ?? "（失败：{$msg.lines.head}）" !! '');
+    # 用 .d 兜一下：装失败时 store 不存在，直接 .dir 会抛异常而不是给出一条红。
+    is ($tgt.add('store/WinStar').d
+            ?? $tgt.add('store/WinStar').dir.map(*.basename).sort.join(',')
+            !! '(无)'), '%2A',
+       '它落在编码后的目录 store/WinStar/%2A 下，且 store 里没有别的版本目录';
+    # 内容检查用 `lib/` + `META.json`（不是某个具体模块文件）：make-dist 的发行版内容
+    # 是【固定】的 lib/Legit/Mod.rakumod（见 helper 注释），写死具体路径会把测试
+    # 和 helper 的内部细节绑死 —— 我第一版就是这么写错的。
+    ok $tgt.add('store/WinStar/%2A/lib').d
+       && $tgt.add('store/WinStar/%2A/META.json').e,
+       '发行版内容确实落进了那个编码目录（lib/ + META.json 都在，不是只建了个空壳）';
 }
 
 # ---- 负控：恶意 name / version 一律被拒，且【具体逃逸落点】不存在 ----

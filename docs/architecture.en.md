@@ -710,10 +710,25 @@ target — "publish one package, write files anywhere on the user's machine".
 **The invariant (do not route around it):**
 
 1. Anything that joins a foreign string into a path must first pass it through
-   **`RakuPM::Fs.path-component`** — the project's **single** sanitiser (rejects `/`,
-   `\`, exactly `.`/`..`, control characters, trailing dots; maps `::` and a lone `:`
-   to `-`). It **dies** on illegal input: silently rewriting `../x` to `x` would make
-   unrelated distributions collide in the same directory — worse than refusing.
+   **`RakuPM::Fs.path-component`** — the project's **single** sanitiser. Internally it
+   splits input into **two families that are deliberately handled differently**
+   (the line was drawn explicitly in 0.87.4 — do not conflate them):
+   - **Traversal family** (`/`, `\`, exactly `.` / `..`, control characters, trailing
+     dots) → **`die` outright**. They either escape the target directory or make two
+     distinct names land in the same place. Silently rewriting `../x` to `x` would make
+     unrelated distributions collide in one directory — worse than refusing.
+   - **Windows-reserved family** (`*` `?` `"` `<` `>` `|`) → **percent-encode**
+     (`*` → `%2A` … with `%` itself encoded as `%25` so the mapping stays
+     **injective**). These cannot escape the target; they merely make the filename
+     illegal on Windows. The old behaviour produced `Invalid argument` on Windows
+     (retried 3×, then rolled back, with an error that revealed nothing) and a file
+     literally named `*` elsewhere (which a shell will glob-expand). Measured on the
+     live index, the affected entries are the **109** whose `version` is the `*`
+     placeholder (`?` `"` `<` `>` `|` `%` occur 0 times) — encoding makes them
+     **installable on Windows too** (verified end-to-end: `use` works afterwards).
+     Why not "replace with `_`": that collides with the real `_`; injectivity is the
+     one hard constraint here.
+   - `::` and a lone `:` map to `-` (the latter is the Windows ADS separator).
 2. Before writing to disk, assert containment with **`RakuPM::Fs.assert-under`**.
    That is the second line of defence: entry points multiply as the code evolves, and
    any one that forgets the sanitiser turns into a loud error instead of a silent

@@ -26,7 +26,7 @@
 | 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1248 / 162 / 751 |
 | 事务 / 世代回滚 / 账本 | `Installer::Generations` + `Ledger` | 141 / 152 |
 | **`provides` / 模块 ↔ 磁盘（幽灵安装）** | `Distribution`：`@MODULE-EXTS`（扩展名唯一口径）→ `scan-provides` / `provides-with-paths` / `provides-from-disk`；护栏在 `Store.put`；历史条目由 `verify`/`doctor` 第 ⑥ 段查 | — |
-| **路径拼装 / 内容寻址 store / 路径安全** | `Fs`（唯一净化入口 `path-component` + `assert-under`）+ `Store` | 192 / 596 |
+| **路径拼装 / 内容寻址 store / 路径安全** | `Fs`（唯一净化入口 `path-component`：穿越类 **die** / Windows 保留类 **百分号编码**；`assert-under` 第二道防线）+ `Store` | 224 / 596 |
 | 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 511 |
 | **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1415 |
 | **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1600 |
