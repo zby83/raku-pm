@@ -70,4 +70,31 @@ is  $inst.installed-versions('JSON').join(', '), '1.0.0',
    '--keep-store+<1.0：账本只留 1.0.0';
 ok  $store.has('JSON', '0.9.0'), '--keep-store+<1.0：0.9.0 的 store 快照保留（供秒级重装）';
 
+# ---- ~1.2：锁 minor（0.87.2 修的「上界算宽」bug 的**用户可见面**）----
+#
+# 本文件开头的注释一直声称覆盖 `~1.2`，实际只测了 `^1.0` —— 而 bug 恰在 `~1.2` 这类
+# 两段写法上：旧实现把 `1.2` 数成「1 段」（`comb('.')` 数的是分隔符），于是展开成
+# `<2.0.0`，一次范围卸载会把 1.3.0 / 1.9.0 也一起卸掉。下面这组版本正是为区分
+# 「锁 minor（正确）」与「放到 2.0.0（错误）」而挑的：上界再算宽，第二条断言必红。
+{
+    my $t2 = $tmp.add('tilde');
+    my $s2 = RakuPM::Store.new(:root($t2.add('store')));
+    my $i2 = RakuPM::Installer.new(:target($t2), :store($s2));
+
+    for <1.2.0 1.2.9 1.3.0 1.9.0> -> $v {
+        $s2.put(json-dist($v), $src);
+        $i2.install(json-dist($v));
+    }
+    is $i2.installed-versions('JSON').join(', '), '1.2.0, 1.2.9, 1.3.0, 1.9.0',
+       '前提：~1.2 用例装好四个版本';
+
+    $i2.uninstall('JSON', version => '~1.2');
+    is $i2.installed-versions('JSON').join(', '), '1.3.0, 1.9.0',
+       '~1.2 只卸 1.2.x（锁 minor）；上界若算成 <2.0.0 会连 1.3.0/1.9.0 一起卸';
+    nok $s2.has('JSON', '1.2.0'), '~1.2：1.2.0 的 store 快照被清';
+    nok $s2.has('JSON', '1.2.9'), '~1.2：1.2.9 的 store 快照被清';
+    ok  $s2.has('JSON', '1.3.0') && $s2.has('JSON', '1.9.0'),
+        '~1.2：1.3.0/1.9.0 快照保留（上界算宽就会把它们一并清掉）';
+}
+
 done-testing;

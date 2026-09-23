@@ -118,10 +118,36 @@ method expand-sugar(Str $c is copy --> Str) {
     $c
 }
 
-# caret 上界：左起第一个非零位 +1、其余清零；全零则按「最后指定的位」+1。
+# 用户在糖语法里写了几段版本：`1` → 1；`1.2` → 2；`1.2.3` → 3。
+#
+# 【0.87.2 修的坑，别再改回 comb】原实现写的是 `.comb('.').elems`，注释还写着
+# 「用户给了几位」—— 但 `comb` 返回的是**匹配到的分隔符本身**，不是被分隔的段：
+#   '1'     .comb('.') → ()      elems=0   （应为 1）
+#   '1.2'   .comb('.') → (.)     elems=1   （应为 2）
+#   '1.2.3' .comb('.') → (. .)   elems=2   （应为 3）
+# 整整差一位，于是「按最后指定的位 +1」那类分支全部错位，表现为**约束过宽**
+# （比写严了危险得多：用户以为锁住了 minor，实际放进来了整个大版本）：
+#   ~1.2   → <2.0.0（应 <1.3.0）  ← 最常见的两段写法，全错
+#   ~0.1   → <1.0.0（应 <0.2.0）
+#   ^0.0   → <1.0.0（应 <0.1.0）
+#   ^0.0.0 → <0.1.0（应 <0.0.1）
+# 注意 `~1.2.3` 与 `^1` 当年「看起来是对的」纯属歪打正着（差一位后恰好落进正确分支），
+# 所以只测这两种形态的断言抓不到这个 bug —— 见 t/version.t 的糖语法矩阵（两侧都断言）。
+# 用 `split` 数段数才不歧义（尾部空段保留，`:skip-empty` 不需要）。
+method !spec-parts(Str $v --> Int) {
+    my $t = $v.subst(/^ <[vV]> /, '').trim;
+    return 0 unless $t.chars;
+    $t.split('.').elems
+}
+
+# caret 上界（npm 语义：允许「不改变最左非零位」的升级）
+#   有 major(>0) → major+1.0.0          例：^1.2.3 → 2.0.0
+#   否则有 minor(>0) → 0.(minor+1).0    例：^0.2.3 → 0.3.0
+#   否则有 patch(>0) → 0.0.(patch+1)    例：^0.0.3 → 0.0.4
+#   全零 → 按【用户写了几段】+1          ^0 → 1.0.0；^0.0 → 0.1.0；^0.0.0 → 0.0.1
 method !caret-upper(Str $v --> Str) {
     my $p = RakuPM::Version.from-string($v);
-    my $n = ($v.subst(/^<[vV]>/, '')).trim.comb('.').elems;  # 用户给了几位：1 / 2 / 3
+    my $n = self!spec-parts($v);
     return "{$p.major + 1}.0.0" if $p.major > 0;
     return "0.{$p.minor + 1}.0" if $p.minor > 0;
     return "0.0.{$p.patch + 1}" if $p.patch > 0;
@@ -129,10 +155,12 @@ method !caret-upper(Str $v --> Str) {
     return $n >= 3 ?? "0.0.1" !! ($n == 2 ?? "0.1.0" !! "1.0.0");
 }
 
-# tilde 上界：给了 minor（>= 2 位）就锁 minor（+1、patch 归零）；只给 major 就锁 major（+1）。
+# tilde 上界（npm 语义：允许 patch 级升级；只写 major 时退化成允许 minor 级升级）
+#   给了 minor（>= 2 段）→ major.(minor+1).0    例：~1.2.3 → 1.3.0；~1.2 → 1.3.0
+#   只给 major（1 段）  → (major+1).0.0         例：~1 → 2.0.0
 method !tilde-upper(Str $v --> Str) {
     my $p = RakuPM::Version.from-string($v);
-    my $n = ($v.subst(/^<[vV]>/, '')).trim.comb('.').elems;
+    my $n = self!spec-parts($v);
     return "{$p.major}.{$p.minor + 1}.0" if $n >= 2;
     "{$p.major + 1}.0.0"
 }

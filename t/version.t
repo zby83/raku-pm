@@ -98,21 +98,44 @@ is RakuPM::Version.new.pick-best("0.2+", <0.1 0.2 0.3>), "0.3",
 }
 
 # ===== ^ / ~ 糖语法与范围（uninstall --version 范围卸载）=====
-ok RakuPM::Version.from-string("1.5.0").satisfies("^1.0"),  '^1.0 兼容区间：含 1.5.0';
-ok RakuPM::Version.from-string("1.0.0").satisfies("^1.0"),  '^1.0 含下界 1.0.0';
-nok RakuPM::Version.from-string("2.0.0").satisfies("^1.0"), '^1.0 不含 2.0.0（上界开）';
-nok RakuPM::Version.from-string("0.9.0").satisfies("^1.0"), '^1.0 不含 0.9.0';
-ok RakuPM::Version.from-string("0.2.5").satisfies("^0.2.3"), '^0.2.3 锁 minor：含 0.2.5';
-nok RakuPM::Version.from-string("0.3.0").satisfies("^0.2.3"), '^0.2.3 不含 0.3.0';
-ok RakuPM::Version.from-string("0.0.3").satisfies("^0.0.3"), '^0.0.3 锁 patch：含 0.0.3';
-nok RakuPM::Version.from-string("0.0.4").satisfies("^0.0.3"), '^0.0.3 不含 0.0.4（上界开）';
+#
+# 【为什么这里必须两侧都断言，而且要对展开串逐字断言】0.87.2 修掉的是一个
+# 「**约束过宽**」类 bug：旧实现用 `.comb('.').elems` 数「用户写了几段」，
+# 而 `comb` 返回的是**匹配到的分隔符本身**（'1.2'.comb('.') → 1 个元素，
+# 而段数是 2）—— 整整差一位，于是「按最后指定的位 +1」的分支全部错位：
+#   ~1.2 → <2.0.0（应 <1.3.0）   ^0.0 → <1.0.0（应 <0.1.0）   ^0.0.0 → <0.1.0（应 <0.0.1）
+# 当时这里对 `~1.2` **只有正面断言**（"含 1.2.5"）—— 上界放宽到 2.0.0 之后它照样为真，
+# 于是整个 bug 在套件里隐形。教训：放宽类 bug 只能靠**负面断言**（"不含 1.3.0"）
+# 与**展开串逐字断言**抓住，正面断言再多也没用。
 
-ok RakuPM::Version.from-string("1.2.3").satisfies("~1.2.3"), '~1.2.3 含下界';
-ok RakuPM::Version.from-string("1.2.9").satisfies("~1.2.3"), '~1.2.3 含 1.2.9';
-nok RakuPM::Version.from-string("1.3.0").satisfies("~1.2.3"), '~1.2.3 不含 1.3.0';
-ok RakuPM::Version.from-string("1.2.5").satisfies("~1.2"),   '~1.2 含 1.2.5';
-ok RakuPM::Version.from-string("1.5.0").satisfies("~1"),     '~1 锁 major：含 1.5.0';
-nok RakuPM::Version.from-string("2.0.0").satisfies("~1"),     '~1 不含 2.0.0';
+# 矩阵：约束 → 精确展开串 / 应含（下界侧） / 应不含（上界侧）
+# 展开串末尾那个 `>` 是 expand-sugar 的既有格式（`">= $0, <" ~ upper ~ ">"`），
+# parse-constraint-part 靠「取开头数字」把它吃掉，不影响语义 —— 别顺手"美化"掉它。
+my @sugar =
+    ('^1.2.3', '>= 1.2.3, <2.0.0>', '1.9.9',  '2.0.0'),
+    ('^0.2.3', '>= 0.2.3, <0.3.0>', '0.2.9',  '0.3.0'),
+    ('^0.0.3', '>= 0.0.3, <0.0.4>', '0.0.3',  '0.0.4'),
+    ('^1',     '>= 1, <2.0.0>',     '1.9.9',  '2.0.0'),
+    ('^0',     '>= 0, <1.0.0>',     '0.9.9',  '1.0.0'),
+    ('^0.0',   '>= 0.0, <0.1.0>',   '0.0.9',  '0.1.0'),   # 修复前是 <1.0.0
+    ('^0.0.0', '>= 0.0.0, <0.0.1>', '0.0.0',  '0.0.1'),   # 修复前是 <0.1.0
+    ('~1.2.3', '>= 1.2.3, <1.3.0>', '1.2.9',  '1.3.0'),
+    ('~1.2',   '>= 1.2, <1.3.0>',   '1.2.9',  '1.3.0'),   # 修复前是 <2.0.0（最常见的两段写法）
+    ('~1',     '>= 1, <2.0.0>',     '1.9.9',  '2.0.0'),
+    ('~0.1',   '>= 0.1, <0.2.0>',   '0.1.9',  '0.2.0'),   # 修复前是 <1.0.0
+    ('~0.0',   '>= 0.0, <0.1.0>',   '0.0.9',  '0.1.0'),   # 修复前是 <1.0.0
+    ;
+for @sugar -> ($c, $expanded, $yes, $no) {
+    is RakuPM::Version.new.expand-sugar($c), $expanded,
+       "expand-sugar 逐字展开：{$c} → {$expanded}";
+    ok RakuPM::Version.from-string($yes).satisfies($c), "{$c} 含 {$yes}";
+    nok RakuPM::Version.from-string($no).satisfies($c), "{$c} 不含 {$no}（上界开）";
+}
+
+# 下界含（闭）、上界不含（开）这条性质单独钉一下（与上面的矩阵互为印证）
+ok RakuPM::Version.from-string("1.0.0").satisfies("^1.0"),  '^1.0 含下界 1.0.0（下界闭）';
+nok RakuPM::Version.from-string("0.9.0").satisfies("^1.0"), '^1.0 不含 0.9.0';
+ok RakuPM::Version.from-string("1.2.3").satisfies("~1.2.3"), '~1.2.3 含下界（下界闭）';
 
 # 区间 / 范围（卸载一批）
 ok RakuPM::Version.from-string("0.9.0").satisfies("<1.0"),       '<1.0 含 0.9.0';

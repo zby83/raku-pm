@@ -325,10 +325,18 @@ raku-pm uninstall <module> --force            # ignore reverse dependency checks
 
 **Behavior:**
 - Without `--version`: removes all versions from `site/`, the ledger, and the lockfile; deletes associated `store/` snapshots.
-- With `--version=X`: uses exact semver match; removes only that version; store snapshot deleted.
+- With `--version=X`: `X` is either an **exact version** (removes only that one) or a
+  **semver constraint string** — removing every matching version at once: ranges like
+  `<1.0` / `>=1.0, <2.0`, the wildcard `*`, at-least `0.2+`, and the npm-style sugar
+  `^1.0` (compatible) / `~1.2` (approximately).
+  Snapshots of the removed versions are deleted too (add `--keep-store` to keep them
+  for instant reinstalls).
 - Reverse dependency check: by default, refuses if other packages depend on it. Use `--recursive` to remove dependents, or `--force` to break dependencies.
 
-> `--version` only accepts exact versions, not ranges. To remove versions below a threshold, list them with `installed <module>` and uninstall each one individually.
+> Sugar upper bounds follow npm semantics (one bound was computed too loosely and fixed
+> in 0.87.2): `^1.2.3` → `<2.0.0`, `^0.2.3` → `<0.3.0`, `^0.0.3` → `<0.0.4`;
+> `~1.2` and `~1.2.3` → `<1.3.0`, `~1` → `<2.0.0`.
+> The authoritative list is the sugar matrix in `t/version.t` (both bounds asserted).
 
 #### `reinstall`
 

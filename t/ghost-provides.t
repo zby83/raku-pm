@@ -123,17 +123,22 @@ sub ledger-provides(IO::Path $target, Str $name --> List) {
 
 # 用【外部 raku 进程】验证「装完真的能 use 到」—— 幽灵安装唯一的决定性判据。
 #
-# :in 显式喂一个空文件：本项目踩过的坑是「stdin 是永不投递数据的管道时，Rakudo 的
-# CUR 安装/预编译路径会无限阻塞」（零 CPU、无子进程，完美伪装成死锁）。跑子进程
-# 一律显式给 EOF，别让测试有机会挂住整个套件。
+# 【stdin 要显式喂 EOF，但只能传「已打开的句柄」】本项目踩过的坑是「stdin 是永不投递
+# 数据的管道时，Rakudo 的 CUR 安装/预编译路径会无限阻塞」（零 CPU、无子进程，完美伪装
+# 成死锁），所以子进程应该显式给 EOF。但**别传路径** —— 实测（Windows，本机）：
+#     :in($path.IO) / :in($path.Str) / :in('NUL')  → 子进程直接被杀：exitcode -16、零输出
+#     :in($已打开的句柄)                            → 正常
+# 传路径时是 Rakudo 自己去开那个文件，这条路在本环境下走不通；传句柄就绕开了它。
 my $empty-in = $root.add('empty.stdin');
 $empty-in.spurt('');
 sub try-use(Str $spec, Str $mod --> Hash) {
+    my $in = $empty-in.open(:r);
     my $p = run('raku', '-I', $spec, '-e',
                 "use {$mod}; print 'USE_OK ', {$mod}::probe();",
-                :in($empty-in), :out, :err);
+                :in($in), :out, :err);
     my $out = $p.out.slurp(:close);
     my $err = $p.err.slurp(:close);
+    $in.close;
     %( rc => $p.exitcode, out => $out, err => $err )
 }
 
