@@ -73,8 +73,13 @@ my $plat-src = $plat.slurp;
 ok $plat-src.contains('$*DISTRO'), 'Platform 自己确实在读 $*DISTRO（否则本检查形同虚设）';
 ok $plat-src.contains('$*KERNEL'), 'Platform 也在读 $*KERNEL（by-kernel.name 用）';
 
-# Platform 必须被真正用起来：至少这些模块要 use 它（防止有人绕开它自己实现一份）
-for <MD5 NativeLib Client Distribution Installer Client/Tester Client/Query Client/SelfManager> -> $m {
+# Platform 必须被真正用起来：至少这些模块要 use 它（防止有人绕开它自己实现一份）。
+#
+# 0.86.0 起 **MD5 不在此列**：它改用 NativeCall 绑系统 libcrypto（多候选库名探测 +
+# 首次调用自校验），**不再需要任何平台信息** —— 而它原先之所以需要 Platform，正是因为
+# 「≥64KB 走 certutil / md5 -q / md5sum」那条带平台分支的老路。删掉那条路、少一条平台
+# 分支正是这次简化的目标，所以把它从本清单移除（是「不再需要」，不是「绕过检查」）。
+for <NativeLib Client Distribution Installer Client/Tester Client/Query Client/SelfManager> -> $m {
     my $f = $root.add("lib/RakuPM/$m.rakumod");
     next unless $f.f;
     ok $f.slurp.contains('use RakuPM::Platform'),

@@ -115,38 +115,6 @@ for @OS -> $os {
     ok $nl.search-paths().elems > 0, "[$os] NativeLib.search-paths 非空";
 }
 
-# ---------- 4. 系统 md5：命令与输出格式（非当前平台平时根本跑不到）----------
-{
-    my $p = '/tmp/x.bin'.IO;
-    is md5-command($p, 'win32'),  ('certutil', '-hashfile', '/tmp/x.bin', 'MD5'),
-       'win32 用 certutil -hashfile ... MD5';
-    is md5-command($p, 'darwin'), ('md5', '-q', '/tmp/x.bin'),
-       'darwin 用 md5 -q';
-    is md5-command($p, 'linux'),  ('md5sum', '/tmp/x.bin'),
-       'linux 用 md5sum';
-
-    # 用各平台【真实输出样本】验解析——这是最容易写错、又最难在本机发现的一环
-    my $certutil = "MD5 hash of file C:\\x\\y.bin:\n"
-                 ~ "d41d8cd98f00b204e9800998ecf8427e\n"
-                 ~ "CertUtil: -hashfile command completed successfully.\n";
-    is parse-md5-output($certutil, 'win32').trim,
-       'd41d8cd98f00b204e9800998ecf8427e', 'certutil 输出取第二行';
-
-    is parse-md5-output("900150983cd24fb0d6963f7d28e17f72\n", 'darwin').trim,
-       '900150983cd24fb0d6963f7d28e17f72', 'md5 -q 输出取第一行';
-
-    is parse-md5-output("900150983cd24fb0d6963f7d28e17f72  /tmp/x.bin\n", 'linux').trim,
-       '900150983cd24fb0d6963f7d28e17f72', 'md5sum 输出取第一个词';
-
-    # 三种输出的实际 hex 都是同一份内容的摘要：解析结果必须一致
-    my @hex = (
-        parse-md5-output($certutil, 'win32').trim,
-        parse-md5-output("d41d8cd98f00b204e9800998ecf8427e\n", 'darwin').trim,
-        parse-md5-output("d41d8cd98f00b204e9800998ecf8427e  any\n", 'linux').trim,
-    );
-    is @hex.unique.elems, 1, '三种平台输出解析出同一个摘要';
-}
-
 # ---------- 5. 显式 --os 覆盖：不受遮蔽影响 ----------
 {
     my $*DISTRO = Distro.new(:name('win32'));   # 假装在 Windows

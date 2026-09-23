@@ -8,19 +8,70 @@
 # MD5 只用于「检测内容是否变化」，不用于密码学。RFC 1321 全套
 # 测试向量在 t/md5.t 里钉死，指纹值与生态版完全一致（老 store 兼容）。
 #
-# 性能（重要）：纯 Raku 的 MD5 只有 ~0.25 MB/s，对 3.8MB 的 store 条目
-# 要十几秒。这里做两级策略：
-#   1. 纯 Raku 路径去装箱（buf8.allocate + 原生 int @S/@K/@M + 按偏移索引，
-#      不再 rotor 出中间数组），小文件能到 ~4 MB/s；
-#   2. ≥64KB 的文件走系统 md5 命令（Linux md5sum / macOS md5 -q /
-#      Windows certutil -hashfile），统一入口是 md5-file(IO::Path)。
-# 关键取舍：不是「总是调外部命令」——命令不存在、退出码非 0、输出不匹配
-# ^[0-9a-f]{32}$ 时静默回退纯 Raku，指纹永远算得出来。RAKUPM_MD5=raku
-# 强制走纯 Raku（调试/验证用）。
+# 性能（重要）：纯 Raku 的 MD5 只有约 0.16 MB/s —— store 里 296 个文件（2.1 MB）
+# 要 10.9 秒。并行 / 多进程都救不了（实测 8 线程仅 1.18x：MoarVM 上纯 Raku 的
+# CPU 密集计算不真正并行；多进程又被每个 raku 子进程 ~1s 的启动成本吃掉）。
+# 所以结论是那句朴素的话：**CPU 密集的活交给原生代码**。两级策略：
+#   1. 原生实现（首选）：NativeCall 绑系统 libcrypto 的 MD5()。同一批文件实测
+#      **0.246s**（比纯 Raku 快 44 倍）。库名跨平台不同（Linux 常常只有带版本的
+#      libcrypto.so.3 / libcrypto.so.1.1、macOS 是系统的 libcrypto.dylib、Windows
+#      看机器上有没有 libcrypto.dll），故写成多个候选 sub，首次调用逐个试并用
+#      RFC 1321 向量自校验；全不可用才落到第 2 级。
+#   2. 纯 Raku 回退：去装箱版（buf8.allocate + 原生 int @S/@K/@M + 按偏移索引），
+#      保证「任何环境都算得出来」。它慢，但配合 store 的校验清单旁车
+#      （见 RakuPM::Store 的 .files.json）也只在「内容真的变过」时才付这笔钱。
+# RAKUPM_MD5=raku 可强制走纯 Raku（调试 / 与原生路径对照用）。
+#
+# 【历史】0.85.0 及以前还有一条中间层「≥64KB 的文件走系统 md5 命令」
+# （Windows certutil -hashfile / Linux md5sum / macOS md5 -q）。0.86.0 删掉：
+#   · 原生绑定在 Linux/macOS 上普遍可用、且快得多（0.25s 一次算完全部文件，
+#     而不是每个文件起一个进程）；
+#   · 那条路径带一堆平台特例和真坑 —— 中文 Windows 上 certutil 输出是 GBK，
+#     `slurp` 按 UTF-8 解码抛错又被吞掉，曾让这条「加速路径」**静默失效**：
+#     每个大文件白起一次进程 + 再跑一遍纯 Raku，比直接用纯 Raku 还慢。
+# 少一条路径 = 少一类只在某个平台上才暴露的 bug。
 
-use RakuPM::Platform;
+use NativeCall;
 
 unit module RakuPM::MD5;
+
+# ---- 原生 MD5：NativeCall 绑系统 libcrypto -------------------------------------
+# 标准签名：unsigned char *MD5(const unsigned char *d, size_t n, unsigned char *md)
+# 库名在 NativeCall 里必须是编译期字面量，所以每个候选写一个 sub；真正的库加载与
+# 调用发生在【首次调用】时（拿不到库会抛错，由 native-md5() 里的 try 接住）。
+sub md5-libcrypto(      Blob, size_t, Blob --> Pointer) is native('libcrypto')         is symbol('MD5') { * }
+sub md5-libcrypto-so3(  Blob, size_t, Blob --> Pointer) is native('libcrypto.so.3')    is symbol('MD5') { * }
+sub md5-libcrypto-so11( Blob, size_t, Blob --> Pointer) is native('libcrypto.so.1.1')  is symbol('MD5') { * }
+sub md5-libcrypto-so(   Blob, size_t, Blob --> Pointer) is native('libcrypto.so')      is symbol('MD5') { * }
+sub md5-libcrypto-dy3(  Blob, size_t, Blob --> Pointer) is native('libcrypto.3.dylib') is symbol('MD5') { * }
+sub md5-libcrypto-dy(   Blob, size_t, Blob --> Pointer) is native('libcrypto.dylib')   is symbol('MD5') { * }
+
+# 首次调用时探测：逐个候选 + 用 RFC 1321 的 'abc' 向量自校验（防「库在、但符号
+# 行为不对」这类意外）。结果缓存（&fn 或 Nil）。**刻意不在模块 import 期探测** ——
+# 那会让每条命令的启动都付一次库加载钱，而多数命令根本不碰 MD5。
+sub native-md5(--> Mu) {
+    state $fn = do {
+        my Blob $probe = 'abc'.encode('utf-8');
+        my Str  $want  = '900150983cd24fb0d6963f7d28e17f72';
+        my $found;
+        for &md5-libcrypto, &md5-libcrypto-so3, &md5-libcrypto-so11, &md5-libcrypto-so,
+            &md5-libcrypto-dy3, &md5-libcrypto-dy -> &f {
+            my $ok = (try {
+                my $out = buf8.allocate(16);
+                f($probe, $probe.elems, $out);
+                # 注意 List.fmt(%fmt) 的默认分隔符是 ", " —— 必须显式给空串，
+                # 否则拼出来是 "90, 01, 50, …" 而不是纯 hex（自校验会全部误判失败）。
+                $out.list.fmt('%02x', '') eq $want;
+            }) // False;
+            if $ok { $found = &f; last }
+        }
+        $found
+    };
+    $fn
+}
+
+# 原生路径当前是否可用（供诊断 / 测试用）。
+sub native-md5-available(--> Bool) is export { native-md5().defined }
 
 # RFC 1321 的 64 个移位位数（原生 int，去装箱）
 my int @S = flat (7,12,17,22) xx 4, (5, 9,14,20) xx 4,
@@ -34,9 +85,17 @@ sub rol(uint32 $x, int $n --> uint32) {
 }
 
 # 核心：对任意 Blob 做 MD5，返回 32 位小写十六进制。
-# 去装箱版：不再 @msg = $data.list（每字节一个 Scalar 容器），也不再
-# rotor 出中间数组；改用 buf8.allocate + 按偏移索引填充，主循环全用原生 int。
+# 【首选原生】CPU 密集的活交给 libcrypto（见文件头注释）：同一批 store 文件实测
+# 0.246s vs 纯 Raku 10.97s。RAKUPM_MD5=raku 可强制跳过原生（调试 / 对照）。
 multi md5-hex(Blob $data --> Str) is export {
+    unless (%*ENV<RAKUPM_MD5> // '') eq 'raku' {
+        with native-md5() -> &f {
+            my $out = buf8.allocate(16);
+            f($data, $data.elems, $out);
+            return $out.list.fmt('%02x', '');
+        }
+    }
+    # ---- 纯 Raku 回退（下面这条路径在任何环境都要能算出正确结果）----
     my int $n     = $data.elems;
     my int $total = (($n + 8) div 64 + 1) * 64;   # +1(0x80) + 8(长度) 对齐到 64
     my $buf = buf8.allocate($total);
@@ -133,66 +192,15 @@ sub slurp-bytes(IO::Path $path --> Buf) {
     $buf
 }
 
-# 平台判断统一走 RakuPM::Platform —— 那是全项目唯一读 $*DISTRO 的地方，
-# 因而可以被测试用 `my $*DISTRO = ...` 遮蔽，在 Windows 开发机上真实走进
-# Linux / macOS 两支（见 t/platform.t）。历史教训写在那边模块头注释里：
-# 这里曾经写 `$*DISTRO.is-macosx`（Distro 根本没这个方法），Windows 上
-# is-win 为真、elsif 短路，全套测试全绿；一到 Linux 就崩在 Store 的指纹计算上。
-
-# 从系统 md5 命令的【原始字节】里取出十六进制摘要（返回 Str，可能为 ''）。
-# 单独抽出来是为了**可测**：真正的坑在「命令输出的编码随系统区域设置变化」——
-# 直接 `slurp` 会因非法 UTF-8 抛错并被吞掉，静默回退纯 Raku（详见 system-md5 注释）。
-# 这里固定成：按 latin-1 解码（字节↔字符一一对应，非 UTF-8 字节也不抛错）→ 再按平台
-# 取摘要。测试可用任意字节序列构造，不依赖本机装没装 certutil。
-sub parse-md5-bytes(Blob $raw, Str $os = '' --> Str) is export {
-    my Str $text = ($raw.defined && $raw.elems) ?? $raw.decode('latin-1') !! '';
-    parse-md5-output($text, $os).trim.lc
-}
-
-# 用系统 md5 命令算文件指纹；失败/格式不对返回 ''。
+# 文件内容指纹的统一入口：读进内存后交给 md5-hex（原生优先，纯 Raku 回退）。
 #
-# 【0.84.3 修复：输出必须按字节读（:bin），不能直接 slurp】
-# 系统命令的 stdout 编码取决于系统区域设置，**不一定是 UTF-8**。实测中文 Windows 上
-# `certutil -hashfile x MD5` 输出的是 GBK：
-#     b'MD5 \xb5\xc4 C:\\...\\licenses.json \xb9\xfe\xcf\xa3:\r\n92a17166...'
-# 而 `$proc.out.slurp(:close)` 默认按 UTF-8 解码，遇到 0xb5 直接抛 "Malformed UTF-8"，
-# 被下面的 `try` 吞掉 → $out 变成 '' → 解析失败 → **静默回退纯 Raku**。
-# 后果：中文 Windows 上「≥64KB 文件走系统命令」这条加速路径**从未生效**，而且每个
-# 大文件都白起一次 certutil（0.25s）再跑一遍慢速纯 Raku（331KB 实测 2.07s），比
-# 直接用纯 Raku 还慢（合计 2.5s）。store 内容校验因此多花好几秒。
-# 改为 :bin 读字节、按 latin-1 解码（字节↔字符一一对应，非 UTF-8 字节也不会抛错）——
-# 说明文字变乱码无所谓，我们只要从行里取 ASCII 十六进制摘要。
-sub system-md5(IO::Path $path --> Str) {
-    # 只探测一次：一次调用里平台不会变，旧实现分两处各判一次。
-    my $os = os-key();
-
-    my @cmd = md5-command($path, $os);
-
-    my $proc = try { run(@cmd, :out, :err) };
-    return '' unless $proc ~~ Proc;
-    # 见上方注释：按字节读，别让非 UTF-8 的输出把整条系统命令路径打回纯 Raku。
-    my $raw = try { $proc.out.slurp(:close, :bin) } // Buf.new;
-    try { $proc.err.slurp(:close, :bin) };   # 同样按字节 drain（stderr 也可能是本地编码）
-    my $code = try { $proc.exitcode } // -1;
-    return '' unless $code == 0;
-
-    # 输出格式各平台不同（certutil 第二行 / md5 -q 第一行 / md5sum 第一个词），
-    # 由 Platform.parse-md5-output 按平台取 —— 那边可被遮蔽测试覆盖；编码处理在
-    # parse-md5-bytes 里（也可单测）。
-    # 外面包 try：解析环节出任何意外都只意味着「这条系统命令这次不可用」，
-    # 必须回退纯 Raku，而不是把异常抛给 Store 的指纹计算（verify 不该因此崩）。
-    my $hex = try { parse-md5-bytes($raw, $os) } // '';
-    return '' unless $hex ~~ /^ <[0..9 a..f]> ** 32 $/;
-    $hex
-}
-
-# 文件内容指纹的统一入口：≥64KB 优先走系统命令，否则（或命令不可用/被强制）
-# 回退纯 Raku。
+# 0.86.0 起【删掉了】原先「≥64KB 就走系统 md5 命令」的中间层：
+#   · 原生绑定可用时它完全多余（一次算完全部文件 0.25s，而系统命令是每个文件
+#     起一个进程）；
+#   · 原生不可用时它也救不了小文件（起进程 ~0.25s 比纯 Raku 算一个小文件还慢），
+#     却长期带着一堆平台特例：certutil / md5 -q / md5sum 三种输出格式、平台命令
+#     名、以及中文 Windows 上 certutil 输出 GBK 导致整条路径静默失效的坑。
+# 现在只剩两条路：原生 → 纯 Raku，任何环境都算得出来，且没有平台分支。
 sub md5-file(IO::Path $path --> Str) is export {
-    return md5-hex(slurp-bytes($path)) if (%*ENV<RAKUPM_MD5> // '') eq 'raku';
-    my $size = try { $path.s } // 0;
-    return md5-hex(slurp-bytes($path)) if $size < 64 * 1024;
-    my $hex = system-md5($path);
-    return $hex if $hex;
-    md5-hex(slurp-bytes($path))   # 回退纯 Raku，指纹永远算得出来
+    md5-hex(slurp-bytes($path))
 }

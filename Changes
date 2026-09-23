@@ -1,5 +1,35 @@
 # Changes
 
+## 0.86.0 - 2026-09-23
+- **MD5 改用原生实现（NativeCall 绑系统 libcrypto），并把「系统命令」那一层删掉**。
+  起因：用户提出「CPU 密集还是要系统程序来做」。实测证实：
+  - NativeCall 绑 `libcrypto` 的 `MD5()`：store 里 296 个文件（2.1 MB）**0.246s**
+    —— 比纯 Raku 的 10.97s 快 **44 倍**（RFC 向量与纯 Raku 逐位一致）。
+  - `verify` 强制全量哈希 **11.7s → 2.86s**（此时剩下的主要是 ~1s 的 CLI/Client 启动
+    与读文件，哈希已不再是瓶颈）。
+  - 这条路比「起系统命令」更快，而且**不需要**为每个文件起一个进程、也不需要处理
+    certutil / md5 -q / md5sum 三种输出格式与平台命令名差异。
+- 实现：`RakuPM::MD5` 里写多个候选 sub（`libcrypto` / `libcrypto.so.3` / `.so.1.1` /
+  `libcrypto.so` / `libcrypto.3.dylib` / `libcrypto.dylib` —— 库名在 NativeCall 里必须是
+  编译期字面量），**首次调用时逐个试并用 RFC 1321 的 `abc` 向量自校验**，结果缓存；
+  全部不可用才落到纯 Raku。刻意不在 import 期探测（否则每条命令的启动都要付一次库加载）。
+  新增 `native-md5-available()` 供诊断 / 测试。
+- **删除**：`RakuPM::MD5` 的 `system-md5` 与 `parse-md5-bytes`、`RakuPM::Platform` 的
+  `md5-command` 与 `parse-md5-output`、`md5-file` 的 64KB 阈值分支，以及
+  `t/platform.t` 的第 4 节与 `t/md5.t` 的两个系统命令场景。
+  连带消失的还有：中文 Windows 上 certutil 输出 GBK 导致整条路径静默失效那类坑。
+- `md5-file` 现在只剩两条路：**原生 → 纯 Raku**，任何环境都算得出来，且没有平台分支。
+  `RAKUPM_MD5=raku` 仍可强制纯 Raku（调试 / 对照）。
+- `t/md5.t` 改为钉住新不变量：`native-md5-available()` 返回 Bool 且不抛错；
+  **原生可用时其结果必须与纯 Raku 逐位一致**（6 组样本含空串 / 中文）；`RAKUPM_MD5=raku`
+  能强制回纯 Raku。刻意**不**断言「必须有原生」—— 那会让没装库的机器假红。
+- 一个 Raku 语法坑（记档）：sub 名不能以 `-数字` 结尾（`md5-libcrypto-3` 会被解析成
+  减法）；另外 `List.fmt('%02x')` 的**默认分隔符是 `", "`**，拼 hex 必须写
+  `.fmt('%02x', '')`，否则自校验会全部误判失败（这个坑让原生探测一开始全灭）。
+- 文档：`MANUAL{,.en}` 的 verify 说明、`architecture{,.en}` 的「verify 内容校验」一节
+  都重写为三步迭代史（0.84.3 修静默失效 → 0.85.0 少算 → 0.86.0 换实现）。
+- 说明：`.files.json` 清单缓存**保留**（原生库不是每台机器都有，它是那种情况下的兜底）。
+
 ## 0.85.0 - 2026-09-23
 - **`verify` 的内容校验加「清单旁车」，少算而不是算得快**（首次 ~13s → 之后 **1.8s**）。
   背景：内容校验要逐文件算 MD5，纯 Raku MD5 只有约 0.16 MB/s（store 296 个文件 10.7s），

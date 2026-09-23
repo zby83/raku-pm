@@ -472,7 +472,8 @@ method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
     }
     else {
         # 主路径：清单里 size + mtime 都没变的文件直接复用上次算好的 md5，
-        # 只对新增 / 变过的文件重算（md5-file 是统一入口：≥64KB 走系统命令）。
+        # 只对新增 / 变过的文件重算（md5-file 是统一入口：原生 libcrypto 优先，
+        # 拿不到库的机器才落到纯 Raku）。
         my %cached = self!read-manifest($dir);
         my %fresh;
         my Bool $dirty = False;

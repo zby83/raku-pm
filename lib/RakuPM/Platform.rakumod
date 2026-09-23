@@ -243,34 +243,6 @@ sub kill-tree($proc where *.can('kill'), $pid, Str $os = '' --> Nil) is export {
 # 不依赖 cygpath。
 sub which-command(--> Str) is export { is-windows() ?? 'where' !! 'which' }
 
-# ============ 系统 md5 命令 ============
-#
-# 「哪个平台用哪条命令、输出长什么样」也是平台知识，而且是**非当前平台就
-# 永远测不到**的典型：在 Windows 上跑，Linux/macOS 那两条命令行与解析分支
-# 根本执行不到。放在这里就能被 t/platform.t 用遮蔽测个遍。
-# RakuPM::MD5 拿这两个函数拼自己的进程流程（超时/回退/校验仍归它）。
-
-# 各平台的 md5 命令行。
-sub md5-command(IO::Path $path, Str $os = '' --> List) is export {
-    given resolve-os($os) {
-        when 'win32'  { ('certutil', '-hashfile', $path.Str, 'MD5').List }
-        when 'darwin' { ('md5', '-q', $path.Str).List }
-        default       { ('md5sum', $path.Str).List }
-    }
-}
-
-# 从系统 md5 命令的 stdout 里取出十六进制摘要（未做小写/长度校验）。
-sub parse-md5-output(Str $out, Str $os = '' --> Str) is export {
-    given resolve-os($os) {
-        # certutil 输出三行，第二行是哈希值，第一行/第三行是说明文字
-        when 'win32'  { $out.lines[1] // '' }
-        # md5 -q 只打印一行哈希，没有文件名
-        when 'darwin' { $out.lines[0] // '' }
-        # md5sum 打印 "<hex>  <文件名>"（两个空格）
-        default       { $out.words[0] // '' }
-    }
-}
-
 # ============ 库文件名规则 ============
 
 # 逻辑名 → 该平台上的候选文件名（【不含】NativeLib 的 %LIBS 已知库表）。
