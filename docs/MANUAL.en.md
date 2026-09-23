@@ -1320,8 +1320,20 @@ raku -Ilib t/version.t
 > **To find out "why the gate is slow", run the full suite and read the timing summary at the end**:
 > by default the script prints each test's wall clock, the 15 slowest, the actual `t/` `xt/` wall
 > clock, the parallel speedup, and the `raku -e ''` startup baseline with its share of the total.
-> The key question is whether every test's time is close to that baseline — if so the bottleneck is
-> process count (merging test files is what helps); only a few outliers are worth optimizing.
+> Read it from **both ends**: a high startup share means the bottleneck is process count (merging
+> test files helps); a low share means the bottleneck is the heavy tests themselves and how they
+> are scheduled — look at the top of the slowest list. Measured on this machine (8 jobs, 135 tests):
+> the 0.22s startup baseline is just 2% of the total while the average test takes 14.2s, so this
+> project falls in the latter case. Also, a **speedup well below the `--jobs` value** usually means
+> "long tests sitting at the tail of a batch while only one or two still run", not that parallelism
+> failed.
+
+> **How the suite is scheduled**: `t/` and `xt/` sit in a **single pool** and are dispatched by
+> descending historical wall clock (LPT) — the longest test starts first and short tests fill the
+> gaps it leaves. As a result **tests appear interleaved in the log** (a per-directory summary is
+> printed at the end). The old "per-directory batches by filename" scheme let long tests land at the
+> tail of a batch while only one or two were still running: measured 2.83x with 8 jobs. Timings are
+> cached at `~/.raku-pm/suite-timings.json` and only affect dispatch order.
 
 ### Pre-commit hook
 

@@ -24,6 +24,12 @@
 #
 # 退出码：0 全过 / 1 有失败 / 2 参数错。
 #
+# 【环境变量】
+#   RAKUPM_SUITE_TIMINGS=<路径>   用例耗时缓存位置（默认 ~/.raku-pm/suite-timings.json）。
+#                                 它只是 LPT 排序的输入：删掉只会让下次排序差一点，
+#                                 不影响任何判定。
+#   RAKUPM_NO_PRECOMP_WARMUP=1    跳过跑前的 lib 预编译预热（调试用）。
+#
 # 【计时：为什么默认就打印】「门禁慢」是个长期抱怨，但"慢在哪"靠感觉是查不出来的：
 # 只有每个用例一行墙钟，才能区分三种完全不同的病因 ——
 #   ① 所有用例都≈同一个数（比如 2s）= 瓶颈是 **raku 进程启动**本身，优化方向是
@@ -34,10 +40,27 @@
 # 启动基线（min of 3 次 `raku -e ''`）是关键分母：它把"启动开销"从"测试内容"里
 # 摘出来，否则任何优化都无从判断收益。--no-timings 可关掉（CI 日志想干净时）。
 #
+# 【首轮实测（0.88.2，本机 8 并发）—— 它推翻了"瓶颈是进程数"的直觉】
+#   135 个用例、耗时合计 1917s（平均 14.2s）；t/ 墙钟 282s、xt/ 394s，加速比 2.83x；
+#   而 `raku -e ''` 启动基线只有 0.22s，占用例合计 **2%**。
+#   ⇒ 本项目的瓶颈是**重测试本身**（xt/ 里跑真实 install/upgrade 的那种，单个 30–160s）
+#     与**分批调度**，不是起进程的开销。所以「启动占比低」绝不能当成"没问题"的结论；
+#     看的是最慢排行前几名，以及加速比与 jobs 的差距（差距大 = 长尾）。
+#   教训：这段注释最早写的是"各用例耗时都贴近启动基线 ⇒ 瓶颈是进程数"——先验假设，
+#   实测直接否掉。判据要等数据，别把猜测写成结论。
+# 加速比为什么只有 2.83x（8 并发）的两个原因 —— 0.88.3 正是按这两条改的：
+#   ① 按 basename 分批 ⇒ 长任务随机落在批次尾部，批尾常只剩 1–2 个长任务在跑（长尾）
+#      → 改成**合并池 + LPT 分桶**（长短用例同一池、最长用例优先；见下方调度段注释）；
+#   ② t/ 与 xt/ 两段串行、各预热一次 → 改成**一个池跑完 + 只预热一次**。
+#
 # 【为什么现在默认并行】此前为躲「并发首编译 lib 触发预编译竞态」而默认串行，但那
 # 等于把多核机当单核用（24 核只跑 1 个）。如今默认按 CPU 核数并行（上限 8），并加两
 # 道安全网：① 跑前先把 lib 预热编译（-c）把 precomp 写热；② 跑完对失败用例【串行复验】
 # 一次，竞态/时序敏感假失败被剔除。要纯串行就 --jobs=1。RAKUPM_NO_PRECOMP_WARMUP 跳预热。
+#
+# 【调度：t/ 与 xt/ 合池 + LPT 分桶】细节见下方「用例清单 / 历史耗时 / LPT 调度」段。
+# 一句话：长任务先起、短任务填空槽，消除批尾空转。分桶是**划分**，并配防漏跑断言
+# （计划里有用例没被执行 → 直接中止门禁）—— 调度 bug 不允许以绿灯的形式存在。
 # ==============================================================================
 
 use v6.d;
@@ -153,8 +176,10 @@ sub print-timings(--> Nil) {
     say "  → 光启动就占用例合计的 {sprintf('%.0f', 100 * $base * $n / $sum)}%"
       ~ "（{$n} × {fmt-secs($base)}s = {fmt-secs($base * $n)}s）"
       ~ "；用例内容本身的净耗时约 {fmt-secs($sum - $base * $n)}s";
-    say "  注：加速比看用例合计 ÷ 墙钟（>1 说明并行确实省时）；若各用例耗时都贴近启动基线，"
-      ~ "瓶颈就是进程数 —— 合并用例文件比优化测试逻辑更有效。";
+    say "  注：加速比 = 用例合计 ÷ 墙钟。加速比远低于 jobs 通常是【分批不当的长尾】"
+      ~ "（长任务落批尾、批尾只剩 1–2 个在跑），而不是并行没生效。"
+      ~ "两头都要看：启动基线占比高 ⇒ 瓶颈是进程数；占比低（本机实测 2%，平均 14.2s 用例）"
+      ~ "⇒ 瓶颈是重测试本身，先看上面的排行前几名。";
 }
 sub usage-text(--> Str) {
     q:to/USAGE/;
@@ -279,10 +304,11 @@ sub run-one(IO::Path $f, Bool $strict --> Hash) {
         ok    => ($code == 0 && !@noise.elems),
         tail  => $all.lines.tail(25).join("\n"),
         secs  => $secs,
+        strict => $strict,
     )
 }
 
-sub report(%r, Bool $strict --> Nil) {
+sub report(%r --> Nil) {
     my Str $t = $do-timings ?? '（' ~ fmt-secs(%r<secs>) ~ 's）' !! '';
     if %r<ok> {
         say "  ok    {%r<rel>}{$t}";
@@ -323,44 +349,135 @@ sub warmup-precomp(Int $jobs --> Num) {
     (now - $t0).Num
 }
 
-sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
-    my @files = test-files($dir, $filter);
-    say "";
-    say "===== {$label} ({$dir}/, {@files.elems} 个用例) =====";
-    if !@files.elems {
-        say "  （没有匹配的用例{$filter.chars ?? "（filter=$filter）" !! ''}）";
-        return ().List;
-    }
-    my $suite-t0 = now;
+# ----------------- 用例清单 / 历史耗时 / LPT 调度（0.88.3） -------------------
+#
+# 【为什么不按目录分开跑】0.88.2 实测：135 个用例、耗时合计 1917s，8 并发却只拿到
+# 2.83x。病根是"按文件名分批"—— 长任务随机落在批次尾部，批尾常只剩一两个还在跑、
+# 其余并发槽空转（`xt/self-upgrade-bootstrap` 单个 158.7s，足以独占一条尾巴）。
+# 合成一个池之后，t/ 里那些 1–8s 的短用例正好填进 xt/ 长用例留下的空槽。
+#
+# 【为什么是 LPT 分桶，而不是"谁先空谁抢下一个"】LPT（最长处理时间优先 + 依次放进
+# 当前最空的桶）实现上只是**一次排序 + 一次划分**，没有"哪个子进程刚结束"的异步
+# 状态机；而它是**划分**：每个用例恰好属于一个桶。配合下面的防漏跑断言，"漏跑用例"
+# 这种最可怕的假绿在结构上就不可能悄悄发生 —— 事件驱动调度也许还能再快一点，但门禁
+# 因为调度自己出 bug 而漏跑，得到的绿灯比红灯危险得多，不值得换。
+my %est;                       # rel => 该用例"本身有多重"（秒），供 LPT 排序
 
-    # 并发（jobs>1）前先预热共享 lib 的 precomp 缓存：避免多个 raku 子进程同时
-    # 首次编译同一份 lib/*.rakumod 触发预编译竞态假失败。单进程串行（jobs==1）
-    # 无此风险，跳过预热。RAKUPM_NO_PRECOMP_WARMUP 可强制跳过。
-    if $jobs > 1 && !(%*ENV<RAKUPM_NO_PRECOMP_WARMUP> // '').chars {
-        my Num $w = warmup-precomp($jobs);
-        @warm-secs.push(%( label => "{$dir}/", secs => $w )) if $do-timings && $w > 0;
-    }
+# 历史耗时缓存：默认 ~/.raku-pm/suite-timings.json（RAKUPM_SUITE_TIMINGS 可覆盖）。
+# 【为什么不放仓库里】它若落在仓库根，就得同时进 .gitignore 与 .distignore，而
+# .distignore 里"写了却匹配不到文件"的条目会让 Author 打包时喷 ⚠（干净 clone 首次
+# 打包必然匹配不到）—— 为一个纯提示性的缓存去动打包面，不值得。
+sub timings-cache-path() {
+    my Str $env = %*ENV<RAKUPM_SUITE_TIMINGS> // '';
+    return $env.IO if $env.chars;
+    my Str $home = (%*ENV<USERPROFILE> // %*ENV<HOME> // '');
+    return IO::Path unless $home.chars;      # 拿不到家目录 → 不持久化（只是排序差些）
+    $home.IO.add('.raku-pm').add('suite-timings.json')
+}
 
-    # 统一用「分批 + 每批并发 $jobs 个」跑：jobs==1 时退化为纯串行，jobs>1 时
-    # 每批同时起 $jobs 个 raku 子进程（注意：这里 $jobs 就是并发度，不再是批数）。
-    my @failed;
-    my @queue = @files.list;
-    while @queue.elems {
-        my @batch = @queue.splice(0, $jobs);
-        my @rs = await @batch.map(-> $f { start { run-one($f, $strict) } });
+sub load-estimates(--> Nil) {
+    my $p = timings-cache-path();
+    return unless $p.defined && $p.f;
+    my $j = try { from-json($p.slurp) };
+    return unless $j ~~ Associative && $j<cases> ~~ Associative;
+    for $j<cases>.pairs -> $kv {
+        %est{$kv.key} = +$kv.value if $kv.value ~~ Real && +$kv.value > 0;
+    }
+}
+
+sub save-estimates(--> Nil) {
+    my $p = timings-cache-path();
+    return unless $p.defined;
+    return unless %est.elems;
+    # 缓存写失败绝不能把门禁弄红：它只是排序提示。故整段 try，失败就算了。
+    try {
+        $p.parent.mkdir unless $p.parent.d;
+        $p.spurt(to-json({ cases => %est, updated => ~DateTime.now }));
+    }
+}
+
+# 无历史时的粗启发式：只为让"第一次跑"也能把显然更重的目录排到前面。
+# 第二次起就有实测数据了（跑完会写回缓存）。
+sub default-est(Str $dir --> Num) { $dir eq 'xt' ?? 20e0 !! 6e0 }
+
+sub plan-entries(Str $dir, Bool $strict --> List) {
+    my @out;
+    for test-files($dir, $filter) -> $f {
+        my Str $rel = rel-str($f);
+        @out.push(%(
+            rel    => $rel,
+            dir    => $dir,
+            strict => $strict,
+            est    => (%est{$rel} // default-est($dir)),
+        ));
+    }
+    @out.List
+}
+
+# LPT 分桶：按预估耗时降序，依次放进当前累计负载最小的桶。
+sub partition-lpt(@plan, Int $lanes --> List) {
+    my @buckets;
+    @buckets.push([]) for ^$lanes;
+    my @load = 0e0 xx $lanes;
+    for @plan.sort({ -.<est> }) -> %t {
+        my Int $i = @load.minpairs.head.key;
+        @buckets[$i].push(%t);
+        @load[$i] += %t<est>;
+    }
+    @buckets.List
+}
+
+# 跑整份计划，返回**仍然失败**的用例清单（并发假失败已串行复验剔除）。
+sub run-plan(@plan --> List) {
+    my %strict-by-rel = @plan.map({ .<rel> => .<strict> });
+    my @results;
+    my %ran;
+    # jobs==1 时不做 LPT：串行总时间与顺序无关，保持文件名顺序（与旧行为一致，
+    # 免得按顺序读日志时对不上）。
+    my @lanes = $jobs > 1 ?? partition-lpt(@plan, $jobs) !! (@plan.List,);
+    my Int $depth = @lanes.map(*.elems).max // 0;
+    say "  （LPT 调度：{@plan.elems} 个用例 / {$jobs} 条道，最长用例优先）" if $jobs > 1;
+
+    for ^$depth -> $i {
+        my @batch = @lanes.map(-> @l { $i < @l.elems ?? @l[$i] !! Any }).grep(*.defined).List;
+        next unless @batch.elems;
+        my @rs = await @batch.map(-> %t { start { run-one($root.add(%t<rel>), %t<strict>) } });
         for @rs -> %r {
-            report(%r, $strict);
+            report(%r);
+            %ran{%r<rel>} = True;
+            @results.push(%r);
             @timings.push(%( rel => %r<rel>, secs => %r<secs>, retry => False )) if $do-timings;
-            @failed.push(%r<rel>) unless %r<ok>;
+            # 耗时回填：并发下测得的值会被 IO/CPU 竞争放大，故与历史取 min ——
+            # 我们要的是"这个用例本身有多重"，偏保守的值排序更稳。
+            my $s = %r<secs>;
+            %est{%r<rel>} = %est{%r<rel>}:exists ?? min(%est{%r<rel>}, $s) !! $s;
         }
     }
 
-    # 并发模式下的假失败兜底：把失败的用例【串行复验】一次。并行竞态 / 时序敏感的
-    # 偶发失败会在串行复验中通过，从而不污染最终结果（与 Tester 同款机制）。
+    # ★ 防漏跑（门禁自身的假绿防线）：计划里每个用例必须恰好执行一次。
+    # 未执行的用例 = 没测 = 绝不能算绿，而且从输出上完全看不出来 —— 故直接中止。
+    my @missing = @plan.map(*.<rel>).grep({ !%ran{$_} }).List;
+    if @missing.elems || @results.elems != @plan.elems {
+        say "";
+        say "===== 调度自检失败（中止） =====";
+        say "  计划 {@plan.elems} 个用例，实际执行 {@results.elems} 个。";
+        if @missing.elems {
+            say "  以下用例【没有被执行到】（未执行的用例等于没测，绝不当作绿灯）：";
+            for @missing.head(10) -> $m { say "    {$m}" }
+        }
+        else {
+            say "  有用例被重复执行 —— 调度划分有 bug。";
+        }
+        exit 1;
+    }
+
+    # 并发假失败兜底：把失败的用例【串行复验】一次（并行竞态 / 时序敏感的偶发失败
+    # 会在串行复验中通过，从而不污染最终结果，与 Tester 同款机制）。
+    my @failed = @results.grep({ !.<ok> }).map(*.<rel>).List;
     if $jobs > 1 && @failed.elems {
         my @still;
         for @failed -> $rel {
-            my %r = run-one($root.add($rel), $strict);
+            my %r = run-one($root.add($rel), %strict-by-rel{$rel});
             @timings.push(%( rel => %r<rel>, secs => %r<secs>, retry => True )) if $do-timings;
             if %r<ok> {
                 say "    ↻ 串行复验通过（疑似并发假失败，已从失败清单剔除）：{$rel}";
@@ -371,7 +488,18 @@ sub run-suite(Str $dir, Str $label, Bool $strict --> List) {
         }
         @failed = @still;
     }
-    @phase-secs.push(%( label => "{$dir}/", secs => (now - $suite-t0).Num )) if $do-timings;
+
+    # 分组小结：实时输出是混着来的（合并调度的必然结果），故末尾按目录再给一眼可读的结论。
+    my @dirs = @results.map({ .<rel>.starts-with('xt/') ?? 'xt' !! 't' }).unique.sort;
+    if @dirs.elems > 1 {
+        say "";
+        say "----- 分组小结 -----";
+        for @dirs -> $d {
+            my @sub = @results.grep({ .<rel>.starts-with("{$d}/") }).List;
+            my Int $bad = @sub.grep({ !.<ok> }).elems;
+            say "  {$d}/  {@sub.elems} 个：{$bad ?? "失败 {$bad} 个（见汇总）" !! '全过'}";
+        }
+    }
     @failed.List
 }
 
@@ -669,16 +797,46 @@ if $do-t || $do-xt {
     }
 }
 
-if $do-t {
-    @failed.append(run-suite('t', "单测（zef install 测试阶段跑的就是这一批，强制安静）", True));
-}
+if $do-t || $do-xt {
+    load-estimates();
+    my @plan;
+    @plan.append(plan-entries('t', True))  if $do-t;
+    @plan.append(plan-entries('xt', False)) if $do-xt;
 
-if $do-xt {
-    @failed.append(run-suite('xt', "集成测试（重 / 网络 / 故意失败；只判成败不判噪音）", False));
-}
-elsif $do-t {
-    say "";
-    say "===== 跳过 xt/ =====";
+    if !@plan.elems {
+        say "";
+        say "===== 没有匹配的用例 =====";
+        say "  （filter={$filter}）" if $filter.chars;
+    }
+    else {
+        my Int $n-t  = @plan.grep({ .<dir> eq 't' }).elems;
+        my Int $n-xt = @plan.grep({ .<dir> eq 'xt' }).elems;
+        say "";
+        if $n-t && $n-xt {
+            say "===== 全量回归（t/ {$n-t} + xt/ {$n-xt} = {@plan.elems} 个用例） =====";
+            say "  合并调度（长短用例同一池，避免批尾长尾）；t/ 强制安静、xt/ 只判成败，各自判定。";
+        }
+        elsif $n-t {
+            say "===== 单测（zef install 测试阶段跑的就是这一批，强制安静） (t/, {$n-t} 个用例) =====";
+        }
+        else {
+            say "===== 集成测试（重 / 网络 / 故意失败；只判成败不判噪音） (xt/, {$n-xt} 个用例) =====";
+        }
+        say "  （--no-xt：本轮跳过 xt/）" if $do-t && !$do-xt;
+
+        # 预热共享 lib 的 precomp 缓存：避免多个 raku 子进程同时首编译同一份
+        # lib/*.rakumod 触发预编译竞态假失败。合并调度后只做一次（以前每段各一次）。
+        # 串行（jobs==1）无此风险；RAKUPM_NO_PRECOMP_WARMUP 可强制跳过。
+        if $jobs > 1 && !(%*ENV<RAKUPM_NO_PRECOMP_WARMUP> // '').chars {
+            my Num $w = warmup-precomp($jobs);
+            @warm-secs.push(%( label => 'lib', secs => $w )) if $do-timings && $w > 0;
+        }
+
+        my $suite-t0 = now;
+        @failed.append(run-plan(@plan));
+        @phase-secs.push(%( label => '全部', secs => (now - $suite-t0).Num )) if $do-timings;
+        save-estimates();
+    }
 }
 
 if $do-static {

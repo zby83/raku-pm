@@ -10,7 +10,7 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 #
 # 注意：只调 --docs-only（不递归跑 t/，否则无限套娃；门禁脚本的子进程只做校验）。
 
-plan 6;
+plan 7;
 
 my $root   = $*PROGRAM.parent.parent;
 my $runner = $root.add('tools/run-suite.raku');
@@ -52,3 +52,9 @@ ok $src.lines.grep({ .trim eq 'print-timings();' }).elems == 1,
 # 得知；只在 usage 里写、解析里没有，则 --no-timings 会被当成「未知选项」直接 exit 2。
 ok $src.contains('--no-timings') && $src.contains("'--no-timings'"),
    '--no-timings 既在帮助文本里、也在参数解析里（两处缺一都是坑）';
+
+# 合并调度（t/ + xt/ 同一池、LPT 分桶）之后，最危险的失败模式变成了「调度自己漏跑
+# 用例」：输出上一切正常、退出码 0，实际却少测了几个文件 —— 这类假绿比红灯危险得多。
+# 守住那条防漏跑断言仍在：
+ok $src.lines.grep({ .trim eq 'my @missing = @plan.map(*.<rel>).grep({ !%ran{$_} }).List;' }).elems == 1,
+   '防漏跑检查仍作为独立一行留在调度里（未执行的用例不许变成绿灯）';
