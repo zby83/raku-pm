@@ -45,10 +45,13 @@
 >
 > **路径安全不变式（0.87.0 起，别拆）**：发行版 `name` / `version` 是**包自己声明的**
 > （发布者可控），任何把它们拼进路径的地方都必须先过 `RakuPM::Fs.path-component`
-> —— 唯一净化入口，非法即 die。当前 6 处：① `Store.path-for`；② `Client/Tester` 日志目录；
+> —— 唯一净化入口，非法即 die。当前 7 处：① `Store.path-for`；② `Client/Tester` 日志目录；
 > ③ `Repository/Ecosystem` 下载缓存；④ `Installer` 临时文件名；⑤ `Author` 归档名 / 发布落点；
-> ⑥ `Client/Git.!fetch-source` 的 `fetch --to` 输出目录。（另有 `Author.new` 一处**冗余**
-> 防御——那里的名字已被正则校验，留着是防日后放宽正则。）
+> ⑥ `Client/Git.!fetch-source` 的 `fetch --to` 输出目录；⑦ `Client/Git.!git-cache-key`
+> 的 git 缓存目录名（0.88.6 补；地址可来自恶意发行版的 `git-deps`）。（另有 `Author.new`
+> 一处**冗余**防御——那里的名字已被正则校验，留着是防日后放宽正则。）
+> ★ `assert-under` 对 `..` **天然无效**（字面前缀比对 + Raku 不折叠 `..`）⇒ **净化只能
+> 在生成路径时做，别指望事后断言**。
 >
 > **模块源扩展名只有一份清单（0.87.1 起，别内联）**：`.rakumod` / `.pm6` / `.pm`
 > 定义在 `RakuPM::Distribution` 的 `@MODULE-EXTS`，跨模块经 `module-extensions` 取。

@@ -733,14 +733,29 @@ target — "publish one package, write files anywhere on the user's machine".
    That is the second line of defence: entry points multiply as the code evolves, and
    any one that forgets the sanitiser turns into a loud error instead of a silent
    out-of-bounds write.
-3. The **six** sites that need it today: ① `Store.path-for` (name + version);
+3. The **seven** sites that need it today: ① `Store.path-for` (name + version);
    ② `Client/Tester` test log dirs; ③ the `Repository/Ecosystem` download cache
    (index-row controlled, and it runs *before* the store); ④ the `Installer` temp
    filename; ⑤ `Author` archive names / publish destination; ⑥ `Client/Git.!fetch-source`'s
-   `fetch --to` output directory. (There is one further **redundant** site,
-   `Author.new`, whose module name is already regex-validated — kept so that relaxing
-   that regex later cannot silently open a traversal.) **A new path is a new
-   sanitisation site.**
+   `fetch --to` output directory; ⑦ `Client/Git.!git-cache-key`'s git cache directory
+   name (added in 0.88.6 — the only site that joined a *whole* path verbatim: the
+   address can come from the CLI, from `self-upgrade --from`, **or from a malicious
+   distribution's META6.json `git-deps`**, the last one entirely invisible to the user).
+   (There is one further **redundant** site, `Author.new`, whose module name is already
+   regex-validated — kept so that relaxing that regex later cannot silently open a
+   traversal.) **A new path is a new sanitisation site.**
+
+   ★ **`assert-under` is inherently blind to `..` traversal** (measured, documented in
+   0.88.6): it compares **literal prefixes** (`$child.absolute` starting with
+   `$root.absolute ~ sep`), and a path containing `..` literally *is* underneath. On top
+   of that **Raku's `IO::Path` does not collapse `..`** (`.absolute` and `.cleanup` both
+   keep it verbatim; the kernel is what resolves it) — so such checks *look* perfectly
+   fine. Conclusion: **sanitisation must happen when the path is built; a later
+   assertion cannot repair it.** Item 2 above is only a backstop against someone
+   bypassing the sanitiser. ⑦ is implemented as **stack-style normalisation** (`..`
+   pops one level, an out-of-range `..` is dropped) rather than "die on sight of `..`":
+   `..` is illegal in a remote URL but perfectly legitimate in a local path
+   (`self-upgrade --from ../repo`), so a blanket die would kill valid usage.
 
 Regression guard: `t/path-safety.t` — including an end-to-end assertion that the
 escape destinations *the old implementation would have produced* do not exist, plus a
@@ -752,6 +767,11 @@ ours to defend — **GNU tar and the BSD tar shipped with Windows both reject em
 `..` and strip leading `/` and drive letters** (verified empirically). That relies on
 external defaults, which is exactly why the sanitiser above covers the paths *we*
 build; the two are complementary.
+That premise is pinned by `xt/tar-member-escape.t` (mutation check: adding `-P` to the
+extraction command makes the file land outside the destination and the test goes red on
+the spot) — precisely because it is "an external tool's default behaviour" does someone
+need to watch it: adding `-P` so that some package installs would not be caught by any
+other test.
 
 ## Version management
 

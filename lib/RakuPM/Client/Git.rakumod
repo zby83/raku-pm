@@ -203,6 +203,26 @@ method !ensure-git-clone(Str $url is copy --> IO::Path) {
 #   → github.com/raku-community-modules/File-Temp.git
 #   git@github.com:foo/bar.git
 #   → github.com/foo/bar.git
+#
+# ★ 每一段都必须过净化（0.88.6 修）—— 这是全项目唯一"整条路径直接拼"的注入点。
+# 【为什么以前是洞】这个 key 会被拼到 `target/git-cache/` 下面交给文件系统创建目录，
+# 而 **Raku 的 IO::Path 不折叠 `..`**：`.absolute` 与 `.cleanup` 都原样保留
+# `a/../b`，真正解析 `..` 的是内核。于是 `https://host/x/../../../tmp/evil.git`
+# 会让 clone 落到 git-cache 之外（实测：`git-cache/github.com/foo/../../../escaped-dir`
+# 最终建在 git-cache 的**上一层**）。
+#
+# 【为什么不能靠 assert-under 兜底】assert-under 比的是**字面前缀**
+# （`$child.absolute` 以 `$root.absolute ~ sep` 开头），而含 `..` 的路径字面上确实
+# "在下面" —— 它对这类穿越天然无效。**净化只能在生成路径时做，事后断言补不上。**
+# （断言仍然保留在下面：它挡的是"以后有人绕过净化直接拼路径"这种情况。）
+#
+# 【为什么用"栈式规范化"而不是"见到 `..` 就 die"】`..` 在这两种输入里的地位完全不同：
+#   · 远程 URL 里出现 `..` 是非法的（http/git 都没有这个语义）→ 理应拒绝；
+#   · 但 `self-upgrade --from ../some/repo` 这类【本地路径】里 `..` 完全合法，
+#     一刀切 die 会把正常用法打死。
+# 栈式处理让 `..` 上溯一层（已经在最顶层就丢弃），两种输入都安全：结果永远待在
+# cache-root 内。越界的 `..` 被静默丢弃而不是报错 —— 因为"上溯出界"在这里等价于
+# "该段无效"，报错反而会把 `--from ../../work/repo` 这种正常用法打死。
 method !git-cache-key(Str $url --> Str) {
     my $u = $url;
     my Bool $local = True;    # 没命中任何协议前缀 → 当【本地路径】处理
@@ -236,7 +256,25 @@ method !git-cache-key(Str $url --> Str) {
     # host 段（如 github.com）撞名。
     $u = 'local/' ~ $u.subst(':', '', :g) if $local;
 
-    $u
+    # ---- 栈式规范化：每段过净化，`..` 上溯一层（出界即丢弃），`.` 跳过 ----
+    my @stack;
+    for $u.split('/') -> $seg {
+        next unless $seg.chars;
+        next if $seg eq '.';
+        if $seg eq '..' {
+            @stack.pop if @stack.elems;
+            next;
+        }
+        @stack.push(path-component($seg, :what('git 缓存目录名段')));
+    }
+    my $key = @stack.join('/');
+    die "git 地址无法规整成缓存目录名：{$url}" unless $key.chars;
+
+    # 第二道防线：挡"以后有人绕过上面的净化直接拼路径"（对 `..` 本身无效，见上文）
+    my $cache-root = self.target.add('git-cache');
+    assert-under($cache-root.add($key), $cache-root, :what('git 缓存目录'));
+
+    $key
 }
 # 从 clone 出的目录读 META6.json 构造 Distribution。
 # 普通 git 安装：版本号用 0.0.0-<git-sha7>，auth 用 git:<host>。
