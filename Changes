@@ -1,5 +1,21 @@
 # Changes
 
+## 0.88.7 - 2026-09-24
+- **凭据文件在 Windows 上的权限收紧（第三方审计报告 AUDIT.md 的 L-1，防御性加固）。**
+  `Author.save-credentials` 原先在 Windows 上直接跳过 POSIX `chmod`（Windows 无此语义），
+  凭据文件 `credentials.json`（含 api-key，类 ssh key）在多用户机器上存在被别的账号读到的风险。
+  修法：`is-windows` 时改用 `icacls` 把 ACL 收敛到**仅当前用户**——`/inheritance:r` 去掉继承权限、
+  再 `/grant:r <当前用户>:F` 显式只授当前用户完全控制（best-effort，失败不致命、不喷噪声）。
+  当前用户取自已 `whoami`（按字节读，避开中文 Windows 的 GBK 编码坑）。
+  守卫 `t/author-remote.t` 场景 1b：Windows 断言 ACE 无 `(I)` 继承标记且当前用户持 `(F)`；
+  POSIX 断言权限位为 `0600`。
+- **核实并关闭审计 AUDIT.md 的 L-3 / L-4（无需改代码，仅作记录）：**
+  - L-3：`Resolver.explain-all` 与 `resolve-all` 开头都已 `%!last-conflict = %()` 重置，
+    审计担心的「共享状态跨命令串味」在当前调用模式下不会发生，已自带防御。
+  - L-4：审计称 `!derive-base` 对非 http URL 返回 Nil 会在 `!tarball-url` 里字符串化拼错 URL，
+    但实测 `!tarball-url` 拼相对路径用的是 `$!index-url.subst(...)` 而非 `base-url`，
+    该失败路径不存在；`base-url` 全项目无消费者，故不加显式 die（避免误伤 file:// 本地索引测试）。
+
 ## 0.88.6 - 2026-09-23
 - **修 git 缓存目录的路径穿越（第三方审计报告 AUDIT.md 的 S-1，1.0 前最后一处漏网）。**
   `Client::Git.!git-cache-key` 是全项目**唯一"整条路径直接拼"**的注入点：它把 git 地址

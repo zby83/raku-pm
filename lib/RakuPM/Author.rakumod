@@ -893,15 +893,41 @@ method load-credentials(--> Hash) {
 }
 
 # 写凭据文件：先建父目录（幂等），落盘 JSON，权限收紧到仅属主可读（类 ssh key，
-# 避免别的账号读到 api-key）。Windows 上没有 POSIX chmod 语义，best-effort 跳过
-# （其默认 ACL 已限制到当前用户）；平台判断走 RakuPM::Platform 单一入口。
+# 避免别的账号读到 api-key）。平台判断走 RakuPM::Platform 单一入口。
+#   · POSIX：chmod 600。
+#   · Windows：没有 POSIX chmod 语义，改用 icacls 把 ACL 收敛到**仅当前用户**
+#     （去掉继承权限 + 显式只授当前用户完全控制）。best-effort：权限命令失败
+#     不致命（默认 ACL 已限制到当前用户），且**不向 stdout/stderr 喷任何标记**，
+#     以免被 t/ 洁净门禁当成程序噪声误判失败。
 method save-credentials(%creds --> Nil) {
     my $f = self.credentials-file;
     mkdir-p($f.parent) unless $f.parent.e;
     $f.spurt(to-json(%creds, :sorted-keys));
-    unless is-windows() {
+    if is-windows() {
+        my $who = self!windows-current-user;
+        if $who.chars {
+            my Str $grant = $who ~ ':F';
+            try {
+                run('icacls', $f.absolute.Str, '/inheritance:r',
+                    '/grant:r', $grant, :!out, :!err);
+            }
+        }
+    }
+    else {
         try { run('chmod', '600', $f.absolute.Str, :!out, :!err) }
     }
+}
+
+# Windows 上取当前登录用户（icacls 授权用）。返回空串表示拿不到 → 跳过 ACL 加固。
+# 按字节读（系统命令编码随区域设置变，中文 Windows 上 icacls/whoami 是 GBK），
+# 这里只取 ASCII 的 `HOST\user`，latin-1 解码即可保真。
+method !windows-current-user(--> Str) {
+    try {
+        my $p = run('whoami', :out, :!err);
+        my $who = $p.out.slurp(:close, :bin).decode('latin-1').trim;
+        return ($p.exitcode == 0 && $who.chars) ?? $who !! '';
+    }
+    return '';
 }
 
 # 解析当前可用的 api-key：环境变量 RAKUPM_API_KEY > 凭据文件。都没有返回空串。

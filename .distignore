@@ -17,5 +17,7 @@
 docs/internal/      # 内部笔记目录（AI 指令 / 重构路线图 / 命令 Wiki），整棵子树不进发布包
 docs/refactor-roadmap.md        # 内部重构路线图（未纳入版本控制，仅本地，REFACTOR-ISSUES 的 docs/ 版本）
 docs/github-issue-templates.md  # 内部 issue / PR 模板说明（未纳入版本控制，仅本地；.github/ 本身也自动排除）
+AUDIT.md          # 第三方安全审计报告（工作评审用，非公开文档；若要公开改登记进 run-suite.raku 的 @public）
+CODE-WIKI.md      # 自动生成的代码 Wiki，内部参考，不宜发到公开生态
 
 # 注意：repo/ 是 t/store-lock.t 的测试夹具，**不要**排除（装包后要跑 t/）。

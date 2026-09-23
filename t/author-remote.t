@@ -2,6 +2,7 @@ use Test;
 use lib 'lib';
 use RakuPM::Author;
 use RakuPM::Fs;
+use RakuPM::Platform;   # is-windows（凭据文件权限断言的平台分支）
 use JSON::Fast;
 
 # 让 check 门禁在测试环境里稳定通过（auth 与 dist 一致，不告警不报错）
@@ -38,6 +39,31 @@ sub make-dist(Str $tag, Str :$version = '0.1.0' --> IO::Path) {
     my %c = from-json($cf.slurp);
     is %c<api-key>, 'abc123secret', '场景1：api-key 已存储';
     is %c<host>, 'https://42.zef.pm', '场景1：host 已存储（默认上传端点）';
+}
+
+# 场景1b：凭据文件权限已收紧（L-1 防御性加固，审计 AUDIT.md）
+{
+    my $cf = $tmp.add('credentials.json');
+    if is-windows() {
+        # icacls 输出按字节读（GBK → latin-1 保 ASCII），断言：
+        # ① 文件 ACE 已去掉继承标记 (I)（/inheritance:r 生效）
+        # ② 当前用户拥有显式完全控制 (F)
+        my $p = run('icacls', $cf.absolute.Str, :out, :!err);
+        my $out = $p.out.slurp(:close, :bin).decode('latin-1');
+        my $w = run('whoami', :out, :!err);
+        my $who = $w.out.slurp(:close, :bin).decode('latin-1').trim;
+        # ACE 行特征：含 '(' 与 ':'（路径行/汇总行不含）。
+        my @aces = $out.lines.grep({ .contains('(') && .contains(':') });
+        my $no-inherit = @aces.grep(*.contains('(I)')).elems == 0;
+        ok $no-inherit, '场景1b：凭据文件 ACL 已去掉继承权限';
+        my $has-user = ?@aces.grep({ .contains($who) && .contains('(F)') });
+        ok $has-user, "场景1b：当前用户 {$who} 拥有显式完全控制";
+    }
+    else {
+        # POSIX：权限位应为 0600
+        my $mode = $cf.mode +& 0o777;
+        is $mode, 0o600, '场景1b：凭据文件权限为 0600';
+    }
 }
 
 # 场景2：resolve-api-key 优先从文件读
