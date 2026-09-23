@@ -199,7 +199,13 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     my $log-root = (%*ENV<RAKUPM_TEST_LOG_DIR> // '').chars
         ?? %*ENV<RAKUPM_TEST_LOG_DIR>.IO
         !! self.target;
-    my $log-dir = $log-root.add('log').add($dist.name).add($dist.version);
+    # 【0.87.0】名字与版本都要净化：它们来自包自己的 META6.json（发布者可控），
+    # 直接当路径分量会出现 `log/<name>/<version>` 的路径穿越（与 store 同一类问题）。
+    my $log-dir = $log-root.add('log')
+        .add(path-component($dist.name,    :what('发行版名')))
+        .add(path-component($dist.version, :what('版本号')));
+    # 第二道防线：日志根也必须是安装目标（或用户显式给的全局日志根）之内。
+    assert-under($log-dir, $log-root, :what("测试日志目录（{$dist.name} {$dist.version}）"));
 
     # 串行跑所有测试文件（每文件一个独立子进程，进程隔离但非沙箱）
     my @results = self!run-tests-serial(@tests, @inc, $source, $log-dir, :test-timeout($timeout), :$progress);

@@ -64,6 +64,72 @@ sub mkdir-p(IO::Path $p --> IO::Path) is export {
     $p
 }
 
+# 把一段【外来字符串】净化成「单个安全的路径分量」，不可信则直接 die。
+#
+# 【为什么必须有这个函数（0.87.0 安全修复）】
+# 发行版名与版本号来自**包自己的 META6.json / 生态索引行** —— 即由发布者控制。
+# 而它们会被直接当作路径分量拼进 store / 下载缓存 / 日志目录：
+#     <root>/store/<name>/<version>/...
+# 修复前这里只做 `subst('::', '-')`（旧名 !safe-name，名字叫 safe 其实只做模块
+# 分隔符替换），`version` 连这层都没有。于是
+#     name = "../../../../../../tmp/PWNED"
+# 会把文件写到 target **之外**（实测逃到 C:\Users\<me>\tmp\PWNED，任意文件写入）。
+# 同类的还有 version、以及 Ecosystem 的下载缓存路径（索引行可控）。
+#
+# 【为什么用 die 而不是「静默清理」】
+# 静默把 `../x` 改成 `x` 会让不同发行版**撞进同一个目录**（互相覆盖），比拒绝更危险；
+# 而且这类名字 100% 是恶意的或数据损坏，没有"用户其实想要这个"的合法场景。
+# 失败要吵、要指名道姓。
+#
+# 【向后兼容】对一切合法输入，本函数与旧的 `subst('::','-')` **输出逐字节相同**
+# （JSON::Fast → JSON-Fast），所以历史 store 条目仍然可达、不会被判成"未入库"。
+# 唯一的例外是名字里含**单个冒号**的少数发行版（真实生态里有 App:Ralc、Slang:Date
+# 共 5 条），0.87.0 起也一并归一到 `-`；它们在 Windows 上本来就无法作为目录名
+#（`mkdir App:Ralc` 会写成文件 App 的备用数据流 ADS），归一等于修好它们。
+sub path-component(Str $s, Str :$what = '路径分量' --> Str) is export {
+    my $t = ($s // '').trim;
+    die "$what 为空，不能作为路径分量" unless $t.chars;
+
+    # 生态惯例：模块分隔符落成 -（保持 0.87.0 之前的既有映射）。
+    # 单个冒号也一并归一到 -：它在 Windows 上是 ADS 分隔符（`App:Ralc` 会变成
+    # 文件 App 的备用数据流），Linux 上虽合法却与同名目录产生歧义；归一后两边一致。
+    my $c = $t.subst('::', '-', :g).subst(':', '-', :g);
+
+    # 1) 路径分隔符：这一条就杀掉了 `../x`、`a/b`、`..\x` 等全部相对/嵌套写法
+    die "$what「{$s}」含路径分隔符（/ 或 \\），拒绝——疑似路径穿越"
+        if $c ~~ / <[ / \\ ]> /;
+
+    # 2) 恰为 . 或 .. ——（1）已挡掉 `../x`，剩下的唯一穿越形态就是分量本身是 ..
+    die "$what「{$s}」是 . 或 ..，拒绝——疑似路径穿越"
+        if $c eq '.' | '..';
+
+    # 3) 控制字符：会把日志/终端输出搞乱，也是各类路径解析差异的来源
+    die "$what「{$s}」含控制字符，拒绝"
+        if $c ~~ / <[ \x00..\x1f \x7f ]> /;
+
+    # 4) 结尾的点：Windows 会**静默剥掉**，于是 "foo." 与 "foo" 落到同一处
+    #    —— 属于"看起来装了两个、实际互相覆盖"那类难查的问题。
+    #    （结尾空格在上面的 trim 里已经规范化掉了，故这里实际只拦点。\s 保留是
+    #     为了兜住 trim 覆盖不到的情形，属防御性冗余。）
+    die "$what「{$s}」以点结尾（Windows 会静默剥掉，与同名前缀目录冲突），拒绝"
+        if $c ~~ / <[ . \s ]> $ /;
+
+    $c
+}
+
+# containment 断言：$child 必须落在 $root 之内（含 $root 自身）。不满足直接 die。
+#
+# 这是**第二道防线**：path-component 已经在入口挡住了穿越，但"入口"会随代码演进而
+# 增多（新加一处拼路径就可能漏做净化）。在真正落盘前再断言一次，任何遗漏都会立刻
+# 变成一条明确的错误，而不是一次静默的越界写入。
+sub assert-under(IO::Path $child, IO::Path $root, Str :$what = '路径' --> Nil) is export {
+    my $c   = $child.absolute.Str;
+    my $r   = $root.absolute.Str;
+    my $sep = $*SPEC.dir-sep;
+    return if $c eq $r || $c.starts-with($r ~ $sep);
+    die "$what 逃出根目录：{$c} 不在 {$r} 内";
+}
+
 # 递归收集 $path 下的全部【普通文件】，返回 IO::Path 列表。
 #   :@skip-dirs  跳过的目录名（默认 DEFAULT-SKIP-DIRS）
 #   :@skip-names 跳过的文件名

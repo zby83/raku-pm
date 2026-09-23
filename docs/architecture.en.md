@@ -695,6 +695,49 @@ $RAKUPM_TARGET/                   default ~/.raku-pm
 > a flat directory carries no version metadata at all, so `use Foo:ver<1.1.0>`
 > silently loads whatever is there. See the next section.
 
+### Path-safety invariant: sanitise foreign strings before they enter a path (0.87.0)
+
+Every `<dist>/<version>` above is a **path component**. Both values come from the
+package's **own `META6.json` / the ecosystem index row** — i.e. they are controlled
+by the publisher, and are therefore *untrusted input*.
+
+Before the fix, `Store` only did `subst('::','-')` (the old private helper was named
+`!safe-name`, but it **only handled the module separator, not path-structure
+characters**), and the `$version` on that same path was not handled at all. So
+`"name": "../../../../../../tmp/PWNED"` wrote an entire store entry **outside** the
+target — "publish one package, write files anywhere on the user's machine".
+
+**The invariant (do not route around it):**
+
+1. Anything that joins a foreign string into a path must first pass it through
+   **`RakuPM::Fs.path-component`** — the project's **single** sanitiser (rejects `/`,
+   `\`, exactly `.`/`..`, control characters, trailing dots; maps `::` and a lone `:`
+   to `-`). It **dies** on illegal input: silently rewriting `../x` to `x` would make
+   unrelated distributions collide in the same directory — worse than refusing.
+2. Before writing to disk, assert containment with **`RakuPM::Fs.assert-under`**.
+   That is the second line of defence: entry points multiply as the code evolves, and
+   any one that forgets the sanitiser turns into a loud error instead of a silent
+   out-of-bounds write.
+3. The **six** sites that need it today: ① `Store.path-for` (name + version);
+   ② `Client/Tester` test log dirs; ③ the `Repository/Ecosystem` download cache
+   (index-row controlled, and it runs *before* the store); ④ the `Installer` temp
+   filename; ⑤ `Author` archive names / publish destination; ⑥ `Client/Git.!fetch-source`'s
+   `fetch --to` output directory. (There is one further **redundant** site,
+   `Author.new`, whose module name is already regex-validated — kept so that relaxing
+   that regex later cannot silently open a traversal.) **A new path is a new
+   sanitisation site.**
+
+Regression guard: `t/path-safety.t` — including an end-to-end assertion that the
+escape destinations *the old implementation would have produced* do not exist, plus a
+**positive control** (a legal name really does install) so the negative assertions
+cannot pass vacuously.
+
+Separately: traversal via archive **member names** (a tar containing `../x`) is not
+ours to defend — **GNU tar and the BSD tar shipped with Windows both reject embedded
+`..` and strip leading `/` and drive letters** (verified empirically). That relies on
+external defaults, which is exactly why the sanitiser above covers the paths *we*
+build; the two are complementary.
+
 ## Version management
 
 - **Multiple versions coexist**: `store/` can hold both `JSON/1.0.0` and `JSON/2.0.0`;

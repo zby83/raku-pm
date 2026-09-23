@@ -25,6 +25,7 @@
 | 仓库接入 / 索引 / 下载 / 代理 / 某索引拉不动 | `Repository/Ecosystem` + `HTTP`(+`HTTP/Tinyish`) + `Repositories` | 589 / 294 / 285 |
 | 安装落盘 / 多版本共存 / 与 zef 共存 / bin wrapper | `Installer` + `Installer/ShellTemplates` + `Distribution` | 1205 / 162 / 693 |
 | 事务 / 世代回滚 / 账本 | `Installer::Generations` + `Ledger` | 141 / 152 |
+| **路径拼装 / 内容寻址 store / 路径安全** | `Fs`（唯一净化入口 `path-component` + `assert-under`）+ `Store` | 192 / 535 |
 | 测试执行（串行）/ 超时 / 进度 / 失败复验 | `Client/Tester` | 505 |
 | **写操作**（安装 / 升级 / 重装 / 测试 / 构建 / **卸载 / 回滚 / 回收**） | `lib/RakuPM/Client.rakumod` | 1390 |
 | **只读查询 / 诊断**（list / which / why / depends / rdepends / locate / browse / info / store / doctor / verify / search / list-available / env / lock / generations）＋ native 库检查 | `lib/RakuPM/Client/Query.rakumod` | 1588 |
@@ -40,6 +41,15 @@
 > **命名约定（0.79.4 起）**：原 `Client::Reporter` 改名 `Client::Query`。
 > 它**只装只读查询 + 诊断 + native 检查**；`uninstall` / `rollback` / `autoremove`
 > 三个写命令已挪回 `Client`（编排器）。所以「改查询去 Query，改写操作去 Client」。
+>
+> **路径安全不变式（0.87.0 起，别拆）**：发行版 `name` / `version` 是**包自己声明的**
+> （发布者可控），任何把它们拼进路径的地方都必须先过 `RakuPM::Fs.path-component`
+> —— 唯一净化入口，非法即 die。当前 6 处：① `Store.path-for`；② `Client/Tester` 日志目录；
+> ③ `Repository/Ecosystem` 下载缓存；④ `Installer` 临时文件名；⑤ `Author` 归档名 / 发布落点；
+> ⑥ `Client/Git.!fetch-source` 的 `fetch --to` 输出目录。（另有 `Author.new` 一处**冗余**
+> 防御——那里的名字已被正则校验，留着是防日后放宽正则。）
+> 落盘前再用 `assert-under` 断言"在根之内"。**加一处新路径 = 加一处净化**；
+> 回归守卫在 `t/path-safety.t`（含"旧实现的逃逸落点必须不存在"的端到端断言）。
 
 ---
 

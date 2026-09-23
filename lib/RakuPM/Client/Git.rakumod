@@ -332,7 +332,10 @@ method !fetch-source(Str $spec, Str :$to = '.', Str :$version = '',
     my %got  = self!resolve-dist-for-spec($spec, $eff);
     my $dist = %got<dist>;
     my $ver  = %got<version>;
-    my $safe = %got<name>.subst('::', '-', :g);
+    # 【0.87.0】名字/版本来自索引行或 META6.json（发布者可控），要当路径分量用
+    # 必须净化 —— 否则 `fetch --to=<目录>` 会把源码树写到该目录之外。
+    my $safe = path-component(%got<name>, :what('发行版名'));
+    my $vseg = path-component($ver,       :what('版本号'));
 
     # 生态仓库会在这一步下载 tar 包并解包（带缓存，重复取不重复下载）
     my $src = self!source-dir-for($dist);
@@ -341,7 +344,9 @@ method !fetch-source(Str $spec, Str :$to = '.', Str :$version = '',
     mkdir-p($dest-root);
     my $dest = $dest-root.add($safe);
     # 同名不同版本并存：目录已存在就带上版本号，避免静默覆盖
-    $dest = $dest-root.add("{$safe}-{$ver}") if $dest.d;
+    $dest = $dest-root.add("{$safe}-{$vseg}") if $dest.d;
+    # 第二道防线：落点必须在本命令给定的输出根之内
+    assert-under($dest, $dest-root, :what("fetch 的输出目录（{$safe}）"));
 
     copy-tree($src, $dest);
 

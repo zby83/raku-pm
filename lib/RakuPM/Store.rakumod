@@ -21,16 +21,25 @@ unit class RakuPM::Store;
 
 has IO::Path $.root is required;
 
-# 把发行版名转成安全的目录段。
-# Windows 上 `:` 是保留字符，所以 `File::Temp` 必须用 `File-Temp` 这种形式。
-# 反向还原靠每个目录里的 META.json（那里仍存真名）。
+# 发行版名 / 版本号 → 安全的单个目录段。
+#
+# 【0.87.0 安全修复】这里原来是个私有方法 `!safe-name`，只做 `subst('::','-')`
+# ——名字里有 "safe"，但它**只处理模块分隔符，不处理路径结构字符**；而同一条
+# 路径里的 `$version` 更是完全没过任何处理。于是包自己的 META6.json 里写
+#     "name": "../../../../../../tmp/PWNED"
+# 就能把 store 内容写到 target **之外**（实测逃到 C:\Users\<me>\tmp\PWNED）。
+# 现在统一交给 RakuPM::Fs.path-component（唯一的净化入口，非法即 die）。
+# 对合法名输出与旧实现逐字节相同，历史条目不受影响。
 method !safe-name(Str $name --> Str) {
-    $name.subst('::', '-', :g)
+    path-component($name, :what('发行版名'))
 }
 
-# 某个发行版某版本在 store 中的目录
+# 某个发行版某版本在 store 中的目录。
+# 两个分量都必须净化：它们来自包自己声明的元数据（本地目录 / 生态 tarball /
+# git 三种来源都是），属于不可信输入。
 method path-for(Str $name, Str $version --> IO::Path) {
-    $!root.add(self!safe-name($name)).add($version)
+    $!root.add(self!safe-name($name))
+          .add(path-component($version, :what('版本号')))
 }
 
 # 该版本是否已在 store 中
@@ -116,6 +125,10 @@ method provides-of(Str $name --> List) {
 # 不传（测试、或不经构建阶段的直接入库）就记成 mode='not-recorded'。
 method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) {
     my $dest = self.path-for($dist.name, $dist.version);
+    # 第二道防线（0.87.0）：path-for 已经在入口净化了两个分量，这里再断言一次
+    # 「落点必须在 store 根之内」。入口会随代码演进而增多，只要哪处漏做净化，
+    # 这一行就会立刻把它变成一条明确报错，而不是一次静默的越界写入。
+    assert-under($dest, $!root, :what("store 条目「{$dist.name} {$dist.version}」"));
     mkdir-p($dest);
 
     # 写入标准 META.json（规范化，保证之后能独立读取）

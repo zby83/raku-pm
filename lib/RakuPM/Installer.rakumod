@@ -663,7 +663,12 @@ method adopt-from-cur(:$chain --> Int) {
             next if $v (elem) self.installed-versions($name);
             # 先把 CUR 的 dist 元数据落成临时 META6.json，再走 from-meta-file ——
             # 不手工挑字段构造 Distribution（漏字段这个坑已经踩过三次）。
-            my $tmp = $*TMPDIR.add("rakupm-adopt-{$*PID}-{$name}-{$v}.json");
+            # 【0.87.0】名字/版本要净化后才能拼进文件名：它们最终来自包自己的
+            # META6.json（发布者可控），`foo/../bar` 这种会让临时文件写到 TMPDIR 之外。
+            my $tmp = $*TMPDIR.add('rakupm-adopt-'
+                ~ $*PID ~ '-'
+                ~ path-component($name, :what('发行版名')) ~ '-'
+                ~ path-component($v,    :what('版本号')) ~ '.json');
             my $dist = do {
                 my $ok = try { $tmp.spurt(to-json($d.meta)); True };
                 $ok ?? (try RakuPM::Distribution.from-meta-file($tmp)) !! Nil;

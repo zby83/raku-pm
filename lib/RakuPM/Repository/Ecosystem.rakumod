@@ -510,11 +510,16 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     # （例如本地 repo/），而不是在这里直接 die。
     return IO::Path unless %row;
 
-    my $safe = $name.subst('::', '-', :g);
+    # 【0.87.0】名字与版本来自**索引行**（发布者可控），要当路径分量用就必须净化：
+    # 这里是下载/解压缓存 <cache>/dist/<仓库>/<名字>/<版本>/，发生在 store 之前，
+    # 未净化时 `version: "../../../../evil"` 会让下载物落到缓存目录之外。
+    my $safe = path-component($name,     :what('发行版名'));
+    my $vseg = path-component($version,  :what('版本号'));
     # 缓存目录按【仓库名】隔离：同一个发行版+版本可能同时存在于多个索引
     # （zef 和 rea 里都有 File::Temp 0.0.12），不隔离会互相命中对方的解压结果。
     my $dist-dir = $!cache-root.add('dist').add($!name).add($safe);
-    my $dest = $dist-dir.add($version);
+    assert-under($dist-dir, $!cache-root, :what("下载缓存目录（{$name} {$version}）"));
+    my $dest = $dist-dir.add($vseg);
 
     my $cached = self!find-source($dest);
     return $cached if $cached.defined;
@@ -526,7 +531,8 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     # 这个仓库拿不到 tarball 地址（索引条目缺 source-url / path）→ 优雅返回
     # 未定义，让 Client 落到下一个仓库；契约与 !row-for 未命中时一致。
     return IO::Path unless $url.chars;
-    my $tarball = $dist-dir.add("$version.tar.gz");
+    # 用净化后的版本段拼文件名（不能拿原始 $version：`../x` 会在这条同样穿越）
+    my $tarball = $dist-dir.add($vseg ~ '.tar.gz');
 
     say "==> 下载源码包 [{$!name}]：$url";
     mkdir-p($tarball.parent);

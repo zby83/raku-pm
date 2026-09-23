@@ -144,9 +144,12 @@ method scaffold(Str $name,
         !! '0.1.0';
 
     # 目标目录：--into 优先，否则模块名 :: → -
+    # 【0.87.0】这里走统一的 path-component 只是**防御性冗余**：上面的正则已经
+    # 保证名字形如 Foo / Foo::Bar（不含 / \ .. :），映射结果与旧的 subst 完全相同
+    # —— 留着是为了日后有人放宽那个正则时不至于静默打开一个路径穿越。
     my $dist-dir = ($into.defined && $into.Str.trim.chars)
         ?? $into.IO
-        !! $name.subst('::', '-', :g).IO;
+        !! path-component($name, :what('模块名')).IO;
     $dist-dir = $dist-dir.absolute.IO;
 
     # 冲突：目录存在且顶层非空，没 --force 就拒（避免覆盖用户已有文件）
@@ -453,10 +456,13 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
         ?? $to.trim.IO.absolute.IO
         !! $*CWD.absolute.IO;
     mkdir-p($to-dir) unless $to-dir.e;
-    # 归档名按 Raku 生态惯例把 :: 替换成 -（JSON::Fast → JSON-Fast-0.19.tar.gz）；
-    # 同时避开 Windows 把文件名里的 : 当保留字符/ADS 的坑。
-    my $safe-name = $name.subst('::', '-', :g);
-    my $out = $to-dir.add("{$safe-name}-{$version}.tar.gz");
+    # 归档名按 Raku 生态惯例把 :: 替换成 -（JSON::Fast → JSON-Fast-0.19.tar.gz），
+    # 同时避开 Windows 把 `:` 当保留字符/ADS 的坑。
+    # 【0.87.0】改用统一的 path-component：名字/版本来自项目自己的 META6.json，
+    # 而项目可能来自 clone —— 未净化时 name 里的 `/`、`..` 会让 tar 包写到输出目录之外。
+    my $safe-name = path-component($name,    :what('发行版名'));
+    my $safe-ver  = path-component($version, :what('版本号'));
+    my $out = $to-dir.add("{$safe-name}-{$safe-ver}.tar.gz");
 
     if $dry {
         say "==> [dry] 将打包 {$dir} → {$out}";
@@ -521,7 +527,9 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
     unless $name.chars && $version.chars {
         die "META6.json 缺少 name 或 version，无法发布";
     }
-    my $safe-name = $name.subst('::', '-', :g);
+    # 【0.87.0】净化后再拼路径分量（见 !dist 里的同款说明）
+    my $safe-name = path-component($name,    :what('发行版名'));
+    my $safe-ver  = path-component($version, :what('版本号'));
 
     # 3) 得到 sdist：要么复用现成包，要么复用 dist 现打一份
     my $tar;
@@ -610,7 +618,7 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
         }
     };
     # 落点：<dest>/<name>-<version>/（与 Local 仓库「子目录即发行版」布局一致）
-    my $drop = $dest.add("{$safe-name}-{$version}");
+    my $drop = $dest.add("{$safe-name}-{$safe-ver}");
 
     # 5) 碰撞检查：同版本目录已存在则拒绝（先 bump 或加 --force）
     if $drop.e && $drop.d && !$force {
