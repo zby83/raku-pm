@@ -1,0 +1,81 @@
+name: Refactor PR 拆单模板
+description: 可直接复制到 GitHub Issue 的 PR 拆单模板（通用）
+labels: ["refactor"]
+
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 本 Issue 对应的 PR 要解决什么问题
+      placeholder: |
+        - 目标 1
+        - 目标 2
+    validations:
+      required: true
+
+  - type: input
+    id: milestone
+    attributes:
+      label: 里程碑
+      placeholder: "M1 / M2 / M3"
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: 改动范围
+      placeholder: |
+        - 涉及模块：
+        - 涉及文件：
+        - 是否涉及 CLI 输出变化：是 / 否
+        - 是否涉及文档变化：是 / 否
+    validations:
+      required: true
+
+  - type: textarea
+    id: tasks
+    attributes:
+      label: 任务拆解
+      placeholder: |
+        - [ ] 开发任务 1
+        - [ ] 开发任务 2
+        - [ ] 测试任务 1
+        - [ ] 文档任务 1
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      placeholder: |
+        - [ ] `raku tools/run-suite.raku` 通过
+        - [ ] 相关命令手工验证通过
+        - [ ] 文档同步更新
+        - [ ] 无必要 breaking change
+    validations:
+      required: true
+
+  - type: textarea
+    id: tests
+    attributes:
+      label: 测试计划
+      placeholder: |
+        - 新增测试：
+        - 调整测试：
+        - 覆盖重点：
+    validations:
+      required: true
+
+  - type: textarea
+    id: risk
+    attributes:
+      label: 风险与回滚
+      placeholder: |
+        - 风险点：
+        - 回滚策略：
+        - 是否需要迁移说明：是 / 否
+    validations:
+      required: false

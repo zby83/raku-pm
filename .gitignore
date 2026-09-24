@@ -10,6 +10,7 @@ raku-pm.lock
 # 编辑器与系统文件
 .vscode/
 .idea/
+.trae/
 *.swp
 .DS_Store
 Thumbs.db
