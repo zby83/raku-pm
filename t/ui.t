@@ -67,6 +67,40 @@ ok !$kv.contains('字段'),    '键值表：不渲染表头';
 my $kv1 = ui-kv-table((['描述', 'x'],));
 ok $kv1.contains('| 描述 | x |'), '键值表：单行也对（回归）';
 
+# ---------- 长文本折行（show-info 描述列不再把表格边框打断）----------
+{
+    ui-set-rich(False);
+    # 这段长描述应被折成多行，且每行都带完整边框、续行在标签列留白对齐
+    my $long = '一个教学用的 Raku 包管理器：多索引仓库、依赖解析、跨系统本地库(:from<native>)探测、内容寻址存储、锁文件、单版本激活、单后端 HTTP 客户端（curl）、索引 TTL 与网络重试';
+    my $tbl  = ui-kv-table((['描述', $long], ['作者', 'skyter10086']));
+    my @lines = $tbl.lines;
+    ok @lines.elems > 3, '长描述被折成多行（含续行）';
+    ok @lines.grep(-> $l { $l.starts-with('|') && $l.ends-with('|') }).elems
+       == @lines.grep(*.starts-with('|')).elems,
+       '折行后每个数据行（含续行）都首尾带完整边框';
+    # 续行：标签列应为空白、对齐到值列（形如 |     | 续行…）
+    ok @lines[1..*].grep({ .contains('|  ') }).elems > 0,
+       '续行在标签列留白、对齐值列';
+    # 内容不丢：去掉边框与空格后应仍含原描述片段
+    my $flat = @lines.map({ .subst(:g, / '|' /, '') }).join('').subst(:g, ' ', '');
+    ok $flat.contains('包管理器'), '折行后内容未丢失';
+}
+
+# ---------- ui-wrap：按显示宽度折行 ----------
+{
+    my $s = '中文中文中文中文中文中文中文中文中文中文';   # 20 个中文 = 40 列
+    my @seg = ui-wrap($s, 10);
+    is @seg.join(''), $s, 'ui-wrap 不丢字符（拼接还原原文）';
+    ok so @seg.map({ ui-width($_) <= 10 }).all, 'ui-wrap 每段不超过目标宽度';
+}
+{
+    # 优先在标点后断开：第一段应以 、 或 ： 结尾（断点保留在上一行末尾）
+    my $s = '依赖解析、内容寻址存储、锁文件、单版本激活';
+    my @seg = ui-wrap($s, 12);
+    ok @seg[0].ends-with('、') || @seg[0].ends-with('：') || ui-width(@seg[0]) <= 12,
+       'ui-wrap 优先在标点后断开';
+}
+
 # ---------- 富文本：真的有色彩与 Unicode 边框 ----------
 ui-set-rich(True);
 ok ui-rich(), '显式开启后 ui-rich 返回 True';

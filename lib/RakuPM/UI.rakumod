@@ -101,6 +101,60 @@ sub ui-ellipsis(Str $s, Int $max --> Str) is export {
     '…' ~ $acc;
 }
 
+# ---------- 终端宽度 ----------
+# 表格按此宽度截断列宽并折行；优先读环境变量（CI / 管道可显式设定），
+# 否则回退到保守默认 80（保证边框不被终端二次硬折打断）。
+sub ui-term-width(--> Int) is export {
+    for %*ENV<RAKUPM_COLUMNS>, %*ENV<COLUMNS> -> $e {
+        return +$e if $e.defined && $e ~~ /^ \d+ $/ && +$e >= 20;
+    }
+    return 80;
+}
+
+# ---------- 文本折行（按显示宽度，CJK 友好）----------
+# 把 $s 按【显示宽度】折成若干段，每段不超过 $max 列。
+#   · 优先在「可断点」（空格 / ，、。：；）！？ 等）之后断开，标点留在上一行末尾；
+#   · 无可断点时按字符硬断（CJK 无词边界，这样最自然）；
+#   · 绝不丢弃字符（拼接还原 == 原文）。
+sub ui-wrap(Str $s, Int $max --> List) is export {
+    return ($s,) if $max <= 1 || ui-width($s) <= $max;
+    my @chars  = $s.comb;
+    my @break  = (' ', ',', '，', '、', '。', '：', '；', '）', '】', '〉', '!', '?', '！', '？');
+    my Str $cur = '';
+    my Int $w   = 0;
+    my @out;
+    my Int $i = 0;
+    while $i < @chars.elems {
+        my $c  = @chars[$i];
+        my $cw = ui-width($c);
+        if $w + $cw > $max && $cur.chars {
+            # 回退到最近的可断点（保留标点）
+            my Str $brk = $cur;
+            while $brk.chars > 1 {
+                my Str $lastc = $brk.substr(*-1);
+                last if @break.grep({ $_ eq $lastc }).elems > 0;
+                $brk = $brk.substr(0, *-1);
+            }
+            if $brk.chars > 0 && $brk.chars < $cur.chars {
+                @out.push($brk);
+                $cur = $cur.substr($brk.chars);
+                $w   = ui-width($cur);
+                next;                       # 同一字符重新评估（已落到新行首）
+            }
+            # 没有可断点：把当前累积段整体换到新行，本字符留作下一行开头
+            @out.push($cur);
+            $cur = '';
+            $w   = 0;
+            next;
+        }
+        $cur ~= $c;
+        $w   += $cw;
+        $i++;
+    }
+    @out.push($cur) if $cur.chars;
+    return @out;
+}
+
 # ---------- 表格 ----------
 # $headers：表头单元格列表；$rows：行列表（每行是单元格列表）。
 # 整格内容按【显示宽度】对齐（中文按 2 列）；rich 时用 Unicode 制表符，
@@ -127,6 +181,31 @@ sub ui-table($headers, $rows --> Str) is export {
         $m
     });
 
+    # ---- 按终端宽度截断：列总宽超过终端时，压缩「可压缩列」到能放下 ----
+    # 不压缩短列（自然宽 <= 12 视为短标签 / 短值，保留原样）；长文本列（如描述）
+    # 承担全部压缩，并按显示宽度折行（见 ui-wrap），避免终端二次硬折打断边框。
+    my Int $avail   = ui-term-width();
+    my Int $borders = 3 * $cols + 1;            # 每列 2 空格内边距 + (列数+1) 竖线
+    my Int $natural = @w.sum + $borders;
+    if $natural > $avail {
+        my Int $over = $natural - $avail;
+        my @comp = (^$cols).grep(-> $i { @w[$i] > 12 });
+        if @comp.elems {
+            my Int $comp-sum = @comp.map({ @w[$_] }).sum;
+            for @comp -> $i {
+                my Int $cut = $over * @w[$i] div ($comp-sum || 1);
+                @w[$i] = max(12, @w[$i] - $cut);
+            }
+        }
+        my Int $t = @w.sum + $borders;          # 修匀整除误差
+        while $t > $avail {
+            my @c2 = (^$cols).grep(-> $i { @w[$i] > 12 });
+            last unless @c2.elems;
+            my $wi = @c2.max({ @w[$_] });
+            @w[$wi]--; $t--;
+        }
+    }
+
     my Bool $rich = ui-rich();
     my Str $v  = $rich ?? '│' !! '|';
     my Str $hh = $rich ?? '─' !! '-';
@@ -144,15 +223,21 @@ sub ui-table($headers, $rows --> Str) is export {
     my &datarow = -> @cells {
         $v ~ @w.kv.map(-> $i, $cw { ' ' ~ ui-pad(@cells[$i] // '', $cw) ~ ' ' }).join($v) ~ $v
     };
+    # 单元格按列宽折行（CJK 友好），续行各列空白对齐
+    my &wrap-row = -> @cells {
+        my @seg = (^$cols).map(-> $i { ui-wrap(@cells[$i] // '', @w[$i]) });
+        my Int $n = @seg.map(*.elems).max;
+        (^$n).map(-> $k { (^$cols).map(-> $i { @seg[$i][$k] // '' }) })
+    };
 
     my Bool $with-head = @h.elems > 0;
     my @out;
     @out.push(&hrule($tl, $tm, $tr));
     if $with-head {
-        @out.push(&datarow(@h));
+        for &wrap-row(@h) -> @hr { @out.push(&datarow(@hr)) }
         @out.push(&hrule($ml, $mm, $mr));
     }
-    for @r -> $rowcells { @out.push(&datarow($rowcells)) }
+    for @r -> @cells { for &wrap-row(@cells) -> @lr { @out.push(&datarow(@lr)) } }
     @out.push(&hrule($bl, $bm, $br));
     @out.join("\n")
 }
