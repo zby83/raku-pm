@@ -46,18 +46,28 @@ sub make-dist(Str $tag, Str :$version = '0.1.0' --> IO::Path) {
     my $cf = $tmp.add('credentials.json');
     if is-windows() {
         # icacls 输出按字节读（GBK → latin-1 保 ASCII），断言：
-        # ① 文件 ACE 已去掉继承标记 (I)（/inheritance:r 生效）
-        # ② 当前用户拥有显式完全控制 (F)
+        # ① ACE 行非空（icacls 确实改了 ACL —— 空集会让②空真，必须显式拦截）
+        # ② 文件 ACE 已去掉继承标记 (I)（/inheritance:r 生效）
+        # ③ 当前用户拥有显式完全控制 (F)
+        # 账户匹配用【用户名段 + 大小写不敏感】：授权主体是 SID（见 Author），icacls
+        # 显示的账户名与 whoami 输出可能大小写不同、也可能不带 `主机\` 前缀 ——
+        # 1.0.0 按 whoami 字面串精确 contains，在部分 Windows 机器上误报（zef install
+        # 因此中止）。1.0.1 修复。
         my $p = run('icacls', $cf.absolute.Str, :out, :!err);
         my $out = $p.out.slurp(:close, :bin).decode('latin-1');
         my $w = run('whoami', :out, :!err);
         my $who = $w.out.slurp(:close, :bin).decode('latin-1').trim;
+        my $user = $who.split('\\')[*-1];
         # ACE 行特征：含 '(' 与 ':'（路径行/汇总行不含）。
         my @aces = $out.lines.grep({ .contains('(') && .contains(':') });
+        ok @aces.elems > 0, '场景1b：凭据文件 ACL 读到 ACE 行（icacls 输出非空）';
         my $no-inherit = @aces.grep(*.contains('(I)')).elems == 0;
         ok $no-inherit, '场景1b：凭据文件 ACL 已去掉继承权限';
-        my $has-user = ?@aces.grep({ .contains($who) && .contains('(F)') });
-        ok $has-user, "场景1b：当前用户 {$who} 拥有显式完全控制";
+        my $has-user = ?@aces.grep({ .lc.contains($user.lc) && .contains('(F)') });
+        ok $has-user, "场景1b：当前用户 {$user} 拥有显式完全控制";
+        unless $has-user {
+            diag "场景1b 调试：whoami={$who}；icacls 原始输出：\n{$out}";
+        }
     }
     else {
         # POSIX：权限位应为 0600

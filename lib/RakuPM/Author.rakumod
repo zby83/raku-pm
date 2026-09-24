@@ -896,17 +896,19 @@ method load-credentials(--> Hash) {
 # 避免别的账号读到 api-key）。平台判断走 RakuPM::Platform 单一入口。
 #   · POSIX：chmod 600。
 #   · Windows：没有 POSIX chmod 语义，改用 icacls 把 ACL 收敛到**仅当前用户**
-#     （去掉继承权限 + 显式只授当前用户完全控制）。best-effort：权限命令失败
-#     不致命（默认 ACL 已限制到当前用户），且**不向 stdout/stderr 喷任何标记**，
-#     以免被 t/ 洁净门禁当成程序噪声误判失败。
+#     （去掉继承权限 + 显式只授当前用户完全控制）。授权主体**优先用 SID**
+#     （icacls 的 `*S-1-...` 语法）：账户名的显示形式随机器而异（NetBIOS 主机名
+#     大小写、带不带 `主机\` 前缀），按 whoami 字面串授权会在部分机器上失败；
+#     SID 是机器无关的唯一标识，拿不到再退回 whoami 账户名。best-effort：权限
+#     命令失败不致命（默认 ACL 已限制到当前用户），且**不向 stdout/stderr 喷
+#     任何标记**，以免被 t/ 洁净门禁当成程序噪声误判失败。
 method save-credentials(%creds --> Nil) {
     my $f = self.credentials-file;
     mkdir-p($f.parent) unless $f.parent.e;
     $f.spurt(to-json(%creds, :sorted-keys));
     if is-windows() {
-        my $who = self!windows-current-user;
-        if $who.chars {
-            my Str $grant = $who ~ ':F';
+        my Str $grant = self!windows-grant-principal;
+        if $grant.chars {
             try {
                 run('icacls', $f.absolute.Str, '/inheritance:r',
                     '/grant:r', $grant, :!out, :!err);
@@ -918,7 +920,7 @@ method save-credentials(%creds --> Nil) {
     }
 }
 
-# Windows 上取当前登录用户（icacls 授权用）。返回空串表示拿不到 → 跳过 ACL 加固。
+# Windows 上取当前登录用户（icacls 授权兜底用）。返回空串表示拿不到 → 跳过 ACL 加固。
 # 按字节读（系统命令编码随区域设置变，中文 Windows 上 icacls/whoami 是 GBK），
 # 这里只取 ASCII 的 `HOST\user`，latin-1 解码即可保真。
 method !windows-current-user(--> Str) {
@@ -928,6 +930,30 @@ method !windows-current-user(--> Str) {
         return ($p.exitcode == 0 && $who.chars) ?? $who !! '';
     }
     return '';
+}
+
+# Windows 上取当前用户的 SID（icacls `*SID` 授权用，机器无关、不受账户名显示
+# 形式影响 —— 这正是 1.0.0 的测试在部分 Windows 机器上误报的根因：icacls 显示的
+# 账户名与 whoami 输出大小写/主机前缀不一致）。`whoami /user` 的表头随区域设置
+# 本地化，但 SID 本身恒为 ASCII 的 `S-1-...`，直接 comb 出来即可。
+method !windows-current-sid(--> Str) {
+    try {
+        my $p = run('whoami', '/user', :out, :!err);
+        my $out = $p.out.slurp(:close, :bin).decode('latin-1');
+        my @m = $out.comb(/ 'S-1-' <[0..9\-]>+ /);
+        return ($p.exitcode == 0 && @m.elems) ?? @m[0].Str !! '';
+    }
+    return '';
+}
+
+# icacls /grant 的授权主体：优先 `*SID:F`，SID 拿不到退回 `用户名:F`，都拿不到返回空串
+# （调用方据此跳过 ACL 加固）。用拼接而不是插值 —— `"$x:F"` 里的 `:F` 会被 Raku
+# 当成变量修饰符（0.88.7 踩过）。
+method !windows-grant-principal(--> Str) {
+    my $sid = self!windows-current-sid;
+    return '*' ~ $sid ~ ':F' if $sid.chars;
+    my $who = self!windows-current-user;
+    return $who.chars ?? $who ~ ':F' !! '';
 }
 
 # 解析当前可用的 api-key：环境变量 RAKUPM_API_KEY > 凭据文件。都没有返回空串。
