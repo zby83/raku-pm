@@ -100,6 +100,17 @@ ok $kv1.contains('| 描述 | x |'), '键值表：单行也对（回归）';
     ok @seg[0].ends-with('、') || @seg[0].ends-with('：') || ui-width(@seg[0]) <= 12,
        'ui-wrap 优先在标点后断开';
 }
+{
+    # 回归（1.0.2 → 1.0.3）：URL 全程无断点（无空格、无中文标点）时，
+    # 旔回退逻辑剥到 1 字符仍满足「brk 比 cur 短」→ 逐字符竖排。
+    # 正确行为：无可断点时整段硬断（第一段应占满目标宽度，绝不能是 1 字符）。
+    my $url = 'http://www.cpan.org/authors/id/C/CT/CTILMES/Perl6/DB-SQLite-0.7.tar.gz';
+    my @seg = ui-wrap($url, 65);
+    is @seg.join(''), $url, 'ui-wrap：URL 折行不丢字符';
+    ok so @seg.map({ ui-width($_) <= 65 }).all, 'ui-wrap：URL 每段不超过目标宽度';
+    ok ui-width(@seg[0]) >= 60,
+       'ui-wrap：无断点文本整段硬断，而非逐字符竖排（1.0.2 回归）';
+}
 
 # ---------- 富文本：真的有色彩与 Unicode 边框 ----------
 ui-set-rich(True);

@@ -128,14 +128,17 @@ sub ui-wrap(Str $s, Int $max --> List) is export {
         my $c  = @chars[$i];
         my $cw = ui-width($c);
         if $w + $cw > $max && $cur.chars {
-            # 回退到最近的可断点（保留标点）
+            # 回退到最近的可断点（保留标点）。必须【真的找到断点】才回退——
+            # 否则（如 URL 全程无空格无中文标点）会一路剥到 1 字符仍满足
+            # 「brk 比 cur 短」而退化成逐字符断行（1.0.2 实测：URL 竖排）。
             my Str $brk = $cur;
+            my Bool $found = False;
             while $brk.chars > 1 {
                 my Str $lastc = $brk.substr(*-1);
-                last if @break.grep({ $_ eq $lastc }).elems > 0;
+                if @break.grep({ $_ eq $lastc }).elems > 0 { $found = True; last }
                 $brk = $brk.substr(0, *-1);
             }
-            if $brk.chars > 0 && $brk.chars < $cur.chars {
+            if $found && $brk.chars < $cur.chars {
                 @out.push($brk);
                 $cur = $cur.substr($brk.chars);
                 $w   = ui-width($cur);
