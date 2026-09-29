@@ -972,7 +972,7 @@ method resolve-api-key(--> Str) {
 # 返回 %( ok, existed, deleted, path, error? ) 供 CLI 打印不同文案。
 method logout(--> Hash) {
     my $f = self.credentials-file;
-    my $existed = $f.e;
+    my $existed = $f.e.so;
     if $existed {
         try {
             $f.unlink;

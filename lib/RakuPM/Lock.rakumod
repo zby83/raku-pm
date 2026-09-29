@@ -25,7 +25,7 @@ has Int     $.format-version = 1;
 
 # ============ 读取 ============
 
-method exists(--> Bool) { $!path.e }
+method exists(--> Bool) { so $!path.e }
 
 # 读取全部条目（name => 条目哈希）
 method entries(--> Hash) {

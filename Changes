@@ -1,5 +1,18 @@
 # Changes
 
+## 1.0.4 - 2026-09-29
+
+- **修复 Rakudo 2026.09 下 `unhandled Failure detected in DESTROY` 警告**（`install`/`repos`/`list` 等命令）。
+  Rakudo 2026.09 起，`.d`/`.e` 等文件测试符对【不存在】的路径不再稳定返回 `Bool::False`
+  （本机 WSL 2026.09 实测 `.d` 对缺失路径返回未处理 `Failure`），该 Failure 若不被显式消费
+  会在对象销毁时报警。根因在 `CLI.rakumod` 的 `looks-like-path`，旧写法
+  `return True if try { $s.IO.d }` 的 `if` 修饰符未能可靠消费缺失路径产生的 Failure。
+  现改为「先 `.e` 再 `.d`、且都用 `.so` 显式消费」的短路写法：缺失路径时 `.e` 已为 False，
+  短路后根本不会调用 `.d`，从源头杜绝未处理 Failure。
+  同步审查并加固其余文件测试符用法（`Repositories.add/remove`、`CLI` 的 `raku-pm-version`/
+  `raku-pm-git-root`/`list --paths`/`install` 的 git-URL 判断、`Author.logout`、`Store.has`、
+  `Ledger.exists`、`Lock.exists`），凡可能落在缺失路径上的 `.d` 一律加 `.e` 短路或 `.so` 消费。
+
 ## 1.0.3 - 2026-09-24
 
 - 修复 `ui-wrap` 无断点文本（URL 等）折行退化为逐字符竖排的 bug（1.0.2 引入）：

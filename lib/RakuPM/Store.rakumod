@@ -44,7 +44,7 @@ method path-for(Str $name, Str $version --> IO::Path) {
 
 # 该版本是否已在 store 中
 method has(Str $name, Str $version --> Bool) {
-    self.path-for($name, $version).add('META.json').e
+    so self.path-for($name, $version).add('META.json').e
 }
 
 # 条目是否是「老格式」，需要重新入库。两类：

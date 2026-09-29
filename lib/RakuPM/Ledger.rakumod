@@ -23,7 +23,7 @@ unit class RakuPM::Ledger;
 
 has IO::Path $.path is required;     # 通常 <target>/installed.json
 
-method exists(--> Bool) { $!path.e }
+method exists(--> Bool) { so $!path.e }
 
 # 读全部条目（保持盘上顺序）。文件不存在 → 空列表。
 # 损坏（非法 JSON / 顶层不是数组）→ 单条清晰报错，而不是把底层栈甩给用户。

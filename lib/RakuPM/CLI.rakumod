@@ -87,7 +87,7 @@ use JSON::Fast;
 #     改从仓库链上已装的 RakuPM 发行版元数据里读（site/home/vendor 都在链上）。
 sub raku-pm-version(--> Str) {
     my $meta = $*PROGRAM.parent(2).add('META6.json');
-    if $meta.e {
+    if $meta.e.so {
         my $m = try from-json($meta.slurp);
         return $m<version>.Str if $m ~~ Associative && $m<version>;
     }
@@ -111,7 +111,7 @@ sub raku-pm-version(--> Str) {
 sub raku-pm-git-root(--> Str) {
     my $p = $*PROGRAM.parent;
     for ^12 {
-        return $p.absolute if $p.add('.git').d || $p.add('.git').e;
+        return $p.absolute if $p.add('.git').e.so;   # 只判存在即可（.git 是文件/目录都算仓库根）
         my $up = $p.parent;
         last if $up eq $p;
         $p = $up;
@@ -122,9 +122,21 @@ sub raku-pm-git-root(--> Str) {
 # 判断一个 install 参数是「本地路径」还是「模块名」。
 # 模块名永远不会以 . / ~ 开头、也不会是已存在的目录，所以这几条判据是安全的。
 # Windows 的 C:\... 靠最后的 .IO.d 兜住（try 包一下，防模块名里的 :: 惹事）。
+#
+# ★ 注意：rakudo 2026.09 起，.d / .e / .f / .l 等文件测试符对【不存在】的路径，
+#   不再稳定返回 Bool::False（本机 WSL 2026.09 实测返回 Nil，用户机返回未处理
+#   Failure），该 Failure 若不被显式 .so / .Bool 消费，会在对象 DESTROY 时报警
+#   "unhandled Failure detected in DESTROY"。因此这里必须用 .so 显式消费返回值
+#   （同时完成「转布尔 + 标记已处理」），绝不能写 `return True if try { $s.IO.d }`
+#   （那条 if 修饰符未必消费掉 Failure）。其他文件测试符同理。
 sub looks-like-path(Str $s --> Bool) {
     return True if $s.starts-with('.') || $s.starts-with('/') || $s.starts-with('~');
-    return True if try { $s.IO.d };
+    # 2026.09 起 .d 对不存在的路径会返回未处理 Failure（见上方 ★ 注释）。
+    # 这里用「先 .e 再 .d 且都 .so」的短路写法：路径不存在时 .e 已经为 False，
+    # 短路后根本不会调用 .d —— 既不会产生未处理 Failure，也无需依赖 .d 的返回类型。
+    my $io = $s.IO;
+    my $exists = $io.e.so;
+    return True if $exists && $io.d.so;
     False
 }
 
@@ -548,7 +560,7 @@ our sub run-cli(*@args, *%early) is export {
             # git URL：clone 下来当源码目录装（会递归解析依赖）
             # git:// 开头也要认 —— 老式 Raku 生态习惯写 git://… 且未必带 .git
             if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /^ 'git://' /
-               || ($spec ~~ /'.git' $/ && !$spec.IO.e) {
+               || ($spec ~~ /'.git' $/ && !($spec.IO.e.so)) {
                 guarded("install $spec", {
                 $client.install-from-git(
                     $spec,
@@ -917,7 +929,7 @@ our sub run-cli(*@args, *%early) is export {
                 say "";
                 say "搜索路径（{$nl.search-paths.elems} 个，* 表示目录存在）：";
                 for $nl.search-paths -> $p {
-                    say "    {$p.IO.d ?? '*' !! ' '} $p";
+                    say "    {($p.IO.e.so && $p.IO.d.so) ?? '*' !! ' '} $p";
                 }
             }
         }

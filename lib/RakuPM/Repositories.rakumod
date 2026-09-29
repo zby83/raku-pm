@@ -179,7 +179,9 @@ method build(--> List) {
 # 本地路径存【绝对路径】：local:. 那种相对路径是刻意的（跟随 cwd），
 # 但用户 add 进来的仓库不该跟着 cwd 漂移，换目录跑就找不到了。
 method add(Str $spec, Str :$name = '' --> Str) {
-    if $spec.IO.d {
+    # 先 .e 再 .d 且都 .so：路径不存在时 .e 已为 False，短路后不会调用 .d，
+    # 从而不会产生 2026.09 下「缺失路径 .d 返回未处理 Failure」的 DESTROY 警告。
+    if ($spec.IO.e.so && $spec.IO.d.so) {
         my $path  = $spec.IO.absolute;
         my $lname = $name.trim || $path.IO.basename || 'local';
         if @!entries.first({ .<type> eq 'local' && (.<path> // '') eq $path }) {
@@ -215,7 +217,7 @@ method remove(Str $spec --> Str) {
         (.<name> // '').lc eq $lc
         || (.<url>  // '').lc eq $lc
         || (.<path> // '').lc eq $lc
-        || (.<path>.defined && $spec.IO.d && (.<path> // '') eq $spec.IO.absolute)
+        || (.<path>.defined && ($spec.IO.e.so && $spec.IO.d.so) && (.<path> // '') eq $spec.IO.absolute)
     }, :k);
     return "未找到仓库 '$spec'" unless $idx.defined;
     my %gone = @!entries.splice($idx, 1)[0];
