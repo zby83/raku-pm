@@ -546,20 +546,23 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             $!installer.install-pending($dist, :source($source.absolute));
 
             # 测试：在源码目录上跑 t/，本包与依赖都优先从暂存 CUR 加载（见 Tester @inc 顺序）
-            unless $opts.no-test || $self-dist {
+            if $opts.no-test || $self-dist {
+                # 自装 RakuPM 时强制跳过自身回归测试：raku-pm 在「自己正在安装的事务里」
+                # 跑自己的回归套件会重入写文件锁 / 真实 HTTP / 拉起 raku-pm CLI 做真实
+                # 安装——必然死锁或超时，整链 CATCH 回滚后 install 被判失败。装完用
+                # raku-pm test .（tools/run-suite.raku）即可独立、安全验证。
+                # 仅「自装且非用户显式 --no-test」时给提示；--no-test 显式跳过则静默。
+                if $self-dist && !$opts.no-test {
+                    say "==> 自装 RakuPM：跳过自身回归测试（重入安装事务会死锁；装完用 raku-pm test . 独立验证）";
+                }
+            }
+            else {
                 # 测试依赖（test-depends）必须在跑测试前可用：典型如 Test::META，
                 # 只在测试期被 use，装完即可回收。与 build-depends 同思路——自底向上，
                 # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
                 # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
                 self!ensure-phase-deps($dist, %build-guard, 'test', $opts);
                 self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure), :$opts);
-            }
-            elsif $self-dist {
-                # raku-pm 在「自己正在安装的事务里」跑自己的回归套件会重入写文件锁 /
-                # 真实 HTTP / 拉起 raku-pm CLI 做真实安装——必然死锁或超时，
-                # 整链 CATCH 回滚后 install 被判失败。自装 RakuPM 时强制跳过自身
-                # 测试；装完用 raku-pm test .（tools/run-suite.raku）即可独立、安全验证。
-                say "==> 自装 RakuPM：跳过自身回归测试（重入安装事务会死锁；装完用 raku-pm test . 独立验证）";
             }
         }
 
