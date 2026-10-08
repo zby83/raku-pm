@@ -416,6 +416,60 @@ method check(@libs --> List) {
 # 已知库表里的全部逻辑名（供文档/自测用）
 method known-libs(--> List) { %LIBS.keys.sort.List }
 
+# 把源码扫描得到的 is native('...') 原始名，归并成本系统的「逻辑库名」并去重。
+#
+# 解决 raku-pm 自己的 MD5 之类【多平台候选】声明造成的误报：同一个逻辑库在不同
+# 平台写了多个候选名（libcrypto / libcrypto.so / .so.3 / .so.1.1 / .dylib / .3.dylib
+# / -3-x64.dll），runtime-native-libs 会原样当成 N 个独立硬依赖，于是 Linux 上把
+# libcrypto.dylib / libcrypto.3.dylib / libcrypto-3-x64.dll / libcrypto.so.1.1 全判成
+# 「缺失」而放弃安装 —— 其实这些候选是「任一存在即满足」的 OR 关系。
+#
+# 归并规则：
+#   · 带平台专属扩展名（.so / .dylib / .dll）且【不是】当前平台的 —— 那是别的
+#     平台的候选，直接丢弃（Linux 上 is native('libcrypto.dylib') 不算缺失）；
+#   · 命中已知库表文件名的 —— 归并到其逻辑名（libcrypto.so.1.1 → crypto），多平台
+#     候选只算一次，且走本平台候选列表「任一存在即满足」的 OR 语义；
+#   · 其余（未知库、无扩展名的裸名）原样保留（走通用命名规则，已是本平台 OR）。
+method normalize(@raw --> List) {
+    # 文件名 → 逻辑名（跨平台收集，用于反向归并）
+    my %rev;
+    for %LIBS.kv -> $k, $v {
+        for $v<files>.values.flat -> $fn { %rev{$fn} = $k }
+    }
+    my $os = self.os-key;
+    my @out;
+    for @raw.unique -> $n {
+        # 平台专属扩展名且不匹配当前平台 → 丢弃（别的平台的候选，不算缺失）
+        next if $n ~~ /\.dylib/ && $os ne 'darwin';
+        next if $n ~~ /\.dll/   && $os ne 'win32';
+        next if $n ~~ /\.so/    && $os ne 'linux';
+
+        # 反向归并：先精确比对已知文件名，再试「裸名 + 常见扩展名」
+        # （裸名 libcrypto → libcrypto.so 命中 → 同样归并到 crypto），
+        # 最后试去掉版本号（libcrypto.3.dylib → libcrypto.dylib → crypto）。
+        my $logical = %rev{$n};
+        unless $logical.defined {
+            for <so dylib dll> -> $e {
+                if %rev{$n ~ '.' ~ $e}:exists { $logical = %rev{$n ~ '.' ~ $e}; last }
+            }
+        }
+        # 仍没命中：试去掉版本号再归并（仅当正则命中时才取捕获，避免 $0 未定义）
+        unless $logical.defined {
+            if $n ~~ /^(.+?)\.(\d[\w.]*)$/ {
+                my $stem = ~$0;
+                $logical = %rev{$stem};
+                unless $logical.defined {
+                    for <so dylib dll> -> $e {
+                        if %rev{$stem ~ '.' ~ $e}:exists { $logical = %rev{$stem ~ '.' ~ $e}; last }
+                    }
+                }
+            }
+        }
+        @out.push($logical // $n);
+    }
+    @out.unique.List
+}
+
 # 扫描包的源码目录，找出【运行时】通过 NativeCall 直接加载的本地库逻辑名
 # （`is native('foo')` / `is native("foo")`）。
 #

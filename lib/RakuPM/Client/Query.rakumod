@@ -88,6 +88,12 @@ method !check-runtime-native-libs(RakuPM::Distribution $dist, IO::Path $source -
     my @rt = RakuPM::NativeLib.new.runtime-native-libs($source);
     return unless @rt;
 
+    # 归并多平台候选：MD5 这类模块会为同一逻辑库写多个平台的 is native('...')
+    # 候选名（libcrypto / .so / .so.3 / .so.1.1 / .dylib / .3.dylib / -3-x64.dll），
+    # 不归并会变成「全部都要存在」的误报；归并后只算逻辑库、走本平台 OR 语义。
+    @rt = RakuPM::NativeLib.new.normalize(@rt);
+    return unless @rt;
+
     # 已纳入 :from<native> 覆盖的不再重复；随包 resources/libraries/ 分发的跳过
     my @known  = $dist.native-libs.list;
     my @bundle = $dist.resources.grep(*.starts-with('libraries/'))

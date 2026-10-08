@@ -1,5 +1,18 @@
 # Changes
 
+## 1.1.2 - 2026-10-08
+
+- **修复运行时本地库检查的跨平台误报（自装 raku-pm 不再因此失败）**：
+  `runtime-native-libs` 会把源码里每个 `is native('...')` 当成独立硬依赖，而
+  raku-pm 自己的 `MD5` 为跨平台 + 纯 Raku 回退写了**一组多平台候选**
+  （`libcrypto` / `.so` / `.so.3` / `.so.1.1` / `.dylib` / `.3.dylib` / `-3-x64.dll`）。
+  旧逻辑用「全部都要存在」的 AND 语义，于是 Linux 上把 macOS / Windows 候选以及
+  旧的 `libcrypto.so.1.1`（OpenSSL 1.1 ABI）全判成「缺失」而放弃安装，导致
+  `raku-pm.raku install .` 在 OpenSSL 3.0 系统上必然失败。新增 `NativeLib.normalize`
+  归并：丢弃非本平台的候选名、把同库多平台候选反向归并到逻辑名（如
+  `libcrypto.so.1.1 → crypto`），从而只算逻辑库、走本平台候选列表「任一存在即满足」
+  的 OR 语义。该修复同时惠及任何声明多平台 native 候选的包。
+
 ## 1.1.1 - 2026-10-08
 
 - **自装 raku-pm 时自动跳过自身回归测试**：`raku-pm.raku install .`（用源码脚本自装 /
