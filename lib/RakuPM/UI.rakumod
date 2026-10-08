@@ -276,7 +276,7 @@ sub ui-stage(Int $done, Int $total, Str $label --> Str) is export {
 # ---------- 启动横幅：艺术字标题（仅 rich 时返回，管道/测试下一律为空串）----------
 # 关键设计：非 rich 返回 ''，于是 help 的纯文本输出与「加横幅之前」【逐字节一致】——
 # 终端里好看，又不惊动任何以 stdout 为纯文本的既有断言（如「help 首行含『用法』」）。
-sub ui-banner(--> Str) is export {
+sub ui-banner(Str :$version --> Str) is export {
     return '' unless ui-rich();
     my Str $art = q:to/ART/;
     ██████╗  █████╗ ██╗  ██╗██╗   ██╗        ██████╗ ███╗   ███╗
@@ -286,8 +286,12 @@ sub ui-banner(--> Str) is export {
     ██║  ██║██║  ██║██║  ██╗╚██████╔╝        ██║     ██║ ╚═╝ ██║
     ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝         ╚═╝     ╚═╝     ╚═╝
     ART
+    # 版本号（来自 raku-pm 自身的 META6.json / 已装发行版元数据）。
+    # 取不到时（raku-pm-version 退化成 'unknown'）不显示，避免无意义噪音。
+    my Str $ver = ($version.defined && $version.chars && $version ne 'unknown')
+                  ?? " v$version" !! '';
     my Str $tag = '  ' ~ ui-dim('一个教学用的 Raku 包管理器')
-                ~ ui-dim('  ·  ') ~ ui-cyan('raku-pm help') ~ ui-dim('  查看全部命令');
+                ~ ui-dim('  ·  ') ~ ui-cyan('raku-pm help' ~ $ver) ~ ui-dim('  查看全部命令');
     ui-bold(ui-cyan($art)) ~ $tag ~ "\n\n";
 }
 

@@ -1,5 +1,14 @@
 # Changes
 
+## 1.1.0 - 2026-10-08
+
+- **help 横幅（title）旁显示当前程序版本号**：`raku-pm help` / `help <命令>` / `help all` /
+  `help <组名>` 在终端（富文本）模式下，横幅提示行 `raku-pm help` 之后追加 `vX.Y.Z`
+  （取自 raku-pm 自身的 META6.json / 已装发行版元数据，取不到时静默不显示）。
+  改动集中在 `UI.rakumod` 的 `ui-banner` 增加可选 `:$version` 参数，由 `CLI.rakumod` 的
+  `print-help` 一次性取 `raku-pm-version()` 后传给四处横幅调用；非富文本（管道/重定向）
+  横幅本就为空串，故对纯文本输出与测试零影响。
+
 ## 1.0.4 - 2026-09-29
 
 - **修复 Rakudo 2026.09 下 `unhandled Failure detected in DESTROY` 警告**（`install`/`repos`/`list` 等命令）。

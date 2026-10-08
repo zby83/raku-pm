@@ -149,22 +149,24 @@ sub print-help(*@topic) {
     # `RakuPM::Help::help-summary()` 报 Could not find symbol），必须带导入列表
     # 把符号拉进本作用域。
     require RakuPM::Help <&help-summary &help-command &help-all &help-group>;
+    # 一次性取 raku-pm 自身版本号，传给横幅（title 旁展示），避免重复读取 META6。
+    my Str $ver = raku-pm-version();
     if @topic.elems && @topic[0] eq 'all' {
-        print ui-banner() ~ ui-colorize-help(help-all());
+        print ui-banner(:version($ver)) ~ ui-colorize-help(help-all());
         return;
     }
     if @topic.elems {
         my Str $c    = @topic[0];
         my Str $text = help-command($c);
         if $text.chars {
-            print ui-banner() ~ ui-colorize-help($text);
+            print ui-banner(:version($ver)) ~ ui-colorize-help($text);
             return;
         }
         # 不是命令？再试分组名（author / 作者侧 / dev …）—— `raku-pm help author`
         # 给该组总览。命令优先：将来若真出现与组名同名的命令，命令语义更具体，先赢。
         my Str $grp = help-group($c);
         if $grp.chars {
-            print ui-banner() ~ ui-colorize-help($grp);
+            print ui-banner(:version($ver)) ~ ui-colorize-help($grp);
             return;
         }
         msg-error "没有名为 '{$c}' 的命令或分组";
@@ -172,7 +174,7 @@ sub print-help(*@topic) {
         msg-hint  "  查看某一组：raku-pm help author（也可 packages / repos / env / self / dev）";
         exit EXIT-FAIL;
     }
-    print ui-banner() ~ ui-colorize-help(help-summary());
+    print ui-banner(:version($ver)) ~ ui-colorize-help(help-summary());
 }
 
 # 注：入口刻意叫 run-cli 而【不是】run —— 本模块内部多处调用 Raku 内建的 run()
