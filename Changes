@@ -1,5 +1,21 @@
 # Changes
 
+## 1.1.3 - 2026-10-08
+
+- **修复 `normalize` 的归并缺陷（自装 raku-pm 在 OpenSSL 3.0 系统上仍误报缺失 `libcrypto.so.1.1`）**：
+  1.1.2 引入的 `NativeLib.normalize` 有两个 bug，导致 `libcrypto.so` / `.so.3` /
+  `.so.1.1` 等**同库候选未能归并到逻辑名 `crypto`**，自装时依旧把不存在的
+  `libcrypto.so.1.1` 判成硬缺失而回滚（用户实测：`raku-pm.raku install . --force`
+  在只有 OpenSSL 3.0 的机器上必然失败）：
+    - `%rev` 反向表用 `$v<files>.values.flat` 构建，平台文件数组被「条目化
+      （itemized）」而未被展平，实际只生成了「每平台一整个数组当成一个键」的错误映射；
+    - 版本号剥离正则 `^(.+?)\.(\d[\w.]*)$` 只能处理**尾随**版本（如 `libcrypto.so.1.1`），
+      无法处理**中缀**版本（如 `libcrypto.3.dylib`），且对 Windows Git 的绝对路径候选
+      无能为力。
+  现改为两层遍历构建 `%rev`，并新增 `core-name` 同时覆盖尾随 / 中缀两种版本位置、
+  对绝对路径取 basename 再归并。`t/native-normalize.t` 已覆盖三平台 + 未知库 +
+  绝对路径场景（并修正原 `plan 10` 与实际 8 条断言不符导致该测试永远不过的问题）。
+
 ## 1.1.2 - 2026-10-08
 
 - **修复运行时本地库检查的跨平台误报（自装 raku-pm 不再因此失败）**：

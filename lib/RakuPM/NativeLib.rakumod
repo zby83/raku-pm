@@ -434,7 +434,14 @@ method normalize(@raw --> List) {
     # 文件名 → 逻辑名（跨平台收集，用于反向归并）
     my %rev;
     for %LIBS.kv -> $k, $v {
-        for $v<files>.values.flat -> $fn { %rev{$fn} = $k }
+        # %LIBS 的 files 是「每系统一个数组」的两层结构，必须逐平台、逐文件名
+        # 两层遍历。不要对 .values 用 .flat —— 平台数组会被「条目化（itemized）」
+        # 而不被展平（实测会把一整个平台数组当成一个键，键名变成空格拼接的串，
+        # 导致 libcrypto.so / .so.3 / .so.1.1 无法归并到 crypto，自装 raku-pm 在
+        # 只装了 OpenSSL 3.0 的机器上仍因找不到 libcrypto.so.1.1 而失败）。
+        for $v<files>.values -> @platform-files {
+            for @platform-files -> $fn { %rev{$fn} = $k }
+        }
     }
     my $os = self.os-key;
     my @out;
@@ -444,30 +451,51 @@ method normalize(@raw --> List) {
         next if $n ~~ /\.dll/   && $os ne 'win32';
         next if $n ~~ /\.so/    && $os ne 'linux';
 
-        # 反向归并：先精确比对已知文件名，再试「裸名 + 常见扩展名」
-        # （裸名 libcrypto → libcrypto.so 命中 → 同样归并到 crypto），
-        # 最后试去掉版本号（libcrypto.3.dylib → libcrypto.dylib → crypto）。
-        my $logical = %rev{$n};
-        unless $logical.defined {
-            for <so dylib dll> -> $e {
-                if %rev{$n ~ '.' ~ $e}:exists { $logical = %rev{$n ~ '.' ~ $e}; last }
-            }
-        }
-        # 仍没命中：试去掉版本号再归并（仅当正则命中时才取捕获，避免 $0 未定义）
-        unless $logical.defined {
-            if $n ~~ /^(.+?)\.(\d[\w.]*)$/ {
-                my $stem = ~$0;
-                $logical = %rev{$stem};
-                unless $logical.defined {
-                    for <so dylib dll> -> $e {
-                        if %rev{$stem ~ '.' ~ $e}:exists { $logical = %rev{$stem ~ '.' ~ $e}; last }
-                    }
-                }
-            }
-        }
-        @out.push($logical // $n);
+        # 反向归并到逻辑名（命中返回逻辑名，未命中走原样保留）：
+        #   1) 精确命中已知文件名（libcrypto.so.1.1 → crypto）；
+        #   2) 裸名补扩展名（libcrypto → libcrypto.so 命中 → crypto）；
+        #   3) 去版本号再试，同时覆盖两种版本位置 ——
+        #        · 尾随版本（OpenSSL 风格）：libcrypto.so.1.1 → libcrypto.so
+        #        · 中缀版本（部分 Homebrew/macOS 风格）：libcrypto.3.dylib → libcrypto.dylib
+        #   4) 绝对路径（Windows Git 的 C:\…\libcrypto-3-x64.dll）取 basename 再走一遍。
+        my $logical = self!logical-of($n, %rev);
+        @out.push($logical.chars ?? $logical !! $n);
     }
     @out.unique.List
+}
+
+# 把单个原始名归并到逻辑库名：命中返回逻辑名，未命中返回 ''。
+method !logical-of(Str $n, %rev --> Str) {
+    return %rev{$n} if %rev{$n}:exists;
+    # 裸名补常见扩展名（libcrypto → libcrypto.so 命中）
+    for <so dylib dll> -> $e {
+        return %rev{$n ~ '.' ~ $e} if %rev{$n ~ '.' ~ $e}:exists;
+    }
+    # 去版本号还原成核心文件名，再查 %rev（覆盖尾随 / 中缀两种版本位置）
+    my $core = self!core-name($n);
+    return %rev{$core} if %rev{$core}:exists;
+    for <so dylib dll> -> $e {
+        return %rev{$core ~ '.' ~ $e} if %rev{$core ~ '.' ~ $e}:exists;
+    }
+    # 绝对路径（含目录分隔符）→ 取 basename 递归（Windows Git 的 libcrypto-3-x64.dll）
+    if $n ~~ / <[\\/]> / {
+        my $base = $n.IO.basename;
+        return self!logical-of($base, %rev) if $base ne $n;
+    }
+    ''
+}
+
+# 把「带版本的库文件名」还原成无版本的核心文件名：
+#   · 尾随版本：libcrypto.so.1.1 / libcrypto.so.3 → libcrypto.so
+#   · 中缀版本：libcrypto.3.dylib              → libcrypto.dylib
+# 注意 libcrypto-3-x64.dll（Windows Git 随带）不在其列 —— 它本身就是 %LIBS 里的
+# 已知文件名，走精确命中即可，这里不动它。
+method !core-name(Str $fn --> Str) {
+    # ① 去掉尾随的「.数字…」（libcrypto.so.1.1 → libcrypto.so）
+    my $s = $fn.subst(/ \. \d [\w.]* $ /, '');
+    # ② 若仍有「紧挨扩展名前的 .数字」（libcrypto.3.dylib → libcrypto.dylib）
+    $s = $s.subst(/ \. \d+ <?before \. [<-[.]>]+ $ > /, '');
+    $s
 }
 
 # 扫描包的源码目录，找出【运行时】通过 NativeCall 直接加载的本地库逻辑名

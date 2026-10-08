@@ -10,7 +10,7 @@ use RakuPM::NativeLib;
 # 用 NativeLib.new(:os<...>) 强制平台，让三条平台分支在同一台机器上都被覆盖
 # （os-key 尊重 $.os，绕过本机真实 $*DISTRO）。
 
-plan 10;
+plan 8;
 
 # ---- Linux：crypto 多平台候选应归并成 'crypto'，且非 Linux 候选被丢弃 ----
 {
@@ -60,7 +60,8 @@ plan 10;
 # ---- 单库单平台声明：保持原样（Duckie 的 is native('duckdb') 不被改动）----
 {
     my $nl = RakuPM::NativeLib.new(:os<linux>);
-    my @got = $nl.normalize(<duckdb>);
+    my @single = <duckdb>;
+    my @got = $nl.normalize(@single);
     is @got.sort.join(','), 'duckdb',
        '单一平台无关库名保持不变';
 }
