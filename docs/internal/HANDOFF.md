@@ -1,0 +1,128 @@
+# raku-pm 交接摘要
+
+> 面向接手的新开发者 / 新 AI Agent。写于 2026-10-15。
+> **详细文档已有**：`docs/internal/CODEBUDDY.md`（含全部未结事项清单，
+> 是本项目的权威交接材料）。本文只补充它没有覆盖的「当前快照」。
+
+---
+
+## 1. 三十秒速览
+
+`RakuPM` —— 仿 zef 分层架构的**教学用** Raku 包管理器。
+
+```
+位置：本仓库（raku-pm）
+远端：git@gitee.com:skyter10086/raku-pm.git  （master）
+版本：1.1.3（以 META6.json 为唯一事实来源）
+测试：t/ 99 个 + xt/
+规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
+```
+
+不是玩具壳子：依赖解析、内容寻址存储、事务/世代回滚、
+`:from<native>` 跨系统探测、多索引合并都是真跑通的实现。
+
+---
+
+## 2. 环境
+
+```
+raku：PATH 里的 raku（Windows 上的 Rakudo）
+     或 WSL 的 MoarVM：/home/zby/.rakubrew/versions/moar-2026.09/install/bin/raku
+zef：用于 zef install .
+```
+
+⚠️ Windows Git Bash 里跑 raku 会带 MSYS 路径转换，影响 `--libpath`
+与 `Distribution::Path`。**测 Platform 非 Windows 分支要去 WSL。**
+
+---
+
+## 3. 常用命令
+
+```bash
+# 跑源码（推荐，比 zef install . 稳：预编译落在项目本地 lib/.precomp）
+raku -Ilib bin/raku-pm.raku <command> [args]
+raku -Ilib bin/raku-pm.raku help
+
+# 回归门禁（唯一判定口径，CI 也只调它）
+raku tools/run-suite.raku                   # t/ + xt/ + 文档纪律
+raku tools/run-suite.raku --no-xt           # 跳过 xt/
+raku tools/run-suite.raku --docs-only       # 只验版本号与 provides 一致性
+raku tools/run-suite.raku --filter=native   # 按文件名过滤
+raku -Ilib t/version.t                      # 单个测试（退出码是唯一可信信号）
+```
+
+**⚠️ 不要用 `prove6` 判成败** —— 它会把
+「Subtest N doesn't have a plan」这类无害告警判成失败。
+
+---
+
+## 4. 交接时的工作区状态
+
+```
+git status：干净（无未提交改动）
+分支：master（另有 backup-pre-sync 备份分支）
+最新提交：
+  715292d 修复 normalize 归并缺陷：自装 raku-pm 在 OpenSSL 3.0 系统仍误报缺失 libcrypto.so.1.1
+  07f7651 修复运行时本地库检查的跨平台误报
+  99467c9 fix(install): 修正 unless 接 elsif 的编译错误
+  7646559 fix(install): 自装 raku-pm 时自动跳过自身回归测试
+  02f472b feat: help 横幅（title）旁显示当前版本号
+```
+
+**接手第一步建议**：先 `raku tools/run-suite.raku --no-xt` 确认基线绿，
+再动代码。当前 HEAD 的 libcrypto.so.1.1 修复是在 WSL/Linux 上验证过的
+（用户在 WSL 跑 `install .`），这一点不要重复踩。
+
+---
+
+## 5. 未结事项
+
+**完整清单见 `docs/internal/CODEBUDDY.md` 末尾的「已知缺口」段**，
+这里只摘最值得优先处理的：
+
+1. **`xt/` 在 Linux 上从未跑过**。`install .` 只跑 `t/`。
+   若接手后要动 xt/ 里的用例，先在 WSL 跑一遍建基线。
+
+2. **TMPDIR 测试残骸**。TMPDIR 里有几百个 `rakupm-*` 与十几个
+   `raku-pm-new-xt-*` 目录是历次测试留下的。0.46.0 只给
+   `xt/new-scaffold.t` 补了清理，**其余测试未普查**。
+   它不只是脏，还会制造偶发失败（PID 重用撞上残留目录）。
+   → 值得单独立项。
+
+3. **入口体检的作用域偏窄**（0.48.0 登记，两点没做）：
+   - 只在一个目录（全局 site/bin）按命令名检查，不处理
+     「PATH 更靠前的别的目录里也有同名命令」
+   - 不处理 `~/.raku-pm/site/bin` 里 CUR 自己生成的 `<name>.exe`
+     被加到 PATH 前面导致的多版本共存
+   → 两条都属于「改用户环境边界」，先不在顺手做的范围内。
+
+4. **`mkdir-p` 在 Linux 上逐级创建需实测确认**：Windows 的
+   `CreateDirectoryW` 会自动建父目录，本机无法区分 `.mkdir` 与 `mkdir-p`。
+
+---
+
+## 6. 项目约定（用户明确要求，改动前必读）
+
+1. **每次改动都要递增 `META6.json` 的版本号**，遵循 semver：
+   - patch = 修 bug
+   - minor = 新能力
+   - major = 磁盘布局或行为的不兼容变更
+
+2. **改版本号时同步两份 README** 里的 `RakuPM:ver<x.y.z>` 示例
+   （`README.md` 第 137 行附近、`README.en.md` 第 167 行附近）。
+   两份文档要保持同步、顶部互链，改了其中一份要检查另一份。
+
+3. **测试判定只认 `tools/run-suite.raku` 的退出码**，不要另立口径。
+
+4. 远端是 gitee（不是 GitHub）。**推送后务必单独核对**
+   `git rev-parse HEAD` 与 `origin/master` 是否一致。
+
+---
+
+## 7. 与 Rakuish 的关系
+
+Rakuish（同机的另一个项目，WSL `~/Rakuish`）在开发期用 raku-pm
+把自身装到 `~/.raku/bin/raku-pm.raku`。`~/Rakuish/raku-pm.lock`
+就是本项目的 lock 产物，可删。
+
+Rakuish 的交接文档在其仓库的 `HANDOFF.md`。
