@@ -1,5 +1,9 @@
 # Changes
 
+## 1.1.4 - 2026-10-23
+
+- Bump to 1.1.4.
+
 ## 1.1.3 - 2026-10-08
 
 - **修复 `normalize` 的归并缺陷（自装 raku-pm 在 OpenSSL 3.0 系统上仍误报缺失 `libcrypto.so.1.1`）**：

@@ -473,7 +473,9 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
     unless $quiet { say "==> 打包 sdist：{$out}" }
     my $ok = self!tar-gz($dir, $out);
     unless $ok {
-        die "打包失败：未能生成 {$out}（tar 可能未安装，或目录无可打包文件）";
+        # !tar-gz 内部已用 note 输出了精确原因（零文件 / tar 未找到 / tar 自身错误），
+        # 这里 die 只是让退出非零、引导用户回看。不再重复模糊的猜测性文案。
+        die "打包失败：未能生成 {$out}（见上方诊断信息）";
     }
     unless $quiet { say "  ✓ 已生成 {$out}" }
     return %( ok => True, file => $out.absolute.Str, name => $name, version => $version );
@@ -640,7 +642,8 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
     unless $ok {
         # 解包失败清掉可能生成的半截目录，避免留下不完整的包
         try $drop.rmdir if $drop.e && !$drop.dir.elems;
-        die "解包失败：未能把 {$tar} 解到 {$drop}（tar 可能未安装，或包已损坏）";
+        # !tar-extract 内部已 note 具体原因，这里 die 让退出非零
+        die "解包失败：未能把 {$tar} 解到 {$drop}（见上方诊断信息）";
     }
     # 内部构建的临时 tar 不再需要；用户用 --from 给的不动
     try $tar.unlink if $built-internally;
@@ -1199,11 +1202,11 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
         .grep({ !ignored($_) })
         .map({ self!tar-path(.relative($dir).Str).subst(/^ '.\/' /, '') })
         .List;
-    return False unless @files.elems;
-
-    my $list-file = ($*TMPDIR // '/tmp'.IO)
-        .add("rakupm-dist-{($*PID)}-{now.to-posix[0].Int}.list");
-    $list-file.spurt(@files.join("\n"));
+    unless @files.elems {
+        note "打包失败：目录 {$dir} 里无可打包文件"
+           ~ "（所有文件都被 .distignore 或隐藏组件过滤掉了？）";
+        return False;
+    }
 
     my $tar = %*ENV<RAKUPM_TAR> // 'tar';
     # 防御：先删掉可能残留的旧包。作用有二——
@@ -1214,18 +1217,36 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
     # 注意：不传 --backup=none 之类的 GNU 专有旗标——Windows 自带的是 BSD
     # libarchive tar，会把它当未知选项直接报错；本管理器默认面向原生 Windows。
     try $out.unlink if $out.e;
-    my $proc = run($tar, '-czf', self!tar-path($out.absolute.Str),
-                   '-C', self!tar-path($dir.absolute.Str),
-                   '--files-from=' ~ self!tar-path($list-file.absolute.Str),
-                   :out, :err);
+
+    # 【为什么不 --files-from=<list 文件>】Windows 自带的 bsdtar.exe 按系统 ANSI
+    # code page（中文 Windows 默认 936/GBK）读取文件清单，而 Raku spurt() 写 UTF-8。
+    # 含中文（或其他非 ASCII）文件名时，UTF-8 字节被按 GBK 解析成乱码 → 每行解析成
+    # 空字符串 → tar 报 "Couldn't visit directory: No such file or directory"。
+    # 直接把相对路径作为命令行参数传给 tar 绕开这个编码问题：Raku run() 通过
+    # CreateProcess 直接把 argv 数组传给进程，不走文件系统，也不走 shell。
+    # 命令行长度上限是 Windows CreateProcess 的 32767 字节，Raku 生态里最大的
+    # 发行版约 200 个文件（~6KB），远低于这个阈值。
+    my @args = ('-czf', self!tar-path($out.absolute.Str),
+                '-C', self!tar-path($dir.absolute.Str));
+    @args.append($_) for @files;
+    my $proc = run($tar, |@args, :out, :err);
     $proc.out.slurp(:close);
     my $err = $proc.err.slurp(:close);
-    $list-file.unlink;
-    if $proc.exitcode != 0 {
-        note "tar 打包失败（退出码 {$proc.exitcode}）：{$err.trim}";
-        return False;
+    if $proc.exitcode == 0 {
+        return True;
     }
-    return True;
+    # 退出码 -16 = 找不到 tar 可执行文件（Raku run() 的失败码）；>=1 = tar 自身错误。
+    if $proc.exitcode < 0 {
+        note "tar 命令未找到（退出码 {$proc.exitcode}）：无法执行 {$tar}。"
+           ~ "请确认 tar 已安装并在 PATH 上，"
+           ~ "或用 RAKUPM_TAR 环境变量指定完整路径（如 RAKUPM_TAR=C:\\\\path\\\\to\\\\tar.exe）";
+    }
+    else {
+        note "tar 打包失败（退出码 {$proc.exitcode}）：{$err.trim}"
+           ~ "\n  尝试的命令：tar @args[0..3]…（共 @args.elems 个参数）"
+           ~ "\n  输出文件：{$out.absolute.Str}";
+    }
+    return False;
 }
 
 # 读发行版根下的 `.distignore`（可选），返回【相对路径条目】列表供 !tar-gz 过滤。
@@ -1269,11 +1290,18 @@ method !tar-extract(IO::Path $tar, IO::Path $dest --> Bool) {
                 :out, :err);
     $p.out.slurp(:close);
     my $err = $p.err.slurp(:close);
-    if $p.exitcode != 0 {
-        note "tar 解包失败（退出码 {$p.exitcode}）：{$err.trim}";
-        return False;
+    if $p.exitcode == 0 {
+        return True;
     }
-    return True;
+    if $p.exitcode < 0 {
+        note "tar 命令未找到（退出码 {$p.exitcode}）：无法执行 {$t}。"
+           ~ "请确认 tar 已安装并在 PATH 上，"
+           ~ "或用 RAKUPM_TAR 环境变量指定完整路径";
+    }
+    else {
+        note "tar 解包失败（退出码 {$p.exitcode}）：{$err.trim}";
+    }
+    return False;
 }
 
 # 列出 tar.gz 归档内的成员名（供自检与回归测试用）。复用与 !tar-gz 完全一致的
