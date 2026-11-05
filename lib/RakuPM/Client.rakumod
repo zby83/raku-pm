@@ -65,6 +65,10 @@ has Bool $.did-self-shadow-warn = False;
 # 只 clone + 装一次。嵌套 git 依赖可能成环（A 的 git 依赖是 B、B 又依赖 A），
 # 没有这个已见集合会无限递归下去。
 has SetHash $!git-seen = SetHash.new;
+# 全局 debug 开关缓存（RAKUPM_DEBUG / --debug 旗标）。
+# 默认 False（跟 HTTP 层一致的判定口径：1/true/yes/on 算开）。
+# 查一次缓存到属性里，避免每次 !dbg 都走环境变量查找。
+has Bool $!debug-on = False;
 
 # 把 Git Bash / MSYS 风格的路径（/c/Users/foo）转成 Windows 原生路径（C:\Users\foo）。
 # 否则 Raku 会把 /c/Users/foo 当字面相对路径，写到 C:\c\Users\foo 这种鬼位置。
@@ -113,6 +117,13 @@ submethod TWEAK(:$repo-root) {
                                         :promote-bin($!promote-bin));
     $!builder   = RakuPM::Builder.new;
     $!lock      = RakuPM::Lock.new(:path($!lock-path));
+
+    # 全局 debug 开关缓存：跟 HTTP 层判定口径一致（1/true/yes/on 算开）。
+    my $de = %*ENV<RAKUPM_DEBUG>;
+    if $de.defined {
+        my $ds = $de.Str.trim.lc;
+        $!debug-on = ?(<1 true yes on>.first({ $ds eq $_ }));
+    }
 }
 
 # ============ 并发保护：跨进程文件锁 ============
@@ -394,6 +405,26 @@ method !assert-lock-exists(Bool $locked --> Nil) {
 # 所有开关收在 InstallOptions 一个对象里往下传 —— 原先 7 个布尔开关要在 6 层
 # 签名里各抄一遍，漏抄一处就「开关传了但不起作用」（!ensure-git-deps /
 # !ensure-phase-deps 就真漏过）。见 RakuPM::InstallOptions。
+
+# ---- debug 级日志 ----
+# 设计与 HTTP.rakumod 的 !dbg 完全同款：默认关，关时零输出；开时把排障信息打到
+# stderr（note）。前缀 `  · pm:` 让肉眼一眼区分 Client 层 vs HTTP 层。
+# 全局开关从 RAKUPM_DEBUG 读（CLI --debug 旗标会自动设它），缓存在 $!debug-on 属性里。
+method !dbg(Str $msg --> Nil) {
+    return unless $!debug-on;
+    note "  · pm: {$msg}";
+}
+
+# 轻量计时助手：执行 &block，返回 ($result, $elapsed_seconds)。
+# debug 关时仍精确计时（now 是纳秒级，开销可忽略），只是 !dbg 不输出结果。
+# 调用方：my ($r, $t) = self!time-block({ ... }); self!dbg("阶段完成 ({$t.fmt('%.3f')}s)");
+method !time-block(&block --> List) {
+    my $t0 = now;
+    my $r = &block();
+    my $elapsed = (now - $t0).Num.round(0.001);
+    return ($r, $elapsed);
+}
+
 method !install-chain(@order, %source-override, %build-guard,
                       RakuPM::InstallOptions $opts) {
     # ---- P6 原子安装 + 整树事务化 ----
@@ -404,6 +435,9 @@ method !install-chain(@order, %source-override, %build-guard,
     # 世代，可 `raku-pm rollback` 退回。事务可嵌套：最外层那次才真正开世代 /
     # 晋升 / 清理，内层复用外层事务。
     my $outer = $!installer.transaction-depth == 0;
+    self!dbg("事务开始（深度={$!installer.transaction-depth + 1}，"
+           ~ "待处理 {@order.elems} 包，最外层=$outer)");
+    my $t-chain0 = now;
     $!installer.begin-transaction();
     my $failure;
     {
@@ -411,31 +445,34 @@ method !install-chain(@order, %source-override, %build-guard,
         CATCH { default { $failure = $_ } }
     }
     if $failure.defined {
-        # 失败：真实 CUR 未被触碰，只需丢弃暂存；rollback 仅清事务状态
-        #（无真实改动可撤，但会丢弃本次的世代目录、复位账本快照）。
+        self!dbg("事务失败：{$failure.^name} — {$failure.Str.substr(0, 120)}");
+        self!dbg("丢弃暂存 → 回滚事务");
         $!installer.discard-pending;
         $!installer.rollback-transaction();
         $failure.rethrow;
     }
     # 整树全过 → 原子晋升到真实 CUR（仅最外层执行一次；内层复用外层事务）。
     if $outer {
+        self!dbg("全部包装完 → 晋升暂存到真实 CUR");
         try {
             $!installer.promote-pending;
             CATCH { default { $failure = $_ } }
         }
         if $failure.defined {
-            # 晋升中途失败：已写入真实 CUR 的部分由 rollback 摘掉。
+            self!dbg("晋升失败：{$failure.^name} — 丢弃暂存 + 回滚");
             $!installer.discard-pending;
             $!installer.rollback-transaction();
             $failure.rethrow;
         }
         $!installer.cleanup-stage-all;   # 晋升完成，清暂存目录
+        self!dbg("暂存清理完成");
     }
     # 自底向上的顺序里最后一个就是本次的【目标包】（依赖都在它前面）。
     # 把它标成 explicit —— 用户点名要的；其余保持 dependency（依赖拉进来的）。
     # 卸载时的依赖回收靠这个区分：只回收 dependency 且已无人依赖的孤儿。
     $!installer.mark-explicit(@order[*-1].name) if @order.elems && $opts.mark-explicit;
     $!installer.commit-transaction();
+    self!dbg("事务完成（总耗时={(now - $t-chain0).Num.round(0.001)}s)");
 }
 
 method !install-chain-inner(@order, %source-override, %build-guard,
@@ -444,6 +481,8 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         my $key = "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
         %build-guard{$key} = True;
+
+        self!dbg("▶ {$dist.name} {$dist.version}");
 
         # 自装 raku-pm 本身时的遮蔽警告：raku-pm 装出来的副本会进 site/ 并
         # 在 RAKULIB 上排第一，把之后 `zef install . --force-install` 装进去
@@ -467,6 +506,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             self.maybe-adopt($dist, :$chain);
             # 已装跳过也要把条目补进锁：否则锁长期缺这个包（虽然它已装）。
             self!record-installed-to-lock($dist);
+            self!dbg("  ↳ 跳过：已安装（force={$opts.force}）");
             say "==> 已安装：{$dist.name} {$dist.version}（跳过，--force 强制重装）";
             next;
         }
@@ -496,6 +536,8 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         # 构建事实：交给 Store.put 落成条目的 build.json 旁车（见 RakuPM::Builder.facts）
         my %build = %();
         if $readmit || !$opts.force && $!store.has($dist.name, $dist.version) {
+            self!dbg("  路径：store 已有"
+                   ~ ($readmit ?? '（需要重新入库）' !! '（跳过构建/测试）'));
             # 老格式重新入库前也要先构建：老条目入库时可能还没支持 Build 阶段，
             # 生成的资源文件在源码目录上，重新入库才能把它们复制进去。
             my $needs-build = $!builder.needs-build($source, $dist);
@@ -503,9 +545,14 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             # 【调用时机与原实现逐字一致】：只在「确实要构建」时调（--no-build
             # 跳过构建时不装 git 依赖）。
             self!ensure-git-deps($dist, $opts) if $needs-build && !$opts.no-build;
-            %build = self!build-phase($dist, $source, %build-guard, $opts);
+            my ($build-ignore, $t-build) = self!time-block(
+                sub { %build = self!build-phase($dist, $source, %build-guard, $opts) }
+            );
+            self!dbg("  构建阶段完成 ({$t-build.fmt('%.3f')}s)"
+                   ~ (%build ?? ", facts={%build.keys.elems}" !! ''));
             if $readmit {
                 my $digest = $!store.put($dist, $source, build => %build);
+                self!dbg("  重新入库 (digest={$digest.substr(0,8)})");
                 say "==> 重新入库完成：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
             }
             else {
@@ -518,6 +565,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             $!installer.install-pending($dist, :source($source.absolute));
         }
         else {
+            self!dbg("  路径：全新安装（构建→存储→测试→暂存）");
             # git URL 依赖先进场：build 与 test 都可能要 use 它们（Draku 案例）
             self!ensure-git-deps($dist, $opts);
 
@@ -525,9 +573,16 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             # 必须在 store.put 之前：Build 生成的 resources 才会被复制进 store。
             # 唯一的实现处见 !build-phase（此前这里与上面的 readmit 分支各写一遍，
             # 加一个字段就要改两处 —— 项目最高产的漏传模式）。
-            %build = self!build-phase($dist, $source, %build-guard, $opts);
+            my ($build-ignore, $t-build) = self!time-block(
+                sub { %build = self!build-phase($dist, $source, %build-guard, $opts) }
+            );
+            self!dbg("  构建阶段完成 ({$t-build.fmt('%.3f')}s)"
+                   ~ (%build ?? ", facts={%build.keys.elems}" !! ''));
 
+            my $t-store0 = now;
             my $digest = $!store.put($dist, $source, build => %build);
+            self!dbg("  存入存储 (digest={$digest.substr(0,8)}, "
+                   ~ (now - $t-store0).Num.round(0.001).fmt('%.3f') ~ "s)");
             say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
 
             # 运行时 native 库（`is native('...')`）缺失即放弃安装：这些库名
@@ -555,6 +610,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
                 if $self-dist && !$opts.no-test {
                     say "==> 自装 RakuPM：跳过自身回归测试（重入安装事务会死锁；装完用 raku-pm test . 独立验证）";
                 }
+                self!dbg("  跳过测试 (no-test={$opts.no-test}, self-dist=$self-dist)");
             }
             else {
                 # 测试依赖（test-depends）必须在跑测试前可用：典型如 Test::META，
@@ -562,13 +618,19 @@ method !install-chain-inner(@order, %source-override, %build-guard,
                 # 走 :!mark-explicit，卸掉目标包后能被 autoremove 回收。
                 # --no-test-deps 时可跳过安装（用户自担风险：测试可能因缺依赖而挂）。
                 self!ensure-phase-deps($dist, %build-guard, 'test', $opts);
-                self!run-tests($dist, $source, :allow-test-failure($opts.allow-test-failure), :$opts);
+                self!dbg("  运行测试...");
+                my ($test-ignore, $t-test) = self!time-block(
+                    sub { self!run-tests($dist, $source,
+                        :allow-test-failure($opts.allow-test-failure), :$opts) }
+                );
+                self!dbg("  测试完成 ({$t-test.fmt('%.3f')}s)");
             }
         }
 
         # 事务化激活：本包已装进整树暂存 CUR（install-pending），不再直接写真实
         # CUR / 账本——失败时真实 CUR 自始未被触碰，无需逐个回滚。整链全过后由
         # promote-pending 一次性原子晋升到真实 CUR。
+        self!dbg("  ✓ 已暂存 {$dist.name} {$dist.version}");
         say "==> 已暂存 {$dist.name} {$dist.version}（待整链通过后晋升）";
     }
 }

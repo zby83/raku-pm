@@ -22,7 +22,7 @@ unit module RakuPM::CliSpec;
 # 两处），这里合并成一份。`offline` 也放在公共项而不是逐命令登记 —— 它只改变「允不
 # 允许出网」，不改变命令语义，漏登记某个命令的后果是「--offline 被当成拼错的旗标」。
 # ---------------------------------------------------------------------------
-my @COMMON = < target no-lock promote-bin no-promote-bin offline no-color >;
+my @COMMON = < target no-lock promote-bin no-promote-bin offline no-color debug >;
 
 sub common-flags(--> List) is export { @COMMON.List }
 

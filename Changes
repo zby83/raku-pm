@@ -1,5 +1,16 @@
 # Changes
 
+## 1.2.0 - 2026-10-24
+
+- **debug 模式增强（客户端 + 安装链 trace）**：
+  1. CLI 新增全局旗标 `--debug`（与 `--offline` 同模式，设 `RAKUPM_DEBUG=1`），无需手改环境变量。
+  2. HTTP 层 debug 三级判定：显式 `:$debug` > `RAKUPM_HTTP_DEBUG` > 全局 `RAKUPM_DEBUG` 兜底（开全局 debug 自动带起 HTTP 排障）。
+  3. Client 层新增 `!dbg` 方法 + `!time-block` 计时助手，`install-chain` 逐包 trace：
+     - 事务边界（开始/结束/失败原因/晋升/回滚）
+     - 逐包处理（包名、跳过原因、构建/存储/测试各阶段耗时）
+     - 输出风格复用 HTTP 层设计：默认关零输出，关时不污染测试洁净检查。
+  4. `CliSpec.rakumod` 的 `@COMMON` 旗标表加 `debug`，自动被补全脚本跟上。
+
 ## 1.1.4 - 2026-10-23
 
 - Bump to 1.1.4.
