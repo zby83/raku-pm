@@ -530,11 +530,6 @@ our sub run-cli(*@args, *%early) is export {
         }
     }
 
-    # ---- debug 模式：--debug 是 RAKUPM_DEBUG=1 的等价写法 ----
-    # 与 --offline 同模式：命令行旗标把环境变量固化下来，让各模块（HTTP / Client /
-    # Ecosystem / CLI 异常兜底）读同一个来源，而不是各走各的参数。
-    %*ENV<RAKUPM_DEBUG> = '1' if %opts<debug>;
-
     # 惰性加载模块图：version / help 在更早处已 exit，永远不走这里。
     # require 是幂等的：同进程二次 require 只返回已加载的类型对象。
     my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),

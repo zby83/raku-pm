@@ -36,18 +36,19 @@ submethod BUILD(:$backend, :$proxy, :$attempts, :$base-delay, :$max-time, :$debu
     $!attempts   = $attempts   // 3;
     $!base-delay = $base-delay // 1;
     $!max-time   = $max-time   // 120;
-    # debug 开关：三级判定（显式 > HTTP 专属 > 全局兜底）。
-    #   1. 构造器 :$debug 显式传入 —— 最高优先（测试注入替身时用）
-    #   2. RAKUPM_HTTP_DEBUG=1/true/yes/on —— HTTP 专属
-    #   3. RAKUPM_DEBUG=1/true/yes/on —— 全局兜底（开全局 debug 自动带起 HTTP 排障）
-    # 未设任何则默认关。判定口径用 .first + eq，避免 (elem)/any 在 IntStr/Junction 上的坑
-    # （详见下方原注释）。
+    # debug 开关：构造器 :$debug 优先；未传则看环境变量 RAKUPM_HTTP_DEBUG
+    #（1/true/yes/on 算开，与 RakuPM::Net.offline 的判定口径一致）。默认关，
+    # 关时本层零新增输出 —— 既不影响正常用户，也不让测试因为噪音标记（⚠/[RakuPM]）
+    # 误判失败（见 tools/run-suite.raku 的「输出洁净」检查）。
     $!debug = $debug // do {
-        my $http-dbg = %*ENV<RAKUPM_HTTP_DEBUG>;
-        my $global-dbg = %*ENV<RAKUPM_DEBUG>;
-        my $env = $http-dbg.defined ?? $http-dbg !! $global-dbg;
-        return False unless $env.defined;
-        my $s = $env.Str.trim.lc;
+        my $e = %*ENV<RAKUPM_HTTP_DEBUG>;
+        # 用 .first + eq 比较，不用 (elem) / any：① <1 true yes on> 里的 1 会被词引用
+        # 转成 IntStr，而 (elem) 走 === 身份比较，Str('1') === IntStr('1') 为 False
+        #（正是 RakuPM::Net 注释里记的那坑）；② any() 返回 Junction，赋给 Bool 属性会
+        # 触发 Type check 失败（本 Rakudo 不会对 Junction 做 Bool 坍缩），反而让设了
+        # 该环境变量的每次 new 都抛异常。这里返回普通 Bool。
+        return False unless $e.defined;
+        my $s = $e.Str.trim.lc;
         ?(<1 true yes on>.first({ $s eq $_ }));
     };
 }
