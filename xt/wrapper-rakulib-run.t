@@ -95,7 +95,10 @@ sub run-wrapper(Str $pre --> List) {
 
 # 3) 用户设有 RAKULIB → 追加保留，且 raku-pm 的 site 仍在最前
 {
-    my ($rc, $out, $err) = run-wrapper("RAKULIB='/tmp/user-own-repo'");
+    # 必须 export：外层 bash -c 里单纯赋值不会导出给子 bash。Git Bash 上该变量
+    # 往往已带 export 属性才侥幸通过；WSL/Linux 上不导出，子 bash 根本收不到，
+    # wrapper 的「追加原 RAKULIB」分支走不到 → 第 5 条断言假红（1.1.5 修）。
+    my ($rc, $out, $err) = run-wrapper("export RAKULIB='/tmp/user-own-repo'");
     is $rc, 0, '带原 RAKULIB 时正常退出' or diag $err;
     is $out.lines[0].trim, "SEEN=inst#{$site},/tmp/user-own-repo",
        '原 RAKULIB 被追加在 raku-pm 的 site 之后（不是整条替换）';

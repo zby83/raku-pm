@@ -1,5 +1,23 @@
 # Changes
 
+## 1.1.5 - 2026-11-13
+
+- **修复 `raku-pm which`（不带参数）的跨仓库冲突总览在运行时抛异常**：
+  `!which-conflicts` 格式化「仓库序号 => 版本」时写成 `$c<per>.kv.sort({ .key })`，
+  但 `Hash.kv` 返回的是扁平列表（键,值,键,值…）而不是 Pair 列表，sort 块拿到的是
+  字符串，`.key` 直接抛 `No such method 'key' for string '1'`（同一发行版存在于多个
+  仓库时必现；本文件 `!walk-deps` 早有同款坑的注释）。现抽出公开方法
+  `conflict-parts`，改用 `.pairs` 并按仓库序号**数值**排序（顺带修掉字符串排序把
+  `[10]` 排到 `[2]` 前面的问题），新增 `t/which-conflicts.t` 覆盖空 / 单 / 多 /
+  两位数序号 + CLI 真跑不崩。
+- **修复 `xt/wrapper-rakulib-run.t` 在 Linux 上的假红**：测试用外层 `bash -c` 预置
+  `RAKULIB='/tmp/user-own-repo'` 但没 `export`；Git Bash 上该变量往往已带 export
+  属性才侥幸通过，WSL/Linux 上新建变量不导出，子 bash 收不到 → wrapper 的「追加
+  原 RAKULIB」分支走不到，第 5 条断言失败。改为 `export RAKULIB=...`。这是首次在
+  真 Linux 上跑 `xt/` 才暴露的**测试自身**问题，wrapper 模板本身是对的（1.1.5）。
+- 至此 `raku tools/run-suite.raku` 在 WSL 上 `t/` 99 + `xt/` 39 全绿，交接文档里
+  「`xt/` 在 Linux 上从未跑过」的遗留项结掉。
+
 ## 1.1.4 - 2026-10-23
 
 - Bump to 1.1.4.

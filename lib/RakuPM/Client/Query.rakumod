@@ -456,6 +456,16 @@ method !which-module(Str $name, @inst --> Nil) {
     }
 }
 
+# 冲突总览里「[仓库序号]=版本」片段的排序格式化。抽成公开方法是为了能单测。
+# 这里曾写成 `$c<per>.kv.sort({ .key })`，但 **Hash.kv 返回的是扁平列表**
+# （键,值,键,值…）而不是 Pair 列表，sort 的块拿到的是字符串，`.key` 直接抛
+# "No such method 'key' for string '1'" —— 同一发行版出现在多个仓库时必现
+# （1.1.5 在 WSL 上真跑 `raku-pm which` 才暴露；本文件 !walk-deps 早有同款坑注释）。
+# 用 .pairs 并按序号【数值】排序：字符串排序会把 [10] 排到 [2] 前面。
+method conflict-parts(%per --> Array) {
+    [ %per.pairs.sort({ .key.Int }).map({ "[{.key}]={.value}" }) ]
+}
+
 method !which-conflicts(@inst --> Nil) {
     my @clash = self.repo-conflicts;
     if !@clash.elems {
@@ -466,9 +476,8 @@ method !which-conflicts(@inst --> Nil) {
     say "发现 {@clash.elems} 个发行版存在于多个仓库（其中 {$diff} 个版本还不一样）：";
     say "";
     for @clash.head(MAX-SHOWN) -> $c {
-        my @parts;
         # 按仓库序号排序输出（Hash 的 kv 顺序不保证）—— 用户要按这个顺序读优先级。
-        for $c<per>.kv.sort({ .key }) -> $k, $v { @parts.push("[{$k}]={$v}") }
+        my @parts = self.conflict-parts($c<per>);
         my $flag = $c<variants> > 1 ?? '   ← 版本不同，最危险' !! '';
         say "  {$c<name>}{$flag}";
         say "      " ~ @parts.join('  ');
