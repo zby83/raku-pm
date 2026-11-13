@@ -1,5 +1,24 @@
 # Changes
 
+## 1.1.6 - 2026-11-13
+
+- **修复 `dist` / `publish` 把「命令行过长」误报成「tar 命令未找到」**：
+  Windows 上 `!tar-gz` 把每个待打包文件的相对路径当 argv 直接传给 tar（为绕开
+  bsdtar 按 GBK 读 `--files-from` 清单的非 ASCII 坑）。发行版目录里若有数千个
+  临时 / 测试残骸文件（本机实测某仓库 `tmp/ls-r-big/` 3592 个、参数约 141,775
+  字符），会超过 Windows `CreateProcess` 的 32767 字符上限，`run()` 返回 **-16**；
+  旧代码把所有负退出码一律判成「tar 未找到」，把作者引去装 tar / 配
+  `RAKUPM_TAR`，完全指错方向（tar 本身是好的）。
+  现新增 `estimate-cmdline` / `tar-cmdline-diagnostic` 两个公开方法，在 spawn 前
+  预检长度并给出可操作诊断（超限字符数、参数个数、文件最多的前 3 个目录、
+  `.distignore` 写法示例）；负退出码文案也改为中性的「tar 启动失败」。
+  新增 `t/dist-cmdline.t`（纯函数层）与 `xt/dist-cmdline.t`（真跑 800 个长名文件：
+  被拦住 → 加 `.distignore` 后打包成功且归档不含 `tmp/`）。
+- **刻意不自动改用 `--files-from` 绕开上限**：那样会把几千个临时文件静默打进
+  发布包发到公开生态，且非 ASCII 路径在 Windows bsdtar 下会乱码；让作者显式
+  用 `.distignore` 排除才是正确行为。
+- 顺手修正 `!tar-gz` 头部过时注释（原写「写临时清单 `--files-from`」，与代码不符）。
+
 ## 1.1.5 - 2026-11-13
 
 - **修复 `raku-pm which`（不带参数）的跨仓库冲突总览在运行时抛异常**：

@@ -473,7 +473,7 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
     unless $quiet { say "==> 打包 sdist：{$out}" }
     my $ok = self!tar-gz($dir, $out);
     unless $ok {
-        # !tar-gz 内部已用 note 输出了精确原因（零文件 / tar 未找到 / tar 自身错误），
+        # !tar-gz 内部已用 note 输出了精确原因（零文件 / 命令行过长 / tar 启动失败 / tar 自身错误），
         # 这里 die 只是让退出非零、引导用户回看。不再重复模糊的猜测性文案。
         die "打包失败：未能生成 {$out}（见上方诊断信息）";
     }
@@ -1142,11 +1142,54 @@ method !run-build(IO::Path $dir, Bool :$quiet = False --> Nil) {
     }
 }
 
+# 估算 Windows CreateProcess 命令行长度（保守值）。
+# 每个 argv 按「可能的引号包裹 + 一个分隔空格」多算 3 个字符，exe 路径也算在内。
+# 返回字符数：CreateProcess 的 32767 上限按 UTF-16 TCHAR 计，BMP 字符占 1 个，
+# 辅助平面字符占 2 个；这点差异不影响「远超 / 远低于」的判定。
+# 公开是为了能单测（类型对象直接调，无实例状态）。
+method estimate-cmdline(@argv --> Int) {
+    @argv.map({ .Str.chars + 3 }).sum.Int
+}
+
+# 命令行长度预检：超限返回可直接 note 的诊断文本，未超限返回空串。
+# 【1.1.6】旧实现把所有负退出码一律报成「tar 命令未找到」。本机实测另一条路径：
+# 待打包文件太多 → 参数超过 Windows CreateProcess 的 32767 字符上限 → spawn 失败，
+# Raku run() 同样返回负数（-16），把作者引去装 tar / 配 RAKUPM_TAR，完全指错方向
+# （tar 本身是好的）。这里在 spawn 之前拦住，并给出可操作的下一步。
+#
+# 【刻意不自动改用 --files-from 绕开上限】① Windows 自带 bsdtar 按系统 ANSI
+# code page 读清单，非 ASCII 路径会乱码（见 !tar-gz 里的注释）；② 更要紧的是
+# 「几千个 tmp/ 测试残骸」本就不该进发布包，静默打包成功会把它们发到公开生态。
+# 让作者显式用 .distignore 排除才是正确行为，所以这里只诊断、不自动绕过。
+method tar-cmdline-diagnostic(@argv, :@files = (), Int :$limit = 32767 --> Str) {
+    my $len = RakuPM::Author.estimate-cmdline(@argv);
+    return '' if $len <= $limit;
+
+    my %by-dir;
+    for @files -> $f {
+        my $rel = $f.Str.subst('\\', '/', :g);
+        my $top = $rel.contains('/') ?? $rel.split('/')[0] ~ '/' !! '(根目录文件)';
+        %by-dir{$top}++;
+    }
+    my @top = %by-dir.pairs.sort({ -.value }).head(3)
+                .map({ "    {$_.key}  {$_.value} 个文件" });
+
+    my $msg = "tar 命令行过长（约 {$len} 字符 / {@argv.elems} 个参数，上限 {$limit}）。\n"
+            ~ "这不是「tar 没装」：待打包文件太多，进程创建时命令行超限，Raku run() 会返回负数（实测 -16）。\n"
+            ~ "dist 按目录扫描、**不读 .gitignore**，最常见是临时 / 测试残骸被打进来了。\n"
+            ~ "在发行版根加 .distignore 排除它们，例如一行：\n"
+            ~ "    tmp/\n";
+    $msg ~= "本次文件最多的目录：\n" ~ @top.join("\n") ~ "\n" if @top.elems;
+    $msg ~= "排除后重试 `raku-pm dist`。";
+    $msg
+}
+
 # 把发行版目录打成 gzip 压缩的 tar 源分发。
-# 做法：递归收集相对路径清单（排除 VCS / 预编译 / 临时文件，以及输出包自身），
-# 写临时清单后 `tar -czf <out> -C <dir> --files-from=<清单>`，避免命令行过长、
-# 也避免把正在生成的 tar 包自己打进去。RAKUPM_TAR 可覆盖 tar 命令。
-# 返回 True/False（失败原因已 note，由调用方决定 die）。
+# 做法：递归收集相对路径清单（排除 VCS / 预编译 / 隐藏项 / .distignore 条目、
+# 以及输出包自身），把相对路径作为 argv 直接传给
+# `tar -czf <out> -C <dir> <file>...`（不用 --files-from，原因见下方注释）。
+# 1.1.6 起 spawn 前做命令行长度预检，超限时给出可操作诊断，不再误报「tar 未找到」。
+# RAKUPM_TAR 可覆盖 tar 命令。返回 True/False（失败原因已 note，由调用方决定 die）。
 method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
     # 走统一的 RakuPM::Fs.walk-files：默认跳过 .git/.hg/.svn/.precomp/blib，
     # 这里再额外排除备份文件，以及【正在生成的 tar 包自身】—— 不排除的话会把
@@ -1224,22 +1267,35 @@ method !tar-gz(IO::Path $dir, IO::Path $out --> Bool) {
     # 空字符串 → tar 报 "Couldn't visit directory: No such file or directory"。
     # 直接把相对路径作为命令行参数传给 tar 绕开这个编码问题：Raku run() 通过
     # CreateProcess 直接把 argv 数组传给进程，不走文件系统，也不走 shell。
-    # 命令行长度上限是 Windows CreateProcess 的 32767 字节，Raku 生态里最大的
-    # 发行版约 200 个文件（~6KB），远低于这个阈值。
+    # 命令行长度上限是 Windows CreateProcess 的 32767 字符，正常发行版约 200 个
+    # 文件（~6KB）远低于阈值；但 1.1.6 实测有仓库因 tmp/ 下几千个测试残骸撑到
+    # 140KB+，spawn 失败返回 -16（下面的预检就是为它加的）。
     my @args = ('-czf', self!tar-path($out.absolute.Str),
                 '-C', self!tar-path($dir.absolute.Str));
     @args.append($_) for @files;
+    # 【1.1.6】spawn 前做命令行长度预检（见 tar-cmdline-diagnostic 的说明）。
+    # 统一按 Windows CreateProcess 的 32767 上限判定，不按当前平台放宽：sdist 要能
+    # 在三平台上被复现，而正常发行版（<200 文件 / ~6KB）不可能触线；触线本身就说明
+    # 待打包内容异常，Linux 上也不该把几千个临时文件默默发到公开生态。
+    my $diag = self.tar-cmdline-diagnostic(($tar, |@args), :files(@files));
+    if $diag.chars {
+        note $diag;
+        return False;
+    }
     my $proc = run($tar, |@args, :out, :err);
     $proc.out.slurp(:close);
     my $err = $proc.err.slurp(:close);
     if $proc.exitcode == 0 {
         return True;
     }
-    # 退出码 -16 = 找不到 tar 可执行文件（Raku run() 的失败码）；>=1 = tar 自身错误。
+    # 负退出码 = spawn 失败（找不到可执行文件 / 系统限制）；>=1 = tar 自身错误。
+    # 命令行超限已由上面的预检拦住，走到这里多半是真的找不到 tar；但措辞保持中性，
+    # 不再一口咬定「tar 未找到」——1.1.6 之前正是这句话把长命令行问题指错了方向。
     if $proc.exitcode < 0 {
-        note "tar 命令未找到（退出码 {$proc.exitcode}）：无法执行 {$tar}。"
+        note "tar 启动失败（退出码 {$proc.exitcode}）：无法执行 {$tar}。"
            ~ "请确认 tar 已安装并在 PATH 上，"
-           ~ "或用 RAKUPM_TAR 环境变量指定完整路径（如 RAKUPM_TAR=C:\\\\path\\\\to\\\\tar.exe）";
+           ~ "或用 RAKUPM_TAR 环境变量指定完整路径（如 RAKUPM_TAR=C:\\\\path\\\\to\\\\tar.exe）"
+           ~ "；若 tar 确实存在，请检查系统进程创建限制。";
     }
     else {
         note "tar 打包失败（退出码 {$proc.exitcode}）：{$err.trim}"
