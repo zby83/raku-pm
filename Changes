@@ -1,5 +1,16 @@
 # Changes
 
+## 1.2.0 - 2026-12-11
+
+- **新增 `--deps-only`：install 只装目标包的依赖、不装目标包本身**（对应 zef 的
+  `--deps-only`）。三个入口都支持：`install Foo --deps-only`（仓库解析）、
+  `install <git-url> --deps-only`、`install . --deps-only`（本地路径，典型的
+  给项目先铺依赖环境）。实现上依赖闭包自底向上排列、最后一位就是目标包，剥掉即可；
+  同时不标 explicit —— 本次全是「被依赖拉进来的」包，autoremove 仍能正常回收。
+  子链（git 依赖 / 构建依赖 / 测试依赖）显式清除 deps-only，避免把子链自己的目标
+  也误剥、链条断裂。新增 `t/deps-only.t`（本地目录 + 仓库解析两条路径 + 不带旗标的
+  对照组），InstallOptions / CliSpec / help / README 同步登记。
+
 ## 1.1.6 - 2026-11-13
 
 - **修复 `dist` / `publish` 把「命令行过长」误报成「tar 命令未找到」**：

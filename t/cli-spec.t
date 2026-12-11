@@ -47,6 +47,7 @@ for < install version clean > -> $c {
 }
 
 ok  allowed-flags('install'){'pin'},     'install 自己的旗标在（--pin）';
+ok  allowed-flags('install'){'deps-only'}, 'install 有 --deps-only';
 nok allowed-flags('version'){'pin'},     '别的命令的旗标不在（version 没有 --pin）';
 nok allowed-flags('install'){'no-tets'}, '拼错的旗标不在白名单 —— 这正是它能被拦下的依据';
 

@@ -38,17 +38,19 @@ TXT
 %CMD-HELP<install> = q:to/TXT/;
 install <模块> [约束] [--version=X] [--pin=Mod@ver] [--locked]
         [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry]
-        [--allow-test-failure] [--test-timeout=N] [--lock-file=路径]
+        [--allow-test-failure] [--test-timeout=N] [--lock-file=路径] [--deps-only]
   安装模块及依赖。默认从已配置的仓库按模块名解析、下载 tar 包、递归解析依赖，
   自底向上【构建 → 跑测试 → 入库 → 装进 site/】。多个索引的候选会合并，取满足
   约束的最高版本。锁默认写到当前目录 raku-pm.lock（可随项目提交）。
-install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]
+install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure] [--deps-only]
   从 git 仓库安装（clone → 读 META6.json → 解析依赖 → 顺序安装，含依赖）。
-install <路径> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure]
+install <路径> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry] [--allow-test-failure] [--deps-only]
   从本地目录安装（读该目录的 META6.json），如 install .（等价 zef install .）。
   目录里没有 META6.json 会直接报错；本地发行版依赖走同一套递归解析。
   ※ 不能用 RAKUPM_REPO=<发行版根> 替代：本地仓库布局是「一个仓库目录下挂多个发行版
     子目录」，它只扫子目录，而发行版自己的 META6.json 就在根上，扫不到。
+  --deps-only 只装目标包的依赖、不装目标包本身（对应 zef 的 --deps-only）：典型的
+  用法是给当前项目先铺依赖环境（install . --deps-only），目标包留到之后手动装。
   已装过的包（raku-pm 或 zef 装的、版本完全一致）自动跳过；已在 store 的包跳过
   构建与测试。依赖解析失败 / 构建失败 / 测试不通过会中止（可用 --no-build /
   --no-test / --no-test-deps 分别跳过；--allow-test-failure 允许测试失败但继续）。

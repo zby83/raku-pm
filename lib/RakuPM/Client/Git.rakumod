@@ -19,7 +19,7 @@ method install-from-git(Str $url,
                         Bool :$no-test = False, Bool :$no-build = False,
                         Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
-                        Bool :$preserve-version = False,
+                        Bool :$preserve-version = False, Bool :$deps-only = False,
                         Bool :$allow-test-failure = False,
                         Int :$test-timeout = 0,
                         RakuPM::InstallOptions :$opts, :%pins --> Nil) {
@@ -31,7 +31,7 @@ method install-from-git(Str $url,
     # 不需要在链上各抄一遍参数。超时 / pin 表一并并入 $o。
     my $o = ($opts // RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
-        :$no-native-check, :$force, :$allow-test-failure,
+        :$no-native-check, :$force, :$allow-test-failure, :$deps-only,
         :$test-timeout)).with(:pins(%pins));
 
     # clone（或复用已有 clone）并读出 META6.json
@@ -67,6 +67,7 @@ method install-from-dir(IO::Path $dir,
                         Bool :$no-test = False, Bool :$no-build = False,
                         Bool :$no-test-deps = False,
                         Bool :$no-native-check = False, Bool :$force = False,
+                        Bool :$deps-only = False,
                         Bool :$allow-test-failure = False,
                         Int :$test-timeout = 0,
                         RakuPM::InstallOptions :$opts, :%pins --> Nil) {
@@ -75,7 +76,7 @@ method install-from-dir(IO::Path $dir,
 
     my $o = ($opts // RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
-        :$no-native-check, :$force, :$allow-test-failure,
+        :$no-native-check, :$force, :$allow-test-failure, :$deps-only,
         :$test-timeout)).with(:pins(%pins));
 
     my $meta = self!find-meta-file($path);
@@ -115,10 +116,18 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
     my @deps  = self.resolve-deps-of($dist, :pins($opts.pins));
-    # 目标包接在最后 —— 它不在仓库里，Resolver 看不见它
-    my @order = (|@deps, $dist);
+    # --deps-only：只装依赖、不装目标包。目标包由调用方拼在最后，剥掉即可；
+    # 同时不再标 explicit —— 本次没有「用户点名要的」包，全是被拉进来的依赖，
+    # autoremove 靠 explicit/dependency 之分才能回收它们。
+    my @order = $opts.deps-only ?? @deps !! (|@deps, $dist);
+    my $o     = $opts.deps-only ?? $opts.with(:mark-explicit(False)) !! $opts;
 
-    self.lock.enforce(@order) if $opts.locked;
+    if @order.elems == 0 {
+        note "没有需要安装的内容";
+        return;
+    }
+
+    self.lock.enforce(@order) if $o.locked;
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $d {
@@ -127,19 +136,22 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
     }
 
     # 本地库检查覆盖整条链：依赖包同样可能依赖系统库
-    self!check-native-libs(@order)   unless $opts.no-native-check;
+    self!check-native-libs(@order)   unless $o.no-native-check;
     # 外部命令（:from<bin>）同理，只提示不安装
-    self!check-external-deps(@order) unless $opts.no-native-check;
+    self!check-external-deps(@order) unless $o.no-native-check;
 
-    if $opts.dry {
+    if $o.dry {
         say "--dry：仅解析，未落盘";
         return;
     }
 
-    # 目标包的源码目录不在仓库里，用调用方给的这份
-    my %override = "{ $dist.name }\0{ $dist.version }" => $source;
-    # 注意这里显式传 %()：目标包自己要走完整构建/测试，不是「已在主链处理过」。
-    self!install-chain(@order, %override, %(), $opts);
+    # 目标包的源码目录不在仓库里，用调用方给的这份（--deps-only 时目标不装，无需覆盖）
+    my %override;
+    unless $o.deps-only {
+        %override = "{ $dist.name }\0{ $dist.version }" => $source;
+    }
+    # 注意 %build-guard 显式传 %()：目标包自己要走完整构建/测试，不是「已在主链处理过」。
+    self!install-chain(@order, %override, %(), $o);
 
     self.lock.write(@order, :store(self.store));
     say "✓ 完成。锁文件已更新：{self.lock-path}";

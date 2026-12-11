@@ -1,9 +1,9 @@
 # raku-pm — 一个教学用 Raku 包管理器
 #
 # 命令：
-#   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry]
+#   install <模块> [约束] [--version=X] [--locked] [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--deps-only] [--dry]
 #                                                               安装模块及依赖
-#   install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--dry]  从 git 仓库安装（含依赖）
+#   install <git-url> [--locked] [--no-test] [--no-build] [--no-test-deps] [--deps-only] [--dry]  从 git 仓库安装（含依赖）
 #   version                                                      显示版本号
 #   version <模块>                                        查该模块已装/激活版本
 #   native <本地库>…                                             检查系统本地库是否可用
@@ -573,6 +573,7 @@ our sub run-cli(*@args, *%early) is export {
                     :no-test-deps(?%opts<no-test-deps>),
                     :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
+                    :deps-only(?%opts<deps-only>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
                     :%pins,
@@ -591,6 +592,7 @@ our sub run-cli(*@args, *%early) is export {
                     :no-test-deps(?%opts<no-test-deps>),
                     :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
+                    :deps-only(?%opts<deps-only>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
                     :%pins,
@@ -621,6 +623,7 @@ our sub run-cli(*@args, *%early) is export {
                     :no-test-deps(?%opts<no-test-deps>),
                     :no-native-check(?%opts<no-native-check>),
                     :force(?%opts<force>),
+                    :deps-only(?%opts<deps-only>),
                     :allow-test-failure(?%opts<allow-test-failure>),
                     :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
                     :%pins,

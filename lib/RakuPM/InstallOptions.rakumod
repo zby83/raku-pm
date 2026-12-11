@@ -38,6 +38,7 @@ has Bool $.allow-test-failure = False;   # 测试失败只警告不中止（软�
 has Bool $.locked             = False;   # --locked：锁文件缺失或与解析结果不符即报错
 has Bool $.dry                = False;   # 只解析不落盘
 has Bool $.no-lock            = False;   # 跳过跨进程写锁（逃生舱）
+has Bool $.deps-only          = False;   # --deps-only：只装目标包的依赖，不装目标包本身
 
 # ---- 内部开关（不对应 CLI 旗标，由链内部决定）----
 # mark-explicit：本次链的目标包是否标成「用户点名要的」（explicit）。
@@ -72,6 +73,7 @@ method with(*%over --> RakuPM::InstallOptions) {
         'locked'             => $!locked,
         'dry'                => $!dry,
         'no-lock'            => $!no-lock,
+        'deps-only'          => $!deps-only,
         'mark-explicit'      => $!mark-explicit,
         'pins'               => $!pins,
         'test-timeout'       => $!test-timeout,
@@ -86,7 +88,7 @@ method with(*%over --> RakuPM::InstallOptions) {
 method describe(--> Str) {
     my @on;
     for <no-test no-build no-test-deps no-native-check force allow-test-failure
-         locked dry no-lock> -> $name {
+         locked dry no-lock deps-only> -> $name {
         @on.push('--' ~ $name) if self."$name"();
     }
     @on.push('mark-explicit=False') unless $!mark-explicit;

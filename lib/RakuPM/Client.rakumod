@@ -221,19 +221,20 @@ method !ensure-configurable(--> Nil) {
 # :no-test-deps      跳过「测试依赖（test-depends）」的安装（仅跑测试期生效）
 # :no-native-check   跳过本地库（:from<native>）探测（CI 里可能不想看到系统级告警）
 # :force             强制重装：已安装的照常重走构建/测试/安装，不跳过
+# :deps-only         只装目标包的依赖，不装目标包本身（对应 zef 的 --deps-only）
 method install(Str $module, Str $constraint = '',
                Str :$version, Str :$auth, Bool :$locked = False, Bool :$dry = False,
                Bool :$no-test = False, Bool :$no-build = False,
                Bool :$no-test-deps = False,
                Bool :$no-native-check = False, Bool :$force = False,
-               Bool :$allow-test-failure = False,
+               Bool :$allow-test-failure = False, Bool :$deps-only = False,
                Int :$test-timeout = 0, :%pins --> Nil) {
 
     # 把这一堆开关收成一个对象往下传（链上 6 层不再各抄一遍，见 InstallOptions 注释）。
     # 超时 / pin 表也并入 $opts，统一由 Tester / Resolver 在链上消费。
     my $opts = RakuPM::InstallOptions.new(
         :$locked, :$dry, :$no-test, :$no-build, :$no-test-deps,
-        :$no-native-check, :$force, :$allow-test-failure,
+        :$no-native-check, :$force, :$allow-test-failure, :$deps-only,
         :pins(%pins), :$test-timeout,
     );
 
@@ -259,13 +260,22 @@ method install(Str $module, Str $constraint = '',
 
     my @order = self!resolve($module, $effective, $auth, :pins($opts.pins));
 
+    # --deps-only：只装依赖、不装目标包。依赖闭包自底向上排列，最后一位就是目标包，
+    # 剥掉它即可；同时不再标 explicit —— 本次没有任何「用户点名要的」包，全是
+    # 被依赖拉进来的，autoremove 靠 explicit/dependency 之分才能回收它们。
+    my $o = $opts;
+    if $o.deps-only {
+        @order.pop if @order.elems;
+        $o = $opts.with(:mark-explicit(False));
+    }
+
     if @order.elems == 0 {
         note "没有需要安装的内容";
         return;
     }
 
     # 严格模式：lock 与解析结果必须一致（锁存在性已在 !assert-lock-exists 兜住）
-    $!lock.enforce(@order) if $opts.locked;
+    $!lock.enforce(@order) if $o.locked;
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $dist {
@@ -273,17 +283,17 @@ method install(Str $module, Str $constraint = '',
     }
 
     # :from<native> 不是 Raku 包，只是系统级本地库，逐个探测后按需提示
-    self!check-native-libs(@order)   unless $opts.no-native-check;
+    self!check-native-libs(@order)   unless $o.no-native-check;
     # :from<bin>/:from<Perl5> 是外部命令 / 别的语言，同样只提示不安装
-    self!check-external-deps(@order) unless $opts.no-native-check;
+    self!check-external-deps(@order) unless $o.no-native-check;
 
-    if $opts.dry {
+    if $o.dry {
         say "--dry：仅解析，未落盘";
         return;
     }
 
     # 逐包：构建 → 入 store → 跑测试 → 激活到 site
-    self!install-chain(@order, {}, %(), $opts);
+    self!install-chain(@order, {}, %(), $o);
 
     # 写锁文件
     $!lock.write(@order, :store($!store));
@@ -668,8 +678,12 @@ method !ensure-git-deps(RakuPM::Distribution $dist,
         # 库检查，缺库就 die，把整条链回滚 —— 用户明明关了检查却照样被拦。
         # 收成一个对象后这类漏传在结构上不可能再发生。
         # :mark-explicit(False)：git 依赖是「为了别人才装的」，不该标 explicit。
+        # :deps-only(False)：--deps-only 只作用于顶层目标；git 依赖是子链自己的
+        # 「目标」，必须整包装上，否则会被剥掉、链条直接断。
         # :%pins：把用户钉的版本也带进 git 依赖的子链解析。
-        self.install-from-git($url, :opts($opts.with(:mark-explicit(False))), :pins($opts.pins));
+        self.install-from-git($url,
+            :opts($opts.with(:mark-explicit(False), :deps-only(False))),
+            :pins($opts.pins));
     }
 }
 
@@ -707,7 +721,10 @@ method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
     # 也无法跳过本机库检查。收成一个对象后漏传在结构上不可能再发生。
     # :mark-explicit(False) —— 这些依赖不是用户点名要的，保持 dependency，
     # 这样卸掉依赖它的包之后，它们能被 autoremove 回收。
-    self!install-chain(@order, %(), %build-guard, $opts.with(:mark-explicit(False)));
+    # :deps-only(False) —— 与 git 依赖同理：--deps-only 只作用于顶层目标，
+    # 阶段依赖子链自己的目标必须整包装上。
+    self!install-chain(@order, %(), %build-guard,
+                       $opts.with(:mark-explicit(False), :deps-only(False)));
 }
 
 # 在「已安装跳过」路径上顺手把账本补齐。
