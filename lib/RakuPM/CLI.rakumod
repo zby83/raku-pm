@@ -317,11 +317,42 @@ our sub run-cli(*@args, *%early) is export {
         @args.push("--jobs={%opts<jobs>}")     if %opts<jobs> ~~ Str && %opts<jobs>.chars;
         # 子进程会直接往 stdout 写：先 flush，否则上面几行会被缓冲压到它后面。
         $*OUT.flush;
-        my Int $code = run(|@args, :cwd($root)).exitcode;
+        my Int $suite-code = run(|@args, :cwd($root)).exitcode;
+        my Int $code = $suite-code;
+
+        # --lint：套件过后追加源码级 lint 门禁（opt-in —— 存量近千条建议，默认跑
+        # 会让门禁恒红、逼人绕过，所以默认不跑、只有硬错误才阻断）。阻断策略跟着
+        # lint 自身的严重度模型走：parse-error = 硬错误；其余是 hint 级建议。
+        my Int $lint-hard = 0;
+        my Int $lint-soft = 0;
+        if ?%opts<lint> {
+            say "";
+            $*OUT.flush;
+            # %opts 缺省是 Any：`+Any` 只发警告不抛异常，try // 兜不住会拿到 0，
+            # batch(0) 直接崩 —— 必须先判 Str 再转，且 >0 才生效。
+            my Int $jobs = 8;
+            if %opts<jobs> ~~ Str && %opts<jobs>.chars {
+                my $parsed = try { +%opts<jobs> };
+                $jobs = $parsed if $parsed ~~ Int && $parsed > 0;
+            }
+            my %lint = (require RakuPM::Lint).lint($root.IO, :$jobs);
+            $lint-hard = %lint<findings>.grep({ .<rule> eq 'parse-error' }).elems;
+            $lint-soft = %lint<findings>.elems - $lint-hard;
+            $code = 1 if $suite-code == 0 && $lint-hard > 0;
+        }
+
         say "";
-        say $code == 0
-            ?? "✅ 可以提交了（文档纪律 + 具名实参 + t/ 全部通过）"
-            !! "❌ 还不能提交：上面有失败项，修好再跑一次。";
+        if $code == 0 {
+            say "✅ 可以提交了（文档纪律 + 具名实参 + t/ 全部通过"
+              ~ (?%opts<lint> ?? "；lint：0 个硬错误，{$lint-soft} 条建议不阻断" !! "")
+              ~ "）";
+        }
+        else {
+            my @why;
+            @why.push: '套件有失败项' if $suite-code != 0;
+            @why.push: "lint 有 {$lint-hard} 个硬错误（parse-error）" if $lint-hard > 0;
+            say "❌ 还不能提交：{@why.join('；')}，修好再跑一次。";
+        }
         exit $code;
     }
 

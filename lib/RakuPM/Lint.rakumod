@@ -409,6 +409,7 @@ method lint-one(IO::Path $file, IO::Path :$root! --> List) {
 method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
     my $dir = ($root // '.').IO.absolute.IO;
     die "目录不存在：{$dir}" unless $dir.e && $dir.d;
+    $jobs = 8 unless $jobs > 0;          # 防御：batch(0) 会崩（调用方传错时兜底）
 
     my @files = discover($dir);
     my @pre = $SOURCE-DIR.add('RakuPM/Lint.rakumod').e ?? ('-I' ~ $SOURCE-DIR.Str) !! ();

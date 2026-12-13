@@ -291,9 +291,13 @@ build [路径]
 TXT
 
 %CMD-HELP<preflight> = q:to/TXT/;
-preflight [--filter=子串] [--jobs=N]
+preflight [--filter=子串] [--jobs=N] [--lint]
   提交前检查（须在 raku-pm 源码仓库里跑）：文档纪律 + 具名实参 + t/ 全绿 才给出
   「可以提交了」；与预提交钩子共用同一份门禁实现。
+  --lint：套件过后追加源码级 lint 门禁（RakuPM::Lint，约 1-2 分钟）。阻断策略
+  跟着 lint 自身的严重度走：parse-error 硬错误阻断提交；其余建议只报告不阻断
+  （存量近千条，全量阻断会让门禁恒红、逼人绕过）。默认不带本旗标，行为与从前
+  完全一致，存量代码不受影响；逐条清理用 `raku-pm lint`。
 TXT
 
 %CMD-HELP<lint> = q:to/TXT/;

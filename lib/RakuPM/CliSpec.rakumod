@@ -81,7 +81,7 @@ my %CMD_FLAGS =
         # 仓库级提交前检查：跑本仓库的文档纪律 + 具名实参 + t/（内部调 tools/run-suite.raku，
         # 与预提交钩子共用同一份门禁实现，不另起一套）。--filter / --jobs 透传给 run-suite，
         # 便于「只验某个用例」时不必等全量。
-        'preflight'    => < filter jobs >,
+        'preflight'    => < filter jobs lint >,
         # 源码级静态检查（RakuAST 三条规则：unused-use / missing-type / prefer-bind，
         # 见 RakuPM::Lint 模块头注释）。无旗标，路径是位置参数。
         'lint'         => (),
