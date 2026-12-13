@@ -325,6 +325,7 @@ my %ALLOWED = %(
     'r'            => '核心：IO::Handle.open(:r)',
     'rw'           => '核心：IO::Handle.open(:rw)',
     'non-blocking' => '核心：IO::Handle.lock(:non-blocking)',
+    'enc'          => '核心：IO::Path.spurt/slurp(:enc) —— 显式文本编码（spurt 写基线 JSON 用 utf8）',
     'parents'      => '核心：IO::Path.mkdir(:parents)（递归建目录）',
     # —— 字符串 / 正则 / 列表（核心，多为单字母副词）——
     'g'            => '核心/正则副词：subst/match/comb(:g)',

@@ -83,8 +83,9 @@ my %CMD_FLAGS =
         # 便于「只验某个用例」时不必等全量。
         'preflight'    => < filter jobs lint >,
         # 源码级静态检查（RakuAST 三条规则：unused-use / missing-type / prefer-bind，
-        # 见 RakuPM::Lint 模块头注释）。无旗标，路径是位置参数。
-        'lint'         => (),
+        # 见 RakuPM::Lint 模块头注释）。路径是位置参数；--baseline 对照基线只报新增，
+        # --write-baseline 把当前建议写入 lint-baseline.json（硬错误不入基线）。
+        'lint'         => < baseline write-baseline >,
         # 取源码进目录
         'look'         => < version shell >,
         # 作者侧（面向一个发行版目录）

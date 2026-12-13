@@ -1,5 +1,20 @@
 # Changes
 
+## 1.5.0 - 2026-12-14
+
+- **lint 新增 baseline（ratchet）机制，`--lint` 门禁可逐步收紧到全量阻断**：
+  - `raku-pm lint --write-baseline`：把当前全部建议写入 `<根>/lint-baseline.json`
+    （按 规则+文件+消息 计数聚合，**刻意不含行号** —— 代码上方增删行会让行号整体
+    漂移，带行号的基线会把存量全误判成新增；parse-error 硬错误永不入基线）；
+  - `raku-pm lint --baseline`：只报基线外【新增】，行号漂移免疫，退出码只看新增；
+    基线文件不存在会 die 并提示先写入；
+  - `preflight --lint` 自动识别基线：有基线 → 只拦新增（含硬错误）；无基线 →
+    维持 1.4.0 行为只拦 parse-error。收紧路径 = 修债务 → 重录基线 → 基线清零
+    即全量阻断（删基线文件反而回到只拦硬错误，help 里写明）。
+  t/lint.t 新增 19 条断言：写入/豁免/parse-error 永不豁免/行号漂移阴性对照/
+  真新增检测/CLI 旗标接线。`.distignore` 排除 lint-baseline.json（仓库元数据
+  不进 sdist）。踩坑：插值里连字符变量名 `{$bl-note}` 会被解析成 `$bl - note`。
+
 ## 1.4.0 - 2026-12-14
 
 - **preflight 新增 `--lint` 门禁开关**：套件通过后追加 RakuPM::Lint 源码级

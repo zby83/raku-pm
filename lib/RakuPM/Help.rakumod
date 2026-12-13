@@ -294,20 +294,28 @@ TXT
 preflight [--filter=子串] [--jobs=N] [--lint]
   提交前检查（须在 raku-pm 源码仓库里跑）：文档纪律 + 具名实参 + t/ 全绿 才给出
   「可以提交了」；与预提交钩子共用同一份门禁实现。
-  --lint：套件过后追加源码级 lint 门禁（RakuPM::Lint，约 1-2 分钟）。阻断策略
-  跟着 lint 自身的严重度走：parse-error 硬错误阻断提交；其余建议只报告不阻断
-  （存量近千条，全量阻断会让门禁恒红、逼人绕过）。默认不带本旗标，行为与从前
-  完全一致，存量代码不受影响；逐条清理用 `raku-pm lint`。
+  --lint：套件过后追加源码级 lint 门禁（RakuPM::Lint，约 1-2 分钟）。阻断两档：
+    · 仓库根有 lint-baseline.json → 只拦【新增】问题（存量豁免），硬错误也在内；
+    · 没有基线 → 只拦 parse-error 硬错误，建议只报告（存量近千条，全量阻断会
+      让门禁恒红、逼人绕过）。
+  收紧路径：修债务 → `raku-pm lint --write-baseline` 重录 → 基线清零后即全量
+  阻断（别删基线文件，删了反而回到只拦硬错误）。默认不带本旗标，行为与从前
+  完全一致；逐条清理用 `raku-pm lint`。
 TXT
 
 %CMD-HELP<lint> = q:to/TXT/;
-lint [路径]
+lint [路径] [--baseline] [--write-baseline]
   源码级静态检查（默认当前目录），三条规则：
     unused-use    未使用的 use —— 只查本发行版 lib/ 提供的本地模块（外部模块无法
                   静态解析导出，一律跳过；判定宁漏勿误）
     missing-type  公开方法参数缺类型约束（私有方法 / 隐式 invocant / slurpy 不查）
     prefer-bind   声明后从不重绑定的 my 标量，建议 := 不可变绑定（hint，需人工
                   确认无 rw 传参）
+  基线（ratchet）：
+    --write-baseline  把当前全部建议写入 <根>/lint-baseline.json（按规则+文件+
+                      消息计数，不含行号；parse-error 硬错误不入基线）
+    --baseline        只报基线外的【新增】（行号漂移免疫；parse-error 永不豁免），
+                      退出码只看新增；基线文件不存在会报错并提示先写入
   用 RakuAST 解析，与 raku -c 同语义：会执行 BEGIN/CHECK 期代码并真实加载
   use 的模块 —— 不要对不可信代码运行。退出码 0=无发现、1=有发现。
 TXT

@@ -403,10 +403,74 @@ method lint-one(IO::Path $file, IO::Path :$root! --> List) {
 }
 
 # ---------------------------------------------------------------------------
-# 主入口：发现文件 → 波次并行起子进程（每文件一个干净进程）→ 汇总报告。
-# 返回 %(ok, findings, files)；$:quiet 供测试静默。
+# baseline（ratchet 门禁）：把「存量问题」记进 lint-baseline.json，之后只报/只拦
+# 新增。收紧路径：修债务 → 重录基线（越来越小）→ 基线清零后即全量阻断；
+# 【删掉基线文件反而回到只拦 parse-error】（无基线 = 1.4.0 行为），别删。
 # ---------------------------------------------------------------------------
-method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
+my constant BASELINE-FILE = 'lint-baseline.json';
+
+# 匹配键 = 规则 + 文件 + 消息 —— 刻意不含行号/列号：代码上方增删行会让全部行号
+# 漂移，带行号的基线会把存量全部误判成「新增」（t/lint.t 有行号漂移阴性对照）。
+# 三个参数分开传：`finding-key(%($e))` 这种 %() 实参在参数列表里是列表上下文，
+# 会摊成 Pair 再炸开（本项目实证过的坑）。
+my sub finding-key(Str:D $rule, Str:D $file, Str:D $msg --> Str:D) {
+    "\x1E{$rule}\x1E{$file}\x1E{$msg}"
+}
+
+my sub load-baseline(IO::Path:D $path --> Hash) {
+    my $data = try { from-json($path.slurp) };
+    die "基线文件读不出或不是合法 JSON：{$path}\n"
+      ~ "  （重新生成：raku-pm lint --write-baseline）"
+      unless $data ~~ Associative;
+    my %counts;
+    for @($data<findings> // Empty) -> $e {
+        next unless $e ~~ Associative && $e<rule>.defined;
+        %counts{finding-key($e<rule>.Str, $e<file>.Str, $e<msg>.Str)}
+            += ($e<count> // 1);
+    }
+    %counts
+}
+
+# 聚合当前发现 → 基线条目（同键计数）。parse-error 硬错误永不入基线。
+my sub aggregate-baseline(@findings --> List) {
+    my @entries; my %idx;
+    for @findings -> $f {
+        next if $f<rule> eq 'parse-error';
+        my $k = finding-key($f<rule>.Str, $f<file>.Str, $f<msg>.Str);
+        if %idx{$k}:exists {
+            @entries[%idx{$k}]<count>++;
+        }
+        else {
+            %idx{$k} = @entries.elems;
+            @entries.push: %( rule => $f<rule>, file => $f<file>,
+                             msg => $f<msg>, count => 1 );
+        }
+    }
+    @entries.List
+}
+
+# 按基线过滤：基线内的消耗计数并豁免；parse-error 永不豁免。
+my sub split-baseline(@findings, %counts --> Hash) {
+    my %left = %counts;
+    my @new; my Int $exempt = 0;
+    for @findings -> $f {
+        if $f<rule> ne 'parse-error' {
+            my $k = finding-key($f<rule>.Str, $f<file>.Str, $f<msg>.Str);
+            if (%left{$k} // 0) > 0 { %left{$k}--; $exempt++; next }
+        }
+        @new.push: $f;
+    }
+    %( new => @new.List, exempt => $exempt )
+}
+
+# ---------------------------------------------------------------------------
+# 主入口：发现文件 → 波次并行起子进程（每文件一个干净进程）→ 汇总报告。
+# 返回 %(ok, findings, files, baselined, baseline-written)；$:quiet 供测试静默。
+#   :baseline        对照基线只报新增（文件不存在会 die 并提示怎么生成）
+#   :write-baseline  把当前建议写入基线文件；ok 只看有无 parse-error
+# ---------------------------------------------------------------------------
+method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
+            Bool :$baseline = False, Bool :$write-baseline = False --> Hash) {
     my $dir = ($root // '.').IO.absolute.IO;
     die "目录不存在：{$dir}" unless $dir.e && $dir.d;
     $jobs = 8 unless $jobs > 0;          # 防御：batch(0) 会崩（调用方传错时兜底）
@@ -458,21 +522,59 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
     @findings = @findings.sort({ $^a<file> cmp $^b<file> || $^a<line> <=> $^b<line>
                                  || $^a<col> <=> $^b<col> });
 
+    # ---- baseline 三态：写入 / 对照 / 不管 ----
+    my $bl-path = $dir.add(BASELINE-FILE);
+    my Int $exempt = 0;
+    my Int $written = 0;
+    if $write-baseline {
+        my @entries = aggregate-baseline(@findings);
+        $bl-path.spurt(
+            to-json(%( version => 1, generated-at => now.DateTime.Str,
+                       findings => @entries ), :sorted-keys),
+            :enc('utf8'));
+        $written = @entries.elems;
+    }
+    elsif $baseline {
+        die "基线文件不存在：{$bl-path}\n"
+          ~ "  先跑 `raku-pm lint --write-baseline` 记录现状。"
+          unless $bl-path.f;
+        my %counts = load-baseline($bl-path);
+        my %split = split-baseline(@findings, %counts);
+        @findings = %split<new>.List;
+        $exempt = %split<exempt>;
+    }
+
     unless $quiet {
-        say "==> 源码 lint：{$dir}（扫描 {@files.elems} 个文件、成功解析 {$parsed} 个）";
+        # 注意：插值里别用连字符变量名（{$bl-note} 会被解析成 $bl - note）
+        my $bl_note = $baseline ?? "；基线豁免 {$exempt} 条" !! '';
+        say "==> 源码 lint：{$dir}（扫描 {@files.elems} 个文件、成功解析 {$parsed} 个{$bl_note}）";
         for @findings -> $f {
             say "  [{$f<rule>}] {$f<file>}:{$f<line>}:{$f<col>} {$f<msg>}";
         }
+        if $write-baseline {
+            say "  已写入基线：{$bl-path.basename}（{$written} 条建议；"
+              ~ "parse-error 硬错误不入基线）";
+        }
         if @findings == 0 {
-            say "  ✓ 未发现问题";
+            say $write-baseline ?? "  ✓ 全部建议已入基线，无硬错误"
+                                !! "  ✓ 未发现问题";
         }
         else {
             my %by = @findings.classify(*<rule>);
             my $summary = %by.keys.sort.map({ "{$_}={%by{$_}.elems}" }).join(' ');
-            say "  发现 {@findings.elems} 个问题（{$summary}）。";
-            say "  （parse-error 是硬错误；其余为建议，按需处理）";
+            my $label = $baseline ?? "发现 {@findings.elems} 个新问题"
+                                  !! "发现 {@findings.elems} 个问题";
+            say "  {$label}（{$summary}）。";
+            say $baseline
+                ?? "  （基线内已豁免；parse-error 永不豁免，新增建议需处理）"
+                !! "  （parse-error 是硬错误；其余为建议，按需处理）";
         }
     }
 
-    %( ok => @findings == 0, findings => @findings, files => @files.elems )
+    # ok 语义：写入模式只看硬错误（建议已入基线）；其余模式 = 过滤后无剩余
+    my Bool $ok = $write-baseline
+        ?? !@findings.first({ .<rule> eq 'parse-error' })
+        !! @findings == 0;
+    %( :$ok, findings => @findings, files => @files.elems,
+       baselined => $exempt, baseline-written => $written )
 }

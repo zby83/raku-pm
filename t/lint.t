@@ -1,5 +1,6 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
+use JSON::Fast;
 use RakuPM::Lint;
 
 # t/lint.t —— RakuPM::Lint 三条规则的阳性 + 阴性对照。
@@ -144,5 +145,53 @@ RAKU
 $proc = run('raku', $bin.absolute.Str, 'lint', $clean.absolute.Str, :out, :err);
 is $proc.exitcode, 0, 'CLI：无发现时退出码 0';
 like $proc.out.slurp(:close), /'✓ 未发现问题'/, 'CLI：干净时报 ✓';
+
+# ---------- baseline（ratchet）：写入 / 豁免 / 行号漂移免疫 / 新增检测 ----------
+# 夹具此刻有 4 条发现：3 条建议 + Broken 的 1 条 parse-error。
+
+my $wr = RakuPM::Lint.lint($root, :quiet, :write-baseline);
+my $bl-file = $root.add('lint-baseline.json');
+ok $bl-file.e, 'write-baseline：写出 lint-baseline.json';
+my $bl-data = from-json($bl-file.slurp);
+is $bl-data<findings>.elems, 3, '基线收录 3 条建议（parse-error 不入基线）';
+nok $bl-data<findings>.grep({ .<rule> eq 'parse-error' }),
+    '阴性：parse-error 永不写进基线';
+is $wr<baseline-written>, 3, '返回值 baseline-written = 3';
+ok !$wr<ok>, 'write-baseline：夹具有 parse-error → ok 仍 False（硬错误不被写基线掩盖）';
+
+my $br = RakuPM::Lint.lint($root, :quiet, :baseline);
+is $br<baselined>, 3, 'baseline 模式：3 条建议全部豁免';
+is $br<findings>.elems, 1, 'baseline 模式：只剩 parse-error（硬错误永不豁免）';
+ok $br<findings>[0]<rule> eq 'parse-error', '剩余的就是那条 parse-error';
+ok !$br<ok>, 'baseline 模式：有 parse-error → ok=False';
+
+# 行号漂移免疫：Bad.rakumod 顶部插一行注释，全部行号 +1 —— 基线匹配不看行号，
+# 存量豁免必须原样成立（若匹配键含行号，这里会把 3 条全误判成新增）。
+my $bad-file = $root.add('lib/Bad.rakumod');
+$bad-file.spurt("# 顶部注释（行号漂移对照）\n" ~ $bad-file.slurp);
+my $br2 = RakuPM::Lint.lint($root, :quiet, :baseline);
+is $br2<baselined>, 3, '行号整体 +1 后存量仍全部豁免（匹配键不含行号）';
+is $br2<findings>.elems, 1, '行号漂移不产生假新增（仍只有 parse-error）';
+
+# 真新增：追加一个从不重绑定的 my 标量
+$bad-file.spurt($bad-file.slurp ~ "\nmy \$fresh-var = 1;\n");
+my $br3 = RakuPM::Lint.lint($root, :quiet, :baseline);
+is $br3<baselined>, 3, '新增不影响存量豁免';
+is $br3<findings>.elems, 2, '真新增被报出（parse-error + 1 条新建议）';
+ok $br3<findings>.grep({ .<msg>.contains('$fresh-var') }).elems == 1,
+    '新增的正是 $fresh-var 的 prefer-bind';
+ok !$br3<ok>, '有新增 → ok=False（门禁语义）';
+
+# 基线文件缺失时 --baseline 要报错（提示先写入）
+dies-ok { RakuPM::Lint.lint($clean, :quiet, :baseline) },
+    '基线文件不存在时 :baseline die（提示先 --write-baseline）';
+
+# CLI 旗标接线（--baseline 注册与传递）
+$proc = run('raku', $bin.absolute.Str, 'lint', '--baseline', $root.absolute.Str,
+            :out, :err);
+is $proc.exitcode, 1, 'CLI --baseline：有新增/硬错误 → 退出码 1';
+my $bl-out = $proc.out.slurp(:close);
+like $bl-out, /'基线豁免'/, 'CLI --baseline 输出带基线豁免信息';
+like $bl-out, /'新问题'/, 'CLI --baseline 按「新问题」口径汇总';
 
 done-testing;

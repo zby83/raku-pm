@@ -321,10 +321,16 @@ our sub run-cli(*@args, *%early) is export {
         my Int $code = $suite-code;
 
         # --lint：套件过后追加源码级 lint 门禁（opt-in —— 存量近千条建议，默认跑
-        # 会让门禁恒红、逼人绕过，所以默认不跑、只有硬错误才阻断）。阻断策略跟着
-        # lint 自身的严重度模型走：parse-error = 硬错误；其余是 hint 级建议。
+        # 会让门禁恒红、逼人绕过，所以默认不跑）。阻断策略分两档：
+        #   · 仓库根有 lint-baseline.json → 只拦【新增】（含硬错误），存量豁免；
+        #   · 没有基线 → 维持 1.4.0 行为，只拦 parse-error 硬错误。
+        # 收紧路径：修债务 → 重录基线 → 基线清零后即全量阻断（别删基线文件，
+        # 删了反而回到只拦硬错误）。
         my Int $lint-hard = 0;
         my Int $lint-soft = 0;
+        my Int $lint-exempt = 0;
+        my Bool $has-bl = False;
+        my Bool $lint-fail = False;
         if ?%opts<lint> {
             say "";
             $*OUT.flush;
@@ -335,22 +341,33 @@ our sub run-cli(*@args, *%early) is export {
                 my $parsed = try { +%opts<jobs> };
                 $jobs = $parsed if $parsed ~~ Int && $parsed > 0;
             }
-            my %lint = (require RakuPM::Lint).lint($root.IO, :$jobs);
-            $lint-hard = %lint<findings>.grep({ .<rule> eq 'parse-error' }).elems;
-            $lint-soft = %lint<findings>.elems - $lint-hard;
-            $code = 1 if $suite-code == 0 && $lint-hard > 0;
+            $has-bl = $root.IO.add('lint-baseline.json').f;
+            my %lint = (require RakuPM::Lint).lint($root.IO, :$jobs, :baseline($has-bl));
+            $lint-hard   = %lint<findings>.grep({ .<rule> eq 'parse-error' }).elems;
+            $lint-soft   = %lint<findings>.elems - $lint-hard;
+            $lint-exempt = %lint<baselined>;
+            $lint-fail   = $has-bl ?? !%lint<ok> !! $lint-hard > 0;
+            $code = 1 if $suite-code == 0 && $lint-fail;
         }
 
         say "";
         if $code == 0 {
-            say "✅ 可以提交了（文档纪律 + 具名实参 + t/ 全部通过"
-              ~ (?%opts<lint> ?? "；lint：0 个硬错误，{$lint-soft} 条建议不阻断" !! "")
-              ~ "）";
+            my $lint-part = '';
+            if ?%opts<lint> {
+                $lint-part = $has-bl
+                    ?? "；lint：0 新增，基线豁免 {$lint-exempt} 条"
+                    !! "；lint：0 个硬错误，{$lint-soft} 条建议不阻断";
+            }
+            say "✅ 可以提交了（文档纪律 + 具名实参 + t/ 全部通过{$lint-part}）";
         }
         else {
             my @why;
             @why.push: '套件有失败项' if $suite-code != 0;
-            @why.push: "lint 有 {$lint-hard} 个硬错误（parse-error）" if $lint-hard > 0;
+            if ?%opts<lint> && $lint-fail {
+                @why.push: $has-bl
+                    ?? "lint 新增 {$lint-hard + $lint-soft} 条（其中硬错误 {$lint-hard}；基线豁免 {$lint-exempt}）"
+                    !! "lint 有 {$lint-hard} 个硬错误（parse-error）";
+            }
             say "❌ 还不能提交：{@why.join('；')}，修好再跑一次。";
         }
         exit $code;
@@ -389,7 +406,9 @@ our sub run-cli(*@args, *%early) is export {
 
     if $cmd eq 'lint' {
         my $path = (@positional[0] // '.').IO;
-        my $r = (require RakuPM::Lint).lint($path);
+        my $r = (require RakuPM::Lint).lint($path,
+            :baseline(?%opts<baseline>),
+            :write-baseline(?%opts<write-baseline>));
         exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
