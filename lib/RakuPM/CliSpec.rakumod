@@ -82,6 +82,9 @@ my %CMD_FLAGS =
         # 与预提交钩子共用同一份门禁实现，不另起一套）。--filter / --jobs 透传给 run-suite，
         # 便于「只验某个用例」时不必等全量。
         'preflight'    => < filter jobs >,
+        # 源码级静态检查（RakuAST 三条规则：unused-use / missing-type / prefer-bind，
+        # 见 RakuPM::Lint 模块头注释）。无旗标，路径是位置参数。
+        'lint'         => (),
         # 取源码进目录
         'look'         => < version shell >,
         # 作者侧（面向一个发行版目录）
@@ -187,7 +190,7 @@ my %GROUP-OF;
 %GROUP-OF{$_} = 'self'     for < self-upgrade self-remove >;
 %GROUP-OF{$_} = 'meta'     for < version help completions >;
 %GROUP-OF{$_} = 'author'   for < refresh new check dist bump publish login logout >;
-%GROUP-OF{$_} = 'dev'      for < test build preflight >;
+%GROUP-OF{$_} = 'dev'      for < test build preflight lint >;
 
 sub command-group(Str $cmd --> Str) is export { %GROUP-OF{$cmd} // 'other' }
 

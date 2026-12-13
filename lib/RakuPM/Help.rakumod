@@ -296,6 +296,18 @@ preflight [--filter=子串] [--jobs=N]
   「可以提交了」；与预提交钩子共用同一份门禁实现。
 TXT
 
+%CMD-HELP<lint> = q:to/TXT/;
+lint [路径]
+  源码级静态检查（默认当前目录），三条规则：
+    unused-use    未使用的 use —— 只查本发行版 lib/ 提供的本地模块（外部模块无法
+                  静态解析导出，一律跳过；判定宁漏勿误）
+    missing-type  公开方法参数缺类型约束（私有方法 / 隐式 invocant / slurpy 不查）
+    prefer-bind   声明后从不重绑定的 my 标量，建议 := 不可变绑定（hint，需人工
+                  确认无 rw 传参）
+  用 RakuAST 解析，与 raku -c 同语义：会执行 BEGIN/CHECK 期代码并真实加载
+  use 的模块 —— 不要对不可信代码运行。退出码 0=无发现、1=有发现。
+TXT
+
 %CMD-HELP<completions> = q:to/TXT/;
 completions <bash|zsh|fish|pwsh>
   生成对应 shell 的补全脚本（输出到 stdout，source 即可）。

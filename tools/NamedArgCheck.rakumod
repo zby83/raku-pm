@@ -325,6 +325,7 @@ my %ALLOWED = %(
     'r'            => '核心：IO::Handle.open(:r)',
     'rw'           => '核心：IO::Handle.open(:rw)',
     'non-blocking' => '核心：IO::Handle.lock(:non-blocking)',
+    'parents'      => '核心：IO::Path.mkdir(:parents)（递归建目录）',
     # —— 字符串 / 正则 / 列表（核心，多为单字母副词）——
     'g'            => '核心/正则副词：subst/match/comb(:g)',
     'global'       => '核心：Str.subst(:global)',
@@ -349,6 +350,11 @@ my %ALLOWED = %(
     'listen'       => 'IO::Socket::INET.new(:listen)',
     'host'         => 'IO::Socket::INET.new(:host) —— 连客户端（t/http-wire.t 的「哨兵连接」用来唤醒服务器线程的 accept）',
     'port'         => 'IO::Socket::INET.new(:port) —— 连客户端（同上，t/http-wire.t 哨兵连接）',
+    # —— 编译器 / RakuAST 解析入口（RakuPM::Lint 用；rakufmt 同款 API）——
+    'rakuast'      => '核心：use experimental :rakuast —— 6.d 运行时使用 RakuAST 类型的开关',
+    'compunit_ok'  => 'nqp：getcomp("Raku").compile(:compunit_ok) —— RakuAST 字符串解析入口（不 EVAL 顶层）',
+    'grammar'      => 'nqp：getcomp("Raku").compile(:grammar) —— 同上，显式传当前 Raku 文法',
+    'actions'      => 'nqp：getcomp("Raku").compile(:actions) —— 同上，显式传当前 Actions',
 );
 
 # ============ 主入口 ============

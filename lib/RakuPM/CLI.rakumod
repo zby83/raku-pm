@@ -356,6 +356,12 @@ our sub run-cli(*@args, *%early) is export {
         exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
+    if $cmd eq 'lint' {
+        my $path = (@positional[0] // '.').IO;
+        my $r = (require RakuPM::Lint).lint($path);
+        exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
+    }
+
     if $cmd eq 'dist' {
         my $path = (@positional[0] // '.').IO;
         (require RakuPM::Author).dist($path,

@@ -1,5 +1,24 @@
 # Changes
 
+## 1.3.0 - 2026-12-14
+
+- **新增 `lint` 命令：源码级静态检查（开发门禁组）**。基于 RakuAST（Rakudo
+  2026.09 起默认解析器）逐文件解析，解析入口是 nqp `compile(:target<ast>,
+  :compunit_ok(1))`（rakufmt 同款，不 EVAL 顶层代码），与 `raku -c` 同语义：
+  会执行 BEGIN/CHECK 期代码并真实加载 `use` 的模块，因此 lint 前把目标项目
+  lib/ 注册进仓库链 —— 勿对不可信代码运行。三条 MVP 规则：
+  - `unused-use`：未使用的 use —— 只查本发行版 lib/ 提供的本地模块（外部模块
+    无法静态解析导出，一律跳过；子串匹配判定引用，宁漏勿误）；
+  - `missing-type`：公开方法参数缺类型约束（私有 `.private`、隐式 invocant、
+    slurpy *@args/*%opts 不查）；
+  - `prefer-bind`：声明后从不重绑定的 my 标量，建议 `:=` 不可变绑定（改写判定
+    含赋值/自增/方法调用接收者；hint 级，需人工确认无 rw 传参）。
+  退出码 0=无发现、1=有发现，接入 CI 即可当门禁。新模块 `RakuPM::Lint` 登记
+  进 META6 provides；`t/lint.t` 每条规则带阴性对照（NamedArgCheck 教训：检查器
+  假绿比没有检查更糟），并钉死 1 基行列号。踩坑记录进模块头注释：`--> List`
+  方法返回被 itemize、`for` 把整个 List 当一个元素（`print $x` 会展平造成「正常
+  迭代」假象，验证必须用计数器）。
+
 ## 1.2.0 - 2026-12-11
 
 - **新增 `--deps-only`：install 只装目标包的依赖、不装目标包本身**（对应 zef 的
