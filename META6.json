@@ -34,6 +34,10 @@
     "RakuPM::Client::Tester": "lib/RakuPM/Client/Tester.rakumod",
     "RakuPM::Distribution": "lib/RakuPM/Distribution.rakumod",
     "RakuPM::FileLock": "lib/RakuPM/FileLock.rakumod",
+    "RakuPM::Fmt": "lib/RakuPM/Fmt.rakumod",
+    "RakuPM::Fmt::Rule": "lib/RakuPM/Fmt/Rule.rakumod",
+    "RakuPM::Fmt::Rules": "lib/RakuPM/Fmt/Rules.rakumod",
+    "RakuPM::Fmt::Source": "lib/RakuPM/Fmt/Source.rakumod",
     "RakuPM::Fs": "lib/RakuPM/Fs.rakumod",
     "RakuPM::HTTP": "lib/RakuPM/HTTP.rakumod",
     "RakuPM::HTTP::Backend": "lib/RakuPM/HTTP/Backend.rakumod",
@@ -59,6 +63,7 @@
     "RakuPM::Repository::Matching": "lib/RakuPM/Repository/Matching.rakumod",
     "RakuPM::Resolver": "lib/RakuPM/Resolver.rakumod",
     "RakuPM::Spec": "lib/RakuPM/Spec.rakumod",
+    "RakuPM::SourceFiles": "lib/RakuPM/SourceFiles.rakumod",
     "RakuPM::Store": "lib/RakuPM/Store.rakumod",
     "RakuPM::UI": "lib/RakuPM/UI.rakumod",
     "RakuPM::Version": "lib/RakuPM/Version.rakumod"
@@ -82,5 +87,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "1.6.0"
+  "version": "1.7.0"
 }

@@ -334,6 +334,19 @@ help [<命令>|all]
   显示帮助。默认给紧凑命令索引；给命令名看它的用法；all 给完整手册。
 TXT
 
+%CMD-HELP<fmt> = q:to/TXT/;
+fmt [路径] [--check] [--write] [--jobs=N]
+  格式化 Raku 源码（保守三条规则：行尾空白 / 运算符两侧空格 / 逗号空格，
+  改造自 rakufmt）。每步格式化后保真双检（DEPARSE 等值 + 语义指纹，指纹
+  覆盖 scope/name/运算符文本/字面量值/注释），任何一步会改变程序含义就
+  拒绝输出 —— fmt 永远不改语义；失败的文件报错且不落盘。
+  单文件默认：成稿打到 stdout（管道友好）；
+  --check：只报告哪些文件会改动，有会改动或失败 → exit 1（CI 门禁）；
+  --write：就地落盘；
+  --jobs=N：子进程并行度（默认 8；每文件一个干净进程，防跨文件包污染）。
+  目录必须用 --check 或 --write（防止整库刷屏）。
+TXT
+
 %CMD-HELP<refresh> = q:to/TXT/;
 refresh [路径] [--dry]
   以磁盘为准重建 META6.json 的 provides（默认当前目录）：lib/ 下新增 / 改名的模块

@@ -319,35 +319,14 @@ my sub rule-prefer-bind(Src:D $src --> List) {
 }
 
 # ---------------------------------------------------------------------------
-# 文件发现：lib/ bin/ t/ tools/ xt/ 递归 + 根目录散落源码。
-# 模块扩展名一律取 RakuPM::Distribution.module-extensions（唯一口径，
-# 别再内联一份 —— ghost-provides.t 的静态守卫盯着呢）；测试/脚本扩展名是
-# 另一回事，单独列。
+# 文件发现：委托 RakuPM::SourceFiles（lint / fmt 共用唯一口径，行为与
+# 原内联版完全一致；ghost-provides.t 的静态守卫盯着扩展名同源）。
 # ---------------------------------------------------------------------------
-my @SOURCE-EXTS = (|RakuPM::Distribution.module-extensions, |<.raku .rakutest .t>);
 
-my sub source-file(IO::Path:D $e --> Bool) {
-    so @SOURCE-EXTS.first({ $e.basename.ends-with($_) })
-}
+use RakuPM::SourceFiles;
 
 my sub discover(IO::Path:D $dir --> List) {
-    my @out;
-    my sub walk(IO::Path:D $d) {
-        for $d.dir -> $e {
-            next if $e.basename.starts-with('.');    # .git / .precomp / 隐藏项
-            if $e.d { walk($e) }
-            elsif $e.f && source-file($e) { @out.push: $e }
-        }
-    }
-    for <lib bin t tools xt> -> $name {
-        my $d = $dir.add($name);
-        walk($d) if $d.d;
-    }
-    for $dir.dir -> $e {                            # 根目录散落的源码
-        next unless $e.f && !$e.basename.starts-with('.');
-        @out.push: $e if source-file($e);
-    }
-    @out.sort(*.absolute.Str).List
+    RakuPM::SourceFiles.discover($dir)
 }
 
 # ---------------------------------------------------------------------------
@@ -376,7 +355,7 @@ my sub staged-files(IO::Path:D $dir --> List) {
     for $p.out.slurp(:close).lines -> $rel {
         next unless $rel.chars;
         my $f = $dir.add($rel);
-        @out.push: $f if $f.f && source-file($f);   # 已删除的暂存项 .f=False 自动跳过
+        @out.push: $f if $f.f && RakuPM::SourceFiles.source-file($f);   # 已删除的暂存项 .f=False 自动跳过
     }
     @out.sort(*.absolute.Str).List
 }

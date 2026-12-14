@@ -87,6 +87,10 @@ my %CMD_FLAGS =
         # --write-baseline 把当前建议写入 lint-baseline.json（硬错误不入基线），
         # --staged 只查 git 暂存区（预提交钩子用，门禁同 preflight --lint 两档策略）。
         'lint'         => < baseline write-baseline staged >,
+        # 格式化（保守三条规则 + 保真双检，见 RakuPM::Fmt 头注）。单文件默认
+        # 打 stdout；--check 报告会改动的文件（CI 门禁，有改动/失败 → 1）；
+        # --write 就地落盘；--jobs 透传子进程并行度。
+        'fmt'          => < check write jobs >,
         # 取源码进目录
         'look'         => < version shell >,
         # 作者侧（面向一个发行版目录）
@@ -192,7 +196,7 @@ my %GROUP-OF;
 %GROUP-OF{$_} = 'self'     for < self-upgrade self-remove >;
 %GROUP-OF{$_} = 'meta'     for < version help completions >;
 %GROUP-OF{$_} = 'author'   for < refresh new check dist bump publish login logout >;
-%GROUP-OF{$_} = 'dev'      for < test build preflight lint >;
+%GROUP-OF{$_} = 'dev'      for < test build preflight lint fmt >;
 
 sub command-group(Str $cmd --> Str) is export { %GROUP-OF{$cmd} // 'other' }
 

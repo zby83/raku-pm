@@ -413,6 +413,50 @@ our sub run-cli(*@args, *%early) is export {
         exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
+    if $cmd eq 'fmt' {
+        my $path = (@positional[0] // '.').IO;
+        # 【坑（preflight 实测）】%opts<jobs> 缺省是 Any：+Any 只警告不抛，
+        # try // 8 兜不住拿到 0 → batch(0) 崩。必须先判 Str 再转。
+        my $jobs = %opts<jobs> ~~ Str ?? (try { +%opts<jobs> } // 8) !! 8;
+        my $r = (require RakuPM::Fmt).fmt($path, :$jobs);
+        # 保真失败 / 解析失败必须报出来（防假绿）
+        for $r<results>.grep({ .<error>.defined }) -> $e {
+            msg-error "fmt {$e<path>.absolute}: {$e<error>}";
+        }
+        if %opts<check> {
+            my @changed = $r<results>.grep({ .<changed> });
+            if @changed {
+                say "  会改动 {+@changed} / {$r<files>} 个文件：";
+                for @changed -> $c { say "    ~ {$c<path>.absolute}"; }
+            }
+            else {
+                say "  已是格式化状态（{$r<files>} 个文件）";
+            }
+            exit (@changed || !$r<ok>) ?? EXIT-FAIL !! EXIT-OK;
+        }
+        elsif %opts<write> {
+            my $n = 0;
+            for $r<results>.grep({ .<changed> && !.<error>.defined }) -> $c {
+                $c<path>.spurt($c<formatted>, :enc('utf8'));
+                $n++;
+            }
+            say "已格式化 {$n} / {$r<files>} 个文件";
+            exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
+        }
+        else {
+            # stdout 模式：单文件才允许（目录会整库刷屏）
+            if $path.d {
+                msg-error "目录请用 --check（预览改动）或 --write（就地落盘）";
+                msg-hint  "  单文件可直接 fmt，成稿打到 stdout（管道友好）";
+                exit EXIT-FAIL;
+            }
+            my $one = $r<results>[0];
+            exit EXIT-FAIL if $one<error>.defined;   # 错误上面已 msg-error
+            print $one<formatted>;
+            exit EXIT-OK;
+        }
+    }
+
     if $cmd eq 'dist' {
         my $path = (@positional[0] // '.').IO;
         (require RakuPM::Author).dist($path,

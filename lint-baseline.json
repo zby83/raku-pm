@@ -249,12 +249,6 @@
     {
       "count": 1,
       "file": "lib/RakuPM/CLI.rakumod",
-      "msg": "`$c` 声明后从未重绑定，可考虑不可变绑定 `my $c := …`（hint：请人工确认没有 rw 传参依赖它）",
-      "rule": "prefer-bind"
-    },
-    {
-      "count": 1,
-      "file": "lib/RakuPM/CLI.rakumod",
       "msg": "`$repo-root` 声明后从未重绑定，可考虑不可变绑定 `my $repo-root := …`（hint：请人工确认没有 rw 传参依赖它）",
       "rule": "prefer-bind"
     },
@@ -271,21 +265,9 @@
       "rule": "prefer-bind"
     },
     {
-      "count": 5,
-      "file": "lib/RakuPM/CLI.rakumod",
-      "msg": "`$path` 声明后从未重绑定，可考虑不可变绑定 `my $path := …`（hint：请人工确认没有 rw 传参依赖它）",
-      "rule": "prefer-bind"
-    },
-    {
       "count": 1,
       "file": "lib/RakuPM/CLI.rakumod",
       "msg": "`$name` 声明后从未重绑定，可考虑不可变绑定 `my $name := …`（hint：请人工确认没有 rw 传参依赖它）",
-      "rule": "prefer-bind"
-    },
-    {
-      "count": 5,
-      "file": "lib/RakuPM/CLI.rakumod",
-      "msg": "`$r` 声明后从未重绑定，可考虑不可变绑定 `my $r := …`（hint：请人工确认没有 rw 传参依赖它）",
       "rule": "prefer-bind"
     },
     {
@@ -1370,6 +1352,174 @@
     },
     {
       "count": 1,
+      "file": "lib/RakuPM/Fmt.rakumod",
+      "msg": "`$meaning` 声明后从未重绑定，可考虑不可变绑定 `my $meaning := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt.rakumod",
+      "msg": "`$fingerprint` 声明后从未重绑定，可考虑不可变绑定 `my $fingerprint := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt.rakumod",
+      "msg": "`$class` 声明后从未重绑定，可考虑不可变绑定 `my $class := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt.rakumod",
+      "msg": "公开方法 fmt 的参数 $path 缺类型约束",
+      "rule": "missing-type"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt.rakumod",
+      "msg": "`$exec` 声明后从未重绑定，可考虑不可变绑定 `my $exec := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt.rakumod",
+      "msg": "`$orig` 声明后从未重绑定，可考虑不可变绑定 `my $orig := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rule.rakumod",
+      "msg": "公开方法 edits 的参数 %options 缺类型约束",
+      "rule": "missing-type"
+    },
+    {
+      "count": 3,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "公开方法 edits 的参数 $src 缺类型约束",
+      "rule": "missing-type"
+    },
+    {
+      "count": 3,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "公开方法 edits 的参数 % 缺类型约束",
+      "rule": "missing-type"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$end` 声明后从未重绑定，可考虑不可变绑定 `my $end := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 2,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$op-from` 声明后从未重绑定，可考虑不可变绑定 `my $op-from := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$key-end` 声明后从未重绑定，可考虑不可变绑定 `my $key-end := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$line` 声明后从未重绑定，可考虑不可变绑定 `my $line := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$column` 声明后从未重绑定，可考虑不可变绑定 `my $column := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$l` 声明后从未重绑定，可考虑不可变绑定 `my $l := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$at` 声明后从未重绑定，可考虑不可变绑定 `my $at := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$ast` 声明后从未重绑定，可考虑不可变绑定 `my $ast := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$declared` 声明后从未重绑定，可考虑不可变绑定 `my $declared := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$parent-name` 声明后从未重绑定，可考虑不可变绑定 `my $parent-name := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$s` 声明后从未重绑定，可考虑不可变绑定 `my $s := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$at` 声明后从未重绑定，可考虑不可变绑定 `my $at := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$to` 声明后从未重绑定，可考虑不可变绑定 `my $to := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$line-start` 声明后从未重绑定，可考虑不可变绑定 `my $line-start := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$open` 声明后从未重绑定，可考虑不可变绑定 `my $open := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$close` 声明后从未重绑定，可考虑不可变绑定 `my $close := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$opener` 声明后从未重绑定，可考虑不可变绑定 `my $opener := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$closer` 声明后从未重绑定，可考虑不可变绑定 `my $closer := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Source.rakumod",
+      "msg": "`$mid` 声明后从未重绑定，可考虑不可变绑定 `my $mid := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
       "file": "lib/RakuPM/Fs.rakumod",
       "msg": "`$r` 声明后从未重绑定，可考虑不可变绑定 `my $r := …`（hint：请人工确认没有 rw 传参依赖它）",
       "rule": "prefer-bind"
@@ -1738,12 +1888,6 @@
       "count": 1,
       "file": "lib/RakuPM/Lint.rakumod",
       "msg": "`$exec` 声明后从未重绑定，可考虑不可变绑定 `my $exec := …`（hint：请人工确认没有 rw 传参依赖它）",
-      "rule": "prefer-bind"
-    },
-    {
-      "count": 1,
-      "file": "lib/RakuPM/Lint.rakumod",
-      "msg": "`$rel` 声明后从未重绑定，可考虑不可变绑定 `my $rel := …`（hint：请人工确认没有 rw 传参依赖它）",
       "rule": "prefer-bind"
     },
     {
@@ -2866,6 +3010,30 @@
       "count": 1,
       "file": "t/file-lock-token.t",
       "msg": "`$saved` 声明后从未重绑定，可考虑不可变绑定 `my $saved := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "t/fmt.t",
+      "msg": "公开方法 edits 的参数 $src 缺类型约束",
+      "rule": "missing-type"
+    },
+    {
+      "count": 1,
+      "file": "t/fmt.t",
+      "msg": "公开方法 edits 的参数 % 缺类型约束",
+      "rule": "missing-type"
+    },
+    {
+      "count": 1,
+      "file": "t/fmt.t",
+      "msg": "`$raku` 声明后从未重绑定，可考虑不可变绑定 `my $raku := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "t/fmt.t",
+      "msg": "`$bin` 声明后从未重绑定，可考虑不可变绑定 `my $bin := …`（hint：请人工确认没有 rw 传参依赖它）",
       "rule": "prefer-bind"
     },
     {
@@ -5005,6 +5173,6 @@
       "rule": "prefer-bind"
     }
   ],
-  "generated-at": "2026-12-13T21:00:44.172563Z",
+  "generated-at": "2026-12-14T02:44:16.253326Z",
   "version": 1
 }

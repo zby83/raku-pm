@@ -1,5 +1,45 @@
 # Changes
 
+## 1.7.0 - 2026-12-14
+
+- **`raku-pm fmt`：Raku 源码格式化（收编 rakufmt，round-trip 保真套件护航）**：
+  - 引擎改造自 rakufmt（ugexe/Raku-rakufmt, Artistic-2.0）：规则互不见编辑
+    （每条规则后重新解析）、编辑去重叠、从后往前应用。只收编三条保守规则
+    （trailing-whitespace / infix-spacing / comma-spacing，纯空白级）；
+    SingleQuotes/SignatureWrap/Indent/AlignComments 行为改动面大，待保真
+    套件扩容后逐个引入。
+  - **保真双检**：每步格式化后 (1) DEPARSE 等值（rakufmt 原有）+ (2) 语义
+    指纹相等（新增：类序列 + scope/name/运算符文本/字面量值/注释文本）。
+    任一失败 → MeaningChanged 拒绝输出。为什么加指纹：Deparse 会把
+    `our sub` 与 `sub` 之外的差异归一化（实测 `my sub`≡`sub` 同 AST ——
+    裸 sub 默认 lexical，`my` 是冗余词，**更正此前「Deparse 丢作用域词」
+    的误诊**），指纹专盯 scope=our/my 这类真差异。
+  - CLI：`fmt [路径]` 单文件打 stdout；`--check` 报告会改动（CI 门禁，
+    有改动/失败 → 1）；`--write` 就地落盘；`--jobs=N` 子进程并行（每文件
+    一个干净进程，防跨文件包污染，与 lint 同构）。目录必须 --check/--write。
+  - **t/fmt-fidelity.t（round-trip 保真套件）**：本项目 lib/ + tools/ 51 个
+    真实文件逐个过 fmt（子进程内双检），+ 合成夹具（作用域词/heredoc/注释/
+    范围紧凑）。t/fmt.t 30 断言（规则行为/幂等/字面量保真/指纹敏感性/守卫/
+    CLI 四模式）。
+- **共享文件发现**：lint 的 discover 抽取为 `RakuPM::SourceFiles`（lint/fmt
+  共用唯一口径，行为与原内联版逐字一致）。
+- **rakufmt forget-packages 三处实测补强**（fmt 每规则重解析，同进程二次
+  声明是主战场）：
+  - `unit class/module` 的 scope 是 `'unit'`（不是 `'our'`），原版只认 `our`
+    → unit 类从不清理 → 重解析撞 Redeclaration（Client.rakumod 实测）；
+  - `use`/预编译装进来的包**不在 GLOBAL::**（EVAL 的才在），原版 GLOBAL::
+    导航全部静默跳过 = 从不删除 → 改为 EVAL 项解析 Stash（`::()` 动态
+    查找不行）+ 进程内缓存；
+  - `our sub` 必须带**包上下文**收集（装进所在包 WHO，裸名会去 GLOBAL 找
+    不到），`&` 键直删跳过 foreign 检查。
+  - 子进程驱动补 `my $*PROGRAM = $file`（`-e` 下是 `'-e'`，目标脚本靠它
+    定位 `use lib` —— run-suite/check-named-args 实测踩中）；驱动只摘
+    `&builtin-rules` 例程、不摘包/类（包被摘后目标自己的 `use` 不重载 →
+    typename 失效，实测）；且必须**先 new 再摘**（@.rules 默认值要调
+    builtin-rules()）。
+  - 另：RakuAST::Macro 本运行时不存在（实测）；Raku 续行只认行尾运算符
+    （`&&` 挂行首 → Missing block）。
+
 ## 1.6.0 - 2026-12-14
 
 - **预提交钩子支持 lint 门禁（可选，只查 git 暂存区）**：
