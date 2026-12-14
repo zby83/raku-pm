@@ -418,7 +418,9 @@ our sub run-cli(*@args, *%early) is export {
         # 【坑（preflight 实测）】%opts<jobs> 缺省是 Any：+Any 只警告不抛，
         # try // 8 兜不住拿到 0 → batch(0) 崩。必须先判 Str 再转。
         my $jobs = %opts<jobs> ~~ Str ?? (try { +%opts<jobs> } // 8) !! 8;
-        my $r = (require RakuPM::Fmt).fmt($path, :$jobs);
+        my $indent = %opts<indent> ~~ Str ?? (try { +%opts<indent> } // 4) !! 4;
+        my $width  = %opts<width>  ~~ Str ?? (try { +%opts<width> } // 80) !! 80;
+        my $r = (require RakuPM::Fmt).fmt($path, :$jobs, :$indent, :$width);
         # 保真失败 / 解析失败必须报出来（防假绿）
         for $r<results>.grep({ .<error>.defined }) -> $e {
             msg-error "fmt {$e<path>.absolute}: {$e<error>}";

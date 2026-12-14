@@ -41,6 +41,30 @@ ok $cm.formatted.contains("# note"), '注释文本保留';
 my $range = $fmt.format("my \@a = 1..10;\nsay \@a;\n");
 ok $range.formatted.contains('1..10'), '范围运算符保持紧凑（.. 不加空格）';
 
+# ---- 1.9.0 扩容规则：indent / align-comments / signature-wrap / single-quotes ----
+# 夹具声明变量（fmt 跑 raku -c 同语义，未声明会编译错）
+my $ind = $fmt.format("my \$a = 1; my \$b = 2;\nif \$a \{\nsay \$b;\n\}\n");
+ok $ind.formatted.contains("    say \$b;"), 'indent：嵌套深度缩进（默认 4）';
+
+my $al = $fmt.format("say 1;   # one\nsay 22; # two\n");
+# 实测（上游语义）：target = 注释起始列 max + 2；只有【未达标的行】被加宽，
+# 已超过 target 的行不收窄（宁多勿删，注释前的空白不动代码）。
+ok $al.formatted.contains("say 22;  # two"), 'align-comments：短注释行被对齐加宽';
+
+my $sw = $fmt.format("sub f(\$aaaaa, \$bbbbb, \$ccccc, \$ddddd, \$eeeee, \$fffff, \$ggggg, \$hhhhh, \$iiiii, \$jjjjj) \{ 1 \}\nf(1,2,3,4,5,6,7,8,9,10);\n");
+# 实测（上游语义）：每参数一行，pad = 所在行基础缩进 + indent 步长（顶层 = 4）
+ok $sw.formatted.contains("\n    \$aaaaa,"), 'signature-wrap：超长签名每参数一行';
+
+my $sq = RakuPM::Fmt.new(:rules([ RakuPM::Fmt::Rule::SingleQuotes.new() ]));
+my $sqr = $sq.format("my \$s = \"plain\";\n");
+ok $sqr.formatted.contains("'plain'"), 'single-quotes：无插值串单引号化（显式启用时）';
+ok $fmt.format("my \$s = \"plain\";\n").formatted.contains('"plain"'),
+    'single-quotes：默认集里关着（"..." 保留）';
+
+my $wide = RakuPM::Fmt.new(:width(30));
+ok $wide.format("sub f(\$a, \$b, \$c, \$d, \$e, \$f, \$g) \{ 1 \}\nf(1,2,3,4,5,6,7);\n")
+       .formatted.contains("\n    \$a,"), 'width=30：更窄行宽触发换行';
+
 # ---- 指纹敏感性（fingerprint 是保真双检的第二道）----
 sub fp(Str:D $t --> Str:D) {
     $fmt.fingerprint(RakuPM::Fmt::Source.new(:text($t), :name('fp')))

@@ -1,6 +1,102 @@
 {
   "findings": [
+    {
+      "count": 1,
+      "file": "lib/RakuPM/CLI.rakumod",
+      "msg": "`$indent` 声明后从未重绑定，可考虑不可变绑定 `my $indent := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/CLI.rakumod",
+      "msg": "`$width` 声明后从未重绑定，可考虑不可变绑定 `my $width := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 4,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "公开方法 edits 的参数 $src 缺类型约束",
+      "rule": "missing-type"
+    },
+    {
+      "count": 2,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$width` 声明后从未重绑定，可考虑不可变绑定 `my $width := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 2,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$step` 声明后从未重绑定，可考虑不可变绑定 `my $step := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$line` 声明后从未重绑定，可考虑不可变绑定 `my $line := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$base` 声明后从未重绑定，可考虑不可变绑定 `my $base := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$pad` 声明后从未重绑定，可考虑不可变绑定 `my $pad := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 2,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$new` 声明后从未重绑定，可考虑不可变绑定 `my $new := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$end` 声明后从未重绑定，可考虑不可变绑定 `my $end := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$old` 声明后从未重绑定，可考虑不可变绑定 `my $old := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$depth` 声明后从未重绑定，可考虑不可变绑定 `my $depth := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$closing` 声明后从未重绑定，可考虑不可变绑定 `my $closing := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$continuation` 声明后从未重绑定，可考虑不可变绑定 `my $continuation := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$first-line` 声明后从未重绑定，可考虑不可变绑定 `my $first-line := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    },
+    {
+      "count": 1,
+      "file": "lib/RakuPM/Fmt/Rules.rakumod",
+      "msg": "`$spaces` 声明后从未重绑定，可考虑不可变绑定 `my $spaces := …`（hint：请人工确认没有 rw 传参依赖它）",
+      "rule": "prefer-bind"
+    }
   ],
-  "generated-at": "2026-12-14T04:59:31.896664Z",
+  "generated-at": "2026-12-14T05:34:22.749889Z",
   "version": 1
 }

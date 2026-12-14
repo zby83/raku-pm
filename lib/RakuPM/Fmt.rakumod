@@ -52,12 +52,12 @@ class MeaningChanged is Exception {
     }
 }
 
-# 要跑的规则，按运行顺序；默认 = 内置里 default 的那些。
+# 要跑的规则，按运行顺序；默认 = 内置里 default 的那些（6 条；single-quotes
+# 默认关）。:indent/:width 供 signature-wrap/indent/align-comments 消费。
 has RakuPM::Fmt::Rule:D @.rules
     = RakuPM::Fmt::Rules::builtin-rules().grep(*.default);
-# 上游有 :indent/:width 选项袋（给 Indent/SignatureWrap 用）；当前三条规则
-# 不用且从未消费 —— 删掉（具名实参门禁盯着裸 pairlist 初始化；将来收编那
-# 两条规则时再加回）。edits 仍收 %options 形参（角色签名），传空袋即可。
+has Int $.indent = 4;
+has Int $.width  = 80;
 
 # ---------------------------------------------------------------------------
 # 格式化一段文本。解析失败 die；保真失败 throw MeaningChanged。
@@ -75,7 +75,8 @@ method format(Str:D $text, Str:D :$name = '<input>' --> Result:D) {
     for ^3 {
         my $applied = False;
         for @!rules -> $rule {
-            my @edits = non-overlapping($rule.edits($src, %()));
+            my @edits = non-overlapping($rule.edits($src,
+                %( :indent($!indent), :width($!width) )));
             next unless @edits;
             my $next = RakuPM::Fmt::Source.new(:text(apply($src.text, @edits)), :$name);
 
@@ -182,6 +183,8 @@ my $SOURCE-DIR = $?FILE.IO.parent.parent;
 my constant CHILD-DRIVER = q:to/DRIVER/;
 use RakuPM::Fmt;
 my $file = @*ARGS[0].IO;
+my $indent = @*ARGS[1] ?? (+@*ARGS[1] // 4) !! 4;
+my $width  = @*ARGS[2] ?? (+@*ARGS[2] // 80) !! 80;
 # 【坑（实测）】-e 模式下 $*PROGRAM 是 '-e'：目标脚本靠它定位 use lib
 # （run-suite.raku / check-named-args.raku 都这么干），必须换成被查文件。
 my $*PROGRAM = $file;
@@ -190,7 +193,7 @@ my $*PROGRAM = $file;
 # 后目标自己的 `use` 不会重载（已加载标记还在）→ typename 反而失效（实测）。
 # 顺序有讲究：必须【先 new 再摘】—— @.rules 的默认值要调 builtin-rules()，
 # 摘完再 new 会 "Could not find symbol '&builtin-rules'"（实测）。
-my $fmt = RakuPM::Fmt.new;
+my $fmt = RakuPM::Fmt.new(:indent($indent), :width($width));
 RakuPM::Fmt::Source.forget-names(('RakuPM::Fmt::Rules::&builtin-rules',));
 my $result = $fmt.format($file.slurp, :name($file.basename));
 print $result.formatted;
@@ -204,7 +207,8 @@ DRIVER
 # %(path, formatted, changed, error)。error 定义（保真失败/解析失败/子进程
 # 崩溃）→ ok=False，绝不静默吞（防假绿）。
 # ---------------------------------------------------------------------------
-method fmt(FmtTarget $path, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
+method fmt(FmtTarget $path, Bool :$quiet = False, Int :$jobs = 8,
+           Int :$indent = 4, Int :$width = 80 --> Hash) {
     my @files;
     if $path ~~ Positional {
         @files = $path.map(*.absolute.IO).list;
@@ -226,7 +230,8 @@ method fmt(FmtTarget $path, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
     for @files.batch($jobs) -> @wave {
         my @jobs = @wave.map(-> IO::Path $f {
             my $proc = Proc::Async.new($exec, |@pre, '-e', CHILD-DRIVER,
-                                       $f.absolute.Str);
+                                       $f.absolute.Str,
+                                       $indent.Str, $width.Str);
             my @out; my @err;
             $proc.stdout.tap(-> $c { @out.push: $c });
             $proc.stderr.tap(-> $c { @err.push: $c });
