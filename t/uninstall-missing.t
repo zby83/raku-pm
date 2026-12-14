@@ -45,8 +45,8 @@ sub make-dist(Str $name, %deps) {
 }
 my $repo = $root.add('repo'); mkdir-p($repo);
 make-dist('UnLeaf', %());
-make-dist('UnMid',  %('UnLeaf' => '*'));
-make-dist('UnTop',  %('UnMid'  => '*'));
+make-dist('UnMid', %('UnLeaf' => '*'));
+make-dist('UnTop', %('UnMid'  => '*'));
 
 my IO::Path $tgt = $root.add('target');
 my $client = RakuPM::Client.new(
@@ -102,7 +102,7 @@ sub run-quiet(&code --> List) {
     my ($died, $msg, $text) = run-quiet({ $client.uninstall('UnTop', :version('9.9.9')) });
     ok $died, '② 卸载不存在的版本：抛错';
     ok $msg.contains('9.9.9'), '② 错误信息点出用户给的那个版本串（好定位）';
-    ok $msg.contains('1.0'),   '② 错误信息同时列出实际已装版本（好对照改正）';
+    ok $msg.contains('1.0'), '② 错误信息同时列出实际已装版本（好对照改正）';
     nok $text.contains('已卸载'), '② 不再谎报「已卸载」';
 }
 
@@ -125,9 +125,9 @@ sub run-quiet(&code --> List) {
 }
 
 # ---- 四次失败之后：状态必须一点没变（失败的卸载不能有副作用）----
-is $client.installer.installed-versions('UnTop').join(','),  '1.0',
+is $client.installer.installed-versions('UnTop').join(','), '1.0',
    '四次失败后 UnTop 仍在（失败的卸载无副作用）';
-is $client.installer.installed-versions('UnMid').join(','),  '1.0', '……UnMid 仍在';
+is $client.installer.installed-versions('UnMid').join(','), '1.0', '……UnMid 仍在';
 is $client.installer.installed-versions('UnLeaf').join(','), '1.0', '……UnLeaf 仍在';
 
 # ============================================================================

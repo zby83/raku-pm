@@ -94,7 +94,7 @@ method !index(--> Hash) {
                 }
             }
             if $dist.defined {
-                my $name   = $dist.name;
+                my $name = $dist.name;
                 %dist-meta{$name}.push($dist);
                 %dist-version{$name}.push($dist.version);
                 %source-dir{"$name\0{$dist.version}"} = $!root;

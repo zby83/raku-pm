@@ -16,16 +16,16 @@ my $m = Matcher.new;
 plan 17;
 
 # ===== match-score：六档相关度（越小越相关）=====
-is $m.match-score('Foo',    ['Foo'],      'Foo'), 0, '发行名精确 → 0';
-is $m.match-score('Foobar', ['Foobar'],   'Foo'), 1, '发行名前缀 → 1';
-is $m.match-score('Barfoo', ['Barfoo'],   'Foo'), 2, '发行名子串 → 2';
-is $m.match-score('Qux',    ['Foo'],      'Foo'), 3, '模块名精确 → 3';
-is $m.match-score('Quux',   ['Foobar'],   'Foo'), 4, '模块名前缀 → 4';
-is $m.match-score('Corge',  ['Baz::Foo'], 'Foo'), 5, '模块名子串 → 5';
+is $m.match-score('Foo', ['Foo'], 'Foo'), 0, '发行名精确 → 0';
+is $m.match-score('Foobar', ['Foobar'], 'Foo'), 1, '发行名前缀 → 1';
+is $m.match-score('Barfoo', ['Barfoo'], 'Foo'), 2, '发行名子串 → 2';
+is $m.match-score('Qux', ['Foo'], 'Foo'), 3, '模块名精确 → 3';
+is $m.match-score('Quux', ['Foobar'], 'Foo'), 4, '模块名前缀 → 4';
+is $m.match-score('Corge', ['Baz::Foo'], 'Foo'), 5, '模块名子串 → 5';
 
 # 完全不命中 → Nil（调用方据此过滤）
 nok $m.match-score('Nope', ['Nope::Mod'], 'Foo').defined, '无命中 → 未定义（Nil）';
-nok $m.match-score('',     [],            'Foo').defined, '空名 + 空模块表 → 未定义（不崩）';
+nok $m.match-score('', [], 'Foo').defined, '空名 + 空模块表 → 未定义（不崩）';
 
 # ===== 大小写不敏感 + 档位取最优 =====
 is $m.match-score('foo', ['foo'], 'FOO'), 0, '大小写不敏感';
@@ -38,14 +38,14 @@ nok $m.match-score('JSON::Fast', ['JSON::Fast'], 'method').defined,
     '不匹配描述文本/方法名（method）——匹配只看发行名与模块名';
 
 # ===== match-exact：只有「精确名」或「精确模块名」算命中（store/installed 用）=====
-ok  $m.match-exact('JSON::Fast', [],           'JSON::Fast'), 'match-exact 精确发行名 → True';
-ok  $m.match-exact('Web-App',    ['Web::App'], 'Web::App'),
+ok  $m.match-exact('JSON::Fast', [], 'JSON::Fast'), 'match-exact 精确发行名 → True';
+ok  $m.match-exact('Web-App', ['Web::App'], 'Web::App'),
     'match-exact 精确模块名 → True（目录名 Web-App ≠ 模块名 Web::App）';
-nok $m.match-exact('JSON::Fast', [],           'json'),       'match-exact 子串不命中（子串留给 search）';
-nok $m.match-exact('Web-App',    ['Web::App'], 'Web'),        'match-exact 模块名前缀不命中';
+nok $m.match-exact('JSON::Fast', [], 'json'), 'match-exact 子串不命中（子串留给 search）';
+nok $m.match-exact('Web-App', ['Web::App'], 'Web'), 'match-exact 模块名前缀不命中';
 
 # ===== match-any：任一档命中即真（search 用）=====
 ok  $m.match-any('JSON::Fast', [], 'json'), 'match-any 子串命中 → True';
-nok $m.match-any('JSON::Fast', [], 'zzz'),  'match-any 无命中 → False';
+nok $m.match-any('JSON::Fast', [], 'zzz'), 'match-any 无命中 → False';
 
 done-testing;

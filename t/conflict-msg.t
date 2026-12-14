@@ -44,22 +44,22 @@ sub resolve-all-err(@rows, @specs) {
 # ===== 场景：A 要 Foo 0.0.25，B 要 Foo 0.0.24，同时装 A B =====
 # 这就是用户遇到的「ANSI 0.0.25 vs 0.0.24」的复现骨架。
 my @ab =
-    %( name => 'A',    version => '1.0', provides => ['A'],
+    %( name => 'A', version => '1.0', provides => ['A'],
        depends => { 'Foo' => '0.0.25' } ),
-    %( name => 'B',    version => '1.0', provides => ['B'],
+    %( name => 'B', version => '1.0', provides => ['B'],
        depends => { 'Foo' => '0.0.24' } ),
-    %( name => 'Foo',  version => '0.0.25', provides => ['Foo'], depends => {} ),
-    %( name => 'Foo',  version => '0.0.24', provides => ['Foo'], depends => {} ),
+    %( name => 'Foo', version => '0.0.25', provides => ['Foo'], depends => {} ),
+    %( name => 'Foo', version => '0.0.24', provides => ['Foo'], depends => {} ),
 ;
 
 my $m1 = resolve-all-err(@ab, (%( module => 'A', constraint => '' ), %( module => 'B', constraint => '' )));
-ok $m1.contains('依赖冲突'),                 '间接冲突报「依赖冲突」';
-ok $m1.contains("'Foo'"),                   '报错点名了冲突模块 Foo';
-ok $m1.contains('最后选定的版本'),            '提示已选定的版本';
-ok $m1.contains('A → Foo'),                 '链路里能看到请求人 A';
-ok $m1.contains('B → Foo'),                 '链路里能看到请求人 B';
-ok $m1.contains('A → Foo 0.0.25'),          'A 要的版本写全了';
-ok $m1.contains('B → Foo 0.0.24'),          'B 要的版本写全了';
+ok $m1.contains('依赖冲突'), '间接冲突报「依赖冲突」';
+ok $m1.contains("'Foo'"), '报错点名了冲突模块 Foo';
+ok $m1.contains('最后选定的版本'), '提示已选定的版本';
+ok $m1.contains('A → Foo'), '链路里能看到请求人 A';
+ok $m1.contains('B → Foo'), '链路里能看到请求人 B';
+ok $m1.contains('A → Foo 0.0.25'), 'A 要的版本写全了';
+ok $m1.contains('B → Foo 0.0.24'), 'B 要的版本写全了';
 ok $m1.contains('0.0.25') && $m1.contains('0.0.24'), '两个版本号都出现';
 nok $m1.contains('<top-level> → Foo'),
    '间接冲突时请求人是发行版名而非 <top-level>';
@@ -75,8 +75,8 @@ for @lines -> $l {
 # raku-pm install 'Foo:ver<0.0.25>' 'Foo:ver<0.0.24>' 的样子
 my $m2 = resolve-all-err(@ab,
     (%( module => 'Foo', constraint => '0.0.25' ), %( module => 'Foo', constraint => '0.0.24' )));
-ok $m2.contains('依赖冲突'),                 '顶层互斥约束也报冲突';
-ok $m2.contains('<top-level> → Foo'),       '顶层请求人显示为 <top-level>';
+ok $m2.contains('依赖冲突'), '顶层互斥约束也报冲突';
+ok $m2.contains('<top-level> → Foo'), '顶层请求人显示为 <top-level>';
 
 # ===== 场景：一边要 '*'、另一边要精确版 —— 交集非空，**不该**报冲突 =====
 # 用户实测（装 Terminal::UI）：
@@ -86,7 +86,7 @@ ok $m2.contains('<top-level> → Foo'),       '顶层请求人显示为 <top-lev
 # 但 0.0.24 同样满足 '*'，交集非空，正确行为是**改选 0.0.24** 而不是报错。
 # 修复前这两条都会红（第一条 die 会直接把测试文件打断）。
 my @star =
-    %( name => 'Log::Async',   version => '1.0', provides => ['Log::Async'],
+    %( name => 'Log::Async', version => '1.0', provides => ['Log::Async'],
        depends => { 'Share' => '*' } ),
     %( name => 'Terminal::UI', version => '1.0', provides => ['Terminal::UI'],
        depends => { 'Share' => '0.0.24' } ),
@@ -96,7 +96,7 @@ my @star =
 my @star-res;
 lives-ok {
     @star-res = resolver-for(@star).resolve-all(
-        (%( module => 'Log::Async',   constraint => '' ),
+        (%( module => 'Log::Async', constraint => '' ),
          %( module => 'Terminal::UI', constraint => '' ))
     );
 }, "'*' 与 '0.0.24' 交集非空 —— 不报冲突（多约束求交集）";

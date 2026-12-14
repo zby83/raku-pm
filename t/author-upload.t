@@ -71,9 +71,9 @@ subtest 'upload-multipart 发出正确 wire 格式' => {
     my $txt = cap;
     ok $r<ok>, 'upload-multipart 返回 ok（mock 回 200）';
     like $txt, / 'Authorization: Zef testkey' /, '上传请求带 Authorization: Zef <key> 头';
-    like $txt, / 'name="dist"' /,                 'multipart 字段名为 dist';
-    like $txt, / 'filename="sample.tar.gz"' /,     'dist 字段文件名正确';
-    like $txt, / 'SAMPLE-TAR-MARKER-XYZ' /,        '请求体含文件内容';
+    like $txt, / 'name="dist"' /, 'multipart 字段名为 dist';
+    like $txt, / 'filename="sample.tar.gz"' /, 'dist 字段文件名正确';
+    like $txt, / 'SAMPLE-TAR-MARKER-XYZ' /, '请求体含文件内容';
 }
 
 # 场景B：login --username/--password 真实联网换 key（mock 回 JSON key）

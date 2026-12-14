@@ -992,7 +992,7 @@ method doctor(--> Nil) {
             @issues.push('raku-pm 被别的副本遮蔽');
         }
         # 断链 / 不存在的旧 wrapper
-        for @cands.grep({ !.<ours> && .<status> ~~ any('broken-symlink','missing') }) -> %c {
+        for @cands.grep({ !.<ours> && .<status> ~~ any('broken-symlink', 'missing') }) -> %c {
             say "  ⚠ 有断链 / 不存在的旧 wrapper：{%c<path>}（建议手动删除）";
             @issues.push('存在断链的旧 wrapper');
         }
@@ -1306,7 +1306,7 @@ method show-why(@specs is copy, :%pins --> Nil) {
 
 # 单个模块的诊断详情（候选 + 请求链）。不含「=> 解析 …」大标题，便于冲突路径复用。
 method !format-why-detail(Str $m, %mod --> Nil) {
-    my %ch  = %mod<chosen>;
+    my %ch = %mod<chosen>;
     my @cands = %mod<candidates>.list;
     if @cands.elems {
         say "  候选版本（共 {@cands.elems} 个，* = 选中）：";
@@ -1514,14 +1514,14 @@ method show-info(Str $spec = '', Str :$constraint = '' --> Nil) {
         if %row<support> ~~ Hash && (%row<support><source> // '').chars;
     say ui-kv-table(@kv);
 
-    self!fmt-list($dist.provides.sort,         '提供模块');
-    self!fmt-list($dist.depends.keys.sort,      '运行时依赖');
+    self!fmt-list($dist.provides.sort, '提供模块');
+    self!fmt-list($dist.depends.keys.sort, '运行时依赖');
     self!fmt-list($dist.build-depends.keys.sort, '构建依赖');
-    self!fmt-list($dist.test-depends.keys.sort,  '测试依赖');
-    self!fmt-list($dist.native-libs,           '本地库依赖');
-    self!fmt-list($dist.external-deps,         '外部命令依赖');
-    self!fmt-list($dist.git-deps,             'git 依赖');
-    self!fmt-list($dist.resources,            '资源文件');
+    self!fmt-list($dist.test-depends.keys.sort, '测试依赖');
+    self!fmt-list($dist.native-libs, '本地库依赖');
+    self!fmt-list($dist.external-deps, '外部命令依赖');
+    self!fmt-list($dist.git-deps, 'git 依赖');
+    self!fmt-list($dist.resources, '资源文件');
 
     say "";
     say "（要看源码目录：raku-pm look {$dist.name}；要开浏览器：raku-pm browse {$dist.name}）";

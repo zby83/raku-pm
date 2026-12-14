@@ -63,21 +63,31 @@ method format(Str:D $text, Str:D :$name = '<input>' --> Result:D) {
     my $meaning = $src.ast.DEPARSE;
     my $fingerprint = self.fingerprint($src);
     my @steps;
-    for @!rules -> $rule {
-        my @edits = non-overlapping($rule.edits($src, %()));
-        next unless @edits;
-        my $next = RakuPM::Fmt::Source.new(:text(apply($src.text, @edits)), :$name);
+    # 规则集跑到不动点（上限 3 轮）：上下文相关守卫（aligned 列对齐保护）
+    # 会让首轮漏改 —— 首轮的编辑移动了列号 → 守卫条件变化 → 后续轮才收敛
+    # （NativeLib 实测：pkgs 行首轮修、同行 win32 行二轮修）。多数文件首轮
+    # 无编辑直接退出（无编辑不重解析，代价≈0）；每步照跑保真双检。
+    # 列没动的对齐行（如 files 块）守卫每轮都拦，不会被不动点瓦解。
+    for ^3 {
+        my $applied = False;
+        for @!rules -> $rule {
+            my @edits = non-overlapping($rule.edits($src, %()));
+            next unless @edits;
+            my $next = RakuPM::Fmt::Source.new(:text(apply($src.text, @edits)), :$name);
 
-        # 保真双检：deparse 等值 + 语义指纹，任一失败都拒绝这一步。
-        unless $next.ast.DEPARSE eq $meaning {
-            MeaningChanged.new(:$name, :$rule, :why('DEPARSE 等值失败')).throw;
-        }
-        unless self.fingerprint($next) eq $fingerprint {
-            MeaningChanged.new(:$name, :$rule, :why('语义指纹不等')).throw;
-        }
+            # 保真双检：deparse 等值 + 语义指纹，任一失败都拒绝这一步。
+            unless $next.ast.DEPARSE eq $meaning {
+                MeaningChanged.new(:$name, :$rule, :why('DEPARSE 等值失败')).throw;
+            }
+            unless self.fingerprint($next) eq $fingerprint {
+                MeaningChanged.new(:$name, :$rule, :why('语义指纹不等')).throw;
+            }
 
-        @steps.push: Step.new(:source($src), :@edits);
-        $src = $next;
+            @steps.push: Step.new(:source($src), :@edits);
+            $src = $next;
+            $applied = True;
+        }
+        last unless $applied;
     }
     Result.new(:original($text), :formatted($src.text), :@steps)
 }

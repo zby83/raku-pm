@@ -244,7 +244,7 @@ our sub run-cli(*@args, *%early) is export {
         exit EXIT-OK;
     }
 
-    my $repo-root = %*ENV<RAKUPM_REPO>   // '.';
+    my $repo-root = %*ENV<RAKUPM_REPO> // '.';
 
     # 解析 --key 或 --key=value 形式的选项
     my (%opts, @positional);
@@ -473,7 +473,7 @@ our sub run-cli(*@args, *%early) is export {
         # --to=X.Y.Z 也要生效：此前这里只认【位置参数】里的版本号，`bump --to=0.73.0`
         # 被静默忽略 → 退化成 patch（0.72.7→0.72.8），而 help 明确写了 `--to=` ——
         # 是真实缺陷（Author.bump 本就支持 :to）。此处补上；位置参数仍优先。
-        my $bump-to  = %opts<to> ~~ Str ?? %opts<to> !! '';
+        my $bump-to = %opts<to> ~~ Str ?? %opts<to> !! '';
         if @positional {
             my $p = @positional[0];
             if $p ~~ /^ 'v'? <[0..9]>+ [ '.' <[0..9]>+ ]* $/ {

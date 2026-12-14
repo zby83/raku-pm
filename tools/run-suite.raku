@@ -106,8 +106,8 @@ while @argv.elems {
     elsif $a eq '--no-static'   { $do-static = False }
     elsif $a eq '--no-timings'  { $do-timings = False }
     elsif $a eq '--precommit'   { $do-t = False; $do-xt = False; $do-docs = True }
-    elsif $a ~~ /^ '--filter=' (.+) $/ { $filter  = ~$0 }
-    elsif $a ~~ /^ '--jobs='   (\d+) $/ { $jobs    = +$0 }
+    elsif $a ~~ /^ '--filter=' (.+) $/ { $filter = ~$0 }
+    elsif $a ~~ /^ '--jobs='   (\d+) $/ { $jobs = +$0 }
     else {
         note "未知选项：$a";
         note "  用 `raku tools/run-suite.raku --help` 看用法（不接受拼错的旗标）";

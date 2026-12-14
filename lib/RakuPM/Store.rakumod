@@ -256,7 +256,7 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source?,
         #
         # 通常由 put 在落盘【之前】算好传进来（同一份值还用于幽灵安装护栏，
         # 提前算一次，这里不重复扫盘）；没传就自己算，兜住将来多出来的调用方。
-        provides  => %provides.elems
+        provides => %provides.elems
                      ?? %provides
                      !! RakuPM::Distribution.provides-from-disk($root, $dist.provides),
         # depends / build-depends / test-depends 必须【原样】保留上游声明的
@@ -284,7 +284,7 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source?,
             self!declared-resources($dist, $source)),
         # bin 字段：源码里有 bin 目录就照搬。CUR::Installation 不处理它，但
         # 我们自己的 Installer.!install-bin 靠它来决定要不要建 wrapper。
-        bin       => $source.defined ?? self!bin-from-source($source) !! [];
+        bin => $source.defined ?? self!bin-from-source($source) !! [];
     # builder 也要落进 store 的快照：它是 META6 规范里的合法字段，
     # CUR::Installation 不读它，但「这个包需要构建」是发行版的事实，
     # store 作为完整快照不该丢。丢了的话 verify 就判断不了
@@ -552,7 +552,7 @@ method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
         my %fresh;
         my Bool $dirty = False;
         for @files -> $rel {
-            my $p   = $dir.add($rel);
+            my $p = $dir.add($rel);
             my Int $sz = (try $p.s) // -1;
             # mtime 用 Num（亚秒精度，约微秒）：**别用 .Int** —— 那会截断到秒，
             # 于是「同一秒内先 verify 建清单、再改文件」会因 mtime「没变」而漏检

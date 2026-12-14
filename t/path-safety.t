@@ -120,16 +120,16 @@ sub quiet(&code) {
 {
     # (输入, 期望消息里出现的关键词, 说明)
     my @bad =
-        ('../../evil',        '路径分隔符', '相对穿越（本漏洞的原始载荷）'),
-        ('..',                '. 或 ..',    '分量恰为 ..'),
-        ('.',                 '. 或 ..',    '分量恰为 .'),
-        ('a/b',               '路径分隔符', '内嵌正斜杠'),
-        ('a\\b',              '路径分隔符', '内嵌反斜杠（Windows 分隔符）'),
-        ('C:/Windows/x',      '路径分隔符', '盘符 + 绝对路径'),
-        ('../../../../x/y',   '路径分隔符', '多层穿越 + 嵌套'),
-        ('trail.',            '以点结尾',   '结尾点（Windows 会静默剥掉 → 与 trail 撞车）'),
-        ('',                  '为空',       '空串'),
-        ('   ',               '为空',       '纯空白');
+        ('../../evil', '路径分隔符', '相对穿越（本漏洞的原始载荷）'),
+        ('..', '. 或 ..', '分量恰为 ..'),
+        ('.', '. 或 ..', '分量恰为 .'),
+        ('a/b', '路径分隔符', '内嵌正斜杠'),
+        ('a\\b', '路径分隔符', '内嵌反斜杠（Windows 分隔符）'),
+        ('C:/Windows/x', '路径分隔符', '盘符 + 绝对路径'),
+        ('../../../../x/y', '路径分隔符', '多层穿越 + 嵌套'),
+        ('trail.', '以点结尾', '结尾点（Windows 会静默剥掉 → 与 trail 撞车）'),
+        ('', '为空', '空串'),
+        ('   ', '为空', '纯空白');
     for @bad -> ($in, $kw, $why) {
         my $err = '';
         my $got = do { my $r = try { path-component($in); CATCH { default { $err = .Str } } }; $r };
@@ -153,8 +153,8 @@ sub quiet(&code) {
         is path-component($in), $want,
            "Windows 保留字符「{$in}」编码成「{$want}」（不拒绝，理由见上）";
     }
-    is path-component('1.0*'),  '1.0%2A',    '版本占位符 1.0* → 1.0%2A';
-    is path-component('v<1>'),  'v%3C1%3E',  'v<1> → v%3C1%3E';
+    is path-component('1.0*'), '1.0%2A', '版本占位符 1.0* → 1.0%2A';
+    is path-component('v<1>'), 'v%3C1%3E', 'v<1> → v%3C1%3E';
     is path-component('a?b|c'), 'a%3Fb%7Cc', '多个保留字符逐个编码';
 
     # ★ 单射性：编码必须**一一对应**，否则两个不同分量会撞进同一个目录 ——
@@ -268,15 +268,15 @@ sub snapshot(IO::Path $d --> List) {
 {
     my @cases =
         # tag        name              version         为什么有害            推算的逃逸落点
-        ('n-rel',   '../../evil',      '1.0.0',        'name 相对穿越',      -> $c, $t { $c.add('evil') }),
-        ('n-dot',   '..',              '1.0.0',        'name 恰为 ..',       -> $c, $t { $t.add('1.0.0') }),
-        ('n-slash', 'a/b',             '1.0.0',        'name 内嵌 /（嵌套目录）', -> $c, $t { $t.add('store/a') }),
-        ('n-deep',  '../../../../deep','1.0.0',        'name 多层穿越',      -> $c, $t { $root.add('deep') }),
-        ('n-drv',   'C:/evil',         '1.0.0',        'name 盘符 + 绝对路径', -> $c, $t { $t.add('store/C-/evil') }),
-        ('v-rel',   'Victim',          '../../evil',   'version 相对穿越',   -> $c, $t { $t.add('evil') }),
-        ('v-deep',  'Victim',          '../../../../vdeep', 'version 多层穿越', -> $c, $t { $work.add('vdeep') }),
+        ('n-rel', '../../evil', '1.0.0', 'name 相对穿越', -> $c, $t { $c.add('evil') }),
+        ('n-dot', '..', '1.0.0', 'name 恰为 ..', -> $c, $t { $t.add('1.0.0') }),
+        ('n-slash', 'a/b', '1.0.0', 'name 内嵌 /（嵌套目录）', -> $c, $t { $t.add('store/a') }),
+        ('n-deep', '../../../../deep', '1.0.0', 'name 多层穿越', -> $c, $t { $root.add('deep') }),
+        ('n-drv', 'C:/evil', '1.0.0', 'name 盘符 + 绝对路径', -> $c, $t { $t.add('store/C-/evil') }),
+        ('v-rel', 'Victim', '../../evil', 'version 相对穿越', -> $c, $t { $t.add('evil') }),
+        ('v-deep', 'Victim', '../../../../vdeep', 'version 多层穿越', -> $c, $t { $work.add('vdeep') }),
         # version 恰为 .. 时 $dest 塌缩成 store 根本身 → META.json 直接写进 store 根
-        ('v-dot',   'Victim',          '..',           'version 恰为 ..',    -> $c, $t { $t.add('store/META.json') });
+        ('v-dot', 'Victim', '..', 'version 恰为 ..', -> $c, $t { $t.add('store/META.json') });
 
     for @cases -> ($tag, $name, $version, $why, &escape-of) {
         my $case = $work.add($tag);

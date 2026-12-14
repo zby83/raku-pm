@@ -78,7 +78,7 @@ my ($code-on, $err-on, $out-on) = run-child('1', 'on');
 is $code-on, 0, 'PROGRESS=1：安装成功（退出码 0）';
 ok $err-on.contains('测试 1/3'), 'PROGRESS=1：跑测试阶段有进度行（含文件序号）';
 ok $err-on.contains('1/1 用例'), 'PROGRESS=1：进度按【当前文件的用例】口径显示（完成数/总数）';
-ok $err-on.contains('100%'),    'PROGRESS=1：进度行含百分比，且能走到 100%';
+ok $err-on.contains('100%'), 'PROGRESS=1：进度行含百分比，且能走到 100%';
 ok $out-on.contains('✓ 1-step.rakutest'), 'PROGRESS=1：stdout 汇总仍是 ✓（进度不影响 stdout）';
 
 my ($code-off, $err-off, $out-off) = run-child('0', 'off');

@@ -77,13 +77,13 @@ plan 8;
 {
     my $err = capture-err({
         check-rakulib-shadowing(chain => (
-            repo('home',   dist('0.54.1')),
+            repo('home', dist('0.54.1')),
             repo('old-site', dist('0.36.14')),
         ));
     });
     ok $err ~~ /'多个 RakuPM 版本'/, '4) 跨仓库多版本：打印警告';
-    ok $err ~~ /'0.54.1'/,          '4) 警告含当前版本号';
-    ok $err ~~ /'0.36.14'/,          '4) 警告含被遮蔽的旧版本号';
+    ok $err ~~ /'0.54.1'/, '4) 警告含当前版本号';
+    ok $err ~~ /'0.36.14'/, '4) 警告含被遮蔽的旧版本号';
 }
 
 # 5) FileSystem 型（无 .installed）被排除 + 单一安装版本 → 静默

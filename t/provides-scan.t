@@ -42,15 +42,15 @@ my $root = $base.add('Demo-Dist');
 $root.mkdir;
 
 # lib/ 下铺各种情况
-mk($root.add('lib/Foo.rakumod'),                "unit module Foo;\n");
-mk($root.add('lib/Foo/Bar.rakumod'),            "unit module Foo::Bar;\n");
-mk($root.add('lib/Foo/Baz.pm6'),                "unit module Foo::Baz;\n");     # 老包用 .pm6
-mk($root.add('lib/Foo/Legacy.pm'),              "unit module Foo::Legacy;\n");  # 更老的包用 .pm（0.87.1 起才认）
-mk($root.add('lib/HTTP/Client.rakumod'),        "unit class HTTP::Client;\n");  # 多级目录
-mk($root.add('lib/Foo/Qux.rakudoc'),            "=begin pod\nQux docs\n=end pod\n");  # 文档，不是模块
-mk($root.add('lib/README.md'),                  "# not a module\n");            # 非模块文件
+mk($root.add('lib/Foo.rakumod'), "unit module Foo;\n");
+mk($root.add('lib/Foo/Bar.rakumod'), "unit module Foo::Bar;\n");
+mk($root.add('lib/Foo/Baz.pm6'), "unit module Foo::Baz;\n");     # 老包用 .pm6
+mk($root.add('lib/Foo/Legacy.pm'), "unit module Foo::Legacy;\n");  # 更老的包用 .pm（0.87.1 起才认）
+mk($root.add('lib/HTTP/Client.rakumod'), "unit class HTTP::Client;\n");  # 多级目录
+mk($root.add('lib/Foo/Qux.rakudoc'), "=begin pod\nQux docs\n=end pod\n");  # 文档，不是模块
+mk($root.add('lib/README.md'), "# not a module\n");            # 非模块文件
 mk($root.add('lib/.precomp/Junk/Only.rakumod'), "compiled junk\n");            # 派生字节码，跳过
-mk($root.add('lib/Deep/.hidden/X.rakumod'),     "unit module X;\n");            # 隐藏目录段，跳过
+mk($root.add('lib/Deep/.hidden/X.rakumod'), "unit module X;\n");            # 隐藏目录段，跳过
 
 # ---------- scan-provides：扫 lib/ 反推模块名 ----------
 my $scanned = RakuPM::Distribution.scan-provides($root);
@@ -68,10 +68,10 @@ nok $scanned.grep({ .contains('README') }).elems,
 # ---------- provides-with-paths：模块名 → 发行版根相对路径 ----------
 my %paths = RakuPM::Distribution.provides-with-paths($root,
     ['Foo', 'Foo::Bar', 'Foo::Baz', 'Foo::Legacy', 'HTTP::Client', 'Foo::Qux', 'Missing::Mod']);
-is %paths<Foo>,          'lib/Foo.rakumod',         'provides-with-paths：Foo → lib/Foo.rakumod';
-is %paths<Foo::Bar>,     'lib/Foo/Bar.rakumod',     'provides-with-paths：Foo::Bar → lib/Foo/Bar.rakumod';
-is %paths<Foo::Baz>,     'lib/Foo/Baz.pm6',         'provides-with-paths：.pm6 老包也认';
-is %paths<Foo::Legacy>,  'lib/Foo/Legacy.pm',       'provides-with-paths：.pm 老包也认（0.87.1 补的第三个扩展名）';
+is %paths<Foo>, 'lib/Foo.rakumod', 'provides-with-paths：Foo → lib/Foo.rakumod';
+is %paths<Foo::Bar>, 'lib/Foo/Bar.rakumod', 'provides-with-paths：Foo::Bar → lib/Foo/Bar.rakumod';
+is %paths<Foo::Baz>, 'lib/Foo/Baz.pm6', 'provides-with-paths：.pm6 老包也认';
+is %paths<Foo::Legacy>, 'lib/Foo/Legacy.pm', 'provides-with-paths：.pm 老包也认（0.87.1 补的第三个扩展名）';
 is %paths<HTTP::Client>, 'lib/HTTP/Client.rakumod', 'provides-with-paths：多级目录用正斜杠';
 nok (%paths<Foo::Qux>:exists),
     'provides-with-paths：.rakudoc 不进 provides（0.37.3 的 C 修复规则没丢）';

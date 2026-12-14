@@ -130,7 +130,7 @@ LEAVE { rmrf($tmp) }
     is $code, 0, 'help 退出码 0（A7）';
     my $all = $out ~ $err;
     ok $all.contains('rdeps'), 'help 别名表列出 rdeps（= rdepends，A7）';
-    ok $all.contains('gens'),  'help 别名表列出 gens（= generations，A7）';
+    ok $all.contains('gens'), 'help 别名表列出 gens（= generations，A7）';
 }
 
 done-testing;

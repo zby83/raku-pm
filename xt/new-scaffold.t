@@ -55,16 +55,16 @@ plan 23;
     my ($code, $out, $err) = run-new('Foo::Bar');
     is $code, 0, '场景1：new Foo::Bar 退出 0';
     my $d = $work.add('Foo-Bar');
-    ok $d.add('META6.json').e,        '场景1：生成 META6.json';
+    ok $d.add('META6.json').e, '场景1：生成 META6.json';
     ok $d.add('lib/Foo/Bar.rakumod').e, '场景1：生成 lib/Foo/Bar.rakumod';
     ok $d.add('t/01-basic.rakutest').e, '场景1：生成 t/01-basic.rakutest';
-    ok $d.add('Changes').e,           '场景1：生成 Changes';
-    ok $d.add('.gitignore').e,        '场景1：生成 .gitignore';
-    nok $d.add('README.md').e,        '场景1：默认不带 --with-readme 故无 README.md';
-    nok $d.add('bin').e,              '场景1：默认不带 --bin 故无 bin/';
+    ok $d.add('Changes').e, '场景1：生成 Changes';
+    ok $d.add('.gitignore').e, '场景1：生成 .gitignore';
+    nok $d.add('README.md').e, '场景1：默认不带 --with-readme 故无 README.md';
+    nok $d.add('bin').e, '场景1：默认不带 --bin 故无 bin/';
     my %m = meta-of($d);
-    is %m<name>,    'Foo::Bar',        '场景1：META6 name = Foo::Bar';
-    is %m<version>, '0.1.0',           '场景1：META6 version 默认 0.1.0';
+    is %m<name>, 'Foo::Bar', '场景1：META6 name = Foo::Bar';
+    is %m<version>, '0.1.0', '场景1：META6 version 默认 0.1.0';
     # auth 默认取 RAKUPM_AUTHOR_AUTH 或 zef:skyter10086（任一都非空且含 ':'）；
     # 不绑定具体值，避免 CI 环境自带该变量的干扰。
     ok (%m<auth> ~~ Str && %m<auth>.chars && %m<auth> ~~ /':'/),
@@ -94,9 +94,9 @@ plan 23;
     my $d = $work.add('Baz-Qux');
     ok $d.add('bin/quxrun.raku').e, '场景4：生成 bin/quxrun.raku';
     my %m = meta-of($d);
-    is %m<auth>,    'github:who', '场景4：--auth 覆盖生效';
-    is %m<version>, '0.3.0',      '场景4：--version 覆盖生效';
-    is %m<bin>[0],  'bin/quxrun.raku', '场景4：META6 bin 含 bin/quxrun.raku';
+    is %m<auth>, 'github:who', '场景4：--auth 覆盖生效';
+    is %m<version>, '0.3.0', '场景4：--version 覆盖生效';
+    is %m<bin>[0], 'bin/quxrun.raku', '场景4：META6 bin 含 bin/quxrun.raku';
 }
 
 # 场景5：--into 指定目录名（目录名不再由模块名推出）

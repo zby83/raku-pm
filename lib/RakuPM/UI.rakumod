@@ -151,7 +151,7 @@ sub ui-wrap(Str $s, Int $max --> List) is export {
             next;
         }
         $cur ~= $c;
-        $w   += $cw;
+        $w += $cw;
         $i++;
     }
     @out.push($cur) if $cur.chars;

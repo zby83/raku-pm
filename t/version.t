@@ -38,27 +38,27 @@ is RakuPM::Version.new.pick-best("0.2+", <0.1 0.2 0.3>), "0.3",
 {
     my %h = RakuPM::Distribution.parse-spec('Foo::Bar');
     is %h<module>, 'Foo::Bar', '纯模块名：module 原样';
-    is %h<ver>,  '',           '纯模块名：ver 为空';
+    is %h<ver>, '', '纯模块名：ver 为空';
 
     %h = RakuPM::Distribution.parse-spec('Foo::Bar:ver<1.2.3>');
     is %h<module>, 'Foo::Bar', ':ver<>：模块名不带 phaser';
-    is %h<ver>,    '1.2.3',    ':ver<>：版本取到';
+    is %h<ver>, '1.2.3', ':ver<>：版本取到';
 
     %h = RakuPM::Distribution.parse-spec('Foo::Bar:ver<1.2.3+>');
     is %h<ver>, '1.2.3+', ':ver<>：zef 的 + 后缀（至少）保留下来';
 
     %h = RakuPM::Distribution.parse-spec('Foo::Bar:ver<1.2.3>:auth<zef:x>');
-    is %h<ver>,  '1.2.3',  '多个 phaser：ver 对';
-    is %h<auth>, 'zef:x',  '多个 phaser：auth 对';
+    is %h<ver>, '1.2.3', '多个 phaser：ver 对';
+    is %h<auth>, 'zef:x', '多个 phaser：auth 对';
 
     %h = RakuPM::Distribution.parse-spec('Foo::Bar:ver<1.2.3>:auth<zef:x>:api<1>');
     is %h<auth>, 'zef:x', '三个 phaser：auth 对';
-    is %h<api>,  '1',     '三个 phaser：api 对';
+    is %h<api>, '1', '三个 phaser：api 对';
 
     # @ 简写归一成 :ver<>
     %h = RakuPM::Distribution.parse-spec('Foo::Bar@1.2.3');
     is %h<module>, 'Foo::Bar', '@ 简写：模块名对';
-    is %h<ver>,    '1.2.3',    '@ 简写：等价于 :ver<1.2.3>';
+    is %h<ver>, '1.2.3', '@ 简写：等价于 :ver<1.2.3>';
 
     %h = RakuPM::Distribution.parse-spec('Foo::Bar@1.2.3+');
     is %h<ver>, '1.2.3+', '@ 简写：+ 后缀保留';
@@ -66,13 +66,13 @@ is RakuPM::Version.new.pick-best("0.2+", <0.1 0.2 0.3>), "0.3",
     # 只有 auth 没有 ver 也要能解析
     %h = RakuPM::Distribution.parse-spec('Foo::Bar:auth<zef:x>');
     is %h<module>, 'Foo::Bar', '只给 auth：模块名对';
-    is %h<ver>,    '',         '只给 auth：ver 为空';
-    is %h<auth>,   'zef:x',    '只给 auth：auth 对';
+    is %h<ver>, '', '只给 auth：ver 为空';
+    is %h<auth>, 'zef:x', '只给 auth：auth 对';
 
     # 模块名里的 :: 不能被当成 phaser（这是最容易写错的地方）
     %h = RakuPM::Distribution.parse-spec('Foo::Bar::Baz:ver<1.0>');
     is %h<module>, 'Foo::Bar::Baz', '深层模块名 :: 不会被误判成 phaser';
-    is %h<ver>,    '1.0',           '深层模块名 + :ver<> 正常';
+    is %h<ver>, '1.0', '深层模块名 + :ver<> 正常';
 }
 
 # 版本排序（统一入口 sort-versions）
@@ -112,18 +112,18 @@ is RakuPM::Version.new.pick-best("0.2+", <0.1 0.2 0.3>), "0.3",
 # 展开串末尾那个 `>` 是 expand-sugar 的既有格式（`">= $0, <" ~ upper ~ ">"`），
 # parse-constraint-part 靠「取开头数字」把它吃掉，不影响语义 —— 别顺手"美化"掉它。
 my @sugar =
-    ('^1.2.3', '>= 1.2.3, <2.0.0>', '1.9.9',  '2.0.0'),
-    ('^0.2.3', '>= 0.2.3, <0.3.0>', '0.2.9',  '0.3.0'),
-    ('^0.0.3', '>= 0.0.3, <0.0.4>', '0.0.3',  '0.0.4'),
-    ('^1',     '>= 1, <2.0.0>',     '1.9.9',  '2.0.0'),
-    ('^0',     '>= 0, <1.0.0>',     '0.9.9',  '1.0.0'),
-    ('^0.0',   '>= 0.0, <0.1.0>',   '0.0.9',  '0.1.0'),   # 修复前是 <1.0.0
-    ('^0.0.0', '>= 0.0.0, <0.0.1>', '0.0.0',  '0.0.1'),   # 修复前是 <0.1.0
-    ('~1.2.3', '>= 1.2.3, <1.3.0>', '1.2.9',  '1.3.0'),
-    ('~1.2',   '>= 1.2, <1.3.0>',   '1.2.9',  '1.3.0'),   # 修复前是 <2.0.0（最常见的两段写法）
-    ('~1',     '>= 1, <2.0.0>',     '1.9.9',  '2.0.0'),
-    ('~0.1',   '>= 0.1, <0.2.0>',   '0.1.9',  '0.2.0'),   # 修复前是 <1.0.0
-    ('~0.0',   '>= 0.0, <0.1.0>',   '0.0.9',  '0.1.0'),   # 修复前是 <1.0.0
+    ('^1.2.3', '>= 1.2.3, <2.0.0>', '1.9.9', '2.0.0'),
+    ('^0.2.3', '>= 0.2.3, <0.3.0>', '0.2.9', '0.3.0'),
+    ('^0.0.3', '>= 0.0.3, <0.0.4>', '0.0.3', '0.0.4'),
+    ('^1', '>= 1, <2.0.0>', '1.9.9', '2.0.0'),
+    ('^0', '>= 0, <1.0.0>', '0.9.9', '1.0.0'),
+    ('^0.0', '>= 0.0, <0.1.0>', '0.0.9', '0.1.0'),   # 修复前是 <1.0.0
+    ('^0.0.0', '>= 0.0.0, <0.0.1>', '0.0.0', '0.0.1'),   # 修复前是 <0.1.0
+    ('~1.2.3', '>= 1.2.3, <1.3.0>', '1.2.9', '1.3.0'),
+    ('~1.2', '>= 1.2, <1.3.0>', '1.2.9', '1.3.0'),   # 修复前是 <2.0.0（最常见的两段写法）
+    ('~1', '>= 1, <2.0.0>', '1.9.9', '2.0.0'),
+    ('~0.1', '>= 0.1, <0.2.0>', '0.1.9', '0.2.0'),   # 修复前是 <1.0.0
+    ('~0.0', '>= 0.0, <0.1.0>', '0.0.9', '0.1.0'),   # 修复前是 <1.0.0
     ;
 for @sugar -> ($c, $expanded, $yes, $no) {
     is RakuPM::Version.new.expand-sugar($c), $expanded,
@@ -133,13 +133,13 @@ for @sugar -> ($c, $expanded, $yes, $no) {
 }
 
 # 下界含（闭）、上界不含（开）这条性质单独钉一下（与上面的矩阵互为印证）
-ok RakuPM::Version.from-string("1.0.0").satisfies("^1.0"),  '^1.0 含下界 1.0.0（下界闭）';
+ok RakuPM::Version.from-string("1.0.0").satisfies("^1.0"), '^1.0 含下界 1.0.0（下界闭）';
 nok RakuPM::Version.from-string("0.9.0").satisfies("^1.0"), '^1.0 不含 0.9.0';
 ok RakuPM::Version.from-string("1.2.3").satisfies("~1.2.3"), '~1.2.3 含下界（下界闭）';
 
 # 区间 / 范围（卸载一批）
-ok RakuPM::Version.from-string("0.9.0").satisfies("<1.0"),       '<1.0 含 0.9.0';
-nok RakuPM::Version.from-string("1.0.0").satisfies("<1.0"),       '<1.0 不含 1.0.0（开区间）';
+ok RakuPM::Version.from-string("0.9.0").satisfies("<1.0"), '<1.0 含 0.9.0';
+nok RakuPM::Version.from-string("1.0.0").satisfies("<1.0"), '<1.0 不含 1.0.0（开区间）';
 ok RakuPM::Version.from-string("1.2.0").satisfies(">=1.0, <2.0"), '区间 >=1.0,<2.0 含 1.2.0';
 nok RakuPM::Version.from-string("2.0.0").satisfies(">=1.0, <2.0"), '区间不含上界 2.0.0';
 
@@ -159,16 +159,16 @@ nok RakuPM::Version.from-string("2.0.0").satisfies(">=1.0, <2.0"), '区间不含
     # 「数字标识符 < 字母数字标识符」「同位数字比数值（不是字典序）」
     # 「build metadata 不参与优先级」这三条是 semver §11 里最容易漏的。
     my @pairs =
-        ('1.0.0-alpha',    '1.0.0-beta',   'Less'),
-        ('1.0.0-beta',     '1.0.0-rc1',    'Less'),
-        ('1.0.0-rc1',      '1.0.0',        'Less'),   # 正式版 > 预发布
-        ('1.0.0-rc1',      '1.0.0-beta',   'More'),   # 反向
-        ('1.0.0-alpha',    '1.0.0-alpha',  'Same'),
-        ('1.0.0-1',        '1.0.0-alpha',  'Less'),   # 数字标识符 < 字母数字标识符
-        ('1.0.0-2',        '1.0.0-11',     'Less'),   # 同位数比数值：2 < 11（字典序会反）
-        ('1.0.0-alpha',    '1.0.0-alpha.1','Less'),   # 前缀相同 → 字段少的更低
-        ('1.0.0+build',    '1.0.0',        'Same'),   # build metadata 不参与优先级
-        ('1.0.0-alpha+b1', '1.0.0-alpha',  'Same'),
+        ('1.0.0-alpha', '1.0.0-beta', 'Less'),
+        ('1.0.0-beta', '1.0.0-rc1', 'Less'),
+        ('1.0.0-rc1', '1.0.0', 'Less'),   # 正式版 > 预发布
+        ('1.0.0-rc1', '1.0.0-beta', 'More'),   # 反向
+        ('1.0.0-alpha', '1.0.0-alpha', 'Same'),
+        ('1.0.0-1', '1.0.0-alpha', 'Less'),   # 数字标识符 < 字母数字标识符
+        ('1.0.0-2', '1.0.0-11', 'Less'),   # 同位数比数值：2 < 11（字典序会反）
+        ('1.0.0-alpha', '1.0.0-alpha.1', 'Less'),   # 前缀相同 → 字段少的更低
+        ('1.0.0+build', '1.0.0', 'Same'),   # build metadata 不参与优先级
+        ('1.0.0-alpha+b1', '1.0.0-alpha', 'Same'),
         ;
     for @pairs -> ($a, $b, $want) {
         is RakuPM::Version.from-string($a).cmp(RakuPM::Version.from-string($b)).gist, $want,

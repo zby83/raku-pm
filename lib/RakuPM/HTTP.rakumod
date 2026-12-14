@@ -281,7 +281,7 @@ method !with-retry(&op) {
         if $i < $!attempts - 1 {
             my $wait = self!backoff($i);
             my $msg  = $last.message.lines.head;
-            note "  · HTTP 请求失败（第 {$i+1}/{$!attempts} 次）：{$msg} —— {$wait}s 后重试";
+            note "  · HTTP 请求失败（第 {$i + 1}/{$!attempts} 次）：{$msg} —— {$wait}s 后重试";
             sleep $wait;
         }
     }

@@ -15,7 +15,7 @@ use RakuPM::Message;
 my $lib = $*PROGRAM.parent.parent.add('lib').Str;
 
 # ---------- ① 退出码常量 ----------
-is EXIT-OK,   0, 'EXIT-OK = 0（成功；含无参数打印帮助这种纯查询）';
+is EXIT-OK, 0, 'EXIT-OK = 0（成功；含无参数打印帮助这种纯查询）';
 is EXIT-FAIL, 1, 'EXIT-FAIL = 1（业务失败与用法错共用 —— 勿轻改成 2）';
 
 # ---------- ② die 类：message 逐字原样 ----------
@@ -103,7 +103,7 @@ sub strip-rakudo-env-noise(Str $s --> Str) {
     my $e = $p.err.slurp(:close);
 
     is $p.exitcode, 0, 'msg-* 不改变退出码（正常结束为 0）';
-    is $o, '',        'msg-* 不写 stdout —— 正常输出流不被报错污染';
+    is $o, '', 'msg-* 不写 stdout —— 正常输出流不被报错污染';
     is strip-rakudo-env-noise($e), "E\nW\nH\n",
        'msg-error/warn/hint 各写一行到 stderr，且【不加任何前缀】'
        ~ '（rakudo 自身的 RAKULIB 提示已按上面的边界剥离）';

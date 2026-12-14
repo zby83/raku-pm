@@ -95,7 +95,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     # name / version 必填 —— 缺失时同样走这条明确报错。
     my $src = "META 文件 {$path}";
     RakuPM::Distribution.new:
-        :name(self!meta-str(%meta, 'name',      $src, :required)),
+        :name(self!meta-str(%meta, 'name', $src, :required)),
         :version(self!meta-str(%meta, 'version', $src, :required)),
         :auth(self!normalize-auth(%meta<auth>)),
         :description(self!meta-str(%meta, 'description', $src)),
@@ -246,7 +246,7 @@ method from-index-row(%row --> RakuPM::Distribution) {
     my $label = %row<name>;
     my $src = '生态索引行' ~ ($label ~~ Str && $label.chars ?? "（{$label}）" !! '');
     RakuPM::Distribution.new:
-        :name(self!meta-str(%row, 'name',      $src, :required)),
+        :name(self!meta-str(%row, 'name', $src, :required)),
         :version(self!meta-str(%row, 'version', $src, :required)),
         :auth(self.auth-of-row(%row)),
         :description(self!meta-str(%row, 'description', $src)),

@@ -70,12 +70,12 @@ my $d1 = RakuPM::Distribution.from-meta-file($s1.add('META6.json'));
 ok $builder.needs-build($s1, $d1), '声明了 builder → needs-build 为真';
 
 my %f1 = $builder.facts($s1, $d1, :mode('built'), :ran, :ok);
-is %f1<mode>,  'built',                 'facts：mode = built';
-is %f1<ran>,   True,                    'facts：ran = True';
-ok %f1<ok>,                             'facts：ok = True';
-is %f1<needed>, True,                   'facts：needed = True';
+is %f1<mode>, 'built', 'facts：mode = built';
+is %f1<ran>, True, 'facts：ran = True';
+ok %f1<ok>, 'facts：ok = True';
+is %f1<needed>, True, 'facts：needed = True';
 is %f1<builder>, 'RakuPM::Test::Builder', 'facts：记下 builder 名（Legacy Build 文件另记 file）';
-ok (%f1<raku> // '').chars,              'facts：记下构建用的 raku 可执行文件';
+ok (%f1<raku> // '').chars, 'facts：记下构建用的 raku 可执行文件';
 
 $store.put($d1, $s1, build => %f1);
 my %t1 = trace-of('Built');

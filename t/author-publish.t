@@ -47,7 +47,7 @@ sub meta-name-ver(IO::Path $dir --> List) {
         '场景1：落点含 META6.json 与 lib/Dist/Sample.rakumod';
     my ($n, $v) = meta-name-ver($drop);
     is $n, 'Dist::Sample', '场景1：落点 META6 name 正确';
-    is $v, '0.1.0',       '场景1：落点 META6 version 正确';
+    is $v, '0.1.0', '场景1：落点 META6 version 正确';
 }
 
 # 场景2：碰撞（同版本目录已存在）无 --force 直接拒

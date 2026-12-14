@@ -40,8 +40,8 @@ my %d-phase = RakuPM::Distribution.normalize-dependencies(
 is %d-phase.keys.sort.join(','), 'A', '分阶段：只取 runtime.requires';
 
 # ===== 版本约束 "0.2+"（at-least）=====
-ok RakuPM::Version.from-string('0.3').satisfies('0.2+'),  '0.2+ 满足 0.3';
-ok RakuPM::Version.from-string('0.2').satisfies('0.2+'),  '0.2+ 满足 0.2';
+ok RakuPM::Version.from-string('0.3').satisfies('0.2+'), '0.2+ 满足 0.3';
+ok RakuPM::Version.from-string('0.2').satisfies('0.2+'), '0.2+ 满足 0.2';
 nok RakuPM::Version.from-string('0.1').satisfies('0.2+'), '0.2+ 不满足 0.1';
 
 # ===== :from<native> 标记（DB::SQLite 之类的包需要系统库 libsqlite3）=====

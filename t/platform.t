@@ -28,7 +28,7 @@ my %EX =
         # 所以不做精确值断言（用下面的结构断言：末位是无扩展名、.exe 先于 .bat）。
         sep      => ';',
         libs     => ('demo.dll', 'libdemo.dll'),
-        win      => True,  mac => False, linux => False,
+        win      => True, mac => False, linux => False,
         which    => 'where',
         path-in  => '/c/Users/foo',
         path-out => "C:\\Users\\foo",
@@ -39,7 +39,7 @@ my %EX =
         label    => 'macOS',
         sep      => ':',
         libs     => ('libdemo.dylib', 'demo.dylib'),
-        win      => False, mac => True,  linux => False,
+        win      => False, mac => True, linux => False,
         which    => 'which',
         # macOS/Linux 上 /c/Users/foo 是【合法绝对路径】，绝不能被篡改成 C:\...
         path-in  => '/c/Users/foo',
@@ -71,24 +71,24 @@ for @OS -> $os {
     my %e = %EX{$os};
     my $*DISTRO = Distro.new(:name($os));
 
-    is os-label(),            %e<label>,              "[$os] os-label()";
-    is path-list-sep(),       %e<sep>,                "[$os] 环境变量目录分隔符";
+    is os-label(), %e<label>, "[$os] os-label()";
+    is path-list-sep(), %e<sep>, "[$os] 环境变量目录分隔符";
     # exec-suffixes：Windows 走 PATHEXT（.exe 优先、无扩展名不在其列→排末位），
     # Unix 只有无扩展名。精确顺序由第 8 节用固定场景覆盖，这里断言结构性事实。
     if %e<win> {
         my @s = exec-suffixes();
-        ok @s.elems > 1,      "[$os] exec-suffixes 按 PATHEXT 给出多个候选";
+        ok @s.elems > 1, "[$os] exec-suffixes 按 PATHEXT 给出多个候选";
         nok @s.first({ $_ eq '' }).defined,
             "[$os] exec-suffixes 不含无扩展名（cmd 不会执行这种文件）";
     }
     else {
         is exec-suffixes().List, ('',), "[$os] exec-suffixes 只有无扩展名";
     }
-    is library-file-names('demo'), %e<libs>.List,     "[$os] 通用库文件名规则";
-    is is-windows(),          %e<win>,                "[$os] is-windows()";
-    is is-macos(),            %e<mac>,                "[$os] is-macos()";
-    is is-linux(),            %e<linux>,              "[$os] is-linux()";
-    is which-command(),       %e<which>,              "[$os] which/where";
+    is library-file-names('demo'), %e<libs>.List, "[$os] 通用库文件名规则";
+    is is-windows(), %e<win>, "[$os] is-windows()";
+    is is-macos(), %e<mac>, "[$os] is-macos()";
+    is is-linux(), %e<linux>, "[$os] is-linux()";
+    is which-command(), %e<which>, "[$os] which/where";
 
     # 路径形态：只有 Windows 才做 MSYS 转换
     is native-path(%e<path-in>).Str, %e<path-out>,
@@ -96,19 +96,19 @@ for @OS -> $os {
 
     # 库搜索路径
     my @sp = library-search-paths();
-    ok @sp.elems > 0,                    "[$os] 库搜索路径非空";
+    ok @sp.elems > 0, "[$os] 库搜索路径非空";
     # 用【完全相等】而不是 contains：一条路径打错字（/opt/homebrew/libX）仍然
     # contains /opt/homebrew/lib（前缀也是子串），contains 会把这种 bug 放过去。
     # 这条断言被变异验证抓过一次，别改回去。
     ok @sp.grep({ $_ eq %e<in-paths> }).elems > 0,
        "[$os] 搜索路径含 %e<in-paths>（完全相等）";
     is @sp.grep({ .chars <= 1 }).elems, 0, "[$os] 搜索路径无垃圾条目";
-    is @sp.elems, @sp.unique.elems,        "[$os] 搜索路径已去重";
+    is @sp.elems, @sp.unique.elems, "[$os] 搜索路径已去重";
     is @sp.grep({ $_ ~~ / <[\\\/]> $ / }).elems, 0, "[$os] 搜索路径已去尾部斜杠";
 
     # ---------- 3. 消费方必须跟着走（这才是「分支可达」的证明）----------
     my $nl = RakuPM::NativeLib.new;
-    is $nl.os-key(),   $os,       "[$os] NativeLib.os-key 跟随遮蔽";
+    is $nl.os-key(), $os, "[$os] NativeLib.os-key 跟随遮蔽";
     is $nl.os-label(), %e<label>, "[$os] NativeLib.os-label 跟随遮蔽";
     is $nl.candidates('demo'), %e<libs>.List,
        "[$os] NativeLib.candidates 用该平台的命名规则";
@@ -121,8 +121,8 @@ for @OS -> $os {
     is resolve-os('linux'), 'linux', '显式 --os=linux 覆盖当前平台';
     is package-key(:os<linux>, :name<ubuntu>), 'debian',
        '--os=linux --distro=ubuntu → debian 族';
-    is path-list-sep('linux'), ':',  '显式 os 决定分隔符';
-    is path-list-sep('win32'), ';',  '显式 os=win32 → 分号';
+    is path-list-sep('linux'), ':', '显式 os 决定分隔符';
+    is path-list-sep('win32'), ';', '显式 os=win32 → 分号';
 }
 
 # ---------- 5b. kill-tree：契约 + 真杀一次 ----------
@@ -186,13 +186,13 @@ for @OS -> $os {
 
 # ---------- 6. os 名别名归一化 ----------
 {
-    is normalize-os-key('Windows'), 'win32',  'Windows → win32';
-    is normalize-os-key('macOS'),   'darwin', 'macOS → darwin';
-    is normalize-os-key('osx'),     'darwin', 'osx → darwin';
-    is normalize-os-key('linux'),   'linux',  'linux → linux';
-    is normalize-os-key('auto'),    '',       'auto → 交回自动探测';
-    is normalize-os-key('haiku'),   '',       '不认识 → 交回自动探测';
-    is resolve-os('haiku'), $real-os,         '不认识的值回落到本机（不静默判错）';
+    is normalize-os-key('Windows'), 'win32', 'Windows → win32';
+    is normalize-os-key('macOS'), 'darwin', 'macOS → darwin';
+    is normalize-os-key('osx'), 'darwin', 'osx → darwin';
+    is normalize-os-key('linux'), 'linux', 'linux → linux';
+    is normalize-os-key('auto'), '', 'auto → 交回自动探测';
+    is normalize-os-key('haiku'), '', '不认识 → 交回自动探测';
+    is resolve-os('haiku'), $real-os, '不认识的值回落到本机（不静默判错）';
 }
 
 # ---------- 7. 遮蔽不泄漏：循环结束后必须回到本机 ----------

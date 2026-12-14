@@ -43,7 +43,7 @@ my @WRAPPER-NAMES = < raku-pm raku-pm.bat raku-pm.ps1 >.List;
 # 人类可读体积（与 clean 的输出风格一致）。
 my sub fmt-size(Int $n --> Str) {
     return '0 B' if $n <= 0;
-    for (('GB', 1024**3), ('MB', 1024**2), ('KB', 1024)) -> ($unit, $div) {
+    for (('GB', 1024 ** 3), ('MB', 1024 ** 2), ('KB', 1024)) -> ($unit, $div) {
         return sprintf('%.1f %s', $n / $div, $unit) if $n >= $div;
     }
     "{$n} B"
@@ -53,7 +53,7 @@ my sub fmt-size(Int $n --> Str) {
 # :$yes   真删（默认 False = 只试算）
 # :$entry-dir  自装入口所在目录（可注入，测试用；生产不传 = 全局 site/bin）
 method flush(Bool :$yes = False, IO::Path :$entry-dir? --> Nil) {
-    my $dry    = !$yes;
+    my $dry = !$yes;
     # 注意别写 `my $target = self.target.absolute` —— 本版 Rakudo 上
     # IO::Path.absolute 返回的是 **Str**（见 CODEBUDDY），按 IO::Path 用会一路报类型不符。
     # 这里保持 IO::Path，需要字符串时才 .absolute。

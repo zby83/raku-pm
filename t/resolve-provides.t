@@ -61,17 +61,17 @@ sub resolve-err($cls, @rows, Str $mod, Str $c = '') {
 # 于是「NativeLibs 这个模块」同时出现在两个发行版的 provides 历史里，
 # 但 0.6.8（最高版本）其实根本不含它。
 my @drift =
-    %( name => 'DBIish',    version => '0.6.8', provides => ['DBIish'],                 depends => {} ),
-    %( name => 'DBIish',    version => '0.6.1', provides => ['DBIish', 'NativeLibs'],   depends => {} ),
-    %( name => 'NativeLibs',version => '0.0.9', provides => ['NativeLibs'],             depends => {} ),
-    %( name => 'NativeLibs',version => '0.0.5', provides => ['NativeLibs'],             depends => {} ),
+    %( name => 'DBIish', version => '0.6.8', provides => ['DBIish'], depends => {} ),
+    %( name => 'DBIish', version => '0.6.1', provides => ['DBIish', 'NativeLibs'], depends => {} ),
+    %( name => 'NativeLibs', version => '0.0.9', provides => ['NativeLibs'], depends => {} ),
+    %( name => 'NativeLibs', version => '0.0.5', provides => ['NativeLibs'], depends => {} ),
 ;
 
 # 两个都提供 Shared，但都没有「正主」名字，只能比版本。
 # 字符串比较会得出 "0.9" > "0.10" 的错误结论。
 my @shared =
-    %( name => 'Alpha', version => '0.9',  provides => ['Shared'], depends => {} ),
-    %( name => 'Beta',  version => '0.10', provides => ['Shared'], depends => {} ),
+    %( name => 'Alpha', version => '0.9', provides => ['Shared'], depends => {} ),
+    %( name => 'Beta', version => '0.10', provides => ['Shared'], depends => {} ),
 ;
 
 # 互相依赖：生态里真实存在（NativeLibs 与它提供的模块之间就出现过）。
@@ -91,9 +91,9 @@ my @selfy =
 my @conflict =
     %( name => 'Root', version => '1.0', provides => ['Root'],
        depends => { 'C' => '>= 2.0', 'D' => '*' } ),
-    %( name => 'D',    version => '1.0', provides => ['D'], depends => { 'C' => '< 2.0' } ),
-    %( name => 'C',    version => '2.0', provides => ['C'], depends => {} ),
-    %( name => 'C',    version => '1.5', provides => ['C'], depends => {} ),
+    %( name => 'D', version => '1.0', provides => ['D'], depends => { 'C' => '< 2.0' } ),
+    %( name => 'C', version => '2.0', provides => ['C'], depends => {} ),
+    %( name => 'C', version => '1.5', provides => ['C'], depends => {} ),
 ;
 
 # 依赖顺序：C <- A <- Root，B 独立

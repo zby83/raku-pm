@@ -40,13 +40,13 @@ class MemRepo does RakuPM::Repository {
 #        └─> LibB ─┬> Deep
 #                  └> Helper
 my @rows =
-    %( name => 'App',    version => '1.0', provides => ['App'],
+    %( name => 'App', version => '1.0', provides => ['App'],
        depends => { 'LibA' => '*', 'LibB' => '*' } ),
-    %( name => 'LibA',   version => '1.0', provides => ['LibA'],
+    %( name => 'LibA', version => '1.0', provides => ['LibA'],
        depends => { 'Deep' => '*' } ),
-    %( name => 'LibB',   version => '1.0', provides => ['LibB'],
+    %( name => 'LibB', version => '1.0', provides => ['LibB'],
        depends => { 'Deep' => '*', 'Helper' => '*' } ),
-    %( name => 'Deep',   version => '1.0', provides => ['Deep'],   depends => {} ),
+    %( name => 'Deep', version => '1.0', provides => ['Deep'], depends => {} ),
     %( name => 'Helper', version => '1.0', provides => ['Helper'], depends => {} ),
 ;
 
@@ -109,8 +109,8 @@ is $c.resolve-deps-of($git1).map(*.name).sort.join(','),
     ok %pos<Deep>   < %pos<LibA>, 'Deep 先于 LibA';
     ok %pos<Deep>   < %pos<LibB>, 'Deep 先于 LibB';
     ok %pos<Helper> < %pos<LibB>, 'Helper 先于 LibB';
-    ok %pos<LibA>   < %pos<App>,  'LibA 先于 App';
-    ok %pos<LibB>   < %pos<App>,  'LibB 先于 App';
+    ok %pos<LibA>   < %pos<App>, 'LibA 先于 App';
+    ok %pos<LibB>   < %pos<App>, 'LibB 先于 App';
     is @names.elems, @names.unique.elems, '依赖闭包里没有重复发行版';
 }
 

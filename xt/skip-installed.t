@@ -109,7 +109,7 @@ LEAVE { rmrf($tmp) }
     my $marker-fwd = $marker.absolute.comb
         .map({ $_ eq "\x5C" ?? '/' !! $_ }).join('');
     $src.add('t').add('01-count.rakutest').spurt(
-        '"' ~ $marker-fwd ~ '".IO.open(:a).put;'  ~ "\n" ~
+        '"' ~ $marker-fwd ~ '".IO.open(:a).put;' ~ "\n" ~
         'use Test; pass "counter";' ~ "\n");
 
     $client.install-from-dir($src, :no-build);

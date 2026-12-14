@@ -146,7 +146,7 @@ sub parse(Str $file-name, Str $json --> List) {
     is $p.exitcode, 1, '端到端：安装「版本号类型写错」的包 → 退出码 1';
     # 只断言 ASCII 片段：子进程输出的中文编码随控制台代码页变，比不得
     ok $err.contains('META6.json'), '  stderr 里能找到出问题的文件名';
-    ok $err.contains('version'),    '  stderr 里能找到出问题的字段名';
+    ok $err.contains('version'), '  stderr 里能找到出问题的字段名';
     nok $err.contains('Type check failed'),
         '  不再把裸的 Raku 内部异常（Type check failed）甩给用户';
 }

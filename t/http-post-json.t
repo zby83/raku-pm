@@ -48,8 +48,8 @@ my %resp = RakuPM::HTTP.new.post-json(
     'https://42.zef.pm/login',
     :json(%('username' => 'u1', 'password' => 'p1')),
 );
-ok %resp<ok>,                 'post-json 模拟成功（ok=True）';
-is %resp<status>, 200,        'post-json 模拟状态码 200';
+ok %resp<ok>, 'post-json 模拟成功（ok=True）';
+is %resp<status>, 200, 'post-json 模拟状态码 200';
 
 my @args = $rec-file.e ?? $rec-file.slurp.lines.List !! ();
 ok @args.grep(*.contains('Content-Type: application/json')),
@@ -59,7 +59,7 @@ ok @args.grep(* eq '-F').elems == 0,
 
 # 找到 -d 后的 JSON 体，解析并断言含 username/password
 my $d-idx = @args.first({ $_ eq '-d' }, :k);
-ok ?$d-idx.defined,           '命令行含 -d（JSON 请求体）';
+ok ?$d-idx.defined, '命令行含 -d（JSON 请求体）';
 my $json-body = @args[$d-idx + 1] // '';
 my $parsed;
 try { $parsed = from-json($json-body) }

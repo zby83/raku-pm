@@ -32,7 +32,7 @@ sub common-flags(--> List) is export { @COMMON.List }
 # ---------------------------------------------------------------------------
 my %CMD_FLAGS =
     # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
-    'install'      => < locked dry no-test no-build no-test-deps no-native-check
+    'install' => < locked dry no-test no-build no-test-deps no-native-check
                         force allow-test-failure test-timeout version
                         lock-file pin deps-only >,
         'upgrade'      => < dry version only >,
@@ -81,12 +81,12 @@ my %CMD_FLAGS =
         # 仓库级提交前检查：跑本仓库的文档纪律 + 具名实参 + t/（内部调 tools/run-suite.raku，
         # 与预提交钩子共用同一份门禁实现，不另起一套）。--filter / --jobs 透传给 run-suite，
         # 便于「只验某个用例」时不必等全量。
-        'preflight'    => < filter jobs lint >,
+        'preflight' => < filter jobs lint >,
         # 源码级静态检查（RakuAST 三条规则：unused-use / missing-type / prefer-bind，
         # 见 RakuPM::Lint 模块头注释）。路径是位置参数；--baseline 对照基线只报新增，
         # --write-baseline 把当前建议写入 lint-baseline.json（硬错误不入基线），
         # --staged 只查 git 暂存区（预提交钩子用，门禁同 preflight --lint 两档策略）。
-        'lint'         => < baseline write-baseline staged >,
+        'lint' => < baseline write-baseline staged >,
         # 格式化（保守三条规则 + 保真双检，见 RakuPM::Fmt 头注）。单文件默认
         # 打 stdout；--check 报告会改动的文件（CI 门禁，有改动/失败 → 1）；
         # --write 就地落盘；--jobs 透传子进程并行度。
@@ -220,7 +220,7 @@ sub allowed-flags(Str $cmd --> SetHash) is export {
 # ---------------------------------------------------------------------------
 sub completion-script(Str $shell --> Str) is export {
     # 补全清单同时列出规范命令名与简写别名（别名表是唯一事实来源）
-    my @cmds   = (|%CMD_FLAGS.keys, |%CMD_ALIASES.keys).unique.sort;
+    my @cmds = (|%CMD_FLAGS.keys, |%CMD_ALIASES.keys).unique.sort;
     my &flag-str = -> $c {
         my $real = %CMD_ALIASES{$c} // $c;
         my @f = (|@COMMON, |(%CMD_FLAGS{$real} // ()).list).unique;

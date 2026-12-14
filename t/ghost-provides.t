@@ -238,14 +238,14 @@ mkdir-p($unit);
 # 的 `{ 42 }` 被悄悄吃掉，模块编译报 "Missing block"（本测试第一版就栽在这上面）。
 
 my @e2e =
-    (%( tag => 'NoProv',  mod => 'NoProv',  dir => 'NoProv',  probe => 42,
+    (%( tag => 'NoProv', mod => 'NoProv', dir => 'NoProv', probe => 42,
        meta => %( name => 'NoProv', version => '1.0.0' ),
        files => %( 'lib/NoProv.rakumod' => q{unit module NoProv; our sub probe { 42 }} ) ),
      %( tag => 'ProvStr', mod => 'ProvStr', dir => 'ProvStr', probe => 43,
        meta => %( name => 'ProvStr', version => '1.0.0',
                   provides => 'lib/ProvStr.rakumod' ),
        files => %( 'lib/ProvStr.rakumod' => q{unit module ProvStr; our sub probe { 43 }} ) ),
-     %( tag => 'PmOnly',  mod => 'FindBin::libs', dir => 'PmOnly', probe => 44,
+     %( tag => 'PmOnly', mod => 'FindBin::libs', dir => 'PmOnly', probe => 44,
        meta => %( name => 'PmOnly', version => '1.0.0' ),
        files => %( 'lib/FindBin/libs.pm' => q{unit module FindBin::libs; our sub probe { 44 }} ) ),
     );
@@ -357,7 +357,7 @@ for @e2e -> %c {
     # （`[...]` 单参展平那条规则），写出来的 JSON 会变成「一堆单键对象」而不是
     # 「两个完整条目」—— 测试会假绿（list-installed 里全是缺 name 的碎对象）。
     my @ledger;
-    @ledger.push: %( name => 'Ghosty',  version => '1.0.0', versions => ['1.0.0'], provides => [] );
+    @ledger.push: %( name => 'Ghosty', version => '1.0.0', versions => ['1.0.0'], provides => [] );
     @ledger.push: %( name => 'Healthy', version => '1.0.0', versions => ['1.0.0'], provides => ['Healthy'] );
     $tgt.add('installed.json').spurt(to-json(@ledger, :sorted-keys));
 

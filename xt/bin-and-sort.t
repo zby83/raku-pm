@@ -218,7 +218,7 @@ sub bash-is-wsl(--> Bool) {
         my $bat-body = $bat.slurp;
         # 入口路径由 IO::Path.add 生成（Windows 上自动反斜杠），生成时就算好，
         # .bat 里不再用 %TARGET%\store\... 手写拼接。
-        my $entry-abs = $client.target.add('store','RakuPM','0.99','bin','raku-pm.raku').absolute;
+        my $entry-abs = $client.target.add('store', 'RakuPM', '0.99', 'bin', 'raku-pm.raku').absolute;
         ok $bat-body.contains('raku-pm.raku'), '.bat 指向真正入口脚本';
         ok $bat-body.contains('raku "' ~ $entry-abs ~ '"'),
            '.bat 直接调 raku（入口是 IO::Path 算出的绝对路径，不靠 where 探测）';
@@ -541,7 +541,7 @@ RAKUSRC
     #
     # 所以改成**直接改 .bat 内容**：把第一行的命令名换成一个必然不存在的，
     # 强制第一行失败，从而必然走 fallback 分支。不依赖任何环境传递。
-    my $entry-abs = $client.target.add('store','RakuPM','0.99','bin','raku-pm.raku').absolute;
+    my $entry-abs = $client.target.add('store', 'RakuPM', '0.99', 'bin', 'raku-pm.raku').absolute;
     my $no-raku-cmd = 'raku-NOPE-not-a-real-command';
 
     my $fallback-bat = $client.target.add('bin').add('raku-pm-fallback.bat');

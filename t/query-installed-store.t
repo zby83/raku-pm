@@ -40,9 +40,9 @@ sub mk-src($name, $ver) {
     }, :sorted-keys));
     $s
 }
-$client.install-from-dir(mk-src('Dual', '0.9.2'),  :no-test);
+$client.install-from-dir(mk-src('Dual', '0.9.2'), :no-test);
 $client.install-from-dir(mk-src('Dual', '0.13.0'), :no-test);
-$client.install-from-dir(mk-src('Lone', '1.2.3'),  :no-test);
+$client.install-from-dir(mk-src('Lone', '1.2.3'), :no-test);
 
 sub cli(@args) {
     my %env = %( %*ENV, RAKUPM_TARGET => $target.absolute );
@@ -51,19 +51,19 @@ sub cli(@args) {
 
 # ---------- installed 无参数：全部列出（0.65.0 起为表格渲染）----------
 {
-    my $p  = cli(('installed',));
+    my $p = cli(('installed',));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed 退出码 0';
     # 表格里包名与版本被竖线分隔（| Dual | 0.13.0 |），不再空格相连，
     # 故断言「两个字段各自出现」。非 TTY 走 ASCII 边框，无 ANSI 转义。
     ok $out.contains('Dual') && $out.contains('0.13.0'), 'installed：列出 Dual 0.13.0';
-    ok $out.contains('0.9.2'),  'installed：列出 Dual 0.9.2（多版本全列）';
-    ok $out.contains('Lone') && $out.contains('1.2.3'),  'installed：列出 Lone';
+    ok $out.contains('0.9.2'), 'installed：列出 Dual 0.9.2（多版本全列）';
+    ok $out.contains('Lone') && $out.contains('1.2.3'), 'installed：列出 Lone';
 }
 
 # ---------- installed Dual：只看这一个包 ----------
 {
-    my $p  = cli(('installed', 'Dual'));
+    my $p = cli(('installed', 'Dual'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed <模块> 退出码 0';
     ok $out.contains('已安装（raku-pm）：Dual'), 'installed <模块>：只查 Dual';
@@ -71,13 +71,13 @@ sub cli(@args) {
     ok $out.contains('*'), 'installed <模块>：激活版本（最高）标 *';
     ok $out.contains('0.13.0') && $out.contains('0.9.2'),
        'installed <模块>：两个版本都列出';
-    nok $out.contains('Lone'),         'installed <模块>：不列出其它包';
-    ok $out.contains('来源'),          'installed <模块>：显示来源列';
+    nok $out.contains('Lone'), 'installed <模块>：不列出其它包';
+    ok $out.contains('来源'), 'installed <模块>：显示来源列';
 }
 
 # ---------- installed 不存在的模块：明确提示 ----------
 {
-    my $p  = cli(('installed', 'NoSuchMod'));
+    my $p = cli(('installed', 'NoSuchMod'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed <不存在> 退出码 0';
     ok $out.contains('NoSuchMod 未安装'), 'installed <不存在>：提示未安装';
@@ -85,11 +85,11 @@ sub cli(@args) {
 
 # ---------- store 无参数：全部 + 每版本完整路径 ----------
 {
-    my $p  = cli(('store',));
+    my $p = cli(('store',));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'store 退出码 0';
     ok $out.contains('Dual 0.13.0'), 'store：列出 Dual 0.13.0';
-    ok $out.contains('Dual 0.9.2'),  'store：列出 Dual 0.9.2';
+    ok $out.contains('Dual 0.9.2'), 'store：列出 Dual 0.9.2';
     # 完整路径断言（版本目录用实际 disk 路径）
     my $path = $client.store.path-for('Dual', '0.13.0').absolute;
     ok $out.contains($path), "store：显示版本目录完整路径（{$path}）";
@@ -97,20 +97,20 @@ sub cli(@args) {
 
 # ---------- store Dual：只看这一个包 ----------
 {
-    my $p  = cli(('store', 'Dual'));
+    my $p = cli(('store', 'Dual'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'store <模块> 退出码 0';
     ok $out.contains('Dual 的缓存版本'), 'store <模块>：标题带模块名';
-    ok $out.contains('Dual 0.9.2'),      'store <模块>：列出低版本';
-    ok $out.contains('* Dual 0.13.0'),   'store <模块>：激活版本标 *';
-    nok $out.contains('Lone'),           'store <模块>：不列出其它包';
+    ok $out.contains('Dual 0.9.2'), 'store <模块>：列出低版本';
+    ok $out.contains('* Dual 0.13.0'), 'store <模块>：激活版本标 *';
+    nok $out.contains('Lone'), 'store <模块>：不列出其它包';
     my $path = $client.store.path-for('Dual', '0.9.2').absolute;
     ok $out.contains($path), 'store <模块>：低版本也带完整路径';
 }
 
 # ---------- store 不存在的模块：提示 ----------
 {
-    my $p  = cli(('store', 'NoSuchMod'));
+    my $p = cli(('store', 'NoSuchMod'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'store <不存在> 退出码 0';
     ok $out.contains('store 里没有 NoSuchMod'), 'store <不存在>：提示没有';

@@ -460,7 +460,7 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
     # 同时避开 Windows 把 `:` 当保留字符/ADS 的坑。
     # 【0.87.0】改用统一的 path-component：名字/版本来自项目自己的 META6.json，
     # 而项目可能来自 clone —— 未净化时 name 里的 `/`、`..` 会让 tar 包写到输出目录之外。
-    my $safe-name = path-component($name,    :what('发行版名'));
+    my $safe-name = path-component($name, :what('发行版名'));
     my $safe-ver  = path-component($version, :what('版本号'));
     my $out = $to-dir.add("{$safe-name}-{$safe-ver}.tar.gz");
 
@@ -530,7 +530,7 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
         die "META6.json 缺少 name 或 version，无法发布";
     }
     # 【0.87.0】净化后再拼路径分量（见 !dist 里的同款说明）
-    my $safe-name = path-component($name,    :what('发行版名'));
+    my $safe-name = path-component($name, :what('发行版名'));
     my $safe-ver  = path-component($version, :what('版本号'));
 
     # 3) 得到 sdist：要么复用现成包，要么复用 dist 现打一份
@@ -709,9 +709,9 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
                 or die "非法的目标版本：{$to}（应为 X.Y.Z，如 1.2.3）";
             $to.trim.subst(/^ 'v' /, '');
         }
-        elsif $major { "{$ma+1}.0.0" }
-        elsif $minor { "{$ma}.{$mi+1}.0" }
-        else         { "{$ma}.{$mi}.{$pa+1}" }
+        elsif $major { "{$ma + 1}.0.0" }
+        elsif $minor { "{$ma}.{$mi + 1}.0" }
+        else         { "{$ma}.{$mi}.{$pa + 1}" }
     };
     unless $new ~~ /^ <[0..9]>+ '.' <[0..9]>+ '.' <[0..9]>+ $/ {
         die "目标版本格式不对：{$new}（应为 X.Y.Z）";
@@ -1022,7 +1022,7 @@ method !login-remote(Str $username, Str $password --> Str) {
         $key = $parsed.trim;
     }
     $key ||= $body.trim;
-    die "登录成功，但响应里找不到 api-key（响应前 200 字：{$body.substr(0,200)}）" unless $key.chars;
+    die "登录成功，但响应里找不到 api-key（响应前 200 字：{$body.substr(0, 200)}）" unless $key.chars;
     return $key;
 }
 

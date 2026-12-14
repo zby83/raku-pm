@@ -125,8 +125,8 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
         # builder 名同样要转义，且别用 q|...| 做分隔符：
         # 它来自 META6.json 的 "builder" 字段，名字里含 | 就会提前闭合分隔符，
         # 后半截被当成代码拼进 -e（恶意包可注入）。统一走单引号 + !quote。
-        my $esc-bn   = self!quote($bn);
-        $cmd   = "exit((require ::('$esc-bn')).new("
+        my $esc-bn = self!quote($bn);
+        $cmd = "exit((require ::('$esc-bn')).new("
                ~ ":meta(Distribution::Path.new('$esc-src'.IO,"
                ~ ":meta-file('$esc-meta'.IO)).meta.hash)"
                ~ ").build('$esc-src') ?? 0 !! 1);";

@@ -82,7 +82,7 @@ sub findings-for(Str $call --> List) {
     my $hd = "my \$doc = q:to/DOC/;\n用法：:nope\nDOC\nDemo.new.store(:ver(1));\n";
     my @f = check-texts('hd.rakumod' => ($decl ~ "\n" ~ $hd));
     nok names-of(@f).contains('nope'), '⑨ heredoc 内容里的 :nope 不报';
-    ok  names-of(@f).contains('ver'),  '⑩ heredoc 结束后代码恢复正常（遮蔽没一路吞掉后面）';
+    ok  names-of(@f).contains('ver'), '⑩ heredoc 结束后代码恢复正常（遮蔽没一路吞掉后面）';
 }
 
 # ⑪ 多行签名的形参也要收全

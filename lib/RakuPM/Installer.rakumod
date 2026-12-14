@@ -688,7 +688,7 @@ method adopt-from-cur(:$chain --> Int) {
             my $tmp = $*TMPDIR.add('rakupm-adopt-'
                 ~ $*PID ~ '-'
                 ~ path-component($name, :what('发行版名')) ~ '-'
-                ~ path-component($v,    :what('版本号')) ~ '.json');
+                ~ path-component($v, :what('版本号')) ~ '.json');
             my $dist = do {
                 my $ok = try { $tmp.spurt(to-json($d.meta)); True };
                 $ok ?? (try RakuPM::Distribution.from-meta-file($tmp)) !! Nil;

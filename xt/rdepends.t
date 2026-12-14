@@ -40,8 +40,8 @@ sub make-dist(Str $name, %deps --> IO::Path) {
 }
 my $repo = $tmp.add('repo').mkdir;
 make-dist('Leaf', {});
-make-dist('Mid',  { 'Leaf' => '*' });
-make-dist('Top',  { 'Mid'  => '*' });
+make-dist('Mid', { 'Leaf' => '*' });
+make-dist('Top', { 'Mid'  => '*' });
 
 my $client = RakuPM::Client.new(
     :target($tmp.add('target')),
@@ -57,7 +57,7 @@ for <Leaf Mid Top> -> $n {
 }
 my %top-entry = $inst.list-installed.first({ .<name> eq 'Top' });
 my %mid-entry = $inst.list-installed.first({ .<name> eq 'Mid' });
-is %top-entry<reason>, 'explicit',   'Top 是用户点名装的 → explicit';
+is %top-entry<reason>, 'explicit', 'Top 是用户点名装的 → explicit';
 is %mid-entry<reason>, 'dependency', 'Mid 是依赖拉进来的 → dependency';
 
 # ---------- 2) 反向依赖 ----------
@@ -104,7 +104,7 @@ is @orphans.join(','), 'Mid',
 
 # autoremove：卸 Mid 会带出 Leaf 这个新孤儿，应循环到收敛
 $client.autoremove;
-is $inst.installed-versions('Mid').elems,  0, 'autoremove 回收了 Mid';
+is $inst.installed-versions('Mid').elems, 0, 'autoremove 回收了 Mid';
 is $inst.installed-versions('Leaf').elems, 0, 'autoremove 连带回收了 Leaf（收敛到不再有孤儿）';
 is $inst.orphaned-dependencies.elems, 0, '回收后没有残留孤儿';
 

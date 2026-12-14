@@ -167,7 +167,7 @@ sub hash-literal-ranges(Str $code --> List) {
     my @ranges;
     my $i = 0;
     while $i < $n - 1 {
-        if @c[$i] eq '%' && @c[$i+1] eq '(' {
+        if @c[$i] eq '%' && @c[$i + 1] eq '(' {
             my $end = balanced-end($code, $i + 1);
             if $end > $i + 1 {
                 # 必须用 [ ] 包成 Array：push 是 slurpy 的，直接 push((a,b)) 会把
@@ -193,9 +193,9 @@ sub colonpairs(Str $code --> List) {
             # `::` 整体跳过两个字符：否则第二个冒号会被当成 colonpair 起点，
             # 于是 RakuPM::Client::SelfManager 会冒出 :Client / :SelfManager
             # 两条假嫌疑（每条 `use` 一行，噪声量很大）。
-            if $i + 1 < $n && @c[$i+1] eq ':' { $i += 2; next }
-            if $i > 0 && @c[$i-1] eq ':'      { $i++;     next }
-            my $prev = $i > 0 ?? @c[$i-1] !! '';
+            if $i + 1 < $n && @c[$i + 1] eq ':' { $i += 2; next }
+            if $i > 0 && @c[$i - 1] eq ':'      { $i++;     next }
+            my $prev = $i > 0 ?? @c[$i - 1] !! '';
             # 排除两类「看着像 colonpair 其实不是」：
             #   Mu:D / Int:U（类型笑脸）、/foo:g/（正则副词）→ prev 是标识符字符
             #   %h<a>:exists / $x[0]:delete（方法调用）    → prev 是 > ) ] }
@@ -235,7 +235,7 @@ sub declared-params(Str $code --> List) {
         my $kw = '';
         for @kws -> $k {
             next unless $i + $k.chars <= $n && $code.substr($i, $k.chars) eq $k;
-            next if $i > 0 && word-char(@c[$i-1]);                        # 前边界
+            next if $i > 0 && word-char(@c[$i - 1]);                        # 前边界
             next if $i + $k.chars < $n && word-char(@c[$i + $k.chars]);   # 后边界：substr ≠ sub
             $kw = $k; last;
         }
@@ -276,8 +276,8 @@ sub declared-attrs(Str $code --> List) {
     my $i = 0;
     while $i < $n {
         if $i + 3 <= $n && $code.substr($i, 3) eq 'has'
-           && ($i == 0 || !word-char(@c[$i-1]))
-           && ($i + 3 >= $n || !word-char(@c[$i+3])) {
+           && ($i == 0 || !word-char(@c[$i - 1]))
+           && ($i + 3 >= $n || !word-char(@c[$i + 3])) {
             my $j = $i + 3;
             my $guard = 0;
             while $j < $n && $guard < 150 {

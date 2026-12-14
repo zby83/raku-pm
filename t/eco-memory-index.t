@@ -25,10 +25,10 @@ class FakeHTTP {
 #   my @rows = [ %( ... ) ]
 # Raku 的列表赋值会把内层 Hash 展平成它的若干 Pair，于是 @rows 里装的是
 # Pair 而非 Hash，Ecosystem 拿到的就不是「发行记录数组」了。
-my $fez    = %( name => 'fez',   version => '43',  provides => { Fez => 'lib/Fez.rakumod' },          depends => {} );
-my $multi1 = %( name => 'Multi', version => '1.0', provides => { Multi => 'lib/Multi.rakumod' },       depends => {} );
-my $multi2 = %( name => 'Multi', version => '2.0', provides => { Multi => 'lib/Multi.rakumod' },       depends => {} );
-my $plain  = %( name => 'Plain', version => '0.1', provides => ['PlainMod'],                           depends => {} );
+my $fez    = %( name => 'fez', version => '43', provides => { Fez => 'lib/Fez.rakumod' }, depends => {} );
+my $multi1 = %( name => 'Multi', version => '1.0', provides => { Multi => 'lib/Multi.rakumod' }, depends => {} );
+my $multi2 = %( name => 'Multi', version => '2.0', provides => { Multi => 'lib/Multi.rakumod' }, depends => {} );
+my $plain  = %( name => 'Plain', version => '0.1', provides => ['PlainMod'], depends => {} );
 my @rows = ( $fez, $multi1, $multi2, $plain );
 
 my $tmp = $*TMPDIR.add("rakupm-eco-mem-{+$*PID}");
@@ -81,8 +81,8 @@ is $eco.versions-providing('Multi', 'Multi').sort.join(','), '1.0,2.0',
 
 # 10) fetch-distribution 经 !row-for 定位，字段完整
 my $d = $eco.fetch-distribution('fez', '43');
-is $d.name,    'fez', 'fetch-distribution: name';
-is $d.version, '43',  'fetch-distribution: version';
+is $d.name, 'fez', 'fetch-distribution: name';
+is $d.version, '43', 'fetch-distribution: version';
 ok $d.provides.grep(* eq 'Fez'), 'fetch-distribution: provides 含 Fez';
 
 # 11) fetch-distribution 不存在的版本 → 抛错（!row-for 返回空 Hash）

@@ -147,7 +147,7 @@ sub fake-http(--> Mu) {
     # 把 fetched_at 回退 2 天 → 已过期
     my $cache = $dir.dir.first(*.f);
     use JSON::Fast;
-    $cache.spurt: to-json({ _rakupm_t => now.Int - 2*86400, rows => [{stale => 'yes'}] });
+    $cache.spurt: to-json({ _rakupm_t => now.Int - 2 * 86400, rows => [{stale => 'yes'}] });
     my $eco2 = RakuPM::Repository::Ecosystem.new(
         :name('zef'), :index-url('http://example.test/zef'),
         :cache-root($dir), :http($fh));
@@ -169,7 +169,7 @@ sub fake-http(--> Mu) {
     use JSON::Fast;
     my $cache = $dir.dir.first(*.f);
     # 旧缓存里塞 1 行（哪怕 fetch 失败也至少有 1 行兜底）
-    $cache.spurt: to-json({ _rakupm_t => now.Int - 2*86400, rows => [{stale => 'yes'}] });
+    $cache.spurt: to-json({ _rakupm_t => now.Int - 2 * 86400, rows => [{stale => 'yes'}] });
     $fh = fake-http; $fh.boom = True;   # 这次拉取会失败
     my $eco2 = RakuPM::Repository::Ecosystem.new(
         :name('zef'), :index-url('http://example.test/zef'),

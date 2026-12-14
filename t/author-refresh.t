@@ -37,9 +37,9 @@ sub cli(*@args) {
 # —— 每边都是【多个】，这样「for 标量 List 只迭代一次、多个挤一行」的回归才会被测到。
 my $dist = $tmp.add('Demo-Dist');
 $dist.mkdir;
-mk($dist.add('lib/Demo.rakumod'),       "unit module Demo;\n");
+mk($dist.add('lib/Demo.rakumod'), "unit module Demo;\n");
 mk($dist.add('lib/Demo/Extra.rakumod'), "unit module Demo::Extra;\n");
-mk($dist.add('lib/Demo/Gone.pm6'),      "unit module Demo::Gone;\n");
+mk($dist.add('lib/Demo/Gone.pm6'), "unit module Demo::Gone;\n");
 $dist.add('META6.json').spurt(to-json({
     name         => 'Demo-Dist',
     version      => '1.2.3',
@@ -69,14 +69,14 @@ sub line-once(Str $out, Str $prefix --> Bool) {
 
     # 逐行断言：多个模块必须各占一行
     ok line-once($out, '+ Demo::Extra'), '「+ Demo::Extra」独占一行';
-    ok line-once($out, '+ Demo::Gone'),  '「+ Demo::Gone」独占一行（.pm6 老包也被扫到）';
+    ok line-once($out, '+ Demo::Gone'), '「+ Demo::Gone」独占一行（.pm6 老包也被扫到）';
     ok line-once($out, '- Demo::Missing1'), '「- Demo::Missing1」独占一行';
     ok line-once($out, '- Demo::Missing2'), '「- Demo::Missing2」独占一行';
 
     my %m = meta-of($dist);
     ok (%m<provides><Demo::Extra>:exists), 'provides 含新增模块 Demo::Extra';
     is %m<provides><Demo::Extra>, 'lib/Demo/Extra.rakumod', '新增模块路径正确（正斜杠）';
-    ok (%m<provides><Demo::Gone>:exists),  'provides 含新增的 .pm6 老包 Demo::Gone';
+    ok (%m<provides><Demo::Gone>:exists), 'provides 含新增的 .pm6 老包 Demo::Gone';
     is %m<provides><Demo::Gone>, 'lib/Demo/Gone.pm6', '老包路径保留 .pm6 扩展名';
     nok (%m<provides><Demo::Missing1>:exists), '磁盘上不存在的 Demo::Missing1 被剔除';
     nok (%m<provides><Demo::Missing2>:exists), '磁盘上不存在的 Demo::Missing2 被剔除';
@@ -86,13 +86,13 @@ sub line-once(Str $out, Str $prefix --> Bool) {
 # ---------- 2) 其余字段原样保留（refresh 只动 provides）----------
 {
     my %m = meta-of($dist);
-    is %m<name>,            'Demo-Dist',                    'name 原样保留';
-    is %m<version>,         '1.2.3',                        'version 原样保留';
-    is %m<auth>,            'demo:raku',                    'auth 原样保留';
-    is %m<description>,     'refresh 测试夹具',              'description 原样保留';
-    is %m<tags>.join(','),  'demo,test',                    'tags 原样保留';
-    is %m<source-url>,      'https://example.com/demo.git',  'source-url 原样保留';
-    is %m<depends>.join(','), 'JSON::Fast',                  'depends 原样保留';
+    is %m<name>, 'Demo-Dist', 'name 原样保留';
+    is %m<version>, '1.2.3', 'version 原样保留';
+    is %m<auth>, 'demo:raku', 'auth 原样保留';
+    is %m<description>, 'refresh 测试夹具', 'description 原样保留';
+    is %m<tags>.join(','), 'demo,test', 'tags 原样保留';
+    is %m<source-url>, 'https://example.com/demo.git', 'source-url 原样保留';
+    is %m<depends>.join(','), 'JSON::Fast', 'depends 原样保留';
 }
 
 # ---------- 3) 无改动：不重写文件 ----------

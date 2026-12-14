@@ -62,10 +62,10 @@ try {
     my @trace;
     while $i < @a.elems {
         my $x = @a[$i];
-        if $x eq '-o'      { $body-out = @a[$i+1]; $i += 2; @trace.push("o:$body-out") }
-        elsif $x eq '-F'   { @fields.push(@a[$i+1]); $i += 2; @trace.push("F:@fields[*-1]") }
-        elsif $x eq '-d'   { @json-body.push(@a[$i+1]); $i += 2; @trace.push("D:[@json-body[*-1]]") }
-        elsif $x eq '-H'   { @headers.push(@a[$i+1]); $i += 2; @trace.push("H:@headers[*-1]") }
+        if $x eq '-o'      { $body-out = @a[$i + 1]; $i += 2; @trace.push("o:$body-out") }
+        elsif $x eq '-F'   { @fields.push(@a[$i + 1]); $i += 2; @trace.push("F:@fields[*-1]") }
+        elsif $x eq '-d'   { @json-body.push(@a[$i + 1]); $i += 2; @trace.push("D:[@json-body[*-1]]") }
+        elsif $x eq '-H'   { @headers.push(@a[$i + 1]); $i += 2; @trace.push("H:@headers[*-1]") }
         elsif $x eq '-w'   { $i += 2 }
         elsif $x eq '-S' | $x eq '-s' { $i += 1 }
         else               { $url = $x unless $x ~~ / ^ '-' /; $i += 1 }

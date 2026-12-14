@@ -46,10 +46,10 @@ sub rl($v) { $v.List.raku }
     # 前置：确认守护关心的属性真的都在属性表里（否则下面的循环会「空转通过」）
     my @attrs = RakuPM::Distribution.^attributes.map({ .name.substr(2) }).sort;
     ok @attrs.elems >= 13, "Distribution 至少 13 个属性（实得 {@attrs.elems}）";
-    ok (@attrs.grep(* eq 'resources')).elems == 1,    '属性表含 resources（守护有实义）';
-    ok (@attrs.grep(* eq 'builder')).elems == 1,      '属性表含 builder（守护有实义）';
+    ok (@attrs.grep(* eq 'resources')).elems == 1, '属性表含 resources（守护有实义）';
+    ok (@attrs.grep(* eq 'builder')).elems == 1, '属性表含 builder（守护有实义）';
     ok (@attrs.grep(* eq 'test-depends')).elems == 1, '属性表含 test-depends（守护有实义）';
-    ok (@attrs.grep(* eq 'native-libs')).elems == 1,  '属性表含 native-libs（守护有实义）';
+    ok (@attrs.grep(* eq 'native-libs')).elems == 1, '属性表含 native-libs（守护有实义）';
 
     my $copy = $full.clone-with();
 

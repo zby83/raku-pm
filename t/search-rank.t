@@ -44,12 +44,12 @@ sub make-dist($dir, :$name, :$version, :$desc, :@provides) {
 #   Qux     → 提供的模块名 Foo     score 3
 #   Quux    → 提供的模块名 Foobar  score 4
 #   Corge   → 提供的模块名 Baz::Foo score 5
-make-dist($base.add('Foo'),    :name('Foo'),    :version('1.0.0'), :desc('exact'),      :provides(['Foo']));
-make-dist($base.add('Foobar'), :name('Foobar'), :version('1.0.0'), :desc('prefix'),     :provides(['Foobar']));
-make-dist($base.add('Barfoo'), :name('Barfoo'), :version('1.0.0'), :desc('substring'),  :provides(['Barfoo']));
-make-dist($base.add('Qux'),    :name('Qux'),    :version('1.0.0'), :desc('mod-exact'),  :provides(['Foo']));
-make-dist($base.add('Quux'),   :name('Quux'),   :version('1.0.0'), :desc('mod-prefix'), :provides(['Foobar']));
-make-dist($base.add('Corge'),  :name('Corge'),  :version('1.0.0'), :desc('mod-substr'), :provides(['Baz::Foo']));
+make-dist($base.add('Foo'), :name('Foo'), :version('1.0.0'), :desc('exact'), :provides(['Foo']));
+make-dist($base.add('Foobar'), :name('Foobar'), :version('1.0.0'), :desc('prefix'), :provides(['Foobar']));
+make-dist($base.add('Barfoo'), :name('Barfoo'), :version('1.0.0'), :desc('substring'), :provides(['Barfoo']));
+make-dist($base.add('Qux'), :name('Qux'), :version('1.0.0'), :desc('mod-exact'), :provides(['Foo']));
+make-dist($base.add('Quux'), :name('Quux'), :version('1.0.0'), :desc('mod-prefix'), :provides(['Foobar']));
+make-dist($base.add('Corge'), :name('Corge'), :version('1.0.0'), :desc('mod-substr'), :provides(['Baz::Foo']));
 
 my $repo = RakuPM::Repository::Local.new(:root($base));
 
@@ -66,11 +66,11 @@ is @order.join(','), 'Foo,Foobar,Barfoo,Qux,Quux,Corge',
 
 # 3) _score 字段确实反映了分级
 my %by-name = @got.map({ .<name> => .<_score> });
-is %by-name<Foo>,    0, 'Foo 名精确 _score=0';
+is %by-name<Foo>, 0, 'Foo 名精确 _score=0';
 is %by-name<Foobar>, 1, 'Foobar 名前缀 _score=1';
 is %by-name<Barfoo>, 2, 'Barfoo 名子串 _score=2';
-is %by-name<Qux>,    3, 'Qux 模块名精确 _score=3';
-is %by-name<Quux>,   4, 'Quux 模块名前缀 _score=4';
-is %by-name<Corge>,  5, 'Corge 模块名子串 _score=5';
+is %by-name<Qux>, 3, 'Qux 模块名精确 _score=3';
+is %by-name<Quux>, 4, 'Quux 模块名前缀 _score=4';
+is %by-name<Corge>, 5, 'Corge 模块名子串 _score=5';
 
 done-testing;

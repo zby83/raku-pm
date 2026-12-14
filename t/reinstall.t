@@ -45,7 +45,7 @@ sub make-dist($dir, :$name, :$version, :@provides, :$test) {
     $dir.add('META6.json').spurt(to-json(%meta, :sorted-keys));
 }
 
-make-dist($base.add('RePkg'),   :name('RePkg'),   :version('1.0.0'),
+make-dist($base.add('RePkg'), :name('RePkg'), :version('1.0.0'),
           :provides(['Re::Pkg']), :test);
 # 一个【在仓库里、但故意不先安装】的包，专门验 reinstall 的「退化成 install」分支
 make-dist($base.add('FreshPkg'), :name('FreshPkg'), :version('0.5.0'),

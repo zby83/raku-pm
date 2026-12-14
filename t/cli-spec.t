@@ -30,12 +30,12 @@ my @dangling = %aliases.keys.grep({ !(%flags{%aliases{$_}}:exists) }).sort;
 is @dangling.join(','), '', "每个别名都指向存在的规范命令（悬空：{@dangling.join(',') || '无'}）";
 
 # ---------- 归一化 ----------
-is canonical-command('i'),   'install',   '别名 i → install';
-is canonical-command('rm'),  'uninstall', '别名 rm → uninstall';
-is canonical-command('ls'),  'list',      '别名 ls → list';
-is canonical-command('install'), 'install',      '规范名原样返回';
-is canonical-command('nosuch'),  'nosuch',       '未知名原样返回（交给后面报「未知命令」）';
-is canonical-command('su'),  'self-upgrade', '别名 su → self-upgrade';
+is canonical-command('i'), 'install', '别名 i → install';
+is canonical-command('rm'), 'uninstall', '别名 rm → uninstall';
+is canonical-command('ls'), 'list', '别名 ls → list';
+is canonical-command('install'), 'install', '规范名原样返回';
+is canonical-command('nosuch'), 'nosuch', '未知名原样返回（交给后面报「未知命令」）';
+is canonical-command('su'), 'self-upgrade', '别名 su → self-upgrade';
 
 # ---------- 旗标白名单 ----------
 my @common = common-flags();
@@ -46,9 +46,9 @@ for < install version clean > -> $c {
     is @missing.join(','), '', "公共旗标都进了 {$c} 的白名单（缺：{@missing.join(',') || '无'}）";
 }
 
-ok  allowed-flags('install'){'pin'},     'install 自己的旗标在（--pin）';
+ok  allowed-flags('install'){'pin'}, 'install 自己的旗标在（--pin）';
 ok  allowed-flags('install'){'deps-only'}, 'install 有 --deps-only';
-nok allowed-flags('version'){'pin'},     '别的命令的旗标不在（version 没有 --pin）';
+nok allowed-flags('version'){'pin'}, '别的命令的旗标不在（version 没有 --pin）';
 nok allowed-flags('install'){'no-tets'}, '拼错的旗标不在白名单 —— 这正是它能被拦下的依据';
 
 # ---------- 分组覆盖（新增命令忘了登记分组会在这里红）----------
@@ -56,21 +56,21 @@ my @nogroup = %flags.keys.grep({ command-group($_) eq 'other' }).sort;
 is @nogroup.join(','), '', "每个命令都有分组（漏登：{@nogroup.join(',') || '无'}）";
 
 # ---------- 两个维度 ----------
-ok  writes-prefix('install'),   'install 会写前缀';
+ok  writes-prefix('install'), 'install 会写前缀';
 ok  writes-prefix('self-upgrade'), 'self-upgrade 会写前缀';
 nok writes-prefix('installed'), 'installed 是读命令，不算写前缀';
-nok writes-prefix('which'),     'which 是读命令，不算写前缀';
+nok writes-prefix('which'), 'which 是读命令，不算写前缀';
 
-ok  needs-network('install'),   'install 可能联网';
-ok  needs-network('search'),    'search 可能联网';
+ok  needs-network('install'), 'install 可能联网';
+ok  needs-network('search'), 'search 可能联网';
 nok needs-network('installed'), 'installed 不联网';
-nok needs-network('help'),      'help 不联网';
+nok needs-network('help'), 'help 不联网';
 
 # ---------- 补全脚本（四种 shell 都要能生成，且含各自的标志性片段）----------
 for < bash zsh fish pwsh > -> $sh {
     ok completion-script($sh).chars > 0, "completion-script({$sh}) 非空";
 }
-ok completion-script('bash').contains('_raku_pm'),  'bash 补全含函数名 _raku_pm';
+ok completion-script('bash').contains('_raku_pm'), 'bash 补全含函数名 _raku_pm';
 ok completion-script('zsh').contains('bashcompinit'), 'zsh 走 bashcompinit';
 ok completion-script('fish').contains('complete -c raku-pm'), 'fish 用 complete -c';
 ok completion-script('pwsh').contains('Register-ArgumentCompleter'),

@@ -67,16 +67,16 @@ EOF
 my $nl = RakuPM::NativeLib.new;
 my @got = $nl.runtime-native-libs($dir);
 
-ok @got.grep('zzz-real'),      '真实声明（注释前）被识别：zzz-real';
-ok @got.grep('another-real'),  '真实声明（独立行）被识别：another-real';
-ok @got.grep('after-real'),    'POD 之后的真实声明仍被识别：after-real（状态复位）';
-nok @got.grep('foo'),          '注释里的 is native(\'foo\') 样板被忽略';
-nok @got.grep('duckdb'),       '注释里的 is native(\'duckdb\') 样板被忽略';
-nok @got.grep('...'),          '注释里的 is native(\'...\') 样板被忽略';
+ok @got.grep('zzz-real'), '真实声明（注释前）被识别：zzz-real';
+ok @got.grep('another-real'), '真实声明（独立行）被识别：another-real';
+ok @got.grep('after-real'), 'POD 之后的真实声明仍被识别：after-real（状态复位）';
+nok @got.grep('foo'), '注释里的 is native(\'foo\') 样板被忽略';
+nok @got.grep('duckdb'), '注释里的 is native(\'duckdb\') 样板被忽略';
+nok @got.grep('...'), '注释里的 is native(\'...\') 样板被忽略';
 nok @got.grep('commented-out'), '行尾注释里的样板被忽略：commented-out';
-nok @got.grep('pod-foo'),      'POD =begin 块里的样例被忽略：pod-foo';
-nok @got.grep('pod-duckdb'),   'POD =begin 块里的样例被忽略：pod-duckdb';
-nok @got.grep('pod-bar'),      'POD =for 缩写块里的样例被忽略：pod-bar';
+nok @got.grep('pod-foo'), 'POD =begin 块里的样例被忽略：pod-foo';
+nok @got.grep('pod-duckdb'), 'POD =begin 块里的样例被忽略：pod-duckdb';
+nok @got.grep('pod-bar'), 'POD =for 缩写块里的样例被忽略：pod-bar';
 
 # ---- 第二组：heredoc 正文里的 `=` 行首内容不得污染 POD 状态 ----
 $lib.add('Heredoc.rakumod').spurt(q:to/EOF2/);

@@ -85,7 +85,7 @@ my $inst   = RakuPM::Installer.new(:target($target), :store($store));
 # ---------- 1. store 入库：resources/ 要真的被复制 ----------
 $store.put($dist, $src);
 my $stored = $store.path-for('ResDemo', '1.0');
-ok $stored.add('resources').add('data.txt').e,       'store 复制了 resources/data.txt';
+ok $stored.add('resources').add('data.txt').e, 'store 复制了 resources/data.txt';
 ok $stored.add('resources').add('native').add('libres.bin').e,
    'store 复制了嵌套的 resources/native/libres.bin';
 is $stored.add('resources').add('data.txt').slurp, $txt,

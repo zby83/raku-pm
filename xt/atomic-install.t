@@ -75,7 +75,7 @@ $top-src.add('META6.json').spurt(to-json({
 
 lives-ok { $client.install-from-dir($top-src) },
          '去掉坏测试后安装成功';
-is $client.installer.installed-versions('TopBad').join(','),  '1.0',
+is $client.installer.installed-versions('TopBad').join(','), '1.0',
    '成功后：TopBad 1.0 已装';
 is $client.installer.installed-versions('DepGood').join(','), '1.0',
    '成功后：DepGood 1.0 已装（依赖优先，自底向上）';

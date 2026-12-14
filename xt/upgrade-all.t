@@ -80,10 +80,10 @@ my $out = capture-stdout({ $client.upgrade-all });
 
 # ---------- 1. 三类各自计数正确（这是 bug 的核心） ----------
 like $out, /'已更新 1 个'/, '已更新计数 = 1（只有 PkgA 真升级）';
-like $out, /PkgA/,          '已更新列表里是 PkgA';
+like $out, /PkgA/, '已更新列表里是 PkgA';
 like $out, /'无需更新 1 个'/, '无需更新计数 = 1（PkgB 已是最新，不是失败）';
-like $out, /'失败 1 个'/,    '失败计数 = 1（PkgC 抛异常）';
-like $out, /PkgC/,          '失败列表里是 PkgC';
+like $out, /'失败 1 个'/, '失败计数 = 1（PkgC 抛异常）';
+like $out, /PkgC/, '失败列表里是 PkgC';
 
 # ---------- 2. 关键：已是最新（False）不能被算成「已更新」 ----------
 # 这是原 bug 最直接的体现：PkgB 返回 False，旧实现会把它计进 @upgraded，
@@ -105,7 +105,7 @@ nok $out.contains('已更新 3 个'), '失败的包没被误算进「已更新�
     );
     my $o2 = capture-stdout({ $c2.upgrade-all });
     like $o2, /'已更新 2 个'/, '两个都升级 → 已更新 2';
-    nok  $o2.contains('失败'),  '两个都升级 → 不出现失败字样';
+    nok  $o2.contains('失败'), '两个都升级 → 不出现失败字样';
 }
 {
     my $t3 = $tmp.add('target3'); $t3.mkdir;
@@ -118,7 +118,7 @@ nok $out.contains('已更新 3 个'), '失败的包没被误算进「已更新�
         :plan({ PkgZ => 'latest' }),
     );
     my $o3 = capture-stdout({ $c3.upgrade-all });
-    like $o3, /'已更新 0 个'/,  '已是最新 → 已更新 0';
+    like $o3, /'已更新 0 个'/, '已是最新 → 已更新 0';
     like $o3, /'无需更新 1 个'/, '已是最新 → 无需更新 1';
 }
 

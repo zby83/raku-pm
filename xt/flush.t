@@ -62,10 +62,10 @@ make-prefix($p, $gbin);
 my $c1 = new-client($p);
 $c1.flush(:entry-dir($gbin));                    # 不给 :yes → 试算
 ok $p.add('store', 'Foo', '1.0', 'ximg.bin').e, '试算：store 里的内容没动';
-ok $p.add('installed.json').e,                  '试算：账本没动';
-ok $p.add('bin', 'raku-pm').e,                  '试算：前缀内的入口没动';
-ok $gbin.add('raku-pm').e,                      '试算：前缀外的自装入口没动';
-ok $p.add('用户的笔记.txt').e,                   '试算：不认得的条目没动';
+ok $p.add('installed.json').e, '试算：账本没动';
+ok $p.add('bin', 'raku-pm').e, '试算：前缀内的入口没动';
+ok $gbin.add('raku-pm').e, '试算：前缀外的自装入口没动';
+ok $p.add('用户的笔记.txt').e, '试算：不认得的条目没动';
 
 # ============ 2) 护栏：不像 raku-pm 前缀的目录 → 拒绝 ============
 {
@@ -93,17 +93,17 @@ ok $p.add('用户的笔记.txt').e,                   '试算：不认得的条�
         CATCH { default { $err = .message } }
     }
     ok $err.contains('拒绝执行'), '护栏：前缀 = 家目录本身 → 拒绝执行';
-    ok $err.contains('家目录'),   '护栏：报错说明「指向了家目录本身」（而不是一句泛泛的拒绝）';
+    ok $err.contains('家目录'), '护栏：报错说明「指向了家目录本身」（而不是一句泛泛的拒绝）';
 }
 
 # ============ 4) --yes：该删的删掉、不该删的留着 ============
 $c1.flush(:yes, :entry-dir($gbin));
-nok $p.add('store').e,          '真删：store/ 已清除';
+nok $p.add('store').e, '真删：store/ 已清除';
 nok $p.add('installed.json').e, '真删：账本已清除';
-nok $p.add('raku-pm.lock').e,   '真删：锁文件已清除';
-nok $gbin.add('raku-pm').e,     '真删：前缀外的自装入口（bash）已清除';
+nok $p.add('raku-pm.lock').e, '真删：锁文件已清除';
+nok $gbin.add('raku-pm').e, '真删：前缀外的自装入口（bash）已清除';
 nok $gbin.add('raku-pm.bat').e, '真删：前缀外的自装入口（.bat）已清除';
-ok $p.add('用户的笔记.txt').e,   '保留：不认得的条目仍在（只删认得的条目名）';
+ok $p.add('用户的笔记.txt').e, '保留：不认得的条目仍在（只删认得的条目名）';
 ok $gbin.add('raku-pm.exe.zef-old').e,
    '保留：<名>.exe.zef-old 未动（那是 zef 入口的唯一备份，删了没得还原）';
 
@@ -117,7 +117,7 @@ ok $gbin.add('raku-pm.exe.zef-old').e,
     $gbin2.add('raku-pm').spurt("#!/usr/bin/env bash\nexec raku '/somewhere/x.raku'\n");  # 外来
     new-client($p2).flush(:yes, :entry-dir($gbin2));
     nok $gbin2.add('raku-pm.bat').e, '外来入口同处一室时，自己写的 .bat 仍被清掉';
-    ok $gbin2.add('raku-pm').e,      '而外来的同名 `raku-pm` 原样保留（内容里没有我们的标记）';
+    ok $gbin2.add('raku-pm').e, '而外来的同名 `raku-pm` 原样保留（内容里没有我们的标记）';
 }
 
 # ============ 6) 清过之后再跑：不再像前缀 → 护栏拒绝（而不是崩） ============

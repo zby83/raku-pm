@@ -46,7 +46,7 @@ sub mk-pkg(Str $ver --> IO::Path) {
         "our \$VER = '$ver';\n" ~
         "our sub ver \{ \$VER \}\n");
     $d.add('META6.json').spurt(to-json({
-        name    => 'Pkg', version => $ver, auth => 'test:me', api => '1',
+        name => 'Pkg', version => $ver, auth => 'test:me', api => '1',
         description => "Pkg $ver",
         provides => { Pkg => "lib/Pkg.rakumod" },
         depends  => {},

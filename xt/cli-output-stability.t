@@ -68,8 +68,8 @@ for < bash zsh fish pwsh > -> $sh {
 
     # 结构不变量：每种 shell 的标志性片段必须在
     given $sh {
-        when 'bash' { ok $out1.contains('_raku_pm'),            'bash 补全含 _raku_pm 函数'; }
-        when 'zsh'  { ok $out1.contains('bashcompinit'),        'zsh 补全含 bashcompinit 引导'; }
+        when 'bash' { ok $out1.contains('_raku_pm'), 'bash 补全含 _raku_pm 函数'; }
+        when 'zsh'  { ok $out1.contains('bashcompinit'), 'zsh 补全含 bashcompinit 引导'; }
         when 'fish' { ok $out1.contains('complete -c raku-pm'), 'fish 补全含 complete -c raku-pm'; }
         when 'pwsh' { ok $out1.contains('Register-ArgumentCompleter'),
                                                  'pwsh 补全含 Register-ArgumentCompleter'; }

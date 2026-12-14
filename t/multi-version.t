@@ -64,7 +64,7 @@ is $store.cached-versions('MultiVer').sort.join(','), '1.1.0,2.0.0',
    'store 里两个版本共存';
 
 my $dir11 = $store.path-for('MultiVer', '1.1.0');
-ok $dir11.add('META.json').e,  'store 写了 raku-pm 的 META.json';
+ok $dir11.add('META.json').e, 'store 写了 raku-pm 的 META.json';
 ok $dir11.add('META6.json').e, 'store 也写了 Raku 标准的 META6.json';
 
 # META6.json 的 provides 必须是「模块名 => 相对路径」，
@@ -75,7 +75,7 @@ is %m6<provides><MultiVer>, 'lib/MultiVer.rakumod',
 ok %m6<provides><MultiVer>.contains('/'),
    '路径用正斜杠（Windows 的反斜杠会让 Distribution::Path 拼错）';
 is %m6<name>, 'MultiVer', 'META6.json 记了发行版名';
-is %m6<version>, '1.1.0',  'META6.json 记了版本';
+is %m6<version>, '1.1.0', 'META6.json 记了版本';
 
 # 指纹必须覆盖 META6.json：否则改了元数据也验不出来
 ok $store.verify('MultiVer', '1.1.0'), '加了 META6.json 后指纹校验仍通过';
@@ -90,8 +90,8 @@ ok $store.verify('MultiVer', '1.1.0'), '加了 META6.json 后指纹校验仍通�
         :name('Ghost::Pkg'), :version('1.0'), :auth('demo'),
         :provides(['Real', 'Ghost::Missing']), :depends({}));
     $store.put($d, $ghost);
-    my %g = from-json($store.path-for('Ghost::Pkg','1.0').add('META6.json').slurp);
-    ok %g<provides><Real>:exists,        '真实存在的模块进了 provides';
+    my %g = from-json($store.path-for('Ghost::Pkg', '1.0').add('META6.json').slurp);
+    ok %g<provides><Real>:exists, '真实存在的模块进了 provides';
     nok %g<provides><Ghost::Missing>:exists, '文件不存在的模块被跳过';
 }
 
@@ -125,11 +125,11 @@ is loaded-version(':ver<1.1.0>'), '我是 1.1.0',
    'use :ver<1.1.0> 真的拿到 1.1.0（关键：不是被激活的 2.0.0）';
 is loaded-version(':ver<2.0.0>'), '我是 2.0.0',
    'use :ver<2.0.0> 拿到 2.0.0';
-is loaded-version(''),            '我是 2.0.0',
+is loaded-version(''), '我是 2.0.0',
    '不指定版本时拿到最高的那个';
-is loaded-version(':ver<1.1+>'),  '我是 2.0.0',
+is loaded-version(':ver<1.1+>'), '我是 2.0.0',
    '范围约束 :ver<1.1+> 匹配到 2.0.0';
-is loaded-version(':ver<1.0+>'),  '我是 2.0.0',
+is loaded-version(':ver<1.0+>'), '我是 2.0.0',
    '范围约束 :ver<1.0+> 匹配到 2.0.0';
 
 # 装了 1.1.0 和 2.0.0，要 1.5.0 必须报错——绝不能静默给个错的版本

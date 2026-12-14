@@ -181,7 +181,7 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     #    测试依赖若此刻只在暂存 CUR 里（尚未晋升），也必须从这里解析。
     # 事务未开启（standalone `raku-pm test .`）时 pending 为空串，不注入，
     # 退回原 -I lib + 真实 site 行为（零行为变化）。
-    my $pending   = self.installer.pending-lib-spec;
+    my $pending = self.installer.pending-lib-spec;
 
     # @inc 顺序很关键：pending CUR（若有）放在【最前】，让 `use <本包>` 与依赖都
     # 优先从暂存 CUR 解析；其余路径保持原样：源码 lib、t/lib、最终 target CUR（inst#）。
@@ -202,7 +202,7 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 【0.87.0】名字与版本都要净化：它们来自包自己的 META6.json（发布者可控），
     # 直接当路径分量会出现 `log/<name>/<version>` 的路径穿越（与 store 同一类问题）。
     my $log-dir = $log-root.add('log')
-        .add(path-component($dist.name,    :what('发行版名')))
+        .add(path-component($dist.name, :what('发行版名')))
         .add(path-component($dist.version, :what('版本号')));
     # 第二道防线：日志根也必须是安装目标（或用户显式给的全局日志根）之内。
     assert-under($log-dir, $log-root, :what("测试日志目录（{$dist.name} {$dist.version}）"));

@@ -26,16 +26,16 @@ is ui-pad('abcdef', 3), 'abcdef', '已超宽不截断（宁可溢出也不丢内
 # ---------- 省略（表格里的长路径）----------
 is ui-ellipsis('short', 10), 'short', '未超上限：原样返回';
 my $e = ui-ellipsis('C:/very/long/path/to/Foo-1.0', 20);
-ok $e.starts-with('…'),   '超上限：从头部省略，以 … 开头';
+ok $e.starts-with('…'), '超上限：从头部省略，以 … 开头';
 ok $e.ends-with('Foo-1.0'), '超上限：保留尾部（目录名信息量最大）';
-ok ui-width($e) <= 20,    '省略后不超过上限（按显示宽度）';
+ok ui-width($e) <= 20, '省略后不超过上限（按显示宽度）';
 
 # ---------- 非富文本：无色、无 Unicode 边框 ----------
 ui-set-rich(False);
 ok !ui-rich(), '显式关闭后 ui-rich 返回 False';
-is ui-red('x'), 'x',    '非富文本：ui-red 不包裹转义码';
-is ui-green('x'), 'x',  '非富文本：ui-green 同';
-is ui-bold('x'), 'x',   '非富文本：ui-bold 同';
+is ui-red('x'), 'x', '非富文本：ui-red 不包裹转义码';
+is ui-green('x'), 'x', '非富文本：ui-green 同';
+is ui-bold('x'), 'x', '非富文本：ui-bold 同';
 
 # 【写测试时的大坑，务必注意尾随逗号】
 # Raku 的 [ ... ] 数组构造器在「唯一参数本身就是数组」时会再展平一层：
@@ -61,7 +61,7 @@ ok $t.contains('| Dual | 0.13.0 |'), '数据行同样按显示宽度补齐';
 my $kv = ui-kv-table((['描述', '教学包管理器'], ['作者', 'abc']));
 ok $kv.contains('| 描述 |'), '键值表：长键原样占满';
 ok $kv.contains('| 作者 |'), '键值表：短键右对齐补齐';
-ok !$kv.contains('字段'),    '键值表：不渲染表头';
+ok !$kv.contains('字段'), '键值表：不渲染表头';
 
 # 单行键值表（同样验证「单元素不展平」）
 my $kv1 = ui-kv-table((['描述', 'x'],));
@@ -160,13 +160,13 @@ is ui-width($col), ui-width($sample), '高亮后显示宽度不变（ANSI 不计
 # ---------- 树形连接符 ----------
 ui-set-rich(False);
 is ui-tree-branch(False), '|- ', '非富文本：树连接符 ASCII（非末项）';
-is ui-tree-branch(True),  '`- ', '非富文本：树连接符 ASCII（末项）';
-is ui-tree-child(False),  '|  ', '非富文本：树子前缀 ASCII';
+is ui-tree-branch(True), '`- ', '非富文本：树连接符 ASCII（末项）';
+is ui-tree-child(False), '|  ', '非富文本：树子前缀 ASCII';
 
 ui-set-rich(True);
 is ui-tree-branch(False), '├─ ', '富文本：树连接符 Unicode（非末项）';
-is ui-tree-branch(True),  '└─ ', '富文本：树连接符 Unicode（末项）';
-is ui-tree-child(False),  '│  ', '富文本：树子前缀 Unicode';
+is ui-tree-branch(True), '└─ ', '富文本：树连接符 Unicode（末项）';
+is ui-tree-child(False), '│  ', '富文本：树子前缀 Unicode';
 
 ui-set-rich(False);
 ok !ui-rich(), '最后复位，不泄漏给同进程后续断言';

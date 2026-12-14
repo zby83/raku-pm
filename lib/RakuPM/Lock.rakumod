@@ -175,7 +175,7 @@ method describe(--> Str) {
     for %e.keys.sort -> $name {
         my $e = %e{$name};
         $out ~= "  · {$e<name>} {$e<version>}" ~
-                ($e<digest> ?? "  digest={$e<digest>.substr(0,8)}" !! '') ~ "\n";
+                ($e<digest> ?? "  digest={$e<digest>.substr(0, 8)}" !! '') ~ "\n";
     }
     $out
 }

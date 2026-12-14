@@ -44,7 +44,7 @@ method url-for-alias(Str $spec --> Str) {
 
 has IO::Path $.config-file is required;   # repositories.json
 has IO::Path $.cache-root  is required;   # 索引缓存目录
-has Str      $.repo-root   = '.';         # 本地仓库根（$RAKUPM_REPO）
+has Str      $.repo-root = '.';         # 本地仓库根（$RAKUPM_REPO）
 has          @.entries;                   # 配置项：[{name,type,url|path}, ...]
 
 # ============ 载入 ============
@@ -194,7 +194,7 @@ method add(Str $spec, Str :$name = '' --> Str) {
              ~ "  目录即索引：往里放「含 META6.json 的子目录」就等于收录一个发行版";
     }
 
-    my $url  = self.url-for-alias($spec);
+    my $url = self.url-for-alias($spec);
     my $ename = $name.trim || self.name-for-url($url);
     if @!entries.first({ .<type> eq 'ecosystem' && .<url> eq $url }) {
         return "仓库 '$ename' 已在列表中";

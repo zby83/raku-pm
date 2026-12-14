@@ -36,9 +36,9 @@ sub resolver-for(@rows) {
 
 # A 要 Foo 0.0.25，B 要 Foo 0.0.24 —— 与 conflict-msg.t 同款骨架
 my @ab =
-    %( name => 'A',   version => '1.0', provides => ['A'],
+    %( name => 'A', version => '1.0', provides => ['A'],
        depends => { 'Foo' => '0.0.25' } ),
-    %( name => 'B',   version => '1.0', provides => ['B'],
+    %( name => 'B', version => '1.0', provides => ['B'],
        depends => { 'Foo' => '0.0.24' } ),
     %( name => 'Foo', version => '0.0.25', provides => ['Foo'], depends => {} ),
     %( name => 'Foo', version => '0.0.24', provides => ['Foo'], depends => {} ),

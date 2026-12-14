@@ -41,7 +41,7 @@ ok $ps1.contains('if ($env:RAKUPM_PREV_LIB)'), 'ps1：原值非空才追加';
 # 这是「前缀自洽」的另一半：RAKULIB 指向自己那份 site，CLI 也必须知道自己该动
 # 哪个前缀。缺了它，自定义前缀下命令装进 A、模块却从 B 找（已实测确认）。
 ok $bash.contains(q{'--target=C:/tgt'}), 'bash：显式传前缀（wrapper 属于哪个前缀就动哪个）';
-ok $bat.contains('"--target=C:/tgt"'),  'bat：显式传前缀';
+ok $bat.contains('"--target=C:/tgt"'), 'bat：显式传前缀';
 ok $ps1.contains(q{'--target=C:/tgt'}), 'ps1：显式传前缀';
 
 # 顺序不变式：raku-pm 的 site 必须仍在最前（否则「raku-pm 装的包优先于 zef 的」

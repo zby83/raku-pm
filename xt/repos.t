@@ -54,7 +54,7 @@ is RakuPM::Repositories.name-for-url('https://123.foo.example.com'),
 # 默认已是 4 个，这里加一个全新的 URL 索引（名字由文件名推出），不与默认里的 rea 重复。
 $r.add('https://example.com/my-eco.json');
 is $r.entries.elems, 5, 'add 后 5 个仓库（4 默认 + 1 新增）';
-is $r.entries[0]<name>, 'zef',  'add 不会把新仓库顶到最前';
+is $r.entries[0]<name>, 'zef', 'add 不会把新仓库顶到最前';
 is $r.entries[3]<name>, 'my-eco', '新仓库排在最后一个远程索引之后（rea 之后）';
 is $r.entries[*-1]<type>, 'local', 'local 始终在最后';
 
@@ -78,7 +78,7 @@ is $r2.remove('nope'), "未找到仓库 'nope'", '移除不存在的仓库有提
 my @repos = $r.build;
 is @repos.elems, 5, 'build 出 5 个仓库对象（4 默认 + 1 新增）';
 is @repos[0].^name, 'RakuPM::Repository::Ecosystem', '第一个是 Ecosystem';
-is @repos[*-1].^name, 'RakuPM::Repository::Local',   '最后一个是 Local';
+is @repos[*-1].^name, 'RakuPM::Repository::Local', '最后一个是 Local';
 
 # 16 多个索引的 id 互不相同（否则解析时无法区分来源）
 is @repos.map(*.id).unique.elems, 5, '各仓库 id 唯一';
@@ -99,7 +99,7 @@ my $c = RakuPM::Client.new(
 
 # 19 缓存文件名按仓库隔离（rea 与 cpan 同在 raw.githubusercontent.com 上）
 my $eco1 = RakuPM::Repository::Ecosystem.new(:name('rea'),
-               :index-url(RakuPM::Repositories.index-aliases<rea>),  :cache-root($cache));
+               :index-url(RakuPM::Repositories.index-aliases<rea>), :cache-root($cache));
 my $eco2 = RakuPM::Repository::Ecosystem.new(:name('cpan'),
                :index-url(RakuPM::Repositories.index-aliases<cpan>), :cache-root($cache));
 ok $eco1.id ne $eco2.id, '同主机上的两个索引 id 不同（缓存不会互相覆盖）';
@@ -116,8 +116,8 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
     temp %*ENV<RAKUPM_ECOSYSTEM> = Any;    # 让它走配置文件分支
     my $cfg = $tmp.add('repos-override.json');
     $cfg.spurt(to-json(%( version => 1, repos => [
-        %( name => 'zef',   type => 'ecosystem', url => 'https://360.zef.pm' ),
-        %( name => 'local', type => 'local',     path => '/some/old/path' ),
+        %( name => 'zef', type => 'ecosystem', url => 'https://360.zef.pm' ),
+        %( name => 'local', type => 'local', path => '/some/old/path' ),
     ]), :sorted-keys));
 
     my $r4 = RakuPM::Repositories.new(:config-file($cfg), :cache-root($cache),
@@ -144,7 +144,7 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
 {
     my $dir = $tmp.add('upd');
     $dir.mkdir;
-    my $idx  = $dir.add('fake-eco.json');
+    my $idx = $dir.add('fake-eco.json');
     # 注意：Raku 里 `my @x = ( %(a=>1) )` 会把 hash 展平成键值对（5 个元素），
     # 必须 push 才保留为单元素。
     my @rows;
@@ -158,10 +158,10 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
     # 二者都不经过 HTTP 层。
     my $url = $idx.absolute;
 
-    my $cfg-u  = $dir.add('repositories.json');
+    my $cfg-u = $dir.add('repositories.json');
     $cfg-u.spurt(to-json(%( version => 1, repos => [
         %( name => 'fake-eco', type => 'ecosystem', url => $url ),
-        %( name => 'local',    type => 'local',     path => '.' ),
+        %( name => 'local', type => 'local', path => '.' ),
     ]), :sorted-keys));
     my $cache-u = $dir.add('cache');
     my $ru = RakuPM::Repositories.new(:config-file($cfg-u), :cache-root($cache-u),
@@ -191,7 +191,7 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
 
     # 更新不存在的仓库 / 本地目录 → 明确报错
     dies-ok { $ru.update('no-such-eco') }, 'update 不存在的仓库报错';
-    dies-ok { $ru.update('local') },       'update 指向本地目录报错';
+    dies-ok { $ru.update('local') }, 'update 指向本地目录报错';
 }
 
 # ---------- file:// 索引 URL：URI 解出本地路径后走 IO::Path ----------

@@ -56,7 +56,7 @@ for (
     my $err  = ($proc.err.slurp(:close) // '') if $proc.err;
     my $ok   = $proc.exitcode == 0 && ($out // '') eq $path;
     ok $ok, "转义后能编译且值不变：{$path.raku}"
-          ~ ($ok ?? '' !! " (exit={$proc.exitcode} out={($out//'').raku} err={($err//'').lines[0] // ''})");
+          ~ ($ok ?? '' !! " (exit={$proc.exitcode} out={($out // '').raku} err={($err // '').lines[0] // ''})");
 }
 
 # ---------- 3. 回归对照：只转义 ' 不转义 \ 的旧实现会炸 ----------

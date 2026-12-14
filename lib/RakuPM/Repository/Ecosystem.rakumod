@@ -513,8 +513,8 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     # 【0.87.0】名字与版本来自**索引行**（发布者可控），要当路径分量用就必须净化：
     # 这里是下载/解压缓存 <cache>/dist/<仓库>/<名字>/<版本>/，发生在 store 之前，
     # 未净化时 `version: "../../../../evil"` 会让下载物落到缓存目录之外。
-    my $safe = path-component($name,     :what('发行版名'));
-    my $vseg = path-component($version,  :what('版本号'));
+    my $safe = path-component($name, :what('发行版名'));
+    my $vseg = path-component($version, :what('版本号'));
     # 缓存目录按【仓库名】隔离：同一个发行版+版本可能同时存在于多个索引
     # （zef 和 rea 里都有 File::Temp 0.0.12），不隔离会互相命中对方的解压结果。
     my $dist-dir = $!cache-root.add('dist').add($!name).add($safe);

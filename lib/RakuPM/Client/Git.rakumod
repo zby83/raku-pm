@@ -115,7 +115,7 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
     self!assert-lock-exists($opts.locked);
 
     # 递归解析依赖：与仓库安装同一套 Resolver，各索引候选合并后取满足约束的最高版本
-    my @deps  = self.resolve-deps-of($dist, :pins($opts.pins));
+    my @deps = self.resolve-deps-of($dist, :pins($opts.pins));
     # --deps-only：只装依赖、不装目标包。目标包由调用方拼在最后，剥掉即可；
     # 同时不再标 explicit —— 本次没有「用户点名要的」包，全是被拉进来的依赖，
     # autoremove 靠 explicit/dependency 之分才能回收它们。
@@ -385,7 +385,7 @@ method !fetch-source(Str $spec, Str :$to = '.', Str :$version = '',
     # 【0.87.0】名字/版本来自索引行或 META6.json（发布者可控），要当路径分量用
     # 必须净化 —— 否则 `fetch --to=<目录>` 会把源码树写到该目录之外。
     my $safe = path-component(%got<name>, :what('发行版名'));
-    my $vseg = path-component($ver,       :what('版本号'));
+    my $vseg = path-component($ver, :what('版本号'));
 
     # 生态仓库会在这一步下载 tar 包并解包（带缓存，重复取不重复下载）
     my $src = self!source-dir-for($dist);

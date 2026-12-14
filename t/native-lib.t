@@ -10,15 +10,15 @@ plan 50;
 # 不必真的去开三台机器。
 
 # ===== 系统识别 =====
-is RakuPM::NativeLib.new(:os<win32>).os-key,  'win32',  '强制 win32';
+is RakuPM::NativeLib.new(:os<win32>).os-key, 'win32', '强制 win32';
 is RakuPM::NativeLib.new(:os<darwin>).os-key, 'darwin', '强制 darwin';
-is RakuPM::NativeLib.new(:os<linux>).os-key,  'linux',  '强制 linux';
+is RakuPM::NativeLib.new(:os<linux>).os-key, 'linux', '强制 linux';
 ok RakuPM::NativeLib.new.os-key eq 'win32' | 'darwin' | 'linux',
    '不指定时自动探测出三者之一';
 
-is RakuPM::NativeLib.new(:os<win32>).os-label,  'Windows',    'os-label：Windows';
-is RakuPM::NativeLib.new(:os<darwin>).os-label, 'macOS',      'os-label：macOS';
-is RakuPM::NativeLib.new(:os<linux>).os-label,  'Linux/Unix', 'os-label：Linux/Unix';
+is RakuPM::NativeLib.new(:os<win32>).os-label, 'Windows', 'os-label：Windows';
+is RakuPM::NativeLib.new(:os<darwin>).os-label, 'macOS', 'os-label：macOS';
+is RakuPM::NativeLib.new(:os<linux>).os-label, 'Linux/Unix', 'os-label：Linux/Unix';
 
 # ===== 文件名解析：同一个逻辑名在三套系统上是三个文件 =====
 my $w = RakuPM::NativeLib.new(:os<win32>);
@@ -46,11 +46,11 @@ is $l.candidates('myweirdlib'), ('libmyweirdlib.so', 'myweirdlib.so'),
    '未知库 Linux：优先带 lib 前缀';
 
 # 已经写了扩展名的不再加前缀后缀
-is $l.candidates('libfoo.so.7'),  ('libfoo.so.7',),  '带 .so.N 的原样返回';
-is $w.candidates('Foo.Bar.dll'),  ('Foo.Bar.dll',),  '带 .dll 的原样返回';
+is $l.candidates('libfoo.so.7'), ('libfoo.so.7',), '带 .so.N 的原样返回';
+is $w.candidates('Foo.Bar.dll'), ('Foo.Bar.dll',), '带 .dll 的原样返回';
 
 # 空输入与纯空白
-is $w.candidates('').elems,   0, '空字符串没有候选';
+is $w.candidates('').elems, 0, '空字符串没有候选';
 is $w.candidates('   ').elems, 0, '纯空白没有候选';
 
 # ===== Linux 发行版族（决定给 apt 还是 dnf 还是 pacman）=====
@@ -58,7 +58,7 @@ is RakuPM::NativeLib.new(:os<linux>, :distro<ubuntu>).package-key, 'debian',
    'Ubuntu → debian 族（apt）';
 is RakuPM::NativeLib.new(:os<linux>, :distro<fedora>).package-key, 'rhel',
    'Fedora → rhel 族（dnf）';
-is RakuPM::NativeLib.new(:os<linux>, :distro<arch>).package-key,   'arch',
+is RakuPM::NativeLib.new(:os<linux>, :distro<arch>).package-key, 'arch',
    'Arch → arch 族（pacman）';
 is RakuPM::NativeLib.new(:os<linux>, :distro<alpine>).package-key, 'alpine',
    'Alpine → alpine 族（apk）';
@@ -79,7 +79,7 @@ ok $vague.contains('apt') && $vague.contains('dnf') && $vague.contains('pacman')
 nok $vague.contains('vcpkg'), '且不会误给 Windows 的安装命令';
 
 ok $w.install-hint('sqlite3').contains('vcpkg'), 'Windows 提示 vcpkg/choco';
-ok $d.install-hint('sqlite3').contains('brew'),  'macOS 提示 brew';
+ok $d.install-hint('sqlite3').contains('brew'), 'macOS 提示 brew';
 ok RakuPM::NativeLib.new(:os<linux>, :distro<ubuntu>)
      .install-hint('sqlite3').contains('apt'),
    'Ubuntu 提示 apt';
@@ -126,7 +126,7 @@ is $probe.find('definitely-not-here-xyz'), IO::Path,
 # ===== check 批量接口 =====
 my @res = $probe.check(('fakeprobe123', 'definitely-not-here-xyz'));
 is @res.elems, 2, 'check 返回每项一个结果';
-is @res[0]<found>, True,  'check：存在的库 found=True';
+is @res[0]<found>, True, 'check：存在的库 found=True';
 is @res[1]<found>, False, 'check：缺失的库 found=False';
 ok @res[1]<hint>.chars > 0, 'check：缺失的库带安装提示';
 

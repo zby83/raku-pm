@@ -94,11 +94,11 @@ sub native-md5(--> Mu) {
 sub native-md5-available(--> Bool) is export { native-md5().defined }
 
 # RFC 1321 的 64 个移位位数（原生 int，去装箱）
-my int @S = flat (7,12,17,22) xx 4, (5, 9,14,20) xx 4,
-                 (4,11,16,23) xx 4, (6,10,15,21) xx 4;
+my int @S = flat (7, 12, 17, 22) xx 4, (5, 9, 14, 20) xx 4,
+                 (4, 11, 16, 23) xx 4, (6, 10, 15, 21) xx 4;
 
 # 64 个常量：floor(2^32 × |sin(i+1)|)
-my int @K = (0..63).map(-> $i { (2**32 * abs(sin($i + 1))).floor +& 0xFFFFFFFF }).Array;
+my int @K = (0..63).map(-> $i { (2 ** 32 * abs(sin($i + 1))).floor +& 0xFFFFFFFF }).Array;
 
 sub rol(uint32 $x, int $n --> uint32) {
     ((($x +< $n) +& 0xFFFFFFFF) +| ($x +> (32 - $n))) +& 0xFFFFFFFF
@@ -143,7 +143,7 @@ multi md5-hex(Blob $data --> Str) is export {
         my int $k = 0;
         while $k < 16 {
             my int $p = $off + 4 * $k;
-            @M[$k] = $buf[$p]          +| ($buf[$p + 1] +< 8)
+            @M[$k] = $buf[$p] +| ($buf[$p + 1] +< 8)
                    +| ($buf[$p + 2] +< 16) +| ($buf[$p + 3] +< 24);
             ++$k;
         }

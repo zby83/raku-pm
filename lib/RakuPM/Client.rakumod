@@ -80,7 +80,7 @@ our sub normalize-path(Str $p --> IO::Path) {
 submethod TWEAK(:$repo-root) {
     # 修正 Git Bash / MSYS 路径
     $!target = normalize-path($!target.Str);
-    my $rr     = normalize-path(($repo-root // '.').Str);
+    my $rr = normalize-path(($repo-root // '.').Str);
 
     # 仓库是【数组】：可同时挂多个生态索引（zef / rea / cpan…）+ 本地目录。
     # 来源优先级：repositories.json > RAKUPM_ECOSYSTEM（可逗号分隔多个）> 默认 zef。
@@ -103,7 +103,7 @@ submethod TWEAK(:$repo-root) {
     $!store-root //= $!target.add('store');
     $!lock-path  //= $!target.add('raku-pm.lock');
 
-    $!store     = RakuPM::Store.new(:root($!store-root));
+    $!store = RakuPM::Store.new(:root($!store-root));
 
     # promote-bin 未显式指定 → 按前缀自动决定（默认前缀才写全局 site/bin）。
     # 必须放在构造 Installer 之前：Installer 只认这个布尔值。
@@ -162,7 +162,7 @@ method with-write-lock(&block, Str :$what = '写操作',
     return &block() if RakuPM::FileLock.should-bypass($lock-path);
 
     $timeout //= (%*ENV<RAKUPM_LOCK_TIMEOUT> // 600).Int;
-    $lock  = RakuPM::FileLock.new(:path($lock-path));
+    $lock = RakuPM::FileLock.new(:path($lock-path));
     $lock.acquire(:$what, :$timeout);   # 持锁期间由 FileLock 给子进程下凭证
 
     &block()
@@ -516,7 +516,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             %build = self!build-phase($dist, $source, %build-guard, $opts);
             if $readmit {
                 my $digest = $!store.put($dist, $source, build => %build);
-                say "==> 重新入库完成：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
+                say "==> 重新入库完成：{$dist.name} {$dist.version} ({$digest.substr(0, 8)})";
             }
             else {
                 say "==> 已在存储中：{$dist.name} {$dist.version}"
@@ -538,7 +538,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
             %build = self!build-phase($dist, $source, %build-guard, $opts);
 
             my $digest = $!store.put($dist, $source, build => %build);
-            say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0,8)})";
+            say "==> 存入存储：{$dist.name} {$dist.version} ({$digest.substr(0, 8)})";
 
             # 运行时 native 库（`is native('...')`）缺失即放弃安装：这些库名
             # 不在 META6 的 :from<native> 里，静态检查看不到，只能等测试阶段
@@ -616,7 +616,7 @@ method is-installed(RakuPM::Distribution $dist,
     for @$chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         for $repo.installed -> $d {
-            my $n = $d.meta<name>  // '';
+            my $n = $d.meta<name> // '';
             my $v = $d.meta<version> // $d.meta<ver> // '';
             return True if $n eq $dist.name && $v eq $dist.version;
         }

@@ -50,7 +50,7 @@ sub mk-dist(Str $name, Str :$readme = '', Str :$readme-en = '', Str :$guide = ''
     my %r = RakuPM::Author.bump($d);
 
     is %r<from>, '0.1.0', '① 返回旧版本';
-    is %r<to>,   '0.1.1', '① 返回新版本（默认 patch）';
+    is %r<to>, '0.1.1', '① 返回新版本（默认 patch）';
 
     ok $d.add('META6.json').slurp.contains('"0.1.1"'),
        '① META6.json 版本已递增';

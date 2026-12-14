@@ -55,7 +55,7 @@ git('init');
 # 设本地身份，避免 WSL/CI 等"裸 git 环境"里没配全局 user.email 导致 commit 失败。
 # （不污染全局配置；只写进这个临时仓库的 .git/config。）
 git('config', 'user.email', 'test@example.com');
-git('config', 'user.name',  'raku-pm-test');
+git('config', 'user.name', 'raku-pm-test');
 git('add', '-A');
 my $commit = git('commit', '-m', 'init');
 unless $commit.exitcode == 0 {

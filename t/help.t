@@ -36,13 +36,13 @@ is help-summary(), $s, 'summary：幂等（两次字节一致）';
 # 但删命令是破坏性的。折中是两层导航：① 索引里给这两个组一句注记（这组要不要看）；
 # ② `raku-pm help <组名>` 给分组总览。这里守住「注记与入口确实在」。
 ok $s.contains('只装别人包不需要'), 'summary：作者侧有「这组要不要看」的注记';
-ok $s.contains('help <组名>'),     'summary：给出分组总览的入口提示';
+ok $s.contains('help <组名>'), 'summary：给出分组总览的入口提示';
 
 # ---- help-group：分组总览（`raku-pm help author`）----
 my $ga = help-group('author');
 ok $ga.chars > 0, 'help-group：author 有内容';
 ok $ga.contains('作者侧'), 'help-group：标题用中文组名';
-ok $ga.contains('发布'),   'help-group：说清这组是发布/打包用的';
+ok $ga.contains('发布'), 'help-group：说清这组是发布/打包用的';
 
 # 完备性：组内每个命令都出现在总览里（组内命令从 CliSpec 现取，漏一个即红）
 my @author-cmds = cmd-flags().keys.grep({ command-group($_) eq 'author' }).sort;
@@ -59,13 +59,13 @@ ok help-command('install').chars > 0, 'help-command：install 有内容';
 ok help-command('install').contains('install'), 'help-command：install 详情含命令名';
 ok help-command('install').lines.elems > 3, 'help-command：install 是详细用法（多行）';
 is help-command('rdep'), help-command('rdepends'), 'help-command：别名 rdep 归一到 rdepends';
-is help-command('i'),    help-command('install'),  'help-command：别名 i 归一到 install';
+is help-command('i'), help-command('install'), 'help-command：别名 i 归一到 install';
 is help-command('nope'), '', 'help-command：未知命令返回空';
 
 # ---- known-command ----
 ok known-command('install'), 'known-command：认得 install';
-ok known-command('rdep'),    'known-command：认得别名 rdep';
-nok known-command('nope'),   'known-command：不认得 nope';
+ok known-command('rdep'), 'known-command：认得别名 rdep';
+nok known-command('nope'), 'known-command：不认得 nope';
 
 # ---- help-all：完整手册 ----
 my $all = help-all();

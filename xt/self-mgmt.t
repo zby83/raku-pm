@@ -102,8 +102,8 @@ sub run-self($args, $target --> Proc) {
 
     my $proc = run-self(['self-remove', '--dry'], $tmp);
     is $proc.exitcode, 0, 'self-remove --dry（已种入文件）退出码 0';
-    ok $wrap.e,  'self-remove --dry：wrapper 未被删除';
-    ok $snap.e,  'self-remove --dry：store 快照未被删除';
+    ok $wrap.e, 'self-remove --dry：wrapper 未被删除';
+    ok $snap.e, 'self-remove --dry：store 快照未被删除';
     ok $proc.out.slurp(:close).contains('未实际删除'),
         'self-remove --dry：输出含 dry-run 提示';
 }
@@ -114,14 +114,14 @@ sub run-self($args, $target --> Proc) {
     $tmp.mkdir;
     my $bin-dir = $tmp.add('bin');  $bin-dir.mkdir;
     my $wrap    = $bin-dir.add('raku-pm');  $wrap.spurt('# wrapper');
-    my $wrap-bat= $bin-dir.add('raku-pm.bat'); $wrap-bat.spurt('@echo');
+    my $wrap-bat = $bin-dir.add('raku-pm.bat'); $wrap-bat.spurt('@echo');
     my $snap    = $tmp.add('store').add('RakuPM').add('0.0.1');
     $snap.mkdir;  $snap.add('x.txt').spurt('hi');
 
     my $proc = run-self(['self-remove'], $tmp);
     is $proc.exitcode, 0, 'self-remove（真实）退出码 0';
-    ok !$wrap.e,    'self-remove：wrapper raku-pm 已删除';
-    ok !$wrap-bat.e,'self-remove：wrapper raku-pm.bat 已删除';
+    ok !$wrap.e, 'self-remove：wrapper raku-pm 已删除';
+    ok !$wrap-bat.e, 'self-remove：wrapper raku-pm.bat 已删除';
     ok !$snap.e && !$snap.parent.d, 'self-remove：store/RakuPM 快照已删除';
     my $out = $proc.out.slurp(:close);
     ok $out.contains('删除 wrapper'), 'self-remove：输出含"删除 wrapper"';

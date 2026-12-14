@@ -28,13 +28,13 @@ is %la<test-starts-with> // '', '12-context',
 my @needles = %la<contains> ~~ Array ?? %la<contains>.list !! ();
 ok @needles.elems >= 2, 'Log::Async 规则含失败特征子串列表';
 ok @needles.grep(*.Str.contains('Log\\Async.rakumod')), '含 Windows 反斜杠形态';
-ok @needles.grep(*.Str.contains('Log/Async.rakumod')),  '含正斜杠形态';
+ok @needles.grep(*.Str.contains('Log/Async.rakumod')), '含正斜杠形态';
 
 # 字段契约：每条规则必须带 name 与 contains（否则不会真正匹配，纯噪声）
 for @rules -> %r {
-    ok (%r<name> // '').chars, "规则 {(%r<name>//'?').Str} 有 name";
+    ok (%r<name> // '').chars, "规则 {(%r<name> // '?').Str} 有 name";
     my @c = %r<contains> ~~ Array ?? %r<contains>.list !! ();
-    ok @c.elems > 0, "规则 {(%r<name>//'?').Str} 有 contains 子串列表";
+    ok @c.elems > 0, "规则 {(%r<name> // '?').Str} 有 contains 子串列表";
 }
 
 done-testing;

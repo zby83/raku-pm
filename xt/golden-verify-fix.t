@@ -52,7 +52,7 @@ sub mk-pkg(Str $ver --> IO::Path) {
 }
 mk-pkg('1.0');
 
-my $client  = RakuPM::Client.new(
+my $client = RakuPM::Client.new(
     :target($target),
     :repos([ RakuPM::Repository::Local.new(:root($repo-root)) ]),
 );

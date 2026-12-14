@@ -57,9 +57,9 @@ sub mk-src($name, $ver) {
     }, :sorted-keys));
     $s
 }
-$client.install-from-dir(mk-src('Dual', '0.9.2'),  :no-test);
+$client.install-from-dir(mk-src('Dual', '0.9.2'), :no-test);
 $client.install-from-dir(mk-src('Dual', '0.13.0'), :no-test);
-$client.install-from-dir(mk-src('Lone', '1.2.3'),  :no-test);
+$client.install-from-dir(mk-src('Lone', '1.2.3'), :no-test);
 
 sub cli(@args) {
     my %env = %( %*ENV,
@@ -71,7 +71,7 @@ sub cli(@args) {
 
 # ---------- installed 规格：:ver 精确约束 ----------
 {
-    my $p  = cli(('installed', 'Dual:ver<0.9.2>'));
+    my $p = cli(('installed', 'Dual:ver<0.9.2>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed :ver：退出码 0';
     ok  $out.contains('已安装（raku-pm）：Dual'), 'installed :ver：命中 Dual';
@@ -80,12 +80,12 @@ sub cli(@args) {
         'installed :ver：0.9.2 满足约束被列出';
     # 用 'Dual 0.13.0'（版本行）而不是裸 '0.13.0'：账本的「源：」路径里
     # 有 Dual-0.13.0-src（最后安装版本的源码目录），裸串会误中
-    nok $out.contains('Dual 0.13.0'),             'installed :ver：0.13.0 不满足被筛掉';
+    nok $out.contains('Dual 0.13.0'), 'installed :ver：0.13.0 不满足被筛掉';
 }
 
 # ---------- installed 规格：@ 简写等价 ----------
 {
-    my $p  = cli(('installed', 'Dual@0.9.2'));
+    my $p = cli(('installed', 'Dual@0.9.2'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed @ 简写：退出码 0';
     ok  $out.contains('Dual') && $out.contains('0.9.2'),
@@ -95,7 +95,7 @@ sub cli(@args) {
 
 # ---------- installed 规格：不带版本 = 不筛选（旧行为） ----------
 {
-    my $p  = cli(('installed', 'Dual'));
+    my $p = cli(('installed', 'Dual'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed 不带版本：退出码 0';
     ok $out.contains('Dual') && $out.contains('0.9.2'),
@@ -106,17 +106,17 @@ sub cli(@args) {
 
 # ---------- installed 规格：约束无满足版本 → 明确提示 ----------
 {
-    my $p  = cli(('installed', 'Dual:ver<9.9>'));
+    my $p = cli(('installed', 'Dual:ver<9.9>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed 约束未命中：退出码 0（查询命令不报错）';
-    ok $out.contains('未安装'),             'installed 约束未命中：明确提示';
+    ok $out.contains('未安装'), 'installed 约束未命中：明确提示';
     ok $out.contains('没有满足约束的版本'), 'installed 约束未命中：提示带原因';
-    ok $out.contains('installed Dual'),     'installed 约束未命中：建议不带约束再看';
+    ok $out.contains('installed Dual'), 'installed 约束未命中：建议不带约束再看';
 }
 
 # ---------- installed 规格：auth 筛选 ----------
 {
-    my $p  = cli(('installed', 'Dual:auth<demo>'));
+    my $p = cli(('installed', 'Dual:auth<demo>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed auth 匹配：退出码 0';
     ok $out.contains('Dual') && $out.contains('0.9.2'),
@@ -125,7 +125,7 @@ sub cli(@args) {
         'installed auth 匹配：0.13.0 在列';
 }
 {
-    my $p  = cli(('installed', 'Dual:auth<nobody>'));
+    my $p = cli(('installed', 'Dual:auth<nobody>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'installed auth 不匹配：退出码 0';
     ok $out.contains('未安装'), 'installed auth 不匹配：按未安装提示';
@@ -133,7 +133,7 @@ sub cli(@args) {
 
 # ---------- store 规格 ----------
 {
-    my $p  = cli(('store', 'Dual:ver<0.9.2>'));
+    my $p = cli(('store', 'Dual:ver<0.9.2>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'store :ver：退出码 0';
     ok  $out.contains('Dual 0.9.2'), 'store :ver：0.9.2 缓存在列';
@@ -142,14 +142,14 @@ sub cli(@args) {
     nok $out.contains('0.13.0'), 'store :ver：0.13.0 被筛掉';
 }
 {
-    my $p  = cli(('store', 'Dual@0.13.0'));
+    my $p = cli(('store', 'Dual@0.13.0'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'store @ 简写：退出码 0';
     ok  $out.contains('Dual 0.13.0'), 'store @ 简写：0.13.0 在列';
-    nok $out.contains('0.9.2'),       'store @ 简写：0.9.2 被筛掉';
+    nok $out.contains('0.9.2'), 'store @ 简写：0.9.2 被筛掉';
 }
 {
-    my $p  = cli(('store', 'Dual:ver<9.9>'));
+    my $p = cli(('store', 'Dual:ver<9.9>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'store 约束未命中：退出码 0';
     ok $out.contains('没有版本满足约束 9.9'),
@@ -158,19 +158,19 @@ sub cli(@args) {
 
 # ---------- version 规格 ----------
 {
-    my $p  = cli(('version', 'Dual:ver<0.9.2>'));
+    my $p = cli(('version', 'Dual:ver<0.9.2>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'version :ver：退出码 0';
     ok  $out.contains('Dual 的已安装版本'), 'version :ver：标题';
-    ok  $out.contains('0.9.2'),             'version :ver：满足约束的 0.9.2 在列';
-    nok $out.contains('0.13.0'),            'version :ver：0.13.0 被筛掉';
+    ok  $out.contains('0.9.2'), 'version :ver：满足约束的 0.9.2 在列';
+    nok $out.contains('0.13.0'), 'version :ver：0.13.0 被筛掉';
 }
 {
-    my $p  = cli(('version', 'Dual:ver<9.9>'));
+    my $p = cli(('version', 'Dual:ver<9.9>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'version 约束未命中：退出码 0';
     ok $out.contains('没有已安装的版本满足约束'), 'version 约束未命中：提示';
-    ok $out.contains('version Dual'),              'version 约束未命中：建议不带约束再看';
+    ok $out.contains('version Dual'), 'version 约束未命中：建议不带约束再看';
 }
 
 # ---------- fetch 规格 ----------
@@ -181,8 +181,8 @@ sub cli(@args) {
     is $p.exitcode, 0, 'fetch @ 精确：退出码 0';
     ok $out.contains('已取到源码：Lone 1.2.3'), 'fetch @ 精确：按约束取到 1.2.3';
     my $dest = $to.add('Lone');
-    ok $dest.add('META6.json').e,               'fetch @ 精确：META6.json 落盘';
-    ok $dest.add('lib').add('Lone.rakumod').e,  'fetch @ 精确：lib 源码落盘';
+    ok $dest.add('META6.json').e, 'fetch @ 精确：META6.json 落盘';
+    ok $dest.add('lib').add('Lone.rakumod').e, 'fetch @ 精确：lib 源码落盘';
 }
 {
     # at-least 约束（zef 的 + 后缀）：1.0+ → 满足约束的最高版 1.2.3
@@ -203,47 +203,47 @@ sub cli(@args) {
 
 # ---------- search 规格 ----------
 {
-    my $p  = cli(('search', 'Dual:ver<0.9.2>'));
+    my $p = cli(('search', 'Dual:ver<0.9.2>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'search :ver：退出码 0';
     ok  $out.contains('匹配到 1 个发行版'), 'search :ver：只命中 1 个';
-    ok  $out.contains('版本约束 0.9.2'),    'search :ver：提示行带约束';
-    ok  $out.contains('Dual 0.9.2'),        'search :ver：0.9.2 被搜出（最高版不满足也命中低版）';
-    nok $out.contains('0.13.0'),            'search :ver：0.13.0 不满足被筛掉';
+    ok  $out.contains('版本约束 0.9.2'), 'search :ver：提示行带约束';
+    ok  $out.contains('Dual 0.9.2'), 'search :ver：0.9.2 被搜出（最高版不满足也命中低版）';
+    nok $out.contains('0.13.0'), 'search :ver：0.13.0 不满足被筛掉';
 }
 {
-    my $p  = cli(('search', 'Dual:auth<demo>'));
+    my $p = cli(('search', 'Dual:auth<demo>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'search auth 匹配：退出码 0';
-    ok  $out.contains('auth demo'),   'search auth 匹配：提示行带 auth';
+    ok  $out.contains('auth demo'), 'search auth 匹配：提示行带 auth';
     ok  $out.contains('Dual 0.13.0'), 'search auth 匹配：无版本约束时取最高版';
 }
 {
     # 设计内行为（Reporter 注释有说明）：auth 筛选只作用于仓库行 ——
     # %installed 是「名字 => 版本列表」，没有 auth 信息，已装的包仍以
     # [已装] 出现；仓库行则被 auth 筛掉
-    my $p  = cli(('search', 'Dual:auth<nobody>'));
+    my $p = cli(('search', 'Dual:auth<nobody>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'search auth 不匹配：退出码 0';
     ok  $out.contains('auth nobody'), 'search auth 不匹配：提示行带 auth';
-    ok  $out.contains('[已装]'),      'search auth 不匹配：已装侧不受 auth 筛（设计内）';
-    nok $out.contains('[local]'),     'search auth 不匹配：仓库行被 auth 筛掉';
+    ok  $out.contains('[已装]'), 'search auth 不匹配：已装侧不受 auth 筛（设计内）';
+    nok $out.contains('[local]'), 'search auth 不匹配：仓库行被 auth 筛掉';
 }
 {
-    my $p  = cli(('search', 'Dual:ver<9.9>'));
+    my $p = cli(('search', 'Dual:ver<9.9>'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'search 约束未命中：退出码 0';
     ok $out.contains('未找到匹配'), 'search 约束未命中：明确提示';
 }
 {
     # ver 不是合法约束（bar）→ 整串当关键词，别让坏约束把版本全筛没
-    my $p  = cli(('search', 'foo@bar'));
+    my $p = cli(('search', 'foo@bar'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'search 非法约束：退出码 0';
     ok $out.contains("未找到匹配 'foo@bar'"), 'search 非法约束：整串当关键词回退';
 }
 {
-    my $p  = cli(('search', 'Lone'));
+    my $p = cli(('search', 'Lone'));
     my $out = $p.out.slurp(:close);
     is $p.exitcode, 0, 'search 不带版本：退出码 0';
     ok $out.contains('Lone 1.2.3'), 'search 不带版本：旧行为不变';

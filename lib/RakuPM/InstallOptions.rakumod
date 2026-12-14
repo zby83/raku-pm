@@ -44,7 +44,7 @@ has Bool $.deps-only          = False;   # --deps-only：只装目标包的依�
 # mark-explicit：本次链的目标包是否标成「用户点名要的」（explicit）。
 #   依赖子链（构建/测试依赖、git 依赖）必须传 False —— 它们是「为了别人才装的」，
 #   标成 explicit 会导致卸掉目标包之后它们永远回收不掉（autoremove 的判据）。
-has Bool $.mark-explicit      = True;
+has Bool $.mark-explicit = True;
 
 # ---- Issue 9 新增：跨 install / uninstall / reinstall 的零散策略收敛 ----
 # pins：--pin 钉版表（模块名 => 版本约束）。install 链解析依赖时按它把对应模块
