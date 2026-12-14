@@ -408,7 +408,8 @@ our sub run-cli(*@args, *%early) is export {
         my $path = (@positional[0] // '.').IO;
         my $r = (require RakuPM::Lint).lint($path,
             :baseline(?%opts<baseline>),
-            :write-baseline(?%opts<write-baseline>));
+            :write-baseline(?%opts<write-baseline>),
+            :staged(?%opts<staged>));
         exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 

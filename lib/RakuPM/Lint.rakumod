@@ -324,17 +324,19 @@ my sub rule-prefer-bind(Src:D $src --> List) {
 # 别再内联一份 —— ghost-provides.t 的静态守卫盯着呢）；测试/脚本扩展名是
 # 另一回事，单独列。
 # ---------------------------------------------------------------------------
+my @SOURCE-EXTS = (|RakuPM::Distribution.module-extensions, |<.raku .rakutest .t>);
+
+my sub source-file(IO::Path:D $e --> Bool) {
+    so @SOURCE-EXTS.first({ $e.basename.ends-with($_) })
+}
+
 my sub discover(IO::Path:D $dir --> List) {
-    my @exts = (|RakuPM::Distribution.module-extensions, |<.raku .rakutest .t>);
     my @out;
-    my sub want(IO::Path:D $e --> Bool) {
-        so @exts.first({ $e.basename.ends-with($_) })
-    }
     my sub walk(IO::Path:D $d) {
         for $d.dir -> $e {
             next if $e.basename.starts-with('.');    # .git / .precomp / 隐藏项
             if $e.d { walk($e) }
-            elsif $e.f && want($e) { @out.push: $e }
+            elsif $e.f && source-file($e) { @out.push: $e }
         }
     }
     for <lib bin t tools xt> -> $name {
@@ -343,7 +345,38 @@ my sub discover(IO::Path:D $dir --> List) {
     }
     for $dir.dir -> $e {                            # 根目录散落的源码
         next unless $e.f && !$e.basename.starts-with('.');
-        @out.push: $e if want($e);
+        @out.push: $e if source-file($e);
+    }
+    @out.sort(*.absolute.Str).List
+}
+
+# ---------------------------------------------------------------------------
+# git 暂存区（--staged 模式，预提交钩子用）。需要 git 在 PATH；
+# core.quotepath=false：否则中文文件名会被 git 转义成 "\346..." 引号路径，
+# 按路径找文件会扑空（静默漏查 = 假绿，必须关掉）。
+# ---------------------------------------------------------------------------
+my sub git-toplevel(IO::Path:D $dir --> IO::Path) {
+    my $p = try { run('git', '-C', $dir.Str, 'rev-parse', '--show-toplevel',
+                      :out, :err) };
+    die "git 不可用或 {$dir} 不在 git 仓库里（--staged 需要 git）"
+      unless $p.defined && $p ~~ Proc;
+    my $top = $p.out.slurp(:close).trim;
+    die "git rev-parse --show-toplevel 失败：{$p.err.slurp(:close).lines.head // '未知错误'}"
+      unless $p.exitcode == 0 && $top.chars;
+    $top.IO
+}
+
+my sub staged-files(IO::Path:D $dir --> List) {
+    my $p = try { run('git', '-C', $dir.Str, '-c', 'core.quotepath=false',
+                      'diff', '--cached', '--name-only', :out, :err) };
+    die "git 不可用（--staged 需要 git）" unless $p.defined && $p ~~ Proc;
+    die "git diff --cached 失败：{$p.err.slurp(:close).lines.head // '未知错误'}"
+      unless $p.exitcode == 0;
+    my @out;
+    for $p.out.slurp(:close).lines -> $rel {
+        next unless $rel.chars;
+        my $f = $dir.add($rel);
+        @out.push: $f if $f.f && source-file($f);   # 已删除的暂存项 .f=False 自动跳过
     }
     @out.sort(*.absolute.Str).List
 }
@@ -464,18 +497,37 @@ my sub split-baseline(@findings, %counts --> Hash) {
 }
 
 # ---------------------------------------------------------------------------
-# 主入口：发现文件 → 波次并行起子进程（每文件一个干净进程）→ 汇总报告。
-# 返回 %(ok, findings, files, baselined, baseline-written)；$:quiet 供测试静默。
+# 主入口。返回 %(ok, findings, files, baselined, baseline-written)；$:quiet 供测试静默。
 #   :baseline        对照基线只报新增（文件不存在会 die 并提示怎么生成）
 #   :write-baseline  把当前建议写入基线文件；ok 只看有无 parse-error
+#   :staged          只查 git 暂存区源文件（预提交钩子用）：范围收敛到仓库根 +
+#                    暂存文件，自动识别基线；门禁 ok 与 preflight --lint 同款
+#                    （有基线拦新增，无基线只拦 parse-error）。不可与
+#                    :write-baseline 同用（会把非暂存存量挤出基线）。
 # ---------------------------------------------------------------------------
 method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
-            Bool :$baseline = False, Bool :$write-baseline = False --> Hash) {
+            Bool :$baseline = False, Bool :$write-baseline = False,
+            Bool :$staged = False --> Hash) {
     my $dir = ($root // '.').IO.absolute.IO;
     die "目录不存在：{$dir}" unless $dir.e && $dir.d;
+    die "--staged 与 --write-baseline 不能同用：只按暂存文件写基线，\n"
+      ~ "  会把其余存量从基线里丢掉（重录基线请去掉 --staged）。"
+      if $staged && $write-baseline;
     $jobs = 8 unless $jobs > 0;          # 防御：batch(0) 会崩（调用方传错时兜底）
 
-    my @files = discover($dir);
+    # 局部副本：命名参数不可变（可选参数也不许 is rw），staged 模式要按仓库根
+    # 的基线文件存在性把它打开。
+    my Bool $use-baseline = $baseline;
+    my @files;
+    if $staged {
+        # 仓库根决定基线与相对路径（在子目录里跑也一致）
+        $dir = git-toplevel($dir);
+        @files = staged-files($dir);
+        $use-baseline = True if $dir.add(BASELINE-FILE).f;   # 自动识别基线
+    }
+    else {
+        @files = discover($dir);
+    }
     my @pre = $SOURCE-DIR.add('RakuPM/Lint.rakumod').e ?? ('-I' ~ $SOURCE-DIR.Str) !! ();
     my $exec = $*EXECUTABLE.Str;
 
@@ -534,7 +586,7 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
             :enc('utf8'));
         $written = @entries.elems;
     }
-    elsif $baseline {
+    elsif $use-baseline {
         die "基线文件不存在：{$bl-path}\n"
           ~ "  先跑 `raku-pm lint --write-baseline` 记录现状。"
           unless $bl-path.f;
@@ -545,9 +597,11 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
     }
 
     unless $quiet {
-        # 注意：插值里别用连字符变量名（{$bl-note} 会被解析成 $bl - note）
-        my $bl_note = $baseline ?? "；基线豁免 {$exempt} 条" !! '';
-        say "==> 源码 lint：{$dir}（扫描 {@files.elems} 个文件、成功解析 {$parsed} 个{$bl_note}）";
+        # 命名参数不可变 → 全程读局部副本 $use-baseline；插值变量名必须与声明
+        # 完全一致（当时把 $bl-note 写成 $bl_note 报「未声明」，与连字符无关）。
+        my $bl_note = $use-baseline ?? "；基线豁免 {$exempt} 条" !! '';
+        my $staged_note := $staged ?? '；范围=git 暂存区' !! '';
+        say "==> 源码 lint：{$dir}（扫描 {@files.elems} 个文件、成功解析 {$parsed} 个{$staged_note}{$bl_note}）";
         for @findings -> $f {
             say "  [{$f<rule>}] {$f<file>}:{$f<line>}:{$f<col>} {$f<msg>}";
         }
@@ -562,19 +616,30 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
         else {
             my %by = @findings.classify(*<rule>);
             my $summary = %by.keys.sort.map({ "{$_}={%by{$_}.elems}" }).join(' ');
-            my $label = $baseline ?? "发现 {@findings.elems} 个新问题"
-                                  !! "发现 {@findings.elems} 个问题";
+            my $label = $use-baseline ?? "发现 {@findings.elems} 个新问题"
+                                      !! "发现 {@findings.elems} 个问题";
             say "  {$label}（{$summary}）。";
-            say $baseline
+            say $use-baseline
                 ?? "  （基线内已豁免；parse-error 永不豁免，新增建议需处理）"
                 !! "  （parse-error 是硬错误；其余为建议，按需处理）";
+            # 暂存模式且无基线：门禁只拦硬 —— 必须说清楚，否则「报了却 exit 0」
+            # 会让人以为门禁坏了（防误判的说明，不是装饰）。
+            say "  （门禁：仅 parse-error 硬错误阻断；建议不阻断 —— "
+              ~ "raku-pm lint --write-baseline 记基线后可拦新增）"
+              if $staged && !$use-baseline;
         }
     }
 
-    # ok 语义：写入模式只看硬错误（建议已入基线）；其余模式 = 过滤后无剩余
-    my Bool $ok = $write-baseline
-        ?? !@findings.first({ .<rule> eq 'parse-error' })
-        !! @findings == 0;
+    # ok 语义：
+    #   write-baseline → 建议已入基线，只看硬错误；
+    #   staged 无基线  → 门禁同款（preflight --lint）：只拦硬错误；
+    #   其余           → 过滤后无剩余（plain lint 严格口径 / baseline 口径）。
+    my Int $hard := @findings.grep({ .<rule> eq 'parse-error' }).elems;
+    my Bool $ok = do {
+        if $write-baseline          { $hard == 0 }
+        elsif $staged && !$use-baseline { $hard == 0 }
+        else                        { @findings == 0 }
+    };
     %( :$ok, findings => @findings, files => @files.elems,
        baselined => $exempt, baseline-written => $written )
 }

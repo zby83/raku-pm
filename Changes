@@ -1,5 +1,23 @@
 # Changes
 
+## 1.6.0 - 2026-12-14
+
+- **预提交钩子支持 lint 门禁（可选，只查 git 暂存区）**：
+  - `raku-pm lint --staged`：范围收敛到仓库根 + `git diff --cached` 的源文件
+    （`core.quotepath=false` 防中文路径被 git 转义后静默漏查；已删除的暂存项
+    自动跳过），自动识别基线；门禁 ok 与 preflight --lint 同款两档（有基线拦
+    新增、无基线只拦 parse-error），无基线时报告尾部明确写「建议不阻断」防
+    「报了却 exit 0」被误认为门禁坏了；与 --write-baseline 互斥（只按暂存文件
+    写基线会把其余存量从基线里挤掉）。
+  - `tools/install-hooks.raku --lint`：写入 `.git/hooks/.lint` 标记启用钩子里的
+    lint，再跑一次不带 --lint 即关闭；钩子另支持 `RAKUPM_HOOK_LINT=0/1` 临时
+    开关。钩子仍秒级优先：先原有 precommit 门禁，再 lint 暂存区（单文件几秒）。
+  - t/lint.t 新增 11 断言（59/59）：范围收敛 / 自动基线 / 真新增 / 互斥 die /
+    无基线两档门禁。
+  - **更正 1.5.0 所记踩坑**：`{$bl-note}` 连字符插值本身没问题（实测 `x5y`），
+    当时是声明 `$bl-note` 与插值 `$bl_note` 拼写不一致；另：Raku 命名参数不可变，
+    staged 自动开基线必须走局部副本（可选参数也不许 `is rw`，编译器直接拒）。
+
 ## 1.5.0 - 2026-12-14
 
 - **lint 新增 baseline（ratchet）机制，`--lint` 门禁可逐步收紧到全量阻断**：

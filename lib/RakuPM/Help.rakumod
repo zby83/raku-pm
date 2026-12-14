@@ -304,7 +304,7 @@ preflight [--filter=子串] [--jobs=N] [--lint]
 TXT
 
 %CMD-HELP<lint> = q:to/TXT/;
-lint [路径] [--baseline] [--write-baseline]
+lint [路径] [--baseline] [--write-baseline] [--staged]
   源码级静态检查（默认当前目录），三条规则：
     unused-use    未使用的 use —— 只查本发行版 lib/ 提供的本地模块（外部模块无法
                   静态解析导出，一律跳过；判定宁漏勿误）
@@ -316,6 +316,10 @@ lint [路径] [--baseline] [--write-baseline]
                       消息计数，不含行号；parse-error 硬错误不入基线）
     --baseline        只报基线外的【新增】（行号漂移免疫；parse-error 永不豁免），
                       退出码只看新增；基线文件不存在会报错并提示先写入
+  预提交（钩子用）：
+    --staged          只查 git 暂存区的源文件（范围收敛到仓库根，秒级~十几秒）；
+                      自动识别基线，阻断策略与 preflight --lint 同款（有基线拦
+                      新增、无基线只拦 parse-error）；不可与 --write-baseline 同用
   用 RakuAST 解析，与 raku -c 同语义：会执行 BEGIN/CHECK 期代码并真实加载
   use 的模块 —— 不要对不可信代码运行。退出码 0=无发现、1=有发现。
 TXT

@@ -194,4 +194,46 @@ my $bl-out = $proc.out.slurp(:close);
 like $bl-out, /'基线豁免'/, 'CLI --baseline 输出带基线豁免信息';
 like $bl-out, /'新问题'/, 'CLI --baseline 按「新问题」口径汇总';
 
+# ---------- --staged（预提交钩子语义）：范围收敛 + 两档门禁 ----------
+# $root 此刻已有基线（3 条），Bad.rakumod 含行号漂移 + 新增 $fresh-var。
+# git init 后只暂存 Bad.rakumod → 只应查这 1 个文件、存量照常豁免。
+run('git', 'init', $root.absolute.Str, :out, :err);
+run('git', '-C', $root.absolute.Str, 'add', 'lib/Bad.rakumod', :out, :err);
+
+my $sg1 = RakuPM::Lint.lint($root, :quiet, :staged);
+is $sg1<files>, 1, '--staged：只查暂存的 1 个文件（不扫全库）';
+is $sg1<baselined>, 3, '--staged：自动识别基线，存量照常豁免';
+ok $sg1<findings>.grep({ .<msg>.contains('$fresh-var') }).elems == 1,
+    '--staged：暂存文件里的真新增被报出';
+ok !$sg1<ok>, '--staged + 基线：有新增 → ok=False';
+
+dies-ok { RakuPM::Lint.lint($root, :quiet, :staged, :write-baseline) },
+    '--staged 与 --write-baseline 互斥（防把非暂存存量挤出基线）';
+
+# 无基线仓库的两档门禁（与 preflight --lint 同款）：
+#   只有建议 → 不阻断；出现 parse-error → 阻断。
+my $sg-dir = $base.add('Staged-Dist');
+$sg-dir.mkdir;
+mk($sg-dir.add('lib/Only.rakumod'), q:to/RAKU/);
+unit module Only;
+my $lonely = 1;
+RAKU
+run('git', 'init', $sg-dir.absolute.Str, :out, :err);
+run('git', '-C', $sg-dir.absolute.Str, 'add', 'lib/Only.rakumod', :out, :err);
+
+my $sg2 = RakuPM::Lint.lint($sg-dir, :quiet, :staged);
+is $sg2<files>, 1, '无基线 --staged：查到暂存文件';
+is $sg2<findings>.elems, 1, '建议照报（恰好 1 条 prefer-bind）';
+ok $sg2<ok>, '无基线门禁：只有建议 → ok=True 不阻断（preflight 同款）';
+
+mk($sg-dir.add('lib/Broken2.rakumod'), q:to/RAKU/);
+unit module Broken2;
+sub {
+RAKU
+run('git', '-C', $sg-dir.absolute.Str, 'add', 'lib/Broken2.rakumod', :out, :err);
+my $sg3 = RakuPM::Lint.lint($sg-dir, :quiet, :staged);
+is $sg3<files>, 2, '两个源文件都暂存 → 都查';
+ok $sg3<findings>.grep({ .<rule> eq 'parse-error' }).elems == 1, '硬错误报出';
+ok !$sg3<ok>, '无基线门禁：有 parse-error → ok=False 阻断';
+
 done-testing;
