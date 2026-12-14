@@ -155,10 +155,10 @@ method !explain-module(Str $m --> Hash) {
     # 候选：逐个标注「是否满足约束」与「淘汰原因」
     my @cands = self!candidates-sorted($m).map(-> %c {
         my $v = RakuPM::Version.from-string(%c<version>);
-        my $sat = @constraints.elems
+        my $sat := @constraints.elems
             ?? so all(@constraints.map({ $v.satisfies($_) }))
             !! True;
-        my $reason = do {
+        my $reason := do {
             if !$sat {
                 "不满足约束 {%r<constraint>}"
             }
@@ -341,11 +341,11 @@ method !is-core-module(Str $module --> Bool) {
 # 满足（或约束为空 / '*'）→ 静默返回，调用方跳过安装；
 # 不满足 → 明确报错，因为包确实声明了需要更新的编译器。
 method !check-compiler(Str $module, Str $constraint, Str $requester --> Nil) {
-    my $have = $*RAKU.compiler.version.Str.subst(/^v/, '');   # 如 2026.08
+    my $have := $*RAKU.compiler.version.Str.subst(/^v/, '');   # 如 2026.08
     return if $constraint.trim eq '' || $constraint.trim eq '*';
     return if RakuPM::Version.from-string($have).satisfies($constraint);
 
-    my $who = $requester.chars ?? "（由 {$requester} 要求）" !! '';
+    my $who := $requester.chars ?? "（由 {$requester} 要求）" !! '';
     die "{$module} 版本不满足{$who}：需要 {$constraint}，当前运行的 Raku 编译器是 {$have}。\n"
       ~ "  请升级 Rakudo 后重试，或改装对编译器版本要求更低的旧版本。";
 }
@@ -363,7 +363,7 @@ method !die-conflict(Str $module, RakuPM::Distribution $existing, Str $constrain
     my %seen;
     my @reqs;
     for %!wanted{$module}.list -> %r {
-        my $key = (%r<requester> // '<top-level>') ~ "\0" ~ %r<version>;
+        my $key := (%r<requester> // '<top-level>') ~ "\0" ~ %r<version>;
         next if %seen{$key}++;
         # 注意：这里是 () 不是 : —— Raku 方法调用里 ":" 是命名参数语法，
         # `push: %r` 会被当成 :r(%r) 而不是位置参数，%r 就不进数组。
@@ -389,7 +389,7 @@ method !die-conflict(Str $module, RakuPM::Distribution $existing, Str $constrain
         # 用 %r<requester> 拿请求人名；%r<version> 拿约束串。
         # 注意是 %r（参数）不是 $r —— $r 绑的是字符串，%r 才是 Hash（参数本身）。
         # 顶层调用时 requester 是空串，falsy —— 用 || 触发默认；// 只对 undef 生效，对 '' 没用。
-        my $r = %r<requester> || '<top-level>';
+        my $r := %r<requester> || '<top-level>';
         $msg ~= "    {$r} → {$module} {%r<version>}\n";
     }
     die $msg;
@@ -430,8 +430,8 @@ method !candidates-sorted(Str $module --> List) {
     # .sort 返回的是 Seq，而签名承诺 List —— 必须显式 .List，
     # 否则「Type check failed for return value; expected List but got Seq」。
     @cands.sort(-> $a, $b {
-        my $ca = ($a<name> eq $module) ?? 1 !! 0;
-        my $cb = ($b<name> eq $module) ?? 1 !! 0;
+        my $ca := ($a<name> eq $module) ?? 1 !! 0;
+        my $cb := ($b<name> eq $module) ?? 1 !! 0;
         ($cb <=> $ca)
             || (RakuPM::Version.from-string($b<version>)
                   .cmp(RakuPM::Version.from-string($a<version>)))
@@ -532,7 +532,7 @@ method !topo-sort(--> List) {
         %in-degree{$dist.name} //= 0;
         for $dist.depends.keys -> $dep {
             # 依赖模块名 -> 提供它的发行版名字
-            my $dep-dist-name = self!dist-name-for-module($dep);
+            my $dep-dist-name := self!dist-name-for-module($dep);
             # 自环（发行版依赖自己提供的模块）会让入度永远减不到 0，直接忽略
             %deps{$dist.name}.push($dep-dist-name)
                 if $dep-dist-name && $dep-dist-name ne $dist.name;
@@ -549,7 +549,7 @@ method !topo-sort(--> List) {
     my @result;
     my %visited;
     while @queue {
-        my $name = @queue.shift;
+        my $name := @queue.shift;
         next if %visited{$name}++;
         @result.push($name);
         # A 装好后，所有「依赖 A」的包（B where deps[B] 含 A）入度 -1

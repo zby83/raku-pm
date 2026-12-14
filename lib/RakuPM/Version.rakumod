@@ -97,7 +97,7 @@ method satisfies(Str $constraint --> Bool) {
 
         # 用字符串前缀匹配解析运算符，避免正则里 < > 的歧义
         my ($op, $ver) = self.parse-constraint-part($p);
-        my $target = RakuPM::Version.from-string($ver);
+        my $target := RakuPM::Version.from-string($ver);
         my $c = self.cmp($target);
 
         given $op {

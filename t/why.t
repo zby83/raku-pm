@@ -1,7 +1,6 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
-use RakuPM::Version;
 use RakuPM::Repository;
 use RakuPM::Resolver;
 
@@ -19,7 +18,7 @@ class MemRepo does RakuPM::Repository {
         self.rows.grep(*<name> eq $n).map(*<version>).unique.List
     }
     method fetch-distribution(Str $n, Str $v --> RakuPM::Distribution) {
-        my $row = self.rows.first({ .<name> eq $n && .<version> eq $v });
+        my $row := self.rows.first({ .<name> eq $n && .<version> eq $v });
         die "假仓库里找不到 $n $v" unless $row;
         RakuPM::Distribution.new:
             :name($row<name>),

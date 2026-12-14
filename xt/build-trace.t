@@ -57,7 +57,7 @@ sub store-meta(Str $name --> Hash) {
 }
 
 # 资源文件名必须按【本平台】形状造（与 t/build.t / t/verify-consistency.t 同一套约定）
-my $res-file = $*DISTRO.is-win ?? 'thing.dll'
+my $res-file := $*DISTRO.is-win ?? 'thing.dll'
              !! ($*DISTRO.name ~~ /mac|darwin/ ?? 'libthing.dylib' !! 'libthing.so');
 
 # ---------- 1) 构建成功、资源齐备 ----------
@@ -65,7 +65,7 @@ my $s1 = make-src('Built', :builder, :resources['libraries/thing']);
 $s1.add('resources').mkdir;
 $s1.add('resources').add('libraries').mkdir;
 $s1.add('resources').add('libraries').add($res-file).spurt('');
-my $d1 = RakuPM::Distribution.from-meta-file($s1.add('META6.json'));
+my $d1 := RakuPM::Distribution.from-meta-file($s1.add('META6.json'));
 
 ok $builder.needs-build($s1, $d1), '声明了 builder → needs-build 为真';
 
@@ -93,7 +93,7 @@ is $inst.consistency-issues.grep({ .<name> eq 'Built' }).elems, 0,
 
 # ---------- 2) 声明了资源但没产出（= 构建没跑成功）——此前完全不留痕 ----------
 my $s2 = make-src('NoRes', :builder, :resources['libraries/ghost']);
-my $d2 = RakuPM::Distribution.from-meta-file($s2.add('META6.json'));
+my $d2 := RakuPM::Distribution.from-meta-file($s2.add('META6.json'));
 my %f2 = $builder.facts($s2, $d2, :mode('built'), :ran, :ok);
 $store.put($d2, $s2, build => %f2);
 
@@ -111,7 +111,7 @@ nok @i2[0]<fixable>, '这类不可自动修复（要重装 / 看构建日志）'
 
 # ---------- 3) 用 --no-build 装进去的 ----------
 my $s3 = make-src('Skipped', :builder);
-my $d3 = RakuPM::Distribution.from-meta-file($s3.add('META6.json'));
+my $d3 := RakuPM::Distribution.from-meta-file($s3.add('META6.json'));
 my %f3 = $builder.facts($s3, $d3, :mode('skipped-no-build'));
 is %f3<ran>, False, 'facts：跳过时 ran = False（记录「跳过」而不是伪装成做过）';
 $store.put($d3, $s3, build => %f3);
@@ -121,7 +121,7 @@ is @i3.elems, 1, '声明了 builder 却被 --no-build 跳过 → verify 报 buil
 
 # ---------- 4) 本来就不需要构建 → 不该刷噪音 ----------
 my $s4 = make-src('PlainX');
-my $d4 = RakuPM::Distribution.from-meta-file($s4.add('META6.json'));
+my $d4 := RakuPM::Distribution.from-meta-file($s4.add('META6.json'));
 my %f4 = $builder.facts($s4, $d4, :mode('not-needed'));
 is %f4<needed>, False, 'facts：无需构建时 needed = False';
 $store.put($d4, $s4, build => %f4);
@@ -131,7 +131,7 @@ is $inst.consistency-issues.grep({ .<name> eq 'PlainX' }).elems, 0,
 
 # ---------- 5) 旧条目：声明了 builder 却没有痕迹 ----------
 my $s5 = make-src('Legacy', :builder);
-my $d5 = RakuPM::Distribution.from-meta-file($s5.add('META6.json'));
+my $d5 := RakuPM::Distribution.from-meta-file($s5.add('META6.json'));
 $store.put($d5, $s5);                                            # 不给构建事实
 $store.path-for('Legacy', '1.0').add('build.json').unlink;       # 模拟 0.43.0 及更早装的条目
 $inst.install($d5);
@@ -141,13 +141,13 @@ nok @i5[0]<fixable>, '不可自动修复（旧条目的构建情况无从复原�
 
 # ---------- 6) build.json 是「旁车」：不参与内容指纹 ----------
 my $bt = $store.path-for('Built', '1.0').add('build.json');
-my $orig = $bt.slurp;
+my $orig := $bt.slurp;
 $bt.spurt('{"tampered":true}');
 ok $store.verify('Built', '1.0'),
    '改写 build.json 不影响 verify —— 它按「条目怎么产出的记录」处理，不是发行版内容';
 $bt.spurt($orig);
 
-my $dig = $store.digest-of('Built', '1.0');
+my $dig := $store.digest-of('Built', '1.0');
 $store.put($d1, $s1, build => %f1);          # 重新入库：build.json 的时间戳必然变了
 is $store.digest-of('Built', '1.0'), $dig,
    '重新入库得到同一个内容指纹（时间戳不参与指纹）';

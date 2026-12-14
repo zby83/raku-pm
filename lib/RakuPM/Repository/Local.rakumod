@@ -48,7 +48,7 @@ method !index(--> Hash) {
             # 第三方包永远只有 META6.json；回退读一个本不该存在的 META.json 只会
             # 误把杂散 / 无关文件当发行版）。
             my $meta = $dir.add('META6.json');
-            my $parser = 'from-meta6-file';
+            my $parser := 'from-meta6-file';
             next unless $meta.e;
 
             # 目录仓库要容忍杂散/损坏的 META6 文件：某个子目录里的 META6.json
@@ -64,7 +64,7 @@ method !index(--> Hash) {
                 }
             }
             next unless $dist.defined;
-            my $name = $dist.name;
+            my $name := $dist.name;
             %dist-meta{$name}.push($dist);
             %dist-version{$name}.push($dist.version);
             %source-dir{"$name\0{$dist.version}"} = $dir;
@@ -94,7 +94,7 @@ method !index(--> Hash) {
                 }
             }
             if $dist.defined {
-                my $name = $dist.name;
+                my $name := $dist.name;
                 %dist-meta{$name}.push($dist);
                 %dist-version{$name}.push($dist.version);
                 %source-dir{"$name\0{$dist.version}"} = $!root;
@@ -177,7 +177,7 @@ method raw-row(Str $name, Str $version = '' --> Hash) {
     else {
         my @vs = @metas.map(*.version).grep(*.chars).unique;
         return {} unless @vs.elems;
-        my $best = RakuPM::Version.new.pick-best('', @vs);
+        my $best := RakuPM::Version.new.pick-best('', @vs);
         $d = @metas.first({ .version eq $best });
     }
     return {} unless $d.defined;

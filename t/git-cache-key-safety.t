@@ -30,7 +30,7 @@ END {
 }
 
 my $target = $base.add('target');
-my $client = RakuPM::Client.new(:target($target), :repos([]));
+my $client := RakuPM::Client.new(:target($target), :repos([]));
 my $key-method = $client.^private_method_table<git-cache-key>;
 die "取不到私有方法 git-cache-key（是不是改名了？）" unless $key-method.defined;
 

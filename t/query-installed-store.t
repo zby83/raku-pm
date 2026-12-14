@@ -91,7 +91,7 @@ sub cli(@args) {
     ok $out.contains('Dual 0.13.0'), 'store：列出 Dual 0.13.0';
     ok $out.contains('Dual 0.9.2'), 'store：列出 Dual 0.9.2';
     # 完整路径断言（版本目录用实际 disk 路径）
-    my $path = $client.store.path-for('Dual', '0.13.0').absolute;
+    my $path := $client.store.path-for('Dual', '0.13.0').absolute;
     ok $out.contains($path), "store：显示版本目录完整路径（{$path}）";
 }
 
@@ -104,7 +104,7 @@ sub cli(@args) {
     ok $out.contains('Dual 0.9.2'), 'store <模块>：列出低版本';
     ok $out.contains('* Dual 0.13.0'), 'store <模块>：激活版本标 *';
     nok $out.contains('Lone'), 'store <模块>：不列出其它包';
-    my $path = $client.store.path-for('Dual', '0.9.2').absolute;
+    my $path := $client.store.path-for('Dual', '0.9.2').absolute;
     ok $out.contains($path), 'store <模块>：低版本也带完整路径';
 }
 

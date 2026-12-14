@@ -28,7 +28,7 @@ sub write-meta(Str $name, %meta --> IO::Path) {
 }
 
 # ---- 1) GDBM 同款：builder + 构建依赖写在 depends.build.requires ----
-my $gdbm-like = write-meta('gdbm-like', {
+my $gdbm-like := write-meta('gdbm-like', {
     name      => 'GDBMLike',
     version   => '0.1.4',
     auth      => 'zef:someone',
@@ -79,7 +79,7 @@ is %bd4.elems, 0,
    '只有 runtime 依赖时不产生构建依赖（不被误当成 build-depends）';
 
 # ---- 5) 没声明 builder 的包不能被误判为「需要构建」 ----
-my $plain = write-meta('plain', {
+my $plain := write-meta('plain', {
     name     => 'Plain',
     version  => '1.0',
     auth     => 'x:y',

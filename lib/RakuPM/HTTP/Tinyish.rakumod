@@ -62,7 +62,7 @@ method get-text-conditional(Str $url, Str :$if-none-match = ''
     my %r = $if-none-match.chars
         ?? $client.get($url, headers => %( 'If-None-Match' => $if-none-match ))
         !! $client.get($url);
-    my $status = (%r<status> // 0).Int;
+    my $status := (%r<status> // 0).Int;
     unless $status == 200 || $status == 304 {
         die "HTTP::Tinyish 条件获取 $url 失败：status=$status";
     }

@@ -30,7 +30,7 @@ is $proc.exitcode, 0, '查询未安装模块退出码 0';
 ok $proc.out.slurp(:close).contains('未安装'), '未安装时明确提示';
 
 # 预置账本：FakeMod 1.2.3 → 应报出版本并标激活
-my $seed = %( name => 'FakeMod', version => '1.2.3', auth => 'demo',
+my $seed := %( name => 'FakeMod', version => '1.2.3', auth => 'demo',
               provides => ['FakeMod'], digest => '' );
 $tmp.add('installed.json').spurt(to-json(($seed,), :sorted-keys));
 $proc = run('raku', $bin.absolute.Str, 'version', 'FakeMod',

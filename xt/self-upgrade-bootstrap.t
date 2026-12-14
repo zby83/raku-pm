@@ -88,8 +88,8 @@ my %env = %( %*ENV );
                 'self-upgrade', '--from-dir=' ~ $root.Str,
                 '--target=' ~ $target.Str, '--no-test',
                 :out, :err, :env(%env));
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     my $all = $out ~ $err;
 
     is $p.exitcode, 0, '② self-upgrade --from-dir 退出码 0'
@@ -103,7 +103,7 @@ my %env = %( %*ENV );
 
 # ---------- ③ 真自举端到端（需 git）----------
 {
-    my $has-git = (try { run('git', '--version', :out); True }) // False;
+    my $has-git := (try { run('git', '--version', :out); True }) // False;
     if !$has-git {
         skip 'git 不可用，跳过自举端到端', 5;
     }
@@ -112,13 +112,13 @@ my %env = %( %*ENV );
         my $newsrc = $tmp.add('newsrc');
         copy-tree($root, $newsrc);
         my $nbin = $newsrc.add('bin').add('raku-pm.raku');
-        my $MARK = 'BOOTSTRAP-MARKER-PROOF';
+        my $MARK := 'BOOTSTRAP-MARKER-PROOF';
         my $txt  = $nbin.slurp;
-        my $needle = 'sub MAIN(*@args, *%early) {';
+        my $needle := 'sub MAIN(*@args, *%early) {';
         ok $txt.contains($needle), '③ 源码里找到 MAIN 入口（准备埋标记）';
         # 用拼接而非嵌套引用：q{...} 往生成的源码里写容易把分隔符搞乱，
         # 生成出来的 bin 编译不过（实测踩过），自举就变成「子进程 exit 1 → 回退」。
-        my $inject = q{    say "} ~ $MARK ~ q{";};
+        my $inject := q{    say "} ~ $MARK ~ q{";};
         $txt = $txt.subst($needle, $needle ~ "\n" ~ $inject);
         $nbin.spurt($txt);
 
@@ -134,9 +134,9 @@ my %env = %( %*ENV );
             $p.exitcode == 0;
         };
 
-        my $ok-init = git-ok(['-C', $newsrc.Str, 'init', '-q']);
-        my $ok-add  = $ok-init && git-ok(['-C', $newsrc.Str, 'add', '-A']);
-        my $ok-cm   = $ok-add  && git-ok(['-C', $newsrc.Str,
+        my $ok-init := git-ok(['-C', $newsrc.Str, 'init', '-q']);
+        my $ok-add  := $ok-init && git-ok(['-C', $newsrc.Str, 'add', '-A']);
+        my $ok-cm   := $ok-add  && git-ok(['-C', $newsrc.Str,
                                           '-c', 'user.email=t@t',
                                           '-c', 'user.name=t',
                                           'commit', '-q', '-m', 'test']);
@@ -159,7 +159,7 @@ my %env = %( %*ENV );
                         'self-upgrade', '--from=' ~ $newsrc.Str,
                         '--target=' ~ $target.Str, '--no-test',
                         :out($fh-out), :err($fh-err), :env(%env));
-            my $code = $p.exitcode;
+            my $code := $p.exitcode;
             $fh-out.close;
             $fh-err.close;
             my $all = ($log-out.slurp // '') ~ ($log-err.slurp // '');
@@ -169,7 +169,7 @@ my %env = %( %*ENV );
             ok $all.contains('两阶段自举'), '③ 走了两阶段自举路径';
             ok $all.contains($MARK),
                '③ 关键：执行安装的是【新版】bin（新源码里的标记被打出来了）';
-            my $ok-final = $all.contains('已由【新版代码】完成升级');
+            my $ok-final := $all.contains('已由【新版代码】完成升级');
             ok $ok-final, '③ 外层确认由新版完成';
             note "③ 未匹配到结束语，实际输出共 {$all.chars} 字符，尾部：\n"
                ~ $all.lines.tail(12).join("\n") unless $ok-final;

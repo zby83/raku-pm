@@ -36,7 +36,7 @@ method parse(Str $spec --> Hash) {
     # 兼容尾部 #auth：Foo@1.2.3#zef:x → Foo:ver<1.2.3>:auth<zef:x>
     # （只切第一个 # 之后；不切的话 zef:x 里也有 :，反而让后面 phaser 扫描误判）
     if $s ~~ /^ ( <-[@]>+ ) '@' ( <-[#]>+ ) ['#' ( <-[#]>+ )]? $ / {
-        my $auth = $2.defined ?? 'auth<' ~ $2.Str ~ '>' !! '';
+        my $auth := $2.defined ?? 'auth<' ~ $2.Str ~ '>' !! '';
         $s = $0.Str ~ ':ver<' ~ $1.Str ~ '>' ~ ($auth ?? ':' ~ $auth !! '');
     }
 
@@ -60,7 +60,7 @@ method parse(Str $spec --> Hash) {
                 %out<module> = $s.substr(0, $i) unless $seen-phaser;
                 $seen-phaser = True;
                 my $e = self.close-bracket-index($s, $p);
-                my $val = $e.defined ?? $s.substr($p + 1, $e - $p - 1) !! '';
+                my $val := $e.defined ?? $s.substr($p + 1, $e - $p - 1) !! '';
                 %out{$word} = $val if $word eq 'ver' | 'auth' | 'api';
                 $i = $e.defined ?? $e + 1 !! $s.chars;
                 next;
@@ -100,7 +100,7 @@ method close-bracket-index(Str $s, Int $open-at, Str $close = '>' --> Int) {
                 $w ~= $s.substr($k, 1);
                 $k++;
             }
-            my $nc = $k < $s.chars ?? $s.substr($k, 1) !! '';
+            my $nc := $k < $s.chars ?? $s.substr($k, 1) !! '';
             if $w.chars && ($nc eq '<' || $nc eq '(') { $limit = $j; last }
         }
         $j++;

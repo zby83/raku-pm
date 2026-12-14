@@ -46,7 +46,7 @@ sub tar-list(IO::Path $out --> List) {
 # 场景1：正常打包（含门禁通过）
 {
     my $d = make-dist('ok');
-    my $r = RakuPM::Author.dist($d, :to($tmp.absolute.Str), :quiet(True));
+    my $r := RakuPM::Author.dist($d, :to($tmp.absolute.Str), :quiet(True));
     my $out = $tmp.add('Dist-Sample-0.1.0.tar.gz');
     ok $out.e, '场景1：tar 包已生成';
     my @list = tar-list($out);
@@ -90,7 +90,7 @@ sub tar-list(IO::Path $out --> List) {
 # 场景5：--dry 不生成文件
 {
     my $d = make-dist('dry');
-    my $r = RakuPM::Author.dist($d, :to($tmp.absolute.Str), :dry(True), :quiet(True));
+    my $r := RakuPM::Author.dist($d, :to($tmp.absolute.Str), :dry(True), :quiet(True));
     my $out = $tmp.add('Dist-Sample-0.1.0.tar.gz');
     ok !$out.e && $r<ok>, '场景5：--dry 未生成 tar 包且返回 ok';
 }

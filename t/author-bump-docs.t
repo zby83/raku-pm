@@ -92,7 +92,7 @@ sub mk-dist(Str $name, Str :$readme = '', Str :$readme-en = '', Str :$guide = ''
     my IO::Path $d = mk-dist('Gamma',
         readme => "# Gamma\n\n`Gamma:ver<0.1.0>`\n",
     );
-    my $before = $d.add('README.md').slurp;
+    my $before := $d.add('README.md').slurp;
     RakuPM::Author.bump($d, :dry);
 
     is $d.add('README.md').slurp, $before, '④ --dry：README 一个字节都没改';

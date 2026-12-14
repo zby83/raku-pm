@@ -3,7 +3,6 @@ use JSON::Fast;
 use lib 'lib';
 use RakuPM::Client;
 use RakuPM::Repository::Local;
-use RakuPM::Fs;
 
 # ============================================================================
 # golden e2e：verify --fix（命令层跨阶段串联）

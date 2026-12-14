@@ -25,7 +25,7 @@ use RakuPM::Repository::Local;
 
 my $dir = $*TMPDIR.add('rakupm-wl-' ~ $*PID ~ '-' ~ now.floor).mkdir;
 LEAVE { try { .unlink } for $dir.dir; try { $dir.rmdir } }
-my $lib-str = $*PROGRAM.parent.parent.add('lib').Str;
+my $lib-str := $*PROGRAM.parent.parent.add('lib').Str;
 my $helper  = $*PROGRAM.parent.parent.add('t').add('file-lock-helper.raku');
 my $lock-file = $dir.add('.raku-pm.run.lock');
 

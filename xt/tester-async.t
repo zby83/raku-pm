@@ -54,7 +54,7 @@ sub log-file(IO::Path $target, Str $name, Str $test) {
 
 # ---------- 场景 2：失败首行 + 完整日志 ----------
 plan 6;
-my $srcB = mk-dist('AsyncFail', (
+my $srcB := mk-dist('AsyncFail', (
     '01-pass.rakutest' => "use Test; plan 1; ok 1, 'win';\n",
     '02-fail.rakutest' => "use Test; plan 1; ok 0, 'boom';\n",
 ));
@@ -84,10 +84,10 @@ ok $pass-log.e && $pass-log.slurp.contains('ok 1 - win'),
    '场景2：通过用例日志也有完整输出';
 
 # ---------- 场景 3：超时 kill ----------
-my $srcC = mk-dist('AsyncTimeout', (
+my $srcC := mk-dist('AsyncTimeout', (
     '01-hang.rakutest' => "use Test; plan 1; sleep 30; ok 1, 'never';\n",
 ));
-my $t0c = now;
+my $t0c := now;
 lives-ok { client($tmp.add('tC')).install-from-dir($srcC, :no-build, :force,
               :test-timeout(1), :allow-test-failure) },
     '场景3：sleep 30 的测试被超时看门狗 kill（不卡 30s）';

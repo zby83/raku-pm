@@ -2,9 +2,7 @@ use Test;
 use JSON::Fast;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
-use RakuPM::Store;
 use RakuPM::Client;
-use RakuPM::Installer;
 use RakuPM::Fs;
 
 # 回归：具名实参「名字写错」导致参数被静默丢弃（本机 Rakudo 对 method 不报错）。
@@ -35,7 +33,7 @@ use RakuPM::Fs;
 my IO::Path $tmp = $*TMPDIR.add("rakupm-wiring-{$*PID}");
 LEAVE rm-tree($tmp) if $tmp.e;
 
-my $target = $tmp.add('t');
+my $target := $tmp.add('t');
 my $client = RakuPM::Client.new(:target($target));
 
 sub mk-src(Str $ver --> IO::Path) {
@@ -58,8 +56,8 @@ sub mk-src(Str $ver --> IO::Path) {
 
 my $s11 = mk-src('1.1.0');
 my $s20 = mk-src('2.0.0');
-my $d11 = RakuPM::Distribution.from-meta6-file($s11.add('META6.json'));
-my $d20 = RakuPM::Distribution.from-meta6-file($s20.add('META6.json'));
+my $d11 := RakuPM::Distribution.from-meta6-file($s11.add('META6.json'));
+my $d20 := RakuPM::Distribution.from-meta6-file($s20.add('META6.json'));
 
 # ---------- ① 走 Client 公开 API 的「按版本卸载」 ----------
 $client.store.put($d11, $s11);

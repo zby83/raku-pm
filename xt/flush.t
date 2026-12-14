@@ -29,7 +29,7 @@ LEAVE { rm-tree($root) if $root.defined && $root.e }
 mkdir-p($root);
 
 # 空本地仓库：让 Client 不去读 repositories.json / 生态索引（测试必须离线、无网络）
-my $empty-repo = $root.add('empty-repo');
+my $empty-repo := $root.add('empty-repo');
 mkdir-p($empty-repo);
 sub new-client(IO::Path $target) {
     RakuPM::Client.new(:$target, :repos([RakuPM::Repository::Local.new(:root($empty-repo))]));
@@ -111,7 +111,7 @@ ok $gbin.add('raku-pm.exe.zef-old').e,
 # Unix 上 zef 生成的入口就是无扩展名的 `<名>`，跟我们写的同名 —— 按名字删会删掉
 # 别人的东西；所以按**内容**判（我们的 wrapper 都设 RAKUPM_RAKU 作启动兜底）。
 {
-    my $p2    = $root.add('prefix-2');
+    my $p2    := $root.add('prefix-2');
     my $gbin2 = $root.add('gbin-2');
     make-prefix($p2, $gbin2);
     $gbin2.add('raku-pm').spurt("#!/usr/bin/env bash\nexec raku '/somewhere/x.raku'\n");  # 外来

@@ -23,8 +23,8 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 # ---------- 1. 先证明这个坑是真的（否则本文件就是空谈）----------
 sub run-raku(Str $file) {
     my $p = run($*EXECUTABLE.Str, $file, :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 

@@ -65,7 +65,7 @@ make-dist($base.add('DuoPkg-1'), :name('DuoPkg'), :version('1.0.0'),
 make-dist($base.add('DuoPkg-2'), :name('DuoPkg'), :version('2.0.0'),
           :provides(['Duo::Pkg']), :test);
 
-my $repo   = RakuPM::Repository::Local.new(:root($base));
+my $repo   := RakuPM::Repository::Local.new(:root($base));
 my $client = RakuPM::Client.new(:target($base.add('target')), :repos([$repo]));
 
 sub installed-versions($n) {
@@ -178,7 +178,7 @@ plan 21;
     my @bad;
     for @lines.kv -> $i, $line {
         next unless $line.contains('$client.install(') || $line.contains('$client.reinstall(');
-        my Int $last = min($i + 20, @lines.end);   # 注意：`min` 是子例程，`(20).min(...)` 不是方法
+        my Int $last := min($i + 20, @lines.end);   # 注意：`min` 是子例程，`(20).min(...)` 不是方法
         for @lines[$i + 1 .. $last].grep({ .contains(':version(') }) -> $vl {
             @bad.push($vl.trim) if $vl.contains("!! ''");
         }

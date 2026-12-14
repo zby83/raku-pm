@@ -17,7 +17,7 @@ sub deps(Str $json --> Hash) {
 }
 
 # File::Which 1.0.4 的真实 depends 字段
-my $FW = q[ [ { "name": { "by-distro.name": { "": "", "mswin32": "Win32::Registry" } } } ] ];
+my $FW := q[ [ { "name": { "by-distro.name": { "": "", "mswin32": "Win32::Registry" } } } ] ];
 
 # ---------- 1. 真实样本：按当前平台取舍 ----------
 {
@@ -39,7 +39,7 @@ my $FW = q[ [ { "name": { "by-distro.name": { "": "", "mswin32": "Win32::Registr
 
 # ---------- 3. 当前平台对应的键必须被选中 ----------
 {
-    my $cur = $*DISTRO.name.Str;
+    my $cur := $*DISTRO.name.Str;
     my %h = deps(to-json([ %( name => %( 'by-distro.name' => %( $cur => 'Needs::This', '' => '' ) ) ) ]));
     is %h.keys.sort.join(','), 'Needs::This', '命中当前 $*DISTRO.name 的分支';
     is %h<Needs::This>, '*', '未指定版本时约束为 *';

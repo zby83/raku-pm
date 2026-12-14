@@ -3,7 +3,6 @@ use JSON::Fast;
 use lib 'lib';
 use RakuPM::Client;
 use RakuPM::Repository::Local;
-use RakuPM::Fs;
 
 # ============================================================================
 # golden e2e：install → upgrade → rollback 完整链路（跨阶段串联）
@@ -63,10 +62,10 @@ my $client = RakuPM::Client.new(
 
 # 在目标 CUR 里真正加载 Pkg（不指定版本 → 取最高版），读出其版本常量。
 sub loaded-ver(--> Str) {
-    my $lib-spec = $client.installer.raku-lib-spec;
+    my $lib-spec := $client.installer.raku-lib-spec;
     my $p = run($*EXECUTABLE, '-I', $lib-spec, '-e',
                 'use Pkg; say Pkg::ver()', :out, :err);
-    my $out = $p.out.slurp(:close).trim;
+    my $out := $p.out.slurp(:close).trim;
     $p.err.slurp(:close);
     $out;
 }

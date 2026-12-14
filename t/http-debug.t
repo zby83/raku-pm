@@ -100,7 +100,7 @@ plan 9;
 # 6) 离线行为不变：get-text 被 assert-online 硬拦
 {
     temp %*ENV<RAKUPM_OFFLINE> = '1';
-    my $r = try { http-with(FakeOK.new).get-text('http://x/f') };
+    my $r := try { http-with(FakeOK.new).get-text('http://x/f') };
     ok $r !~~ Str || $r eq '', '离线模式：get-text 被 assert-online 硬拦（行为不变）';
 }
 

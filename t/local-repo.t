@@ -1,6 +1,5 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
-use RakuPM::Client;
 use RakuPM::Repositories;
 use JSON::Fast;
 
@@ -23,8 +22,8 @@ END {
     }
 }
 
-my $cfg   = $base.add('repositories.json');
-my $cache = $base.add('cache');
+my $cfg   := $base.add('repositories.json');
+my $cache := $base.add('cache');
 my $dists = $base.add('my-dists');
 $dists.mkdir;
 

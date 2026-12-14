@@ -1,7 +1,6 @@
 use lib 'lib';
 use Test;
 use RakuPM::HTTP;
-use RakuPM::HTTP::Backend;
 
 # 钉死两个「后端 ↔ HTTP 客户端 / 语言行为不匹配」的回归（都是 0.36.20 修的）：
 #
@@ -50,7 +49,7 @@ my $mode = '304';
 my @seen;
 my @hangs;
 my $stop = False;                    # 收尾时置 True + 连一个哨兵连接把 accept 唤醒
-my $server = start {
+my $server := start {
     while (my $conn = try { $sock.accept }) {
         last if $stop;
         if $mode eq 'hang' { @hangs.push($conn); next }
@@ -84,7 +83,7 @@ sleep 0.3;
 # ---------- 3~4) 超时真的生效（停流的服务器上 2s 返回，而不是无限挂） ----------
 {
     $mode = 'hang';
-    my $t0 = DateTime.now.Instant;
+    my $t0 := DateTime.now.Instant;
     my $worker = start {
         my $r = try { RakuPM::HTTP::Tinyish.new(:max-time(2)).get-text("http://127.0.0.1:$port/slow"); 'ok' };
         # 注意：本 Rakudo 的 try 失败返回的是 Nil 而不是 Failure，不能用 ~~ Failure 判
@@ -92,8 +91,8 @@ sleep 0.3;
     };
     # 自己守一道 20s 的闸：超时若失效，是【测试失败】而不是把整个套件挂住
     for ^200 { last if $worker.status ~~ Kept; sleep 0.1 }
-    my $elapsed = (DateTime.now.Instant - $t0).round(0.1);
-    my $done    = $worker.status ~~ Kept;
+    my $elapsed := (DateTime.now.Instant - $t0).round(0.1);
+    my $done    := $worker.status ~~ Kept;
 
     ok $done && $elapsed < 15, "Tinyish：停流时 2s 超时生效（实测 {$elapsed}s，未无限挂）";
     is($done ?? $worker.result !! '-', 'err', 'Tinyish：超时后后端按失败处理（不是静默成功）');

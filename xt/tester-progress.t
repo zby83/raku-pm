@@ -24,8 +24,8 @@ my $tmp = $*TMPDIR.add('rakupm-progress-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
 LEAVE { rmrf($tmp) }
 
-my $libf = $*PROGRAM.parent.parent.add('lib').absolute.Str.subst('\\', '/', :g);
-my $tmpf = $tmp.absolute.Str.subst('\\', '/', :g);
+my $libf := $*PROGRAM.parent.parent.add('lib').absolute.Str.subst('\\', '/', :g);
+my $tmpf := $tmp.absolute.Str.subst('\\', '/', :g);
 
 # 造一个带 3 个测试文件的本地发行版
 my $d = $tmp.add('repo').add('Demo').mkdir;

@@ -33,7 +33,7 @@ my $fh-out = $out-f.open(:w);
 my $fh-err = $err-f.open(:w);
 my $p = run('raku', $bin.Str, 'preflight', '--filter=__preflight_nonexistent__',
             :out($fh-out), :err($fh-err), :cwd($root), :env(%env));
-my Int $code = $p.exitcode;
+my Int $code := $p.exitcode;
 $fh-out.close;
 $fh-err.close;
 

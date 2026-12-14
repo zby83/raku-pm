@@ -71,12 +71,12 @@ sub fake-http(--> Mu) {
         has @.gets;
         has Bool $.boom is rw = False;
         has Str  $.text is rw = '[]';
-        method get-text($url) {
+        method get-text(Str $url) {
             @!gets.push($url);
             die "boom" if $!boom;
             return $!text;
         }
-        method download($url, $dest) { $dest.spurt('x') }
+        method download(Str $url, IO::Path $dest) { $dest.spurt('x') }
     }
     FakeHTTP.new;
 }
@@ -121,7 +121,7 @@ sub fake-http(--> Mu) {
     # ——否则「只扫头部 4KB」的实现也能侥幸读到（小文件一次 read 就读完了），
     # 这条测试就失去区分力。时间戳保持「刚刚」→ 仍新鲜 → 应当复用、不再拉取。
     # 注意单引号：双引号里 `{` 会被当成插值块。
-    my Str $rows = (1..900).map({ '{"name":"Pad::' ~ $_ ~ '"}' }).join(',');
+    my Str $rows := (1..900).map({ '{"name":"Pad::' ~ $_ ~ '"}' }).join(',');
     $cache.spurt: '{"rows":[' ~ $rows ~ '],' ~ "\n  "
                 ~ '"_rakupm_t": ' ~ now.Int ~ "\n}\n";
     ok $cache.s > 8192, "前提：构造的缓存 > 8KB（实际 {$cache.s} 字节）";

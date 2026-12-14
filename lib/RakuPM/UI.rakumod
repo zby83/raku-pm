@@ -70,11 +70,11 @@ sub ui-width(Str $s --> Int) is export {
     my Str $plain = $s.subst(:g, / \e \[ <[\d;]>* m /, '');
     my Int $w = 0;
     for $plain.comb -> $c {
-        my Int $cp = $c.ord;
+        my Int $cp := $c.ord;
         next if $cp < 32 || $cp == 127;              # 控制字符不占列
-        my Str $gc = (try { $c.uniprop('General_Category') }) // '';
+        my Str $gc := (try { $c.uniprop('General_Category') }) // '';
         next if $gc eq 'Mn' || $gc eq 'Me' || $gc eq 'Cf';   # 组合/格式字符不占列
-        my Str $ea = (try { $c.uniprop('East_Asian_Width') }) // '';
+        my Str $ea := (try { $c.uniprop('East_Asian_Width') }) // '';
         $w += ($ea eq 'W' || $ea eq 'F') ?? 2 !! 1;  # 宽/全角 = 2，其余 = 1
     }
     $w
@@ -82,7 +82,7 @@ sub ui-width(Str $s --> Int) is export {
 
 # 按【显示宽度】左（默认）或右填充到 $width 列。
 sub ui-pad(Str $s, Int $width, Bool :$right = False --> Str) is export {
-    my Int $gap = $width - ui-width($s);
+    my Int $gap := $width - ui-width($s);
     return $s if $gap <= 0;
     $right ?? (' ' x $gap) ~ $s !! $s ~ (' ' x $gap);
 }
@@ -94,7 +94,7 @@ sub ui-ellipsis(Str $s, Int $max --> Str) is export {
     return $s if $max <= 1;
     my Str $acc = '';
     for $s.comb.reverse -> $c {
-        my Str $cand = $c ~ $acc;
+        my Str $cand := $c ~ $acc;
         last if ui-width($cand) > $max - 1;
         $acc = $cand;
     }
@@ -126,7 +126,7 @@ sub ui-wrap(Str $s, Int $max --> List) is export {
     my Int $i = 0;
     while $i < @chars.elems {
         my $c  = @chars[$i];
-        my $cw = ui-width($c);
+        my $cw := ui-width($c);
         if $w + $cw > $max && $cur.chars {
             # 回退到最近的可断点（保留标点）。必须【真的找到断点】才回退——
             # 否则（如 URL 全程无空格无中文标点）会一路剥到 1 字符仍满足
@@ -134,7 +134,7 @@ sub ui-wrap(Str $s, Int $max --> List) is export {
             my Str $brk = $cur;
             my Bool $found = False;
             while $brk.chars > 1 {
-                my Str $lastc = $brk.substr(*-1);
+                my Str $lastc := $brk.substr(*-1);
                 if @break.grep({ $_ eq $lastc }).elems > 0 { $found = True; last }
                 $brk = $brk.substr(0, *-1);
             }
@@ -174,7 +174,7 @@ sub ui-table($headers, $rows --> Str) is export {
     my @h = $headers.list.map({ $_.Str });
     my @r = $rows.list.map({ [ $_.list.map({ $_.Str }) ] });
     # 表头可以为空（键值表场景）：此时列数从第一行推。
-    my Int $cols = @h.elems || (@r[0] // []).elems;
+    my Int $cols := @h.elems || (@r[0] // []).elems;
     return '' unless $cols;
 
     # 每列宽度 = 表头与所有该列单元格显示宽度的最大值
@@ -187,16 +187,16 @@ sub ui-table($headers, $rows --> Str) is export {
     # ---- 按终端宽度截断：列总宽超过终端时，压缩「可压缩列」到能放下 ----
     # 不压缩短列（自然宽 <= 12 视为短标签 / 短值，保留原样）；长文本列（如描述）
     # 承担全部压缩，并按显示宽度折行（见 ui-wrap），避免终端二次硬折打断边框。
-    my Int $avail   = ui-term-width();
-    my Int $borders = 3 * $cols + 1;            # 每列 2 空格内边距 + (列数+1) 竖线
-    my Int $natural = @w.sum + $borders;
+    my Int $avail   := ui-term-width();
+    my Int $borders := 3 * $cols + 1;            # 每列 2 空格内边距 + (列数+1) 竖线
+    my Int $natural := @w.sum + $borders;
     if $natural > $avail {
-        my Int $over = $natural - $avail;
+        my Int $over := $natural - $avail;
         my @comp = (^$cols).grep(-> $i { @w[$i] > 12 });
         if @comp.elems {
-            my Int $comp-sum = @comp.map({ @w[$_] }).sum;
+            my Int $comp-sum := @comp.map({ @w[$_] }).sum;
             for @comp -> $i {
-                my Int $cut = $over * @w[$i] div ($comp-sum || 1);
+                my Int $cut := $over * @w[$i] div ($comp-sum || 1);
                 @w[$i] = max(12, @w[$i] - $cut);
             }
         }
@@ -204,23 +204,23 @@ sub ui-table($headers, $rows --> Str) is export {
         while $t > $avail {
             my @c2 = (^$cols).grep(-> $i { @w[$i] > 12 });
             last unless @c2.elems;
-            my $wi = @c2.max({ @w[$_] });
+            my $wi := @c2.max({ @w[$_] });
             @w[$wi]--; $t--;
         }
     }
 
-    my Bool $rich = ui-rich();
-    my Str $v  = $rich ?? '│' !! '|';
-    my Str $hh = $rich ?? '─' !! '-';
-    my Str $tl = $rich ?? '┌' !! '+';
-    my Str $tm = $rich ?? '┬' !! '+';
-    my Str $tr = $rich ?? '┐' !! '+';
-    my Str $ml = $rich ?? '├' !! '+';
-    my Str $mm = $rich ?? '┼' !! '+';
-    my Str $mr = $rich ?? '┤' !! '+';
-    my Str $bl = $rich ?? '└' !! '+';
-    my Str $bm = $rich ?? '┴' !! '+';
-    my Str $br = $rich ?? '┘' !! '+';
+    my Bool $rich := ui-rich();
+    my Str $v  := $rich ?? '│' !! '|';
+    my Str $hh := $rich ?? '─' !! '-';
+    my Str $tl := $rich ?? '┌' !! '+';
+    my Str $tm := $rich ?? '┬' !! '+';
+    my Str $tr := $rich ?? '┐' !! '+';
+    my Str $ml := $rich ?? '├' !! '+';
+    my Str $mm := $rich ?? '┼' !! '+';
+    my Str $mr := $rich ?? '┤' !! '+';
+    my Str $bl := $rich ?? '└' !! '+';
+    my Str $bm := $rich ?? '┴' !! '+';
+    my Str $br := $rich ?? '┘' !! '+';
 
     my &hrule = -> $l, $m, $rr { $l ~ @w.map({ $hh x ($_ + 2) }).join($m) ~ $rr };
     my &datarow = -> @cells {
@@ -229,11 +229,11 @@ sub ui-table($headers, $rows --> Str) is export {
     # 单元格按列宽折行（CJK 友好），续行各列空白对齐
     my &wrap-row = -> @cells {
         my @seg = (^$cols).map(-> $i { ui-wrap(@cells[$i] // '', @w[$i]) });
-        my Int $n = @seg.map(*.elems).max;
+        my Int $n := @seg.map(*.elems).max;
         (^$n).map(-> $k { (^$cols).map(-> $i { @seg[$i][$k] // '' }) })
     };
 
-    my Bool $with-head = @h.elems > 0;
+    my Bool $with-head := @h.elems > 0;
     my @out;
     @out.push(&hrule($tl, $tm, $tr));
     if $with-head {
@@ -256,7 +256,7 @@ sub ui-kv-table($pairs --> Str) is export {
     my @rows = $pairs.list.map({ [ $_.[0].Str, $_.[1].Str ] });
     return '' unless @rows.elems;
     # 键名统一右对齐宽度，值列不定宽（交给表格按内容算）
-    my Int $kw = @rows.map({ ui-width($_[0]) }).max;
+    my Int $kw := @rows.map({ ui-width($_[0]) }).max;
     my @padded = @rows.map({ [ ui-pad($_[0], $kw, :right), $_[1] ] });
     ui-table((), @padded)
 }
@@ -269,7 +269,7 @@ sub ui-field(Str $label, Str $value --> Str) is export {
 
 # ---------- 阶段条（预留：安装/升级流程的 [i/n] 进度）----------
 sub ui-stage(Int $done, Int $total, Str $label --> Str) is export {
-    my Str $counter = ui-dim("[{$done}/{$total}]");
+    my Str $counter := ui-dim("[{$done}/{$total}]");
     "{$counter} {$label}"
 }
 
@@ -278,7 +278,7 @@ sub ui-stage(Int $done, Int $total, Str $label --> Str) is export {
 # 终端里好看，又不惊动任何以 stdout 为纯文本的既有断言（如「help 首行含『用法』」）。
 sub ui-banner(Str :$version --> Str) is export {
     return '' unless ui-rich();
-    my Str $art = q:to/ART/;
+    my Str $art := q:to/ART/;
     ██████╗  █████╗ ██╗  ██╗██╗   ██╗        ██████╗ ███╗   ███╗
     ██╔══██╗██╔══██╗██║ ██╔╝██║   ██║        ██╔══██╗████╗ ████║
     ██████╔╝███████║█████╔╝ ██║   ██║██████╗ ██████╔╝██╔████╔██║
@@ -288,9 +288,9 @@ sub ui-banner(Str :$version --> Str) is export {
     ART
     # 版本号（来自 raku-pm 自身的 META6.json / 已装发行版元数据）。
     # 取不到时（raku-pm-version 退化成 'unknown'）不显示，避免无意义噪音。
-    my Str $ver = ($version.defined && $version.chars && $version ne 'unknown')
+    my Str $ver := ($version.defined && $version.chars && $version ne 'unknown')
                   ?? " v$version" !! '';
-    my Str $tag = '  ' ~ ui-dim('一个教学用的 Raku 包管理器')
+    my Str $tag := '  ' ~ ui-dim('一个教学用的 Raku 包管理器')
                 ~ ui-dim('  ·  ') ~ ui-cyan('raku-pm help' ~ $ver) ~ ui-dim('  查看全部命令');
     ui-bold(ui-cyan($art)) ~ $tag ~ "\n\n";
 }

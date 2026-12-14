@@ -112,7 +112,7 @@ sub raku-pm-git-root(--> Str) {
     my $p = $*PROGRAM.parent;
     for ^12 {
         return $p.absolute if $p.add('.git').e.so;   # 只判存在即可（.git 是文件/目录都算仓库根）
-        my $up = $p.parent;
+        my $up := $p.parent;
         last if $up eq $p;
         $p = $up;
     }
@@ -135,7 +135,7 @@ sub looks-like-path(Str $s --> Bool) {
     # 这里用「先 .e 再 .d 且都 .so」的短路写法：路径不存在时 .e 已经为 False，
     # 短路后根本不会调用 .d —— 既不会产生未处理 Failure，也无需依赖 .d 的返回类型。
     my $io = $s.IO;
-    my $exists = $io.e.so;
+    my $exists := $io.e.so;
     return True if $exists && $io.d.so;
     False
 }
@@ -150,7 +150,7 @@ sub print-help(*@topic) {
     # 把符号拉进本作用域。
     require RakuPM::Help <&help-summary &help-command &help-all &help-group>;
     # 一次性取 raku-pm 自身版本号，传给横幅（title 旁展示），避免重复读取 META6。
-    my Str $ver = raku-pm-version();
+    my Str $ver := raku-pm-version();
     if @topic.elems && @topic[0] eq 'all' {
         print ui-banner(:version($ver)) ~ ui-colorize-help(help-all());
         return;
@@ -244,7 +244,7 @@ our sub run-cli(*@args, *%early) is export {
         exit EXIT-OK;
     }
 
-    my $repo-root = %*ENV<RAKUPM_REPO> // '.';
+    my $repo-root := %*ENV<RAKUPM_REPO> // '.';
 
     # 解析 --key 或 --key=value 形式的选项
     my (%opts, @positional);
@@ -317,7 +317,7 @@ our sub run-cli(*@args, *%early) is export {
         @args.push("--jobs={%opts<jobs>}")     if %opts<jobs> ~~ Str && %opts<jobs>.chars;
         # 子进程会直接往 stdout 写：先 flush，否则上面几行会被缓冲压到它后面。
         $*OUT.flush;
-        my Int $suite-code = run(|@args, :cwd($root)).exitcode;
+        my Int $suite-code := run(|@args, :cwd($root)).exitcode;
         my Int $code = $suite-code;
 
         # --lint：套件过后追加源码级 lint 门禁（opt-in —— 存量近千条建议，默认跑
@@ -338,7 +338,7 @@ our sub run-cli(*@args, *%early) is export {
             # batch(0) 直接崩 —— 必须先判 Str 再转，且 >0 才生效。
             my Int $jobs = 8;
             if %opts<jobs> ~~ Str && %opts<jobs>.chars {
-                my $parsed = try { +%opts<jobs> };
+                my $parsed := try { +%opts<jobs> };
                 $jobs = $parsed if $parsed ~~ Int && $parsed > 0;
             }
             $has-bl = $root.IO.add('lint-baseline.json').f;
@@ -382,7 +382,7 @@ our sub run-cli(*@args, *%early) is export {
     if $cmd eq 'new' {
         usage-die "请指定要创建的模块名，例如：raku-pm new Foo::Bar"
             unless @positional;
-        my $name = @positional.shift;
+        my $name := @positional.shift;
         # 注意：--into/--auth/--version/--bin 未给时是 Any（非 Str），传类型对象/
         # 空 Str 让 scaffold 自己取默认值（--into 传 IO::Path 类型对象 = 未指定）。
         (require RakuPM::Author).scaffold(
@@ -546,7 +546,7 @@ our sub run-cli(*@args, *%early) is export {
         # 生成 shell 补全脚本（只读、不构造 Client、不进写锁）。
         # 命令清单与旗标全部取自 RakuPM::CliSpec，与 allowed-flags 同一事实来源。
         # shell 可以是位置参数（completions bash）或 --shell=bash。
-        my $sh = (@positional[0] // '').trim.lc
+        my $sh := (@positional[0] // '').trim.lc
                     || (%opts<shell> ~~ Str ?? %opts<shell>.trim.lc !! '')
                     || 'bash';
         if $sh !~~ any(< bash zsh fish pwsh powershell >) {
@@ -708,7 +708,7 @@ our sub run-cli(*@args, *%early) is export {
                 my %s = RakuPM::Spec.parse($spec);
                 my $module = %s<module>;
                 # 约束来源优先级：规格里的 :ver<> > 命令行位置参数
-                my $constraint = %s<ver>.chars
+                my $constraint := %s<ver>.chars
                     ?? %s<ver>
                     !! (@positional.elems ?? @positional.join(' ') !! '');
                 guarded("install $module", {
@@ -907,8 +907,8 @@ our sub run-cli(*@args, *%early) is export {
             #                       再用缓存里【新版】的 bin 重跑本命令，让新版代码
             #                       自己装自己 —— 避免旧版安装链逻辑装不动新版。
             #   不传上述两者时：从默认上游（gitee）拉取升级。
-            my $from     = %opts<from> ~~ Str ?? %opts<from> !! '';
-            my $from-dir = %opts<from-dir> ~~ Str ?? %opts<from-dir> !! '';
+            my $from     := %opts<from> ~~ Str ?? %opts<from> !! '';
+            my $from-dir := %opts<from-dir> ~~ Str ?? %opts<from-dir> !! '';
 
             # 透传给【自举子进程】的参数。
             #   · --target 必带：写锁是按 target 定位的（<target>/.raku-pm.run.lock），
@@ -944,7 +944,7 @@ our sub run-cli(*@args, *%early) is export {
             });
         }
         when 'repos' {
-            my $sub = @positional.shift // 'list';
+            my $sub := @positional.shift // 'list';
             given $sub {
                 when 'list' | 'ls' { $client.list-repos; }
                 when 'add' {
@@ -954,7 +954,7 @@ our sub run-cli(*@args, *%early) is export {
                       ~ "      repos add ./my-dists     （本地目录，目录即索引）"
                         unless @positional;
                     # --name= 只在添加【本地目录】时有意义（目录名不好看时可自起）
-                    my $nm = %opts<name> ~~ Str ?? %opts<name> !! '';
+                    my $nm := %opts<name> ~~ Str ?? %opts<name> !! '';
                     guarded("repos add @positional[0]", {
                         $client.add-repo(@positional[0], :name($nm));
                     });
@@ -1000,7 +1000,7 @@ our sub run-cli(*@args, *%early) is export {
             # 本地库（:from<native>）探测。os / distro 可强制指定，
             # 便于不切机器就查另一套系统该装什么。
             my $os     = %opts<os>     ~~ Str ?? %opts<os>     !! '';
-            my $distro = %opts<distro> ~~ Str ?? %opts<distro> !! '';
+            my $distro := %opts<distro> ~~ Str ?? %opts<distro> !! '';
             # --os 只认三个平台键（含 windows / macos / osx 等别名）。拼错必须
             # 明确报错：Platform.resolve-os 对认不出的值会回落成「本机」，那就成了
             # 「用户以为在查 Windows、其实查的是本机」—— 静默判错平台比报错更糟。
@@ -1069,7 +1069,7 @@ our sub run-cli(*@args, *%early) is export {
         when 'generations' | 'gens' { $client.list-generations; }
         when 'rollback' {
             # 写命令：包进跨进程文件锁（会改 CUR 与账本）
-            my $to = @positional.elems ?? @positional[0] !! '';
+            my $to := @positional.elems ?? @positional[0] !! '';
             guarded("rollback", { $client.rollback($to) });
         }
         default          { usage-die "未知命令 '$cmd'（试试 `raku-pm help`）"; }

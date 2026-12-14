@@ -17,13 +17,13 @@ sub rmrf(IO::Path $p) {
     else    { try { $p.unlink } }
 }
 
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 
 sub run-cli(*@args) {
     my $p = run($raku, '-Ilib', $bin, |@args, :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 
@@ -75,12 +75,12 @@ LEAVE { rmrf($tmp) }
 
 # ---- 合法旗标：两种位置都要能跑到命令本身 ----
 {
-    my $tgt = $tmp.add('target').absolute.Str;
+    my $tgt := $tmp.add('target').absolute.Str;
     my ($c1, $o1, $e1) = run-cli('clean', "--target=$tgt");
     is $c1, 0, '合法旗标（命令之后）正常执行';
     ok ($o1 ~ $e1).contains('扫描缓存'), '确实走到了 clean 命令';
 
-    my $tgt2 = $tmp.add('target2').absolute.Str;
+    my $tgt2 := $tmp.add('target2').absolute.Str;
     my ($c2, $o2, $e2) = run-cli("--target=$tgt2", 'clean');
     is $c2, 0, '合法旗标写在【命令之前】同样正常执行（修复前会被 MAIN 拦掉）';
     ok ($o2 ~ $e2).contains('扫描缓存'), '命令之前的旗标确实生效（走到了 clean）';

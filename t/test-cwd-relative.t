@@ -48,7 +48,7 @@ $src.add('META6.json').spurt(to-json({
 # 夹具正文用 q:to（不内插）+ 占位符替换，避免转义地狱；
 # 断言用 is-absolute 取反 —— 完全不含反斜杠（q:to 里 '\\\\' 会被折叠，
 # 单引号串里 '\' 反而变成转义引号，都是坑）。
-my $marker-fwd = $marker.absolute.comb
+my $marker-fwd := $marker.absolute.comb
     .map({ $_ eq "\x5C" ?? '/' !! $_ }).join('');
 my $body = q:to/END/;
     use Test;
@@ -85,6 +85,6 @@ lives-ok { $client.install-from-dir($src, :no-build) },
     '夹具测试记录 $?FILE 并断言调用形态 → 安装不炸';
 
 # 3) marker：测试确实跑了，且记录的路径以 t/01-rel.rakutest 结尾（zef 语义）
-my $recorded = $marker.lines.elems ?? $marker.lines[0].trim !! '';
+my $recorded := $marker.lines.elems ?? $marker.lines[0].trim !! '';
 ok fwd($recorded).ends-with('t/01-rel.rakutest'),
    "marker 记录路径以 t/01-rel.rakutest 结尾（zef 语义的相对调用），实际：{$recorded || '(空)'}";

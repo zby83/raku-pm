@@ -11,8 +11,8 @@ use RakuPM::Fs;
 
 plan 6;
 
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 my $tmp  = ($*TMPDIR // '/tmp'.IO).add("rakupm-distignore-{now.to-posix[0].Int}");
 $tmp.mkdir;
 my $cli  = $tmp.add('Cli');
@@ -42,7 +42,7 @@ sub run-cli(*@args, :$cwd = '') {
 {
     my ($code, $out, $err) = run-cli('dist', :cwd($cli.absolute));
     is $code, 0, '场景2：dist 退出码 0（拼错条目不阻断打包）';
-    my $tgz = $cli.add('Foo-Ig-0.1.0.tar.gz');
+    my $tgz := $cli.add('Foo-Ig-0.1.0.tar.gz');
     my @list = RakuPM::Author.tar-archive-list($tgz);
     ok @list.grep({ $_ eq 'CODEBUDDY.md' }) == 0,
         '场景2：.distignore 列出的文件不进包';

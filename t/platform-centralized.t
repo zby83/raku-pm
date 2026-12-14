@@ -50,7 +50,7 @@ sub walk-rakumod(IO::Path $dir --> List) {
 my @hits;
 for walk-rakumod($root.add('lib')) -> $f {
     next if $f.absolute.Str eq $plat.absolute.Str;
-    my $rel = $f.relative($root).Str;
+    my $rel := $f.relative($root).Str;
     for $f.lines.kv -> $i, $raw {
         my $code = code-part($raw);
         next unless $code.contains('$*DISTRO') || $code.contains('$*KERNEL');

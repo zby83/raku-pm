@@ -124,7 +124,7 @@ sub parse(Str $file-name, Str $json --> List) {
 # ---- 端到端：用户实际看到的东西（退出码 + 能在 stderr 里找到文件与字段）----
 {
     my IO::Path $repo-root = $*PROGRAM.parent.parent.absolute.IO;
-    my Str $bin = $repo-root.add('bin/raku-pm.raku').Str;
+    my Str $bin := $repo-root.add('bin/raku-pm.raku').Str;
     my $case = $root.add('cli');
     mkdir-p($case.add('lib'));
     $case.add('META6.json').spurt(

@@ -33,17 +33,17 @@ nok is-default-target($tmp),
 
 # ---------- 2. 路径值比较的各种形态 ----------
 {
-    my $with-slash = ($home.absolute.Str ~ '/').IO;
+    my $with-slash := ($home.absolute.Str ~ '/').IO;
     ok is-default-target($with-slash), '尾部多一个斜杠仍算默认前缀';
 
     # 反斜杠/正斜杠混写（跨平台统一）
-    my $mixed = $home.absolute.Str.subst("\x5C", '/', :g).IO;
+    my $mixed := $home.absolute.Str.subst("\x5C", '/', :g).IO;
     ok is-default-target($mixed), '分隔符写成正斜杠仍算默认前缀';
 }
 
 # 大小写：Windows 文件系统不敏感 → 同一前缀；Unix 敏感 → 不同前缀
 {
-    my $upper = $home.absolute.Str.uc.IO;
+    my $upper := $home.absolute.Str.uc.IO;
     if is-windows() {
         ok is-default-target($upper), 'Windows：大小写不同仍是同一个前缀';
     }

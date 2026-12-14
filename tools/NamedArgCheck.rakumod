@@ -35,7 +35,7 @@ sub delim-after(Str $line, Int $i --> Str) {
     my $j = $i;
     while $j < $line.chars && $line.substr($j, 1) ~~ /\s/ { $j++ }
     return '' if $j >= $line.chars;
-    my $open  = $line.substr($j, 1);
+    my $open  := $line.substr($j, 1);
     my $close = %HEREDOC-CLOSE{$open};
     return '' unless $close.defined;
     my $rest = $line.substr($j + 1);
@@ -75,7 +75,7 @@ sub heredoc-marker(Str $line --> Str) {
 sub mask-heredocs(Str $src --> Str) {
     my @lines = $src.lines;
     my @mask;                                  # 待遮蔽的行号
-    my $MAX-SPAN = 500;                        # 防御：真 heredoc 也不该有几千行
+    my $MAX-SPAN := 500;                        # 防御：真 heredoc 也不该有几千行
     my $i = 0;
     while $i < @lines.elems {
         my $m = heredoc-marker(@lines[$i]);
@@ -105,7 +105,7 @@ sub mask-heredocs(Str $src --> Str) {
 # 错误状态会一路累积，把后面整段真实代码吞掉（同上，作者第一版翻车现场）。
 sub strip-code(Str $src --> Str) {
     my @c = $src.comb;
-    my $n = @c.elems;
+    my $n := @c.elems;
     my @out;
     my $state = 'code';
     my $i = 0;
@@ -147,7 +147,7 @@ sub name-char($ch --> Bool) { word-char($ch) || $ch eq '-' }
 # 配平括号：$open 处是 '('，返回配对 ')' 的下标；找不到返回 -1。
 sub balanced-end(Str $code, Int $open --> Int) {
     my @c = $code.comb;
-    my $n = @c.elems;
+    my $n := @c.elems;
     my $depth = 0;
     my $i = $open;
     while $i < $n {
@@ -163,7 +163,7 @@ sub balanced-end(Str $code, Int $open --> Int) {
 # 必须豁免（否则 `%( :name($x), type => 'y', :$url )` 里的 :url 会被当成嫌疑）。
 sub hash-literal-ranges(Str $code --> List) {
     my @c = $code.comb;
-    my $n = @c.elems;
+    my $n := @c.elems;
     my @ranges;
     my $i = 0;
     while $i < $n - 1 {
@@ -185,7 +185,7 @@ sub hash-literal-ranges(Str $code --> List) {
 # 全部 colonpair：:name / :name(...) / :$var / :@arr / :%hash / :$!attr / :!merge
 sub colonpairs(Str $code --> List) {
     my @c = $code.comb;
-    my $n = @c.elems;
+    my $n := @c.elems;
     my @hits;
     my $i = 0;
     while $i < $n {
@@ -199,7 +199,7 @@ sub colonpairs(Str $code --> List) {
             # 排除两类「看着像 colonpair 其实不是」：
             #   Mu:D / Int:U（类型笑脸）、/foo:g/（正则副词）→ prev 是标识符字符
             #   %h<a>:exists / $x[0]:delete（方法调用）    → prev 是 > ) ] }
-            my $prev-bad = $prev.chars && (word-char($prev)
+            my $prev-bad := $prev.chars && (word-char($prev)
                           || $prev eq ')' || $prev eq ']' || $prev eq '}' || $prev eq '>');
             unless $prev-bad {
                 my $j = $i + 1;
@@ -227,7 +227,7 @@ sub colonpairs(Str $code --> List) {
 # routine 定义参数列表里的具名形参名
 sub declared-params(Str $code --> List) {
     my @c = $code.comb;
-    my $n = @c.elems;
+    my $n := @c.elems;
     my @out;
     my @kws = <submethod method sub>;
     my $i = 0;
@@ -252,7 +252,7 @@ sub declared-params(Str $code --> List) {
             if $found >= 0 {
                 my $end = balanced-end($code, $found);
                 if $end > $found {
-                    my $params = $code.substr($found + 1, $end - $found - 1);
+                    my $params := $code.substr($found + 1, $end - $found - 1);
                     @out.push($_) for colonpairs($params).map(*<name>);
                     $i = $end + 1;
                     next;
@@ -271,7 +271,7 @@ sub declared-params(Str $code --> List) {
 # 全被误报成嫌疑。
 sub declared-attrs(Str $code --> List) {
     my @c = $code.comb;
-    my $n = @c.elems;
+    my $n := @c.elems;
     my @out;
     my $i = 0;
     while $i < $n {
@@ -370,7 +370,7 @@ sub check-texts(*@sources --> List) is export {
     my @prepared;
     for @sources -> $pair {
         my $name = $pair.key.Str;
-        my $text = $pair.value.Str;
+        my $text := $pair.value.Str;
         my $code = strip-code(mask-heredocs($text));
         %declared{.lc} = True for (|declared-params($code), |declared-attrs($code));
         @prepared.push(%( :$name, :$text, :$code ));
@@ -407,7 +407,7 @@ sub source-files(IO::Path $d --> List) {
         my $cur = @stack.pop;
         my @entries = $cur.dir;                      # 急切收集（Windows 目录句柄）
         for @entries -> $e {
-            my $bn = $e.basename;
+            my $bn := $e.basename;
             next if $bn eq '.precomp' || $bn eq '.git' || $bn eq 'blib';
             if $e.d { @stack.push($e) }
             elsif so $bn ~~ /\. [ rakumod | pm6 | raku | t | rakutest ] $/ { @out.push($e) }

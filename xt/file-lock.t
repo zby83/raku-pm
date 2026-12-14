@@ -19,14 +19,14 @@ my $lock-file = $dir.add('.raku-pm.run.lock');
 
 sub new-lock(--> RakuPM::FileLock) { RakuPM::FileLock.new(:path($lock-file)) }
 
-my $lib-str = $*PROGRAM.parent.parent.add('lib').Str;
+my $lib-str := $*PROGRAM.parent.parent.add('lib').Str;
 my $helper  = $*PROGRAM.parent.parent.add('t').add('file-lock-helper.raku');
 
 # 在【另一个进程】里试一次锁，返回 'GOT' / 'FAIL'
 sub try-lock-from-other-process(--> Str) {
     my $p = run($*EXECUTABLE, '-I', $lib-str, $helper.Str,
                 $lock-file.Str, '1', 'try', :out, :err);
-    my $s = $p.out.slurp(:close).trim;
+    my $s := $p.out.slurp(:close).trim;
     $s eq 'GOT' | 'FAIL' ?? $s !! "UNKNOWN($s)"
 }
 
@@ -76,7 +76,7 @@ sub try-lock-from-other-process(--> Str) {
                                $helper.Str, $lock-file.Str, '4');
     $proc.stdout.tap({ $out ~= $_ });
     $proc.stderr.tap({ $out ~= $_ });
-    my $done = $proc.start;
+    my $done := $proc.start;
 
     # 轮询等它拿到锁（最多 30 秒）
     my $waited = 0;
@@ -106,7 +106,7 @@ sub try-lock-from-other-process(--> Str) {
                                $helper.Str, $lock-file.Str, '120');
     $proc.stdout.tap({ $out ~= $_ });
     $proc.stderr.tap({ $out ~= $_ });
-    my $done = $proc.start;
+    my $done := $proc.start;
 
     my $waited = 0;
     until $out.contains('HELD') || $waited > 30 { sleep 0.2; $waited += 0.2 }
@@ -124,7 +124,7 @@ sub try-lock-from-other-process(--> Str) {
 # ---------- 6. hold()：离开作用域自动释放，抛异常也一样 ----------
 {
     my $l = new-lock;
-    my $r = $l.hold({ 'block 返回值' }, :what('hold 测试'), :timeout(1));
+    my $r := $l.hold({ 'block 返回值' }, :what('hold 测试'), :timeout(1));
     is $r, 'block 返回值', 'hold 返回 block 的值';
     nok $l.acquired, 'hold 结束后自动释放';
 

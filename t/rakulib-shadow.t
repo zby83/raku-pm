@@ -36,7 +36,7 @@ sub capture-err(&code --> Str) {
         &code();
     }
     $fh.close;
-    my $out = $tmp.slurp;
+    my $out := $tmp.slurp;
     $tmp.unlink;
     $out
 }
@@ -50,13 +50,13 @@ plan 8;
 
 # 1) 零个 RakuPM
 {
-    my $err = capture-err({ check-rakulib-shadowing(chain => (repo('a'),)); });
+    my $err := capture-err({ check-rakulib-shadowing(chain => (repo('a'),)); });
     ok $err !~~ /RakuPM/, '1) 链上无 RakuPM：静默';
 }
 
 # 2) 单一版本（1 仓库）
 {
-    my $err = capture-err({
+    my $err := capture-err({
         check-rakulib-shadowing(chain => (repo('a', dist('0.54.1')),));
     });
     ok $err !~~ /'多个 RakuPM'/, '2) 单一版本：静默';
@@ -64,7 +64,7 @@ plan 8;
 
 # 3) 单一版本散落 2 仓库（同版）→ 仍静默
 {
-    my $err = capture-err({
+    my $err := capture-err({
         check-rakulib-shadowing(chain => (
             repo('home', dist('0.54.1')),
             repo('vendor', dist('0.54.1')),
@@ -75,7 +75,7 @@ plan 8;
 
 # 4) 两个不同版本（跨 2 仓库）→ 警告
 {
-    my $err = capture-err({
+    my $err := capture-err({
         check-rakulib-shadowing(chain => (
             repo('home', dist('0.54.1')),
             repo('old-site', dist('0.36.14')),
@@ -88,7 +88,7 @@ plan 8;
 
 # 5) FileSystem 型（无 .installed）被排除 + 单一安装版本 → 静默
 {
-    my $err = capture-err({
+    my $err := capture-err({
         check-rakulib-shadowing(chain => (
             FileSystemRepo.new(:label('lib')),
             repo('home', dist('0.54.1')),
@@ -99,7 +99,7 @@ plan 8;
 
 # 6) 同一仓库内多版本（CUR 多版本共存，Rakudo 取最高）→ 静默（用户现场误报场景）
 {
-    my $err = capture-err({
+    my $err := capture-err({
         check-rakulib-shadowing(chain => (
             repo('home', dist('0.63.0'), dist('0.64.1')),
         ));

@@ -8,8 +8,8 @@ use RakuPM::Author;
 
 plan 11;
 
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 my $tmp  = ($*TMPDIR // '/tmp'.IO).add("rakupm-cli-distbump-{now.to-posix[0].Int}");
 $tmp.mkdir;
 my $cli  = $tmp.add('Cli');   # new 的 --into 目标
@@ -18,8 +18,8 @@ sub run-cli(*@args, :$cwd = '') {
     my %opts = :out, :err;
     %opts<cwd> = $cwd if $cwd.defined && $cwd.chars;
     my $p = run($raku, '-Ilib', $bin, |@args, |%opts);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 

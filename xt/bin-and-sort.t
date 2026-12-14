@@ -1,8 +1,6 @@
 use Test;
 use JSON::Fast;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
-use RakuPM::Distribution;
-use RakuPM::Store;
 use RakuPM::Repository::Local;
 use RakuPM::Client;
 
@@ -218,7 +216,7 @@ sub bash-is-wsl(--> Bool) {
         my $bat-body = $bat.slurp;
         # 入口路径由 IO::Path.add 生成（Windows 上自动反斜杠），生成时就算好，
         # .bat 里不再用 %TARGET%\store\... 手写拼接。
-        my $entry-abs = $client.target.add('store', 'RakuPM', '0.99', 'bin', 'raku-pm.raku').absolute;
+        my $entry-abs := $client.target.add('store', 'RakuPM', '0.99', 'bin', 'raku-pm.raku').absolute;
         ok $bat-body.contains('raku-pm.raku'), '.bat 指向真正入口脚本';
         ok $bat-body.contains('raku "' ~ $entry-abs ~ '"'),
            '.bat 直接调 raku（入口是 IO::Path 算出的绝对路径，不靠 where 探测）';
@@ -280,7 +278,7 @@ sub bash-is-wsl(--> Bool) {
 
     # 把 fake-bin 加到 PATH 前面让 which/where 能找到
     my $old-path = %*ENV<PATH>;
-    my $sep = $*DISTRO.is-win ?? ';' !! ':';
+    my $sep := $*DISTRO.is-win ?? ';' !! ':';
     %*ENV<PATH> = "{$bin.absolute}{$sep}{ $old-path }";
     LEAVE { %*ENV<PATH> = $old-path;
             try $self-bin.rmdir if $self-bin.d }
@@ -314,7 +312,7 @@ sub bash-is-wsl(--> Bool) {
     # site-bin-dir 从注入的 chain 里挑 basename == 'site' 的仓库
     my $fake-site = $tmp.add('fake-rakudo').add('share').add('perl6').add('site');
     $fake-site.mkdir;
-    my $fake-chain = [
+    my $fake-chain := [
         CompUnit::Repository::Installation.new(:prefix($fake-site.absolute)),
         # 另一个不像 site 的仓库（应被跳过）
         CompUnit::Repository::Installation.new(
@@ -330,14 +328,14 @@ sub bash-is-wsl(--> Bool) {
     $wrapper.spurt("#!/usr/bin/env bash\necho demo\n");
     try $wrapper.chmod(0o755);
 
-    my $ok = $installer.promote-to-site-bin($wrapper, :site-bin($fake-site.add('bin')));
+    my $ok := $installer.promote-to-site-bin($wrapper, :site-bin($fake-site.add('bin')));
     ok $ok, 'promote 到假 site-bin 成功';
     ok $fake-site.add('bin').add('raku-pm').e, 'wrapper 出现在假 site/bin/ 下';
     ok $fake-site.add('bin').add('raku-pm').slurp.contains('demo'),
        'promote 的是同一个 wrapper（内容一致）';
 
     # 兜底：chain 里没有 site 时退回第一个 Installation 仓库
-    my $only-vendor = [CompUnit::Repository::Installation.new(
+    my $only-vendor := [CompUnit::Repository::Installation.new(
         :prefix($tmp.add('only-vendor').mkdir.absolute))];
     is $installer.site-bin-dir(:chain($only-vendor)).absolute,
        $tmp.add('only-vendor').add('bin').absolute,
@@ -351,11 +349,11 @@ sub bash-is-wsl(--> Bool) {
 # Git Bash / Linux / macOS 都有 bash；缺 bash 或 raku 就跳过。
 {
     # PowerShell 下 bash 是 WSL 启动器 → 不能用（详见文件顶部 bash-is-wsl 的注释）
-    my $has-bash = !bash-is-wsl()
+    my $has-bash := !bash-is-wsl()
         && (try { run('bash', '--version', :out, :err).exitcode == 0 } // False);
     # 必须用 bash 找 raku：run('raku') 走 Windows API 找 raku.exe，
     # 但 wrapper 在 bash 子进程里 `exec raku`，bash 用自己的 PATH 解析。
-    my $has-raku = $has-bash
+    my $has-raku := $has-bash
         ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
         !! False;
 
@@ -379,7 +377,7 @@ sub bash-is-wsl(--> Bool) {
     #   1. 内容必须用单引号 heredoc（q:to）——双引号里 %*ENV<RAKULIB> 会被
     #      Raku hash 插值成空，生成的脚本直接编译错；
     #   2. 别用 `//` defined-or —— Raku 会把它解析成空 regex，用 ?? !!。
-    my $rakusrc = q:to/RAKUSRC/;
+    my $rakusrc := q:to/RAKUSRC/;
 #!/usr/bin/env raku
 say "MARKER-SRC ", $*PROGRAM.IO.basename;
 my $rl = %*ENV<RAKULIB>;
@@ -414,9 +412,9 @@ RAKUSRC
 # -V 会报错且无输出。伪造一个「无 -V 的 sort」放 PATH 最前，模拟 macOS，
 # 验证 wrapper 退回字典序后仍能定位 RakuPM 并执行。
 {
-    my $has-bash = !bash-is-wsl()
+    my $has-bash := !bash-is-wsl()
         && (try { run('bash', '--version', :out, :err).exitcode == 0 } // False);
-    my $has-raku-in-bash = $has-bash
+    my $has-raku-in-bash := $has-bash
         ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
         !! False;
 
@@ -492,7 +490,7 @@ if $*DISTRO.is-win {
     $src.add('lib').mkdir;
     $src.add('lib').add('RakuPM.rakumod').spurt('unit module RakuPM;');
     $src.add('bin').mkdir;
-    my $raku-src = q:to/RAKUSRC/;
+    my $raku-src := q:to/RAKUSRC/;
 #!/usr/bin/env raku
 say "BAT-MARKER-SRC ", $*PROGRAM.IO.basename;
 say "BAT-MARKER-RAKULIB ", (%*ENV<RAKULIB> // '(none)');
@@ -520,7 +518,7 @@ RAKUSRC
     # cmd 的输出可能是 Windows 代码页（非 UTF-8），用 :bin 避免解码失败
     my $proc = run('cmd.exe', '/c', $bat.Str, :out, :err, :bin);
     my $out  = $proc.out.slurp(:close).decode('utf-8-c8');
-    my $err  = $proc.err.slurp(:close).decode('utf-8-c8');
+    my $err  := $proc.err.slurp(:close).decode('utf-8-c8');
     ok $proc.exitcode == 0, ".bat 退出码 0（RAKUPM_RAKU 兜底），实际={$proc.exitcode}, stderr={$err}";
     ok $out.contains('BAT-MARKER-SRC raku-pm.raku'),
        ".bat 定位并 exec 了 store 里的 raku-pm.raku";
@@ -541,8 +539,8 @@ RAKUSRC
     #
     # 所以改成**直接改 .bat 内容**：把第一行的命令名换成一个必然不存在的，
     # 强制第一行失败，从而必然走 fallback 分支。不依赖任何环境传递。
-    my $entry-abs = $client.target.add('store', 'RakuPM', '0.99', 'bin', 'raku-pm.raku').absolute;
-    my $no-raku-cmd = 'raku-NOPE-not-a-real-command';
+    my $entry-abs := $client.target.add('store', 'RakuPM', '0.99', 'bin', 'raku-pm.raku').absolute;
+    my $no-raku-cmd := 'raku-NOPE-not-a-real-command';
 
     my $fallback-bat = $client.target.add('bin').add('raku-pm-fallback.bat');
     $fallback-bat.spurt($bat.slurp.lines.map({
@@ -553,7 +551,7 @@ RAKUSRC
 
     my $proc3 = run('cmd.exe', '/c', $fallback-bat.Str, :out, :err, :bin);
     my $out3  = $proc3.out.slurp(:close).decode('utf-8-c8');
-    my $err3  = $proc3.err.slurp(:close).decode('utf-8-c8');
+    my $err3  := $proc3.err.slurp(:close).decode('utf-8-c8');
     ok $proc3.exitcode == 0,
        "fallback 真跑成功（第一行命令不存在→errorlevel→RAKUPM_RAKU 兜底），exit={$proc3.exitcode}，stderr={$err3}";
     ok $out3.contains('BAT-MARKER-SRC raku-pm.raku'),
@@ -593,7 +591,7 @@ RAKUSRC
     $bin.add('raku-pm.bat').spurt("@echo off\nrem fake\n") if $*DISTRO.is-win;
 
     my $old-path = %*ENV<PATH>;
-    my $sep = $*DISTRO.is-win ?? ';' !! ':';
+    my $sep := $*DISTRO.is-win ?? ';' !! ':';
     %*ENV<PATH> = "{$bin.absolute}{$sep}{ $old-path }";
     LEAVE { %*ENV<PATH> = $old-path }
 

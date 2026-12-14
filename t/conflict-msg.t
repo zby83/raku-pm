@@ -1,7 +1,6 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Distribution;
-use RakuPM::Version;
 use RakuPM::Repository;
 use RakuPM::Resolver;
 
@@ -20,7 +19,7 @@ class MemRepo does RakuPM::Repository {
         self.rows.grep(*<name> eq $n).map(*<version>).unique.List
     }
     method fetch-distribution(Str $n, Str $v --> RakuPM::Distribution) {
-        my $row = self.rows.first({ .<name> eq $n && .<version> eq $v });
+        my $row := self.rows.first({ .<name> eq $n && .<version> eq $v });
         die "假仓库里找不到 $n $v" unless $row;
         RakuPM::Distribution.new:
             :name($row<name>),
@@ -124,7 +123,7 @@ is @crew-res.map({ .name ~ ':' ~ .version }).sort.join(','),
    '依赖里的 Rakudo（编译器本身）被跳过，不进安装列表也不去下载';
 
 # 编译器版本不满足时要明确报错，而不是静默装个假的或去下载
-my $future = ($*RAKU.compiler.version.Str.subst(/^v/, '').Int + 1).Str;
+my $future := ($*RAKU.compiler.version.Str.subst(/^v/, '').Int + 1).Str;
 my @crew2 =
     %( name => 'DB::MySQL', version => '0.8', provides => ['DB::MySQL'],
        depends => { 'Rakudo' => $future, 'DB' => '0.5' } ),

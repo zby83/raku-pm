@@ -9,12 +9,11 @@
 BEGIN %*ENV<RAKUPM_KNOWN_FAILURES_JSON> = '/nonexistent/known-windows-test-failures.json';
 
 use RakuPM::Client::Tester;
-use RakuPM::Platform;
 use Test;
 
 my $*DISTRO = Distro.new(:name('win32'));   # 模拟原生 Windows
 
-my $la-output = q:to/OUT/;
+my $la-output := q:to/OUT/;
 # expected: $["file t\12-context.rakutest, line 18, message yàsu"]
 #      got: $["file C:\\Users\\user\\.raku-pm\\cache\\dist\\zef\\Log-Async\\0.0.17\\Log-Async-0.0.17\\lib\\Log\\Async.rakumod (Log::Async), line 81, message yàsu"]
 OUT

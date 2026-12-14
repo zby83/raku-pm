@@ -15,13 +15,13 @@ use RakuPM::CliSpec;
 # 正是 Issue 2 抽模块后要锁住的不变量。
 # ===========================================================================
 
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 
 sub run-cli(*@args) {
     my $p = run($raku, '-Ilib', $bin, |@args, :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 
@@ -58,7 +58,7 @@ for < bash zsh fish pwsh > -> $sh {
     my ($c1, $o1, $e1) = run-cli('completions', $sh);
     my ($c2, $o2, $e2) = run-cli('completions', $sh);
     my $out1 = $o1 ~ $e1;
-    my $out2 = $o2 ~ $e2;
+    my $out2 := $o2 ~ $e2;
 
     is $c1, 0, "completions {$sh} 退出码 0（第一次）";
     is $c2, 0, "completions {$sh} 退出码 0（第二次）";

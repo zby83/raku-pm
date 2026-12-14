@@ -7,8 +7,8 @@ use Test;
 # 修复：以 `.git` 结尾、但磁盘上确实存在的本地路径，优先当本地目录装
 #       （bin 的 `.git$` 判断加了 `&& !$spec.IO.e`）。
 
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 
 sub run-cli(*@args) {
     my $p = run($raku, '-Ilib', $bin, |@args, :out, :err);
@@ -39,7 +39,7 @@ END
 $dist.add('lib').mkdir;
 $dist.add('lib/DistGit.rakumod').spurt("unit module DistGit;\n");
 
-my $tgt = $tmp.add('tgt').absolute.Str;
+my $tgt := $tmp.add('tgt').absolute.Str;
 my ($code, $out, $err) = run-cli('install', $dist.absolute.Str, '--dry', "--target=$tgt", '--offline');
 my $all = $out ~ $err;
 

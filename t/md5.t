@@ -42,9 +42,9 @@ is md5-hex('raku-pm' x 40), md5-hex('raku-pm' x 40), '同输入两次结果稳�
 
     my @samples = '', 'a', 'abc', 'message digest', 'raku-pm' x 40, '中文内容 · 测试';
     for @samples -> $s {
-        my Str $native = md5-hex($s);
-        my Str $raku   = do { temp %*ENV<RAKUPM_MD5> = 'raku'; md5-hex($s) };
-        my Str $label  = $s.chars == 0 ?? '（空串）'
+        my Str $native := md5-hex($s);
+        my Str $raku   := do { temp %*ENV<RAKUPM_MD5> = 'raku'; md5-hex($s) };
+        my Str $label  := $s.chars == 0 ?? '（空串）'
                        !! ($s.chars > 16 ?? $s.substr(0, 16) ~ '…' !! $s);
         is $native, $raku, "原生与纯 Raku 结果一致：{$label}";
     }

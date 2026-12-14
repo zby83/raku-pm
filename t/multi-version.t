@@ -51,10 +51,10 @@ my $target = $tmp.add('target');
 my $store  = RakuPM::Store.new(:root($tmp.add('store')));
 my $inst   = RakuPM::Installer.new(:target($target), :store($store));
 
-my $src11 = $tmp.add('src-1.1.0');
-my $src20 = $tmp.add('src-2.0.0');
-my $d11 = make-dist('1.1.0', $src11);
-my $d20 = make-dist('2.0.0', $src20);
+my $src11 := $tmp.add('src-1.1.0');
+my $src20 := $tmp.add('src-2.0.0');
+my $d11 := make-dist('1.1.0', $src11);
+my $d20 := make-dist('2.0.0', $src20);
 
 # ===== 1. store 里要同时有标准 META.json 与 Raku 的 META6.json =====
 $store.put($d11, $src11);
@@ -86,7 +86,7 @@ ok $store.verify('MultiVer', '1.1.0'), '加了 META6.json 后指纹校验仍通�
     my $ghost = $tmp.add('src-ghost');
     $ghost.add('lib').mkdir;
     $ghost.add('lib').add('Real.rakumod').spurt('unit module Real;');
-    my $d = RakuPM::Distribution.new(
+    my $d := RakuPM::Distribution.new(
         :name('Ghost::Pkg'), :version('1.0'), :auth('demo'),
         :provides(['Real', 'Ghost::Missing']), :depends({}));
     $store.put($d, $ghost);

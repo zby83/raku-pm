@@ -34,7 +34,7 @@ LEAVE { rmrf($tmp) }
 # 平台的 native 库文件形状（Rakudo CUR 约定，META6 声明逻辑名 libraries/mydemo）：
 # Windows 找 mydemo.dll；Linux 找 libmydemo.so；macOS 找 libmydemo.dylib。
 # 【注意】Linux 会无条件加 lib 前缀 —— 声明 libraries/libdemo 会找 liblibdemo.so！
-my $lib-file = $*DISTRO.is-win ?? 'mydemo.dll'
+my $lib-file := $*DISTRO.is-win ?? 'mydemo.dll'
               !! ($*DISTRO.name ~~ /mac/ ?? 'libmydemo.dylib' !! 'libmydemo.so');
 my $builder = RakuPM::Builder.new;
 
@@ -269,7 +269,7 @@ sub make-legacy-dist($name, Str $body --> IO::Path) {
         resources => ['libraries/mydemo'],
         depends   => {},
     }, :sorted-keys));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     my $store = RakuPM::Store.new(:root($tmp.add('ls-store')));
     $store.put($dist, $src);
     nok $store.needs-readmit('LS', '1.0', :$dist),

@@ -17,7 +17,7 @@ use Test;
 
 # 真实形态：上游测试 is-deeply 的 diag 把反斜杠转义成 \\（双反斜杠）。
 # q:to 是非插值 heredoc，源里的 \\ 即字符串里的两个反斜杠，正好对应线上输出。
-my $la-output = q:to/OUT/;
+my $la-output := q:to/OUT/;
 # expected: $["file t\12-context.rakutest, line 18, message yàsu"]
 #      got: $["file C:\\Users\\user\\.raku-pm\\cache\\dist\\zef\\Log-Async\\0.0.17\\Log-Async-0.0.17\\lib\\Log\\Async.rakumod (Log::Async), line 81, message yàsu"]
 OUT
@@ -31,7 +31,7 @@ is is-known-windows-test-failure('Log::Async', '12-context.rakutest', $la-output
    'Log::Async 12-context 的 Windows 失败特征被正确识别（真实双反斜杠形态，仅 Windows）';
 
 # 兼容性：理想单反斜杠形态也应识别（防未来有人把夹具改回单反斜杠时漏测）
-my $la-output-single = q:to/OUT/;
+my $la-output-single := q:to/OUT/;
 # expected: $["file t\12-context.rakutest, line 18, message yàsu"]
 #      got: $["file C:\Users\user\.raku-pm\cache\dist\zef\Log-Async\0.0.17\Log-Async-0.0.17\lib\Log\Async.rakumod (Log::Async), line 81, message yàsu"]
 OUT

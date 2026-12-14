@@ -85,7 +85,7 @@ method !backend-label(--> Str) {
 # 加载 / 构造失败一律 die —— 单后端没有「回落到下一个」了。
 method !backend-instance() {
     return $!backend if $!backend.defined;
-    my Str $name = 'RakuPM::HTTP::Tinyish';
+    my Str $name := 'RakuPM::HTTP::Tinyish';
     # 【关键陷阱（0.36.20 实测）】本 Rakudo 里 `try { … }` 失败返回的是【Nil】而不是
     # Failure（`my $r = try { die "x" }` → $r 是未定义 Any，`$r ~~ Failure` 为 False）——
     # 所以别用 `~~ Failure` 判加载失败；改用「try 块显式返回 True，看有没有定义」。
@@ -160,7 +160,7 @@ method get-text-conditional(Str $url, Str :$if-none-match = ''
 method upload-multipart(Str $url, IO::Path $file, Str :$auth = '' --> Hash) {
     # dist 字段值带前导 @ → curl 当作「上传该文件」（与 fez 一致）。
     # 注意：@ 必须字面拼接，不能写进双引号插值（@{} 会被当数组插值而报编译错）。
-    my $dist-field = '@' ~ $file.absolute.Str;
+    my $dist-field := '@' ~ $file.absolute.Str;
     self.post-form($url, :fields(%('dist' => $dist-field)), :$auth);
 }
 
@@ -173,7 +173,7 @@ method post-form(Str $url, :%fields, Str :$auth = '' --> Hash) {
     # 若指向 raku 脚本，则用当前解释器 $*EXECUTABLE 直接运行它——这同时绕开了 Windows 上
     # run()→cmd /c→.bat 对含空格实参（如 -H "Authorization: Zef <key>"）的引号错位，
     # 否则带空格的字段会让 .bat 启动失败、整个上传链路拿不到响应。
-    my $curl = %*ENV<RAKUPM_CURL> // 'curl';
+    my $curl := %*ENV<RAKUPM_CURL> // 'curl';
     self!dbg("curl 实现 = {$curl}{ %*ENV<RAKUPM_CURL>.defined ?? '  （覆盖来源：RAKUPM_CURL）' !! '  （默认系统 curl）' }");
     assert-online("POST {$url}");
     my @curl-cmd = do {
@@ -199,12 +199,12 @@ method post-form(Str $url, :%fields, Str :$auth = '' --> Hash) {
     # 关键：Windows 上子进程（含 .bat 包装）的 stderr 可能是系统代码页（如 GBK）文本，
     # 严格 utf-8 解码会抛「Malformed UTF-8」直接炸掉整个上传链路 —— 这里宽容处理，
     # 保证「服务端/网络报错」能被正常捕获成 error 文本，而不是让上传崩溃。
-    my $code-s = self!lenient-decode($p.out.slurp(:bin)).subst("\r", '');
+    my $code-s := self!lenient-decode($p.out.slurp(:bin)).subst("\r", '');
     my $err    = self!lenient-decode($p.err.slurp(:bin));
-    my $code   = ($code-s ~~ / (\d+) /) ?? $0.Int !! $p.exitcode;
+    my $code   := ($code-s ~~ / (\d+) /) ?? $0.Int !! $p.exitcode;
     my $body   = $body-file.e ?? $body-file.slurp(:bin) !! Buf[uint8].new;
     $body-file.unlink;
-    my $body-str = $body ~~ Blob ?? self!lenient-decode($body) !! $body.Str;
+    my $body-str := $body ~~ Blob ?? self!lenient-decode($body) !! $body.Str;
     my $ok = $code ~~ 200..299;
     return %( ok => $ok, status => $code, body => $body-str,
               error => ($ok ?? '' !! $err.trim) );
@@ -220,7 +220,7 @@ method post-json(Str $url, :%json, Str :$auth = '' --> Hash) {
     # RAKUPM_CURL 默认是系统 curl；测试时指向一个 .raku/.rakumod 脚本（「假 curl」），
     # 用当前解释器 $*EXECUTABLE 直接运行（绕开 Windows run()→cmd/c→.bat 对含空格
     # 实参的引号错位，见 post-form 注释）。
-    my $curl = %*ENV<RAKUPM_CURL> // 'curl';
+    my $curl := %*ENV<RAKUPM_CURL> // 'curl';
     self!dbg("curl 实现 = {$curl}{ %*ENV<RAKUPM_CURL>.defined ?? '  （覆盖来源：RAKUPM_CURL）' !! '  （默认系统 curl）' }");
     assert-online("POST {$url}");
     my @curl-cmd = do {
@@ -233,7 +233,7 @@ method post-json(Str $url, :%json, Str :$auth = '' --> Hash) {
     };
     my $body-file = ($*TMPDIR // '/tmp'.IO)
         .add("rakupm-post-{($*PID)}-{now.to-posix[0].Int}.body");
-    my $json-str = to-json(%json, :sorted-keys, :!pretty);
+    my $json-str := to-json(%json, :sorted-keys, :!pretty);
     my @args = |@curl-cmd, '-S', '-s', '-o', self!http-path($body-file.absolute.Str),
                '-w', '%{http_code}',
                '-H', 'Content-Type: application/json';
@@ -244,12 +244,12 @@ method post-json(Str $url, :%json, Str :$auth = '' --> Hash) {
     my $p = run(|@args, :out, :err);
     # 子进程 stdout / stderr 按二进制读回，再 utf-8 解码；解码失败时退回 latin-1
     # （见 post-form 对 Windows 系统代码页的宽容处理）。
-    my $code-s = self!lenient-decode($p.out.slurp(:bin)).subst("\r", '');
+    my $code-s := self!lenient-decode($p.out.slurp(:bin)).subst("\r", '');
     my $err    = self!lenient-decode($p.err.slurp(:bin));
-    my $code   = ($code-s ~~ / (\d+) /) ?? $0.Int !! $p.exitcode;
+    my $code   := ($code-s ~~ / (\d+) /) ?? $0.Int !! $p.exitcode;
     my $body   = $body-file.e ?? $body-file.slurp(:bin) !! Buf[uint8].new;
     $body-file.unlink;
-    my $body-str = $body ~~ Blob ?? self!lenient-decode($body) !! $body.Str;
+    my $body-str := $body ~~ Blob ?? self!lenient-decode($body) !! $body.Str;
     my $ok = $code ~~ 200..299;
     return %( ok => $ok, status => $code, body => $body-str,
               error => ($ok ?? '' !! $err.trim) );
@@ -279,8 +279,8 @@ method !with-retry(&op) {
         }
         $last = $!;
         if $i < $!attempts - 1 {
-            my $wait = self!backoff($i);
-            my $msg  = $last.message.lines.head;
+            my $wait := self!backoff($i);
+            my $msg  := $last.message.lines.head;
             note "  · HTTP 请求失败（第 {$i + 1}/{$!attempts} 次）：{$msg} —— {$wait}s 后重试";
             sleep $wait;
         }
@@ -289,6 +289,6 @@ method !with-retry(&op) {
 }
 
 method !backoff(Int $i --> Numeric) {
-    my $base = $!base-delay * 2 ** $i;
+    my $base := $!base-delay * 2 ** $i;
     $base * (0.75 + rand * 0.5)        # ±25% 抖动
 }

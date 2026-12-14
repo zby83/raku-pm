@@ -35,7 +35,7 @@ $src.add('META6.json').spurt(q:to/EOF/);
     EOF
 
 my $store = RakuPM::Store.new(:root($tmp.add('store')));
-my $dist  = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+my $dist  := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
 
 plan 9;
 
@@ -77,7 +77,7 @@ $src2.add('META6.json').spurt(q:to/EOF3/);
     { "name": "Bar", "version": "0.1.0", "auth": "git:local",
       "provides": { "Bar": "lib/Bar.rakumod" } }
     EOF3
-my $dist2 = RakuPM::Distribution.from-meta6-file($src2.add('META6.json'));
+my $dist2 := RakuPM::Distribution.from-meta6-file($src2.add('META6.json'));
 $store.put($dist2, $src2);
 ok $store.verify('Bar', '0.1.0'), '新条目（独立场景）入库后 verify 通过';
 
@@ -89,11 +89,11 @@ ok ((try from-json($mf.slurp)) ~~ Hash && (try from-json($mf.slurp)<v>) == 1),
 
 {
     my $f2 = $bdir.add('lib/Bar.rakumod');
-    my $orig-md5 = md5-file($f2);            # 与 .digest 里记录的一致
+    my $orig-md5 := md5-file($f2);            # 与 .digest 里记录的一致
     $f2.spurt("unit module Bar;\nour \$v = 2;\n");   # 改内容，size 保持相同
     # 伪造清单：size/mtime 取【当前】值、md5 仍是旧的 → 命中 → 复用旧 md5
     my %m = (from-json($mf.slurp)<files>);
-    my $key = %m.keys.first(*.ends-with('Bar.rakumod'));
+    my $key := %m.keys.first(*.ends-with('Bar.rakumod'));
     %m{$key} = [$f2.s, $f2.modified.Num, $orig-md5];
     $mf.spurt(to-json({ v => 1, files => %m }, :sorted-keys));
 

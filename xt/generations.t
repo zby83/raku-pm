@@ -47,8 +47,8 @@ my $inst  = RakuPM::Installer.new(:target($tmp.add('target')), :store($store));
 
 my $alpha-src = make-dist('Alpha', '1.0');
 my $beta-src  = make-dist('Beta', '1.0');
-my $alpha = RakuPM::Distribution.from-meta-file($alpha-src.add('META6.json'));
-my $beta  = RakuPM::Distribution.from-meta-file($beta-src.add('META6.json'));
+my $alpha := RakuPM::Distribution.from-meta-file($alpha-src.add('META6.json'));
+my $beta  := RakuPM::Distribution.from-meta-file($beta-src.add('META6.json'));
 $store.put($alpha, $alpha-src);
 $store.put($beta, $beta-src);
 

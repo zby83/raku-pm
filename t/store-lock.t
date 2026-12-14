@@ -58,7 +58,7 @@ my @conflict = (json-dist("2.0.0"),);
 dies-ok { $lock.enforce(@conflict) }, '锁与实际解析不一致时报错';
 
 # --- Lock：enforce 也拦「锁里没有的包」（--locked 下新增依赖同样算冲突）---
-my $newpkg = RakuPM::Distribution.new(:name<NewPkg>, :version("1.0"), :auth<demo>, :provides(["NewPkg"]));
+my $newpkg := RakuPM::Distribution.new(:name<NewPkg>, :version("1.0"), :auth<demo>, :provides(["NewPkg"]));
 my @missing = (json-dist("1.0.0"), $newpkg);
 dies-ok { $lock.enforce(@missing) }, '锁里没有的包在 --locked 下也算冲突';
 

@@ -1,7 +1,6 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
-use RakuPM::Repository;
 
 # self-upgrade / self-remove 命令的测试。
 #

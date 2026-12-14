@@ -15,7 +15,7 @@ use NamedArgCheck;
 
 plan 13;
 
-my $decl = q:to/SRC/;
+my $decl := q:to/SRC/;
 unit class Demo;
 has Str $.path;
 has $!token;
@@ -79,7 +79,7 @@ sub findings-for(Str $call --> List) {
 
 # ⑨⑩ heredoc：内容要遮蔽，但【不能一路吞下去】
 {
-    my $hd = "my \$doc = q:to/DOC/;\n用法：:nope\nDOC\nDemo.new.store(:ver(1));\n";
+    my $hd := "my \$doc = q:to/DOC/;\n用法：:nope\nDOC\nDemo.new.store(:ver(1));\n";
     my @f = check-texts('hd.rakumod' => ($decl ~ "\n" ~ $hd));
     nok names-of(@f).contains('nope'), '⑨ heredoc 内容里的 :nope 不报';
     ok  names-of(@f).contains('ver'), '⑩ heredoc 结束后代码恢复正常（遮蔽没一路吞掉后面）';
@@ -89,7 +89,7 @@ sub findings-for(Str $call --> List) {
 {
     # 注意 `\{ \}` 的转义：双引号串里的 { } 是【插值块】，空块会返回 Nil
     # 并打一句 "Use of Nil in string context"（作者在这里踩过一次）。
-    my $multi = "unit class D2;\nmethod m(\n    Str :\$alpha,\n    Bool :\$beta,\n) \{ \}\n";
+    my $multi := "unit class D2;\nmethod m(\n    Str :\$alpha,\n    Bool :\$beta,\n) \{ \}\n";
     my @f = check-texts('d2.rakumod' => ($multi ~ "\nD2.new.m(:alpha('a'), :beta);\n"));
     is names-of(@f), '', '⑪ 跨行签名的形参收全（:alpha/:beta 都认）';
 }
@@ -97,7 +97,7 @@ sub findings-for(Str $call --> List) {
 # ⑫ 反向保护：起始判据误判（有起始行、却没有结束标记）时不能一路吞掉后面
 #    —— 单遍实现会遮蔽到文件末尾，把后面的真实代码静默吃掉（0.46.1 修的就是它）
 {
-    my $bad = "my \$s = q:to/NEVER/;\nDemo.new.store(:ver(1));\n";
+    my $bad := "my \$s = q:to/NEVER/;\nDemo.new.store(:ver(1));\n";
     my @f = check-texts('bad.rakumod' => ($decl ~ "\n" ~ $bad));
     ok names-of(@f).contains('ver'),
        '⑫ 结束标记不存在时不当作 heredoc（否则会静默吞掉后面整段代码）';
@@ -105,7 +105,7 @@ sub findings-for(Str $call --> List) {
 
 # ⑬ 项目自检：整棵仓库必须 0 嫌疑
 {
-    my $root = $*PROGRAM.parent.parent;
+    my $root := $*PROGRAM.parent.parent;
     my @f = check-named-args($root);
     is @f.elems, 0, '⑬ 项目自身 0 嫌疑（工具对自己也要成立）';
     diag '  嫌疑明细 = ' ~ @f.raku if @f.elems;

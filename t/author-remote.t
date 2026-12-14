@@ -32,7 +32,7 @@ sub make-dist(Str $tag, Str :$version = '0.1.0' --> IO::Path) {
 
 # 场景1：login --api-key 把 key 写进凭据文件（仅属主可读，落 RAKUPM_TARGET 下）
 {
-    my $r = RakuPM::Author.login(:api-key('abc123secret'), :quiet(True));
+    my $r := RakuPM::Author.login(:api-key('abc123secret'), :quiet(True));
     ok $r<ok>, '场景1：login --api-key 返回 ok';
     my $cf = $tmp.add('credentials.json');
     ok $cf.e, '场景1：凭据文件已写入 RAKUPM_TARGET 下';
@@ -61,9 +61,9 @@ sub make-dist(Str $tag, Str :$version = '0.1.0' --> IO::Path) {
         # ACE 行特征：含 '(' 与 ':'（路径行/汇总行不含）。
         my @aces = $out.lines.grep({ .contains('(') && .contains(':') });
         ok @aces.elems > 0, '场景1b：凭据文件 ACL 读到 ACE 行（icacls 输出非空）';
-        my $no-inherit = @aces.grep(*.contains('(I)')).elems == 0;
+        my $no-inherit := @aces.grep(*.contains('(I)')).elems == 0;
         ok $no-inherit, '场景1b：凭据文件 ACL 已去掉继承权限';
-        my $has-user = ?@aces.grep({ .lc.contains($user.lc) && .contains('(F)') });
+        my $has-user := ?@aces.grep({ .lc.contains($user.lc) && .contains('(F)') });
         ok $has-user, "场景1b：当前用户 {$user} 拥有显式完全控制";
         unless $has-user {
             diag "场景1b 调试：whoami={$who}；icacls 原始输出：\n{$out}";
@@ -71,7 +71,7 @@ sub make-dist(Str $tag, Str :$version = '0.1.0' --> IO::Path) {
     }
     else {
         # POSIX：权限位应为 0600
-        my $mode = $cf.mode +& 0o777;
+        my $mode := $cf.mode +& 0o777;
         is $mode, 0o600, '场景1b：凭据文件权限为 0600';
     }
 }
@@ -87,7 +87,7 @@ is RakuPM::Author.resolve-api-key, 'envkey999', '场景3：RAKUPM_API_KEY 优先
 # 场景4：publish --remote --dry 构造请求、不发网络、不本地部署
 {
     my $d = make-dist('remote-dry');
-    my $r = RakuPM::Author.publish($d, :remote, :dry, :quiet(True));
+    my $r := RakuPM::Author.publish($d, :remote, :dry, :quiet(True));
     ok $r<ok>, '场景4：publish --remote --dry 返回 ok';
     ok $r<remote>, '场景4：--remote 标记为真';
     is $r<endpoint>, 'https://42.zef.pm/upload', '场景4：endpoint 为规范上传端点';

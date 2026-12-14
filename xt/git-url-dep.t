@@ -20,7 +20,7 @@ use JSON::Fast;
 #     └─ depends: [ "https://github.com/example/GitDep.git" ]   ← 裸 git URL
 #          └─ GitDep（另一个 git 仓库，提供模块 GitDep）
 
-my $has-git = ?(try { my $p = run('git', '--version', :out); $p.exitcode == 0 });
+my $has-git := ?(try { my $p = run('git', '--version', :out); $p.exitcode == 0 });
 if !$has-git {
     plan 1;
     skip-rest 'git 不可用，跳过 git URL 依赖测试';
@@ -88,7 +88,7 @@ $main.add('META6.json').spurt(to-json({
 git-init($main);
 ok True, '主仓库 GitMain 提交成功';
 
-my $url = 'https://github.com/example/GitDep.git';
+my $url := 'https://github.com/example/GitDep.git';
 
 # ---- 预置依赖仓库的 git-cache：让嵌套 clone 走「复用缓存」分支 ----
 # ensure-git-clone 的 cache 目录 = target/git-cache/<url 去 scheme 的 key>
@@ -131,7 +131,7 @@ ok !$err2.chars, "重复安装不抛错" ~ ($err2.chars ?? "：$err2" !! '');
 
 # ---- Distribution 层：多种裸 URL 形态都被收进 git-deps，普通模块不受影响 ----
 {
-    my $meta = from-json(q:to/JSON/);
+    my $meta := from-json(q:to/JSON/);
     { "name": "X", "version": "1",
       "depends": [
         "git://github.com/jkramer/p6-Text-Wrap.git",

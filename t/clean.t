@@ -141,8 +141,8 @@ is $cleaner.plan(:all)<items>.map(*<kind>).sort.List, ('git', 'index'),
     my $g = $tmp.add('gen2');
     my $gstore = RakuPM::Store.new(:root($g.add('store')));
     $gstore.put(json-dist('1.0.0'), $src);
-    my $ginst = RakuPM::Installer.new(:target($g), :store($gstore));
-    my $glock = RakuPM::Lock.new(:path($g.add('raku-pm.lock')));
+    my $ginst := RakuPM::Installer.new(:target($g), :store($gstore));
+    my $glock := RakuPM::Lock.new(:path($g.add('raku-pm.lock')));
     # 故意：不 install（不写账本）、不 lock —— 只在世代 manifest 里出现
     my $ggen = $g.add('generations');
     $ggen.add('000001').mkdir;

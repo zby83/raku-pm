@@ -92,7 +92,7 @@ unit role RakuPM::Client::Tester;
 # 测试捕获（$*ERR.t 为 False）时整段静默，stdout 与既有断言、日志文件都不受影响。
 # RAKUPM_TEST_PROGRESS=1 强制开、=0 强制关（CI 里想显式关掉时用）。
 method !progress-on(--> Bool) {
-    my Str $env = (%*ENV<RAKUPM_TEST_PROGRESS> // '').trim;
+    my Str $env := (%*ENV<RAKUPM_TEST_PROGRESS> // '').trim;
     return False if $env eq '0';
     return True  if $env eq '1';
     (try { $*ERR.t }) // False
@@ -100,7 +100,7 @@ method !progress-on(--> Bool) {
 
 # 在 stderr 上原地重画一行；返回本次文本，供下次清除时算需要覆盖的宽度。
 method !progress-line(Str $text, Str $prev --> Str) {
-    my Int $pad = $prev.chars > $text.chars ?? $prev.chars - $text.chars !! 0;
+    my Int $pad := $prev.chars > $text.chars ?? $prev.chars - $text.chars !! 0;
     $*ERR.print("\r" ~ $text ~ (' ' x $pad));
     $*ERR.flush;
     $text
@@ -119,7 +119,7 @@ method !progress-clear(Str $prev --> Nil) {
 # 形如：`    测试 2/3  02-gc.rakutest  7/12 用例  58%`
 method !progress-file-line(Int $file-i, Int $file-n, Str $basename,
                            Int $done, Int $plan, Str $prev --> Str) {
-    my Str $head = "    测试 {$file-i}/{$file-n}  {$basename}";
+    my Str $head := "    测试 {$file-i}/{$file-n}  {$basename}";
     my Str $text = $plan > 0
         ?? $head ~ "  {$done}/{$plan} 用例  {(100 * $done / $plan).round}%"
         !! $head ~ "  {$done} 用例";
@@ -161,18 +161,18 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 上游 flaky 用例，与并发无关）。
     # 单测试超时（秒）：CLI --test-timeout（走 $opts.test-timeout）> 环境变量
     # RAKUPM_TEST_TIMEOUT > 默认 300。超时即 kill 子进程并判该文件失败（含复验）。
-    my $env-timeout = (try (%*ENV<RAKUPM_TEST_TIMEOUT> // 300).Int) // 300;
-    my $timeout = $opts.test-timeout > 0 ?? $opts.test-timeout !! $env-timeout;
+    my $env-timeout := (try (%*ENV<RAKUPM_TEST_TIMEOUT> // 300).Int) // 300;
+    my $timeout := $opts.test-timeout > 0 ?? $opts.test-timeout !! $env-timeout;
 
     # 终端里显示实时进度（stderr 原地重画一行；非 TTY 自动静默 —— 见 !progress-on）。
-    my Bool $progress = self!progress-on();
+    my Bool $progress := self!progress-on();
 
     say "  · 运行测试：{$dist.name} {$dist.version}（{@tests.elems} 个文件，串行）";
     # 立刻刷出这一行：否则块缓冲会把它压到随后的进度行之后（看起来像「先跑后说」）。
     $*OUT.flush if $progress;
     my $lib       = $source.add('lib');
     # 依赖从 CUR::Installation 里加载（inst# 前缀不可省，否则读不到多版本元数据）
-    my $repo-spec = self.installer.raku-lib-spec;
+    my $repo-spec := self.installer.raku-lib-spec;
     # 整树事务化期间的暂存 CUR：构建/测试期间所有包（含其依赖）都只装进它、
     # 尚未晋升到真实 site。必须把它的 inst# 前缀作为【独立 -I】放在最前——
     # ① 本包（native 包）只有从 CUR 加载时 %?RESOURCES 才被填充，平铺 -I lib
@@ -281,7 +281,7 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 不让一个与 raku-pm 无关的上游 bug 阻断 Windows 上的安装。判定够窄
     # （具体包 + 测试文件 + 失败特征），真 bug 不会被掩盖。Linux/macOS 上
     # 这些用例本就通过，不会走到这里。
-    my $combined = @fail-outputs.join("\n");
+    my $combined := @fail-outputs.join("\n");
     if @fails.map(-> $fn { is-known-windows-test-failure($dist.name, $fn, $combined) }).all {
         note "⚠ 测试失败：{$dist.name} 有 {@fails.elems} 个用例未通过，但被识别为";
         note "  Windows 平台上的已知上游 bug（不影响包的实际使用），已自动软通过：";
@@ -316,7 +316,7 @@ method test-files(IO::Path $source --> List) {
 # 0.80.0 起 raku-pm 不再并发跑测试（理由见 !run-tests 顶部注释）。
 method !run-tests-serial(@tests, @inc, IO::Path $source, IO::Path $log-dir,
                          :$test-timeout, Bool :$progress = False --> Array) {
-    my Int $total = @tests.elems;
+    my Int $total := @tests.elems;
     my @rs;
     my Str $cur = '';
     for @tests.kv -> $i, $test {
@@ -382,7 +382,7 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
     # 失败是另一个上游 bug（Context.generate 用 .contains('Log/Async') 过滤调用
     # 帧，反斜杠路径匹配不上），由 !run-tests 的已知平台失败识别去自动软通过，
     # 不是这里能修的。
-    my $rel  = self.test-invocation-rel-path($test, $source);
+    my $rel  := self.test-invocation-rel-path($test, $source);
     my @cmd  = 'raku', |@inc, $rel;
 
     # Proc::Async：子进程对象，提供 stdout/stderr 两个 Supply + start 返回的
@@ -424,7 +424,7 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
         $p = $proc.start(:cwd($source.Str));
         # 取真实 PID：Proc::Async.start 返回的是 Promise，pid 本身也是个 Promise，
         # 必须 await 一下才能拿到整数 PID（供 Windows 的 taskkill 用）。
-        my $pid = await $proc.pid;
+        my $pid := await $proc.pid;
         # 超时看门狗：到点强制杀掉子进程。
         # 具体怎么杀是平台差异（Windows 上 Proc::Async.kill 对所有信号都无效，
         # 必须 taskkill /F /T；Unix 用 SIGKILL）→ 走 RakuPM::Platform.kill-tree。
@@ -433,7 +433,7 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
         # Linux 上的看门狗从未生效（Windows 走 taskkill 所以一直没暴露）。
         # 用 $finished 守卫：进程已正常退出就不再杀，否则一个很快通过的测试
         # 也会被误判超时。
-        my $timer = Promise.in($test-timeout).then: {
+        my $timer := Promise.in($test-timeout).then: {
             return if $finished;
             $timed-out = True;
             kill-tree($proc, $pid);
@@ -451,8 +451,8 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
             }
         } }
     }
-    my $full = $out ~ $err;
-    my $ok   = $exit.defined && !$timed-out && $exit.exitcode == 0;
+    my $full := $out ~ $err;
+    my $ok   := $exit.defined && !$timed-out && $exit.exitcode == 0;
 
     # 落日志：每个测试文件一份。默认名 <basename>.log；串行复验那轮传
     # :log-suffix('.flake') 写成 <basename>.flake.log，【不覆盖】首跑的失败日志 ——
@@ -460,7 +460,7 @@ method !run-one-test-async(IO::Path $test, @inc, IO::Path $source, IO::Path $log
     # 重装覆盖仍成立（天然按「每发行版每版本每文件」隔离）。
     try {
         mkdir-p($log-dir) unless $log-dir.d;
-        my $header = $timed-out ?? "# 超时（>{$test-timeout}s）已被终止\n" !! '';
+        my $header := $timed-out ?? "# 超时（>{$test-timeout}s）已被终止\n" !! '';
         $log-dir.add($test.basename ~ $log-suffix ~ '.log').spurt($header ~ $full);
     }
 

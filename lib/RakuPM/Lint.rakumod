@@ -27,11 +27,20 @@
 #                 不该报，失败方向恰好正确（宁漏勿误）。
 #   missing-type  公开方法的参数缺类型约束。私有方法（.private 访问器）、隐式
 #                 invocant、slurpy（*@args / *%opts）不查；按 RakuAST::Method
-#                 精确匹配（Submethod 是独立类，天然排除）。
+#                 精确匹配（Submethod 是独立类，天然排除）。sigil 形参（@ % &）
+#                 也不查 —— sigil 本身即类型约束，且实测前置注解会变成元素类型
+#                 （Positional @a 拒 Array/Callable &c 拒 Block），没有安全注解。
 #   prefer-bind   `my $x = …` 声明后从未被改写 → 建议 `my $x := …`。改写包括：
-#                 赋值/复合赋值、++/--、方法调用接收者（沿链取基变量）。只查标量
-#                 my；动态 $*、state/has、显式 is rw、已是 := 的不查。hint 级，
-#                 消息里要求人工确认无 rw 传参。
+#                 赋值/复合赋值、`.=`（ApplyDottyInfix/CallAssign）、++/--、
+#                 方法调用接收者（沿 ApplyPostfix 链取基变量）。只查标量
+#                 my；动态 $*、state/has、显式 is rw、已是 := 的不查。原生类型
+#                 （my int/num/str）也不查 —— 它们禁止 :=（编译错）。初始化器
+#                 直接读标量容器/元素的（$y / %h<k> / @a[0] / 列表）也不报 ——
+#                 `=` 是快照、`:=` 是活别名，源稳定性证明不了（漏报安全）。
+#                 hint 级，消息里要求人工确认无 rw 传参。
+#   bind-then-write  `my $x := …` 之后又写 $x（值绑定）→ 必现
+#                 “Cannot modify an immutable …”。容器别名（:= $y / $!attr）
+#                 写穿合法不报。建议级（硬门禁由套件兜底）。
 #
 # 【防假绿纪律（NamedArgCheck 的教训：检查器假绿比没有检查更糟）】
 # 每条规则在 t/lint.t 里都有阴性对照 —— 该沉默的必须沉默；检测不确定时一律
@@ -120,7 +129,7 @@ my class Src {
     method line-of(Int:D $pos --> Int:D) {
         my ($lo, $hi) = 0, @!line-starts.end;
         while $lo < $hi {
-            my $mid = ($lo + $hi + 1) div 2;
+            my $mid := ($lo + $hi + 1) div 2;
             if @!line-starts[$mid] <= $pos { $lo = $mid } else { $hi = $mid - 1 }
         }
         $lo
@@ -131,13 +140,13 @@ my class Src {
     }
 
     # 节点原文（按 origin 切片）；无 origin 返回空串。
-    method text-of($node --> Str:D) {
+    method text-of(RakuAST::Node $node --> Str:D) {
         with $node.origin { $!text.substr(.from, .to - .from) } else { '' }
     }
 }
 
 my sub mk-finding(Str:D $rule, Src:D $src, $node, Str:D $msg --> Hash) {
-    my $from = $node.defined && $node.origin ?? $node.origin.from !! 0;
+    my $from := $node.defined && $node.origin ?? $node.origin.from !! 0;
     %(
         rule => $rule,
         file => $src.file,
@@ -188,7 +197,7 @@ my sub export-candidates(Str:D $mod, IO::Path:D $dir, %provides, %cache --> List
                         @cands.push: $name, $name.split('::').tail;
                     }
                     elsif $n.^name eq any(<RakuAST::Sub RakuAST::Method>) {
-                        my $exported = so $n.traits.first({
+                        my $exported := so $n.traits.first({
                             (try { $_.name.canonicalize }) eq 'export'
                         });
                         next unless $exported;
@@ -199,7 +208,7 @@ my sub export-candidates(Str:D $mod, IO::Path:D $dir, %provides, %cache --> List
                     }
                     elsif $n.^name eq 'RakuAST::VarDeclaration::Simple'
                        && ($n.scope // '') eq 'our' {
-                        my $exported = so $n.traits.first({
+                        my $exported := so $n.traits.first({
                             (try { $_.name.canonicalize }) eq 'export'
                         });
                         @cands.push: ($n.name // next) if $exported;
@@ -227,7 +236,7 @@ my sub rule-unused-use(Src:D $src, %provides, %cache, IO::Path:D $dir --> List) 
 
     my @f;
     for @uses -> $u {
-        my $mod = try { $u.module-name.canonicalize } // next;
+        my $mod := try { $u.module-name.canonicalize } // next;
         next unless %provides{$mod};            # 外部模块/pragma：跳过（宁漏勿误）
         my @cands = export-candidates($mod, $dir, %provides, %cache);
         next unless @cands.elems;
@@ -254,6 +263,12 @@ my sub rule-missing-type(Src:D $src --> List) {
             next unless $target.defined;
             next if $target.type.defined;            # 有类型约束
             next if $src.text-of($p) ~~ /^ \h* \*/;  # slurpy *@args / *%opts 不查
+            # sigil 即类型约束（@=Positional 语义 / %=Associative / &=Callable）。
+            # 实测前置类型注解会变成【元素类型】：`Positional @a` → 期望
+            # Positional[Positional]，连 Array/List/Range 调用方都拒；`Callable &c`
+            # 连 Block 都拒（bare `&c` 反而收）。= 没有不破坏调用方的注解可加，
+            # 报了也只能写假类型 → 只查标量 $（真缺约束的）。
+            next if $target.name.starts-with(any <@ % &>);
             @f.push: mk-finding('missing-type', $src, $p,
                 "公开方法 {$name} 的参数 {$target.name} 缺类型约束");
         }
@@ -262,18 +277,53 @@ my sub rule-missing-type(Src:D $src --> List) {
 }
 
 # ---------------------------------------------------------------------------
-# 规则三：prefer-bind —— 声明后从不重绑定的 my 标量，建议 := 不可变绑定。
-# 「改写」的判定按词法名（同名遮蔽按最保守合并）：赋值/复合赋值、++/--、
-# 方法调用接收者（沿 ApplyPostfix 链取基变量 —— 任何方法都可能改写容器）。
-# ---------------------------------------------------------------------------
-my sub rule-prefer-bind(Src:D $src --> List) {
+# 初始化器是否「直接读标量容器/元素」：`=` 快照当前值、`:=` 是对源的活别名。
+# prefer-bind 用它跳过（源稳定性证明不了）；bind-then-write 用它区分
+# 「容器别名写穿合法」与「值绑定写入必炸」。
+#   $y / $*dyn / $!attr      → 标量/动态/属性：快照 vs 别名 ✗
+#   %h<k> / @a[0]（元素访问）→ 同上 ✗（ApplyPostfix + Postcircumfix）
+#   my $x = $a, $b（列表）   → 绑定语义与赋值不同 ✗
+# 例外：@/% 变量本体（=与 := 持同一对象，无快照差异）、字面量、调用与
+# 运算结果（新值）—— 属于值绑定。
+my sub init-aliases(RakuAST::Node:D $expr --> Bool) {
+    if $expr.^name.starts-with('RakuAST::Var::') && $expr.can('name') &&
+       $expr.name.starts-with('$') {
+        True
+    }
+    elsif $expr.^name eq 'RakuAST::ApplyPostfix' {
+        # 保守：postfix 查不出类型也按别名处理（漏报安全）
+        my $post = try { $expr.postfix };
+        !$post.defined || $post.^name.starts-with('RakuAST::Postcircumfix')
+    }
+    elsif $expr.^name eq 'RakuAST::ApplyListInfix' { True }
+    else { False }
+}
+
+# 「改写」检测（prefer-bind / bind-then-write 共用）：赋值/复合赋值、
+# `.=`（ApplyDottyInfix + DottyInfix::CallAssign —— 漏了它曾把 CliSpec 里
+# 被 .= 改写的 $script 误建议成 :=，运行时 “Cannot modify an immutable
+# Str” 实测）、++/--、方法调用接收者（沿 ApplyPostfix 链取基变量 ——
+# 任何方法都可能改写容器）。
+my sub write-set(Src:D $src --> Hash) {
     my %written;
     for $src.nodes -> $n {
         if $n.^name eq 'RakuAST::ApplyInfix' {
-            my $i = $n.infix;
+            my $i := $n.infix;
             if $i.^name eq any(<RakuAST::Assignment RakuAST::MetaInfix::Assign>) {
                 my $l = $n.left;
                 %written{$l.name} = True if $l.^name eq 'RakuAST::Var::Lexical';
+            }
+        }
+        elsif $n.^name eq 'RakuAST::ApplyDottyInfix' {
+            # $x .= method(...)：左值没有 .operand 访问器，取第一个子节点，
+            # 再沿 ApplyPostfix 链下钻到基变量。
+            if $n.infix.^name eq 'RakuAST::DottyInfix::CallAssign' {
+                my $base;
+                $n.visit-children(-> $c { $base //= $c });
+                $base = $base.operand while $base.defined
+                     && $base.^name eq 'RakuAST::ApplyPostfix' && $base.can('operand');
+                %written{$base.name} = True
+                    if $base.defined && $base.^name eq 'RakuAST::Var::Lexical';
             }
         }
         elsif $n.^name eq 'RakuAST::ApplyPostfix' {
@@ -300,6 +350,16 @@ my sub rule-prefer-bind(Src:D $src --> List) {
             }
         }
     }
+    %written
+}
+
+# 规则三：prefer-bind —— 声明后从不重绑定的 my 标量，建议 := 不可变绑定。
+# 只查标量 my；动态 $*、state/has、显式 is rw、已是 :=、原生类型（禁止 :=）、
+# 初始化器读容器（见 init-aliases）的都不报。hint 级，消息里要求人工确认
+# 没有 rw 传参依赖。
+# ---------------------------------------------------------------------------
+my sub rule-prefer-bind(Src:D $src --> List) {
+    my %written = write-set($src);
 
     my @f;
     for $src.nodes.grep({ $_.^name eq 'RakuAST::VarDeclaration::Simple' }) -> $d {
@@ -311,9 +371,37 @@ my sub rule-prefer-bind(Src:D $src --> List) {
         my $init = $d.initializer // next;
         next unless $init.^name eq 'RakuAST::Initializer::Assign';   # 已是 := 的跳过
         next if $src.text-of($d).contains('is rw');  # 显式 rw 声明跳过（原文判定）
+        # 原生类型（my int/num/str/…）禁止 := —— 「Cannot bind to natively
+        # typed variable」是编译错（MD5.rakumod 实测踩过 3 处），只能 =。
+        next if $src.text-of($d) ~~ /^ \h* 'my' \h+ (int|uint|num|str|long|ulong) \h/;
+        next if init-aliases($init.expression);   # 快照 vs 别名，见上
         @f.push: mk-finding('prefer-bind', $src, $d,
             "`{$name}` 声明后从未重绑定，可考虑不可变绑定 `my {$name} := …`"
             ~ "（hint：请人工确认没有 rw 传参依赖它）");
+    }
+    @f.List
+}
+
+# ---------------------------------------------------------------------------
+# 规则四：bind-then-write —— `my $x := …` 之后又写 $x：值绑定不可变，
+# 运行时必现 “Cannot modify an immutable …”（建议级报出，硬门禁由套件兜底）。
+# 只查值绑定（init-aliases 为假）；容器别名（my $x := $y / $!attr）写穿
+# 合法，不报。这条规则同时是批量 := 降噪的「回执审计」：转换脚本若把被
+# 改写的声明转成了 :=，这里会全部点名。
+# ---------------------------------------------------------------------------
+my sub rule-bind-then-write(Src:D $src --> List) {
+    my %written = write-set($src);
+    my @f;
+    for $src.nodes.grep({ $_.^name eq 'RakuAST::VarDeclaration::Simple' }) -> $d {
+        my $init = $d.initializer // next;
+        next unless $init.^name eq 'RakuAST::Initializer::Bind';
+        my $name = $d.name // next;
+        next unless $name.starts-with('$');
+        next if init-aliases($init.expression);       # 容器别名：写穿合法
+        next unless %written{$name};
+        @f.push: mk-finding('bind-then-write', $src, $d,
+            "`{$name}` 用 := 不可变绑定后又被改写 —— 运行时必现 "
+            ~ "“Cannot modify an immutable …”（改回 = 或去掉改写）");
     }
     @f.List
 }
@@ -399,7 +487,7 @@ method lint-one(IO::Path $file, IO::Path :$root! --> List) {
     my $ast = try { compile-quietly($text) };
     my $err = $!;
     unless $ast.defined {
-        my $msg = $err.defined ?? $err.message.lines[0] !! '未知解析错误';
+        my $msg := $err.defined ?? $err.message.lines[0] !! '未知解析错误';
         my @f;
         @f.push: %( rule => 'parse-error', file => rel-path($file, $root),
                    line => 1, col => 1, msg => "无法解析：{$msg}" );
@@ -411,6 +499,7 @@ method lint-one(IO::Path $file, IO::Path :$root! --> List) {
     @f.push: |rule-unused-use($src, %provides, %cache, $root);
     @f.push: |rule-missing-type($src);
     @f.push: |rule-prefer-bind($src);
+    @f.push: |rule-bind-then-write($src);
     @f.List
 }
 
@@ -430,7 +519,7 @@ my sub finding-key(Str:D $rule, Str:D $file, Str:D $msg --> Str:D) {
 }
 
 my sub load-baseline(IO::Path:D $path --> Hash) {
-    my $data = try { from-json($path.slurp) };
+    my $data := try { from-json($path.slurp) };
     die "基线文件读不出或不是合法 JSON：{$path}\n"
       ~ "  （重新生成：raku-pm lint --write-baseline）"
       unless $data ~~ Associative;
@@ -448,7 +537,7 @@ my sub aggregate-baseline(@findings --> List) {
     my @entries; my %idx;
     for @findings -> $f {
         next if $f<rule> eq 'parse-error';
-        my $k = finding-key($f<rule>.Str, $f<file>.Str, $f<msg>.Str);
+        my $k := finding-key($f<rule>.Str, $f<file>.Str, $f<msg>.Str);
         if %idx{$k}:exists {
             @entries[%idx{$k}]<count>++;
         }
@@ -467,7 +556,7 @@ my sub split-baseline(@findings, %counts --> Hash) {
     my @new; my Int $exempt = 0;
     for @findings -> $f {
         if $f<rule> ne 'parse-error' {
-            my $k = finding-key($f<rule>.Str, $f<file>.Str, $f<msg>.Str);
+            my $k := finding-key($f<rule>.Str, $f<file>.Str, $f<msg>.Str);
             if (%left{$k} // 0) > 0 { %left{$k}--; $exempt++; next }
         }
         @new.push: $f;
@@ -508,7 +597,7 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
         @files = discover($dir);
     }
     my @pre = $SOURCE-DIR.add('RakuPM/Lint.rakumod').e ?? ('-I' ~ $SOURCE-DIR.Str) !! ();
-    my $exec = $*EXECUTABLE.Str;
+    my $exec := $*EXECUTABLE.Str;
 
     my @findings;
     my $parsed = 0;
@@ -540,7 +629,7 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
             }
             else {
                 # 子进程崩溃 / 无输出 / JSON 非法：报出来，别静默吞（防假绿）
-                my $detail = $err.lines.first(*.chars)
+                my $detail := $err.lines.first(*.chars)
                           // ($out.chars ?? "子进程输出不是合法 JSON：{$out.substr(0, 120)}"
                                         !! '无输出');
                 @findings.push: %( rule => 'parse-error', file => $rel,
@@ -578,7 +667,7 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
     unless $quiet {
         # 命名参数不可变 → 全程读局部副本 $use-baseline；插值变量名必须与声明
         # 完全一致（当时把 $bl-note 写成 $bl_note 报「未声明」，与连字符无关）。
-        my $bl_note = $use-baseline ?? "；基线豁免 {$exempt} 条" !! '';
+        my $bl_note := $use-baseline ?? "；基线豁免 {$exempt} 条" !! '';
         my $staged_note := $staged ?? '；范围=git 暂存区' !! '';
         say "==> 源码 lint：{$dir}（扫描 {@files.elems} 个文件、成功解析 {$parsed} 个{$staged_note}{$bl_note}）";
         for @findings -> $f {
@@ -594,8 +683,8 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
         }
         else {
             my %by = @findings.classify(*<rule>);
-            my $summary = %by.keys.sort.map({ "{$_}={%by{$_}.elems}" }).join(' ');
-            my $label = $use-baseline ?? "发现 {@findings.elems} 个新问题"
+            my $summary := %by.keys.sort.map({ "{$_}={%by{$_}.elems}" }).join(' ');
+            my $label := $use-baseline ?? "发现 {@findings.elems} 个新问题"
                                       !! "发现 {@findings.elems} 个问题";
             say "  {$label}（{$summary}）。";
             say $use-baseline
@@ -614,7 +703,7 @@ method lint(IO::Path $root, Bool :$quiet = False, Int :$jobs = 8,
     #   staged 无基线  → 门禁同款（preflight --lint）：只拦硬错误；
     #   其余           → 过滤后无剩余（plain lint 严格口径 / baseline 口径）。
     my Int $hard := @findings.grep({ .<rule> eq 'parse-error' }).elems;
-    my Bool $ok = do {
+    my Bool $ok := do {
         if $write-baseline          { $hard == 0 }
         elsif $staged && !$use-baseline { $hard == 0 }
         else                        { @findings == 0 }

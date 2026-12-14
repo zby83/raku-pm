@@ -55,7 +55,7 @@ my sub delim-after(Str $line, Int $i --> Str) {
     my $j = $i;
     while $j < $line.chars && $line.substr($j, 1) ~~ /\s/ { $j++ }
     return '' if $j >= $line.chars;
-    my $open  = $line.substr($j, 1);
+    my $open  := $line.substr($j, 1);
     my $close = %HEREDOC-CLOSE{$open};
     return '' unless $close.defined;
     my $rest = $line.substr($j + 1);
@@ -72,7 +72,7 @@ my sub heredoc-delim(Str $line --> Str) {
         next unless $at.defined;
         # 前一个字符必须是 q/Q（q:to）或一个「分隔位」（行首 / 空白 / ( = ,），
         # 借此排除 `say ":to/x/"` 这类「字符串字面量里出现 :to」的误判。
-        my $prev = $at > 0 ?? $line.substr($at - 1, 1) !! '';
+        my $prev := $at > 0 ?? $line.substr($at - 1, 1) !! '';
         next unless $prev eq '' || $prev ~~ /^ <[qQ\s(=,]> $/;
         my $d = delim-after($line, $at + $kw.chars);
         return $d if $d.chars;
@@ -84,7 +84,7 @@ my sub heredoc-delim(Str $line --> Str) {
         my $at = $line.index('to', $from);
         last unless $at.defined;
         $from = $at + 1;
-        my $prev = $at > 0 ?? $line.substr($at - 1, 1) !! '';
+        my $prev := $at > 0 ?? $line.substr($at - 1, 1) !! '';
         next unless $prev eq '' || $prev ~~ /^ <[\s(=,]> $/;
         my $d = delim-after($line, $at + 2);
         return $d if $d.chars;
@@ -369,7 +369,7 @@ method install-hint(Str $lib --> Str) {
     my $key = $lib.trim;
     my $t   = %LIBS{$key};
     if $t && $t<pkgs> -> %pkgs {
-        my $k = self.package-key;
+        my $k := self.package-key;
         return %pkgs{$k} if %pkgs{$k}:exists;
 
         # 认不出具体发行版（package-key 就是泛用的 'linux'）时，把各家族的命令
@@ -443,7 +443,7 @@ method normalize(@raw --> List) {
             for @platform-files -> $fn { %rev{$fn} = $k }
         }
     }
-    my $os = self.os-key;
+    my $os := self.os-key;
     my @out;
     for @raw.unique -> $n {
         # 平台专属扩展名且不匹配当前平台 → 丢弃（别的平台的候选，不算缺失）
@@ -472,14 +472,14 @@ method !logical-of(Str $n, %rev --> Str) {
         return %rev{$n ~ '.' ~ $e} if %rev{$n ~ '.' ~ $e}:exists;
     }
     # 去版本号还原成核心文件名，再查 %rev（覆盖尾随 / 中缀两种版本位置）
-    my $core = self!core-name($n);
+    my $core := self!core-name($n);
     return %rev{$core} if %rev{$core}:exists;
     for <so dylib dll> -> $e {
         return %rev{$core ~ '.' ~ $e} if %rev{$core ~ '.' ~ $e}:exists;
     }
     # 绝对路径（含目录分隔符）→ 取 basename 递归（Windows Git 的 libcrypto-3-x64.dll）
     if $n ~~ / <[\\/]> / {
-        my $base = $n.IO.basename;
+        my $base := $n.IO.basename;
         return self!logical-of($base, %rev) if $base ne $n;
     }
     ''

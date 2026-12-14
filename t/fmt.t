@@ -60,7 +60,7 @@ ok fp("my \$x = 1;\nsay \$x;\n") ne fp("my \$x = 2;\nsay \$x;\n"),
 my class Evil does RakuPM::Fmt::Rule {
     method name(--> Str:D) { 'evil' }
     method description(--> Str:D) { '删除 our —— 改变作用域语义' }
-    method edits($src, % --> Iterable:D) {
+    method edits(RakuPM::Fmt::Source:D $src, % --> Iterable:D) {
         my $at = $src.text.index('our ');
         return () unless $at.defined;
         gather { take self.edit($at, $at + 4, '', 'drop our') }
@@ -72,8 +72,8 @@ throws-like { $evil.format("our sub f() \{ 1 \}\nf();\n") },
     '守卫：改变语义的格式化抛 MeaningChanged、拒绝输出';
 
 # ---- CLI 四种模式（子进程，走真实入口）----
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 sub run-cli(*@args) {
     my $p = run($raku, '-Ilib', $bin, |@args, :out, :err);
     my $out = $p.out.slurp(:close);

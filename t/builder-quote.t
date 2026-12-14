@@ -15,15 +15,15 @@ use RakuPM::Builder;
 # 后半截被当成代码拼进 -e（恶意包可注入）。改成走单引号 + !quote。
 
 # !quote 是私有方法，测试里用元对象内省调用（第一个参数是 invocant）。
-my $builder = RakuPM::Builder.new;
+my $builder := RakuPM::Builder.new;
 my &quote = RakuPM::Builder.^find_private_method('quote');
 
 sub q(Str $p --> Str) { &quote($builder, $p) }
 
 # ---------- 1. 转义结果的单元验证 ----------
 {
-    my $bs = chr(92);
-    my $q  = chr(39);
+    my $bs := chr(92);
+    my $q  := chr(39);
 
     # 反斜杠必须被双写（否则末尾反斜杠会吃掉收尾引号）
     is q("C:\\Users\\user\\"), "C:\\\\Users\\\\user\\\\" .subst('\\\\', $bs x 2, :g),
@@ -49,12 +49,12 @@ for (
     '/home/user/pkg',                 # 普通 Unix 路径
     'C:\\',                          # 盘符根
 ) -> $path {
-    my $esc = q($path);
-    my $code = "my \$x = '$esc'; print \$x;";
+    my $esc := q($path);
+    my $code := "my \$x = '$esc'; print \$x;";
     my $proc = run('raku', '-e', $code, :out, :err);
-    my $out  = ($proc.out.slurp(:close) // '') if $proc.out;
-    my $err  = ($proc.err.slurp(:close) // '') if $proc.err;
-    my $ok   = $proc.exitcode == 0 && ($out // '') eq $path;
+    my $out  := ($proc.out.slurp(:close) // '') if $proc.out;
+    my $err  := ($proc.err.slurp(:close) // '') if $proc.err;
+    my $ok   := $proc.exitcode == 0 && ($out // '') eq $path;
     ok $ok, "转义后能编译且值不变：{$path.raku}"
           ~ ($ok ?? '' !! " (exit={$proc.exitcode} out={($out // '').raku} err={($err // '').lines[0] // ''})");
 }
@@ -63,11 +63,11 @@ for (
 # 把这个「错误实现」也端到端跑一遍，确认它确实在结尾反斜杠上失败。
 # 钉死这个反例，防止以后有人把 !quote「简化」回去。
 {
-    my $q-ch = chr(39);
+    my $q-ch := chr(39);
     sub old-quote(Str $p --> Str) { $p.trans([$q-ch] => [chr(92) ~ $q-ch]) }
 
     my $path = "C:\\Users\\user\\";
-    my $code = "my \$x = '" ~ old-quote($path) ~ "'; print \$x;";
+    my $code := "my \$x = '" ~ old-quote($path) ~ "'; print \$x;";
     my $proc = run('raku', '-e', $code, :out, :err);
     ($proc.out.slurp(:close) // '') if $proc.out;
     ($proc.err.slurp(:close) // '') if $proc.err;

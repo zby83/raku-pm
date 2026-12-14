@@ -38,7 +38,7 @@ LEAVE { rmrf($tmp) }
         provides => { RA => 'lib/RA.rakumod' }, depends => {},
     }, :sorted-keys));
     my $store = RakuPM::Store.new(:root($tmp.add('ra-store')));
-    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $d := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     $store.put($d, $src);
     nok $store.needs-readmit('RA', '1.0'), '新入库的条目不需要重新入库';
     # 模拟 0.2.x 之前的老条目：只有 META.json，没有标准 META6.json
@@ -56,14 +56,14 @@ LEAVE { rmrf($tmp) }
         name => 'SkipProbe', version => '2.0', auth => 'demo',
         provides => { SkipProbe => 'lib/SkipProbe.rakumod' }, depends => {},
     }, :sorted-keys));
-    my $d = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $d := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
 
     nok $client.is-installed($d), '没装过 → False';
 
     $client.store.put($d, $src);
     $client.installer.install($d);
     ok $client.is-installed($d), 'raku-pm 自己装的（账本命中）';
-    my $d-other = RakuPM::Distribution.new(:name<SkipProbe>, :version<9.9>, :depends({}));
+    my $d-other := RakuPM::Distribution.new(:name<SkipProbe>, :version<9.9>, :depends({}));
     nok $client.is-installed($d-other), '版本不同不算已装（多版本语义）';
 
     # 模拟 zef 装的包：独立的 Installation 仓库（zef 的 site/home/vendor 就是这种，
@@ -79,7 +79,7 @@ LEAVE { rmrf($tmp) }
     my $zrepo = CompUnit::Repository::Installation.new(prefix => $fakesite.absolute);
     $zrepo.install(Distribution::Path.new($zsrc, :meta-file($zsrc.add('META6.json'))));
 
-    my $zd = RakuPM::Distribution.from-meta6-file($zsrc.add('META6.json'));
+    my $zd := RakuPM::Distribution.from-meta6-file($zsrc.add('META6.json'));
     ok $client.is-installed($zd, :chain([$zrepo])),
        'zef 侧 Installation 仓库里的包被识别为已装';
     nok $client.is-installed($zd), '不注入链时（默认链上没有它）不误报';
@@ -106,7 +106,7 @@ LEAVE { rmrf($tmp) }
 
     # 测试文件里要写死 marker 路径 —— Windows 的反斜杠在 Raku 双引号字符串里
     # 会被当转义序列（\U 直接编译错），统一换成正斜杠（Windows 的 IO 层都认）
-    my $marker-fwd = $marker.absolute.comb
+    my $marker-fwd := $marker.absolute.comb
         .map({ $_ eq "\x5C" ?? '/' !! $_ }).join('');
     $src.add('t').add('01-count.rakutest').spurt(
         '"' ~ $marker-fwd ~ '".IO.open(:a).put;' ~ "\n" ~
@@ -146,7 +146,7 @@ LEAVE { rmrf($tmp) }
         provides => { RA2 => 'lib/RA2.rakumod' },
         resources => ['data.csv'], depends => {},
     }, :sorted-keys));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     my $store = RakuPM::Store.new(:root($tmp.add('ra2-store')));
     $store.put($dist, $src);
     nok $store.needs-readmit('RA2', '1.0', :$dist), '新条目（带资源）不需要重新入库';
@@ -285,7 +285,7 @@ LEAVE { rmrf($tmp) }
         '构造出「site 有、账本缺记」的不一致';
 
     # site 就是 client-target-dep/site —— 伪造成真实链（生产路径 RAKULIB 会在链上）
-    my $fake-chain = [CompUnit::Repository::Installation.new(
+    my $fake-chain := [CompUnit::Repository::Installation.new(
         prefix => $client.installer.repo-prefix.absolute)];
     lives-ok { $client.reconcile-installed(:chain($fake-chain)) }, '对账执行成功';
     ok $client.installer.list-installed.first({ $_<name> eq 'LibPkg' }).defined,
@@ -333,10 +333,10 @@ LEAVE { rmrf($tmp) }
        '构造不一致：自家 site 仍认得 Adopted';
 
     # 注入自家 site chain，模拟生产路径 RAKULIB 包含自家 site 的场景
-    my $chain = [CompUnit::Repository::Installation.new(
+    my $chain := [CompUnit::Repository::Installation.new(
         :prefix($client.installer.repo-prefix.absolute))];
 
-    my $dist = RakuPM::Distribution.new(
+    my $dist := RakuPM::Distribution.new(
         :name<Adopted>, :version<0.1>, :auth<demo>,
         :provides(['Adopted',]), :depends({}));
 

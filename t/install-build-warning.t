@@ -38,9 +38,9 @@ sub make-src(Str $name, Bool :$builder = False, :@resources = () --> IO::Path) {
 # 捕获一次 install 的 stderr（note 走 $*ERR），返回捕获到的文本。
 sub install-stderr($dist --> Str) {
     my $cap = '';
-    my $fh = IO::Handle.new but role ::R {
+    my $fh := IO::Handle.new but role ::R {
         method print(*@t) { $cap ~= @t.join; $cap }
-        method say($x)    { $cap ~= $x ~ "\n"; $cap }
+        method say(Mu $x)    { $cap ~= $x ~ "\n"; $cap }
     };
     {
         temp $*ERR = $fh;
@@ -51,7 +51,7 @@ sub install-stderr($dist --> Str) {
 
 # ---- 1) 构建没跑成功、资源没生成 → 装完必须告警点名资源 ----
 my $s1 = make-src('NoRes', :builder, :resources['libraries/ghost']);
-my $d1 = RakuPM::Distribution.from-meta-file($s1.add('META6.json'));
+my $d1 := RakuPM::Distribution.from-meta-file($s1.add('META6.json'));
 my %f1 = $builder.facts($s1, $d1, :mode('built'), :ran, :ok);
 $store.put($d1, $s1, build => %f1);
 
@@ -65,7 +65,7 @@ ok $inst.consistency-issues.grep({ .<kind> eq 'missing-build-resource' }).elems 
 
 # ---- 2) 用 --no-build 装进去 → 装完告警 build-skipped ----
 my $s2 = make-src('Skipped', :builder);
-my $d2 = RakuPM::Distribution.from-meta-file($s2.add('META6.json'));
+my $d2 := RakuPM::Distribution.from-meta-file($s2.add('META6.json'));
 my %f2 = $builder.facts($s2, $d2, :mode('skipped-no-build'));
 $store.put($d2, $s2, build => %f2);
 my $out2 = install-stderr($d2);
@@ -74,7 +74,7 @@ ok $out2.contains('构建痕迹') && $out2.contains('--no-build'),
 
 # ---- 3) 纯 Raku 包、构建正常 → 装完不刷任何构建类噪音 ----
 my $s3 = make-src('PlainY');
-my $d3 = RakuPM::Distribution.from-meta-file($s3.add('META6.json'));
+my $d3 := RakuPM::Distribution.from-meta-file($s3.add('META6.json'));
 my %f3 = $builder.facts($s3, $d3, :mode('not-needed'));
 $store.put($d3, $s3, build => %f3);
 my $out3 = install-stderr($d3);

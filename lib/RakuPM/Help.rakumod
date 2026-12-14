@@ -649,9 +649,9 @@ sub help-group(Str $g --> Str) is export {
 
     @lines.push: '';
     @lines.push: '组内命令：';
-    my Int $w = (max(@cmds.map({ $_.chars })) max 8) + 2;
+    my Int $w := (max(@cmds.map({ $_.chars })) max 8) + 2;
     for @cmds -> $c {
-        my Str $tail = help-usage-tail($c);
+        my Str $tail := help-usage-tail($c);
         # trim-trailing：无参数的命令（如 logout）剥掉名字后 tail 为空，
         # 不去尾会留一串对齐空格。
         @lines.push: ('  ' ~ ui-pad($c, $w) ~ $tail).trim-trailing;
@@ -677,11 +677,11 @@ sub help-summary(--> Str) is export {
     @lines.push: '';
 
     my %by-group = cmds-by-group();
-    my Int $indent = 9;   # 组名占的显示列宽（左对齐）
+    my Int $indent := 9;   # 组名占的显示列宽（左对齐）
     for @GROUP-ORDER -> $g {
         my @cmds = (%by-group{$g} // ()).sort;
         next unless @cmds.elems;
-        my Str $title = ui-pad(%GROUP-TITLE{$g} // $g, $indent);
+        my Str $title := ui-pad(%GROUP-TITLE{$g} // $g, $indent);
         my @chunks;
         my Str $cur = '';
         for @cmds -> $c {
@@ -725,7 +725,7 @@ sub help-summary(--> Str) is export {
 
 # 该命令是否是我们认得的（ClisSpec 里登记过，help 自身也算）。
 sub known-command(Str $cmd --> Bool) is export {
-    my Str $c = canonical-command($cmd);
+    my Str $c := canonical-command($cmd);
     # 注：两个 :exists 不能写成 `A:exists || B:exists` —— Raku 会把后一个 :exists
     # 当成给 `||` 加 adverb 而报「You can't adverb &infix:<||>」（UI 模块也踩过）。
     return True if %CMD-HELP{$c}:exists;
@@ -735,7 +735,7 @@ sub known-command(Str $cmd --> Bool) is export {
 
 # 单个命令的详情。未知命令返回带提示的空结果（调用方按退出码处理）。
 sub help-command(Str $cmd --> Str) is export {
-    my Str $c = canonical-command($cmd);
+    my Str $c := canonical-command($cmd);
     return '' unless %CMD-HELP{$c}:exists;
     %CMD-HELP{$c}.trim-trailing ~ "\n"
 }

@@ -1,7 +1,6 @@
 use lib 'lib';
 use Test;
 use RakuPM::Distribution;
-use RakuPM::Version;
 use RakuPM::Repository;
 use RakuPM::Resolver;
 
@@ -20,7 +19,7 @@ class MemRepo does RakuPM::Repository {
         self.rows.grep(*<name> eq $n).map(*<version>).unique.List
     }
     method fetch-distribution(Str $n, Str $v --> RakuPM::Distribution) {
-        my $row = self.rows.first({ .<name> eq $n && .<version> eq $v });
+        my $row := self.rows.first({ .<name> eq $n && .<version> eq $v });
         die "假仓库里找不到 $n $v" unless $row;
         RakuPM::Distribution.new:
             :name($row<name>),
@@ -108,12 +107,12 @@ sub rmrf(IO::Path $p) {
     if $p.d { rmrf($_) for $p.dir; try { $p.rmdir } }
     else    { try { $p.unlink } }
 }
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 sub run-cli(*@args) {
     my $p = run($raku, '-Ilib', $bin, |@args, :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 {

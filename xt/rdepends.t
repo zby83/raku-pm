@@ -38,7 +38,7 @@ sub make-dist(Str $name, %deps --> IO::Path) {
     }, :sorted-keys));
     $d
 }
-my $repo = $tmp.add('repo').mkdir;
+my $repo := $tmp.add('repo').mkdir;
 make-dist('Leaf', {});
 make-dist('Mid', { 'Leaf' => '*' });
 make-dist('Top', { 'Mid'  => '*' });

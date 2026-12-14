@@ -129,7 +129,7 @@ method refresh(--> Nil) {
 # 缓存是否可以直接复用:未强制刷新、文件存在、且(无 TTL 或 未过期)
 method !cache-valid(IO::Path $cache --> Bool) {
     return False if $!refresh || !$cache.e;
-    my $ttl = self!index-ttl;
+    my $ttl := self!index-ttl;
     return True  if $ttl <= 0;                 # 无 TTL：有就用
     my $t = self!read-fetched-at($cache);
     return False unless $t.defined;            # 老格式/损坏 → 不算新鲜
@@ -155,7 +155,7 @@ method !read-fetched-at(IO::Path $cache --> Int) {
     return Nil unless $cache.e;
     my Str $scan = '';
     try {
-        my Int $size = $cache.s;
+        my Int $size := $cache.s;
         my $fh = $cache.open(:bin);
         $scan = $fh.read(4096).decode('latin-1');
         if $size > 8192 {
@@ -293,7 +293,7 @@ method !refetch-index(IO::Path $cache --> Nil) {
     }
     say "==> 拉取生态索引 [{$!name}]：{$!index-url}";
     my $etag-file = self!etag-file($cache);
-    my $old-etag  = $etag-file.e ?? $etag-file.slurp.trim !! '';
+    my $old-etag  := $etag-file.e ?? $etag-file.slurp.trim !! '';
     # 条件请求（带旧 ETag）或退化普通 GET；整段包 try：网络层抛错（含重试耗尽）
     # 都算「拉取失败」，落到下面的旧缓存韧性兜底，而非直接 die。
     my $resp;
@@ -375,7 +375,7 @@ method !atomic-spurt(IO::Path $path, Str $text --> Nil) {
     try { $rows = from-json($text) }
     # 远端不是合法 JSON 也照原样塞 rows（出问题时 human-readable）
     my $obj = { _rakupm_t => now.Int.Int, rows => $rows // $text };
-    my $wrapped = to-json($obj);
+    my $wrapped := to-json($obj);
     my $tmp = $path.parent.add($path.basename ~ ".tmp-{$*PID}");
     $tmp.spurt($wrapped);
     unless try { $tmp.rename($path) } {
@@ -498,7 +498,7 @@ method raw-row(Str $name, Str $version = '' --> Hash) {
     }
     my @vs = %!by-nv{$name}.keys.grep(*.chars).unique;
     return {} unless @vs.elems;
-    my $best = RakuPM::Version.new.pick-best('', @vs);
+    my $best := RakuPM::Version.new.pick-best('', @vs);
     return %!by-nv{$name}{$best} // {};
 }
 
@@ -513,8 +513,8 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     # 【0.87.0】名字与版本来自**索引行**（发布者可控），要当路径分量用就必须净化：
     # 这里是下载/解压缓存 <cache>/dist/<仓库>/<名字>/<版本>/，发生在 store 之前，
     # 未净化时 `version: "../../../../evil"` 会让下载物落到缓存目录之外。
-    my $safe = path-component($name, :what('发行版名'));
-    my $vseg = path-component($version, :what('版本号'));
+    my $safe := path-component($name, :what('发行版名'));
+    my $vseg := path-component($version, :what('版本号'));
     # 缓存目录按【仓库名】隔离：同一个发行版+版本可能同时存在于多个索引
     # （zef 和 rea 里都有 File::Temp 0.0.12），不隔离会互相命中对方的解压结果。
     my $dist-dir = $!cache-root.add('dist').add($!name).add($safe);
@@ -543,7 +543,7 @@ method source-dir-for(Str $name, Str $version --> IO::Path) {
     # （host:file 语法同时作用于 -C 与目标文件），导致 "Cannot connect to C:"。
     # 规避办法：切到目标目录 $dest，以【相对文件名】../<ver>.tar.gz 调用 tar，
     # 把内容解压进 $dest（tar 包顶层目录会变成 $dest 的子目录，便于后续定位 lib/）。
-    my $rel = $tarball.relative($dest).Str.subst('\\', '/', :g);
+    my $rel := $tarball.relative($dest).Str.subst('\\', '/', :g);
     my $proc = run(self!tar-exe, '-xzf', $rel, :cwd($dest.Str), :out, :err);
     unless $proc.exitcode == 0 {
         die "解压失败：$url\n" ~ ($proc.err.slurp(:close) // '');
@@ -566,7 +566,7 @@ method !tarball-url(%row --> Str) {
     return '' unless $path.defined && $path.chars;
     # 索引 URL 去掉最后一段（文件名）当基址，再拼 path。
     # 360.zef.pm 的索引就在根上，此时 base-url 即主机本身。
-    my $base = $!index-url.subst(/\/? <[^\/]>* $/, '');
+    my $base := $!index-url.subst(/\/? <[^\/]>* $/, '');
     $base ~ '/' ~ $path
 }
 

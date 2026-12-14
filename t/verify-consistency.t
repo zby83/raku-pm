@@ -51,7 +51,7 @@ sub install-dist(IO::Path $src --> Nil) {
 }
 
 # ---------- 1) 干净安装：没有不一致 ----------
-my $plain = make-dist('Plain', '1.0');
+my $plain := make-dist('Plain', '1.0');
 install-dist($plain);
 is $inst.consistency-issues.elems, 0, '干净安装没有任何不一致';
 
@@ -99,7 +99,7 @@ my $wr-src = make-dist('WithRes', '1.0', :resources['libraries/thing']);
 # 资源文件名必须按【本平台】形状造（与 t/build.t 同一套约定）：
 # Windows 找 thing.dll；Linux 找 libthing.so；macOS 找 libthing.dylib。
 # 造错形状的话 CUR::Installation 装包时会直接 "Failed to open file ..."。
-my $res-file = $*DISTRO.is-win ?? 'thing.dll'
+my $res-file := $*DISTRO.is-win ?? 'thing.dll'
              !! ($*DISTRO.name ~~ /mac|darwin/ ?? 'libthing.dylib' !! 'libthing.so');
 $wr-src.add('resources').mkdir;
 $wr-src.add('resources').add('libraries').mkdir;

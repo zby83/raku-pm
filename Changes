@@ -1,5 +1,36 @@
 # Changes
 
+## 1.8.0 - 2026-12-14
+
+- **B 规则降噪 + 批量修复：lint 基线 862 → 0 条建议**（199 文件全干净，
+  parse-error 0）。三部分：
+  - **规则修复（假阳性/危险建议清零，各有阴性对照进 t/lint.t）**：
+    - missing-type 不再报 sigil 形参（@ % &）——实测 sigil 即类型约束，
+      前置注解反而变元素类型（`Positional @a` 期望 Positional[Positional]，
+      连 Array/List 都拒；`Callable &c` 连 Block 都拒），没有不破坏调用方的
+      注解可加；
+    - prefer-bind 跳过「初始化器直接读标量容器/元素」（`$y` / `%h<k>` /
+      `@a[0]` / 列表）——`=` 是快照、`:=` 是活别名，源稳定性证明不了；
+      跳过原生类型（`my int/num/str` 禁止 :=，编译错）；
+    - **写检测补 `.=`**：`$x .= m(...)` 是 ApplyDottyInfix +
+      DottyInfix::CallAssign，原检测只看 ApplyInfix/MetaInfix —— 漏报导致
+      CliSpec 的 `$script` 被误转 `:=`，`.= subst` 运行时
+      “Cannot modify an immutable Str” 打崩 4 个用例（套件全部抓到）。
+  - **新规则 `bind-then-write`**：`my $x := …` 之后又写 $x（值绑定）→
+    必现不可变错误；容器别名写穿合法不报。它同时是批量转换的「回执审计」
+    —— 精准点名了仅有的 2 处坏转换（CliSpec `$script` / site-install
+    `$rel`），修复后全库归零。
+  - **批量修复**：unused-use 22 处删行；prefer-bind 857 处就地 `:=`
+    （三轮脚本：单空格 needle → 对齐多空格锚定变量名跳空白找 =，
+    按行号降序防漂移，每处先校验上下文，不匹配记 failed 人工处理）；
+    missing-type 16 个标量参数按调用方实证加型（chain→Positional、
+    url/dest→Str/IO::Path、双形归一化→Mu、fmt 入参→subset FmtTarget；
+    **Raku 签名不支持联合类型**，`Int|Str $x` 实测直接 Malformed）。
+  - 过程事故（均被门禁当场咬住并修复）：MD5 三处 `my int … :=` 原生类型
+    编译错（`-c` 复扫定位）；上述 `.=` 两处（套件定位）。
+- 验证：t/lint.t 65/65（规则四阳性/阴性 + 全部计数重钉）；run-suite
+  全绿（t/105 + xt/40，283s）；`lint --write-baseline` → 0 条建议。
+
 ## 1.7.1 - 2026-12-14
 
 - **fmt 规则集跑到不动点（≤3 轮），修单遍不收敛**：`aligned` 列对齐守卫是

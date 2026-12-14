@@ -42,16 +42,16 @@ sub make-dist(Str $ver, IO::Path $dir) {
     RakuPM::Distribution.from-meta6-file($dir.add('META6.json'));
 }
 
-my $target = $tmp.add('target');
+my $target := $tmp.add('target');
 my $store  = RakuPM::Store.new(:root($tmp.add('store')));
 my $inst   = RakuPM::Installer.new(:target($target), :store($store));
 
-my $src10 = $tmp.add('src-1.0.0');
-my $src20 = $tmp.add('src-2.0.0');
-my $src30 = $tmp.add('src-3.0.0');
-my $d10 = make-dist('1.0.0', $src10);
-my $d20 = make-dist('2.0.0', $src20);
-my $d30 = make-dist('3.0.0', $src30);
+my $src10 := $tmp.add('src-1.0.0');
+my $src20 := $tmp.add('src-2.0.0');
+my $src30 := $tmp.add('src-3.0.0');
+my $d10 := make-dist('1.0.0', $src10);
+my $d20 := make-dist('2.0.0', $src20);
+my $d30 := make-dist('3.0.0', $src30);
 
 # 模拟 self-upgrade 留下的「多版本共存」：三个版本都在 store + CUR + 账本里。
 $store.put($d10, $src10);

@@ -82,7 +82,7 @@ $meta.spurt(to-json({
 }, :sorted-keys));
 my $dist = RakuPM::Distribution.from-meta6-file($meta);
 is $dist.native-libs.sort.join(','), 'sqlite3', '发行版对象可读出 native-libs';
-my $has-raku = $dist.depends<DB>.defined && $dist.depends<BitEnum>.defined;
+my $has-raku := $dist.depends<DB>.defined && $dist.depends<BitEnum>.defined;
 ok $has-raku, 'raku 依赖仍正确解析';
 nok $dist.depends<sqlite3>.defined, 'sqlite3 不在 raku 依赖里';
 

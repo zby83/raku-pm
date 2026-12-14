@@ -9,8 +9,8 @@
 use Test;
 use JSON::Fast;
 
-my $raku = $*EXECUTABLE.absolute;
-my $bin  = $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku').absolute;
+my $raku := $*EXECUTABLE.absolute;
+my $bin  := $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku').absolute;
 
 # 工作目录：所有 new 的生成物都落在它下面（模块名不同，互不覆盖）。
 #
@@ -36,15 +36,15 @@ LEAVE { rm-tree($work) if $work.e }
 sub run-new(*@args) {
     # 注意参数顺序：模块名是位置参数，选项紧跟。cwd 设到工作目录。
     my $p = run($raku, '-Ilib', $bin, 'new', |@args, :cwd($work), :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err);
 }
 
 sub meta-of(IO::Path $d --> Hash) {
     my $f = $d.add('META6.json');
     return %() unless $f.e;
-    my $parsed = try from-json($f.slurp);
+    my $parsed := try from-json($f.slurp);
     return ($parsed ~~ Associative) ?? $parsed !! %();
 }
 

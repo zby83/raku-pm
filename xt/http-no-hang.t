@@ -26,22 +26,22 @@ sub call-with-watchdog(Str $url, Numeric :$cap = 60 --> Str) {
         "use RakuPM::HTTP; "
       ~ "my \$h = RakuPM::HTTP.new(:max-time(5)); "
       ~ "try \$h.get-text('$url'); exit 0");
-    my $promise = $proc.start;
+    my $promise := $proc.start;
     # 看门狗：到 cap 秒还没跑完就 kill【子进程】（Promise 没有 .cancel，也无需取消：
     # 子进程一旦自己退出，这里就不会触发，或触发时 try 接住「已不在」的报错）。
     # 注意：kill 必须作用在 $proc 上，绝不能误伤本测试进程，否则看门狗自己先把
     # 测试进程杀掉，就测不到「是否挂死」了。
-    my $watch = Promise.in($cap).then({ $killed = True; try $proc.kill });
+    my $watch := Promise.in($cap).then({ $killed = True; try $proc.kill });
     try await $promise;   # 看门狗 kill 子进程时 await 会抛；接住即可，靠 $killed 判定
     $killed ?? 'killed' !! 'done'
 }
 
-my $url = 'http://127.0.0.1:1/rakupm-no-hang-probe';   # 本地拒绝连接端口，立即失败
+my $url := 'http://127.0.0.1:1/rakupm-no-hang-probe';   # 本地拒绝连接端口，立即失败
 
-my $r1 = call-with-watchdog($url, :cap(60));
+my $r1 := call-with-watchdog($url, :cap(60));
 is $r1, 'done', '不可达地址第 1 次请求快速失败返回（未挂死）';
 
-my $r2 = call-with-watchdog($url, :cap(60));
+my $r2 := call-with-watchdog($url, :cap(60));
 is $r2, 'done', '不可达地址第 2 次请求也快速失败返回（修复前此处挂死）';
 
 done-testing;

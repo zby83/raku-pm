@@ -3,7 +3,6 @@ use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Client;
 use RakuPM::Prefix;
 use RakuPM::Repository::Local;
-use RakuPM::Platform;
 use RakuPM::Fs;
 use JSON::Fast;
 
@@ -31,7 +30,7 @@ LEAVE { rm-tree($root) if $root.defined && $root.e }
 mkdir-p($root);
 
 # 空本地仓库：让 Client 不去读 repositories.json / 生态索引（测试必须离线）
-my $empty-repo = $root.add('empty-repo');
+my $empty-repo := $root.add('empty-repo');
 mkdir-p($empty-repo);
 # 注意用 *%extra 透传而不是 `:$promote-bin?`：`Bool` 是原生类型，属性【省略】是
 # 「未指定」（自动策略生效），但显式传一个未定义的 Any 会直接类型检查失败
@@ -57,13 +56,13 @@ sub new-client(IO::Path $target, *%extra) {
 }
 
 # ============ 层1：CLI 的自定义前缀提示与旗标校验 ============
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 
 sub run-cli(*@args --> List) {
     my $p = run($raku, '-Ilib', $bin, |@args, :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 # 用一个默认【dry】的写命令（clean 不给 --yes 只试算）来验策略，避免测试落盘。
@@ -119,7 +118,7 @@ my $pfx = $root.add('pfx-cli');
 # ============ 层3：真装一次，断言前缀外零写入 ============
 # 带 bin 字段的发行版才会走 !install-bin（promote 的入口）。
 {
-    my $probe = "rakupm-promo-probe-{$*PID}";
+    my $probe := "rakupm-promo-probe-{$*PID}";
     my $src = $root.add('src');
     mkdir-p($src.add('lib'));
     mkdir-p($src.add('bin'));

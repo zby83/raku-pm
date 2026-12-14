@@ -81,8 +81,8 @@ LEAVE { rmrf($tmp) }
 # 路径以仓库根为基准：扫描出的是 lib/<X>，provides value 也是 lib/<X>，直接比对。
 {
     my $repo-root = $*PROGRAM.parent.parent;
-    my $lib-root  = $repo-root.add('lib');
-    my $meta      = from-json($repo-root.add('META6.json').slurp);
+    my $lib-root  := $repo-root.add('lib');
+    my $meta      := from-json($repo-root.add('META6.json').slurp);
     my %provides  = %(try { $meta<provides> } // {});
 
     my @rak-files;

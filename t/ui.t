@@ -71,7 +71,7 @@ ok $kv1.contains('| 描述 | x |'), '键值表：单行也对（回归）';
 {
     ui-set-rich(False);
     # 这段长描述应被折成多行，且每行都带完整边框、续行在标签列留白对齐
-    my $long = '一个教学用的 Raku 包管理器：多索引仓库、依赖解析、跨系统本地库(:from<native>)探测、内容寻址存储、锁文件、单版本激活、单后端 HTTP 客户端（curl）、索引 TTL 与网络重试';
+    my $long := '一个教学用的 Raku 包管理器：多索引仓库、依赖解析、跨系统本地库(:from<native>)探测、内容寻址存储、锁文件、单版本激活、单后端 HTTP 客户端（curl）、索引 TTL 与网络重试';
     my $tbl  = ui-kv-table((['描述', $long], ['作者', 'skyter10086']));
     my @lines = $tbl.lines;
     ok @lines.elems > 3, '长描述被折成多行（含续行）';
@@ -88,14 +88,14 @@ ok $kv1.contains('| 描述 | x |'), '键值表：单行也对（回归）';
 
 # ---------- ui-wrap：按显示宽度折行 ----------
 {
-    my $s = '中文中文中文中文中文中文中文中文中文中文';   # 20 个中文 = 40 列
+    my $s := '中文中文中文中文中文中文中文中文中文中文';   # 20 个中文 = 40 列
     my @seg = ui-wrap($s, 10);
     is @seg.join(''), $s, 'ui-wrap 不丢字符（拼接还原原文）';
     ok so @seg.map({ ui-width($_) <= 10 }).all, 'ui-wrap 每段不超过目标宽度';
 }
 {
     # 优先在标点后断开：第一段应以 、 或 ： 结尾（断点保留在上一行末尾）
-    my $s = '依赖解析、内容寻址存储、锁文件、单版本激活';
+    my $s := '依赖解析、内容寻址存储、锁文件、单版本激活';
     my @seg = ui-wrap($s, 12);
     ok @seg[0].ends-with('、') || @seg[0].ends-with('：') || ui-width(@seg[0]) <= 12,
        'ui-wrap 优先在标点后断开';
@@ -104,7 +104,7 @@ ok $kv1.contains('| 描述 | x |'), '键值表：单行也对（回归）';
     # 回归（1.0.2 → 1.0.3）：URL 全程无断点（无空格、无中文标点）时，
     # 旔回退逻辑剥到 1 字符仍满足「brk 比 cur 短」→ 逐字符竖排。
     # 正确行为：无可断点时整段硬断（第一段应占满目标宽度，绝不能是 1 字符）。
-    my $url = 'http://www.cpan.org/authors/id/C/CT/CTILMES/Perl6/DB-SQLite-0.7.tar.gz';
+    my $url := 'http://www.cpan.org/authors/id/C/CT/CTILMES/Perl6/DB-SQLite-0.7.tar.gz';
     my @seg = ui-wrap($url, 65);
     is @seg.join(''), $url, 'ui-wrap：URL 折行不丢字符';
     ok so @seg.map({ ui-width($_) <= 65 }).all, 'ui-wrap：URL 每段不超过目标宽度';
@@ -142,7 +142,7 @@ my @bw = @art.map({ ui-width($_) }).unique;
 is @bw.elems, 1, '横幅艺术字每行显示宽度一致（终端里不会歪）';
 
 # ---------- help 高亮：非 rich 原样；rich 上色但不改宽度 ----------
-my Str $sample = "  待高亮\n\n  install <模块> [--version=X] [--dry]\n  --offline  等价于 RAKUPM_OFFLINE=1\n";
+my Str $sample := "  待高亮\n\n  install <模块> [--version=X] [--dry]\n  --offline  等价于 RAKUPM_OFFLINE=1\n";
 ui-set-rich(False);
 is ui-colorize-help($sample), $sample, '非富文本：help 高亮原样返回（逐字节不变）';
 

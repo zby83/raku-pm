@@ -46,7 +46,7 @@ sub make-failing-dist(IO::Path $root, Str :$name = 'Mod' --> IO::Path) {
 
 # 临时重定向 $*ERR 到文件，调用闭包后恢复并返回内容
 sub capture-stderr(--> Str) {
-    my $captured = '';
+    my $captured := '';
     # Raku 没有原生 tee，但 $*ERR 是 dynamic scope；用 IO::Handle 替换。
     # 简单方案：开文件、临时指向 $*ERR，跑代码，再恢复。
     my $errfile = $*TMPDIR.add('test-stderr-' ~ $*PID ~ '-' ~ now.floor ~ '.txt');
@@ -59,7 +59,7 @@ sub capture-stderr(--> Str) {
     };
     $*ERR = $orig;
     $fh.flush; $fh.close;
-    my $txt = $errfile.slurp;
+    my $txt := $errfile.slurp;
     try $errfile.unlink;
     $txt;
 }
@@ -74,7 +74,7 @@ sub with-stderr-captured(&body --> Str) {
     try { body() };
     $*ERR = $orig;
     $fh.flush; $fh.close;
-    my $txt = $errfile.slurp;
+    my $txt := $errfile.slurp;
     try $errfile.unlink;
     $txt
 }

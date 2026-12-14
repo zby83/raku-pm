@@ -22,8 +22,8 @@ sub rmrf(IO::Path $p) {
     }
 }
 
-my $raku = $*EXECUTABLE.absolute;
-my $bin  = $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku').absolute;
+my $raku := $*EXECUTABLE.absolute;
+my $bin  := $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku').absolute;
 
 my $tmp = $*TMPDIR.add('rakupm-tdefaults-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
@@ -32,7 +32,7 @@ LEAVE { rmrf($tmp) }
 sub mk-dist(Str $name, :$module-body, :@tests) {
     my $src = $tmp.add($name).mkdir;
     $src.add('lib').mkdir;
-    my $body = $module-body.defined ?? $module-body !! "unit module $name;";
+    my $body := $module-body.defined ?? $module-body !! "unit module $name;";
     $src.add('lib').add($name ~ '.rakumod').spurt($body);
     $src.add('META6.json').spurt(to-json({
         name => $name, version => '0.1.0', auth => 'demo',
@@ -52,8 +52,8 @@ sub run-cli(IO::Path $target, IO::Path $src, *@extra --> List) {
     my $p = run($raku, '-Ilib', $bin, 'install', $src.absolute,
                 '--target=' ~ $target.absolute, '--no-build', |@extra,
                 :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 
@@ -61,7 +61,7 @@ plan 12;
 
 # ---------- 场景 1：测试【串行】执行，输出标明文件数 ----------
 # 0.80.0 起取消测试并发：一律串行。运行行形如「运行测试：Foo 0.1.0（3 个文件，串行）」。
-my $srcPass = mk-dist('DefaultPass',
+my $srcPass := mk-dist('DefaultPass',
     tests => [
         '01.rakutest' => "use Test; plan 1; ok 1, 'a';\n",
         '02.rakutest' => "use Test; plan 1; ok 1, 'b';\n",
@@ -75,7 +75,7 @@ ok ($out1 ~ $err1) ~~ / '3 个文件，串行' /,
 # ---------- 场景 2：失败首行 + 日志落 <目标>/log/<包>/<版本>/ ----------
 # 失败测试：stdout 第一行是 RAKUPM_FIRST_LINE，后面还有 RAKUPM_SECOND_LINE；
 # 前台只应出现第一行，完整输出（含第二行）应进日志文件。
-my $srcFail = mk-dist('DefaultLog',
+my $srcFail := mk-dist('DefaultLog',
     tests => [
         '01.rakutest' => "say 'RAKUPM_FIRST_LINE';\n" ~
                          "say 'RAKUPM_SECOND_LINE';\n" ~
@@ -97,7 +97,7 @@ ok ($out2 ~ $err2) !~~ / RAKUPM_SECOND_LINE /,
 # ---------- 场景 3：RAKUPM_TEST_LOG_DIR 改日志根目录 ----------
 # 设全局日志根 → 日志应落 <全局>/log/<包>/<版本>/，而非 <目标>/log/。
 my $global = $tmp.add('global-logs');
-my $srcFail3 = mk-dist('DefaultLog3',
+my $srcFail3 := mk-dist('DefaultLog3',
     tests => [
         '01.rakutest' => "say 'RAKUPM_FIRST_LINE';\n" ~
                          "say 'RAKUPM_SECOND_LINE';\n" ~
@@ -123,7 +123,7 @@ ok !$tgt3.add('log').add('DefaultLog3').add('0.1.0').add('01.rakutest.log').e,
 # 清空，等于彻底丢线索；实测 SBOM::Raku 0.0.14 正是如此）。本场景锁住新行为：
 # 嵌套编译错误时前台必须出现最内层错误行，且不再单独印 SORRY 外壳行。
 # （普通失败的「只印首行」契约由场景 2 继续钉着。）
-my $srcNest = mk-dist('NestFail',
+my $srcNest := mk-dist('NestFail',
     module-body => "unit module NestFail;\n"
                  ~ "use NoSuch::Module:ver<1.0>:auth<zef:nobody>;\n",
     tests => [

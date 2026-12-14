@@ -14,7 +14,7 @@ use JSON::Fast;
 # 离线、确定性：用【本地 git 仓库】模拟远端（git clone 本地路径，无需网络）。
 
 # git 不可用就整体跳过
-my $has-git = ?(try { my $p = run('git', '--version', :out); $p.exitcode == 0 });
+my $has-git := ?(try { my $p = run('git', '--version', :out); $p.exitcode == 0 });
 if !$has-git {
     plan 1;
     skip-rest 'git 不可用，跳过 git 版本保留测试';
@@ -75,7 +75,7 @@ my $cl1 = RakuPM::Client.new(:repo-root($base.absolute), :target($t1),
 $cl1.install-from-git('repo', :preserve-version, :no-test, :no-build,
                       :no-native-check, :force);
 my @led1 = from-json($t1.add('installed.json').slurp);
-my $v1 = (@led1.first({ .<name> eq 'TestGitDist' }))<versions>
+my $v1 := (@led1.first({ .<name> eq 'TestGitDist' }))<versions>
             .grep(*.chars).unique.sort.tail;
 is $v1, '9.9.9',
    'install-from-git :preserve-version 保留真版本（修复 self-upgrade 0.0.0  bug）';

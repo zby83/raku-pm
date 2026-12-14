@@ -65,7 +65,7 @@ submethod TWEAK {
 method acquire(Str :$what = 'raku-pm 操作', Int :$timeout = 600, Bool :$wait = True --> Nil) {
     return if $!acquired;                 # 同一实例重复 acquire：忽略
 
-    my $k = self!key;
+    my $k := self!key;
     if %HELD{$k} {                        # 同一进程内已经拿着了 → 只加计数
         %HELD{$k}.count++;
         $!acquired = True;
@@ -75,8 +75,8 @@ method acquire(Str :$what = 'raku-pm 操作', Int :$timeout = 600, Bool :$wait =
     mkdir-p($!path.parent) unless $!path.parent.e;
     my $fh = $!path.open(:a);             # :a —— 文件不存在时创建
 
-    my $deadline  = now + $timeout;
-    my $started   = now;
+    my $deadline  := now + $timeout;
+    my $started   := now;
     my $last-note = Nil;
     loop {
         last if self!try-lock($fh);
@@ -124,7 +124,7 @@ method !try-lock(IO::Handle $fh --> Bool) {
 }
 
 method !write-info(Str $what --> Nil) {
-    my $stamp = DateTime.new(now.Int).Str.subst(/\.\d+ $/, '');
+    my $stamp := DateTime.new(now.Int).Str.subst(/\.\d+ $/, '');
     $!info = "pid={$*PID}  {$what}  started {$stamp}";
     try { $!owner-path.spurt($!info ~ "\n") }
 }
@@ -140,7 +140,7 @@ method release(--> Nil) {
     return unless $!acquired;
     $!acquired = False;
 
-    my $k = self!key;
+    my $k := self!key;
     my $h = %HELD{$k};
     return unless $h;                     # 理论上到不了：acquired 但未登记
 
@@ -172,7 +172,7 @@ method !new-token(--> Str) {
 }
 
 method !publish-token(--> Nil) {
-    my $token = self!new-token;
+    my $token := self!new-token;
     try { self!token-path.spurt($token) }
     %*ENV{ENV-TOKEN} = $token;
 }
@@ -214,7 +214,7 @@ method held-by-other(IO::Path $path --> Bool) {
     try { mkdir-p($path.parent) unless $path.parent.e }
     my $fh = (try { $path.open(:a) }) // Nil;
     return False unless $fh.defined;         # 打不开就当没人占，让调用方走正常取锁
-    my $got = ((try { $fh.lock(:non-blocking); True }) // False);
+    my $got := ((try { $fh.lock(:non-blocking); True }) // False);
     if $got { try { $fh.unlock } }
     try { $fh.close }
     $got ?? False !! True

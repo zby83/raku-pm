@@ -32,7 +32,7 @@ END {
     }
 }
 
-my $tar = 'tar';
+my $tar := 'tar';
 {
     my $v = try { run($tar, '--version', :out, :err) };
     skip-rest "tar 不可用，跳过（前提不成立）" unless $v.defined && $v.exitcode == 0;

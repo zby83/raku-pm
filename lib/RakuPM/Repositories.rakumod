@@ -89,7 +89,7 @@ method !entries-from-env(--> List) {
     if $eco.trim {
         # 支持多个：逗号或分号分隔，每项可以是 URL 也可以是内置别名
         for $eco.split(/<[,;]>/) -> $spec {
-            my $s = $spec.trim;
+            my $s := $spec.trim;
             next unless $s;
             my $url = self.url-for-alias($s);
             @out.push(%( name => self.name-for-url($url), type => 'ecosystem', url => $url ));
@@ -183,11 +183,11 @@ method add(Str $spec, Str :$name = '' --> Str) {
     # 从而不会产生 2026.09 下「缺失路径 .d 返回未处理 Failure」的 DESTROY 警告。
     if ($spec.IO.e.so && $spec.IO.d.so) {
         my $path  = $spec.IO.absolute;
-        my $lname = $name.trim || $path.IO.basename || 'local';
+        my $lname := $name.trim || $path.IO.basename || 'local';
         if @!entries.first({ .<type> eq 'local' && (.<path> // '') eq $path }) {
             return "本地仓库 '$lname' 已在列表中（$path）";
         }
-        my $at = @!entries.elems;
+        my $at := @!entries.elems;
         @!entries.push(%( :name($lname), type => 'local', :$path ));
         self.save;
         return "已添加本地仓库 '$lname' → $path（优先级 #{$at}）\n"
@@ -195,7 +195,7 @@ method add(Str $spec, Str :$name = '' --> Str) {
     }
 
     my $url = self.url-for-alias($spec);
-    my $ename = $name.trim || self.name-for-url($url);
+    my $ename := $name.trim || self.name-for-url($url);
     if @!entries.first({ .<type> eq 'ecosystem' && .<url> eq $url }) {
         return "仓库 '$ename' 已在列表中";
     }
@@ -203,7 +203,7 @@ method add(Str $spec, Str :$name = '' --> Str) {
     # 理由：后加的通常是 rea / cpan 这类补充源，收录杂、版本老；
     # 让主索引 zef 保持在最前，解析时的提示信息与缓存归属才符合直觉。
     # （Resolver 会把所有索引的版本候选合并后取最高，所以顺序只影响平局时的归属。）
-    my $at = @!entries.first({ .<type> ne 'ecosystem' }, :k) // @!entries.elems;
+    my $at := @!entries.first({ .<type> ne 'ecosystem' }, :k) // @!entries.elems;
     @!entries.splice($at, 0, %( :name($ename), type => 'ecosystem', :$url ));
     self.save;
     "已添加索引仓库 '$ename' → $url（优先级 #{$at}）"
@@ -212,7 +212,7 @@ method add(Str $spec, Str :$name = '' --> Str) {
 # 移除仓库。$spec 可以是名字（rea / local / 自己 add 的目录名）、完整 URL，
 # 或本地目录路径（本地条目存的是 path 不是 url，得一并匹配，否则按路径删不掉）。
 method remove(Str $spec --> Str) {
-    my $lc = $spec.lc;
+    my $lc := $spec.lc;
     my $idx = @!entries.first({
         (.<name> // '').lc eq $lc
         || (.<url>  // '').lc eq $lc
@@ -246,12 +246,12 @@ method update(Str $spec = '' --> Nil) {
         my $url  = %e<url>;
         my $name = %e<name> // self.name-for-url($url);
         say "==> 更新索引 [{$name}]：{$url}";
-        my $ok = try {
+        my $ok := try {
             # :refresh(True) 绕过本地缓存强制重拉（Ecosystem 缓存存在时默认复用）
             my $repo = RakuPM::Repository::Ecosystem.new(
                 :$name, :index-url($url), :cache-root($!cache-root), :refresh(True));
             $repo.refresh;
-            my $n = $repo.all-distributions.elems;
+            my $n := $repo.all-distributions.elems;
             say "✓ [{$name}] 已更新：索引里 {$n} 个发行版";
             True
         } // False;
@@ -279,8 +279,8 @@ method describe(--> Str) {
     return "（没有配置任何仓库）" unless @!entries.elems;
     my @lines = "已配置的仓库（共 {@!entries.elems} 个，按优先级从上到下）：";
     for @!entries.kv -> $i, %e {
-        my $where = %e<type> eq 'local' ?? (%e<path> // $!repo-root) !! (%e<url> // '?');
-        my $tag   = %e<type> eq 'local' ?? '本地目录' !! '远程索引';
+        my $where := %e<type> eq 'local' ?? (%e<path> // $!repo-root) !! (%e<url> // '?');
+        my $tag   := %e<type> eq 'local' ?? '本地目录' !! '远程索引';
         @lines.push("  [{$i}] {%e<name> // '?'}  {$tag}  {$where}");
     }
     @lines.join("\n")

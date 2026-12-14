@@ -93,7 +93,7 @@ method from-meta-file(IO::Path $path --> RakuPM::Distribution) {
     # name / version / description / builder 都是 Str 类型：类型不对时给【人话】报错，
     # 而不是把裸的 "Type check failed" 甩给用户（见 !meta-str 的说明）。
     # name / version 必填 —— 缺失时同样走这条明确报错。
-    my $src = "META 文件 {$path}";
+    my $src := "META 文件 {$path}";
     RakuPM::Distribution.new:
         :name(self!meta-str(%meta, 'name', $src, :required)),
         :version(self!meta-str(%meta, 'version', $src, :required)),
@@ -142,7 +142,7 @@ method !meta-str(Hash $meta, Str $key, Str $src,
     # 【Numeric 分支不要"回显一个改好的字面量"】Rat 会归一化，`1.0` 的 gist 是 `1`
     # —— 照着它给出 `"version": "1"` 的建议会把版本从 1.0 悄悄改成 1。用户写的原文
     # 在这里已经拿不到了（JSON 解析时就丢了书写形式），所以只给方法，不给字面量。
-    my $hint = $v ~~ Numeric
+    my $hint := $v ~~ Numeric
         ?? "JSON 里不加引号就是数值类型，请给整个值加一对引号让它成为字符串。\n"
          ~ "  注意不能靠程序自动转：数值解析成 {$v.^name} 时已丢失书写形式"
          ~ "（所以上面括号里的值与你的原文可能不一致）。"
@@ -244,7 +244,7 @@ method from-index-row(%row --> RakuPM::Distribution) {
     # Type check failed；$src 带上发行版名，便于定位到具体条目。
     # （实测全量索引 25117 条里 name/version 全是字符串，这条属于兜底。）
     my $label = %row<name>;
-    my $src = '生态索引行' ~ ($label ~~ Str && $label.chars ?? "（{$label}）" !! '');
+    my $src := '生态索引行' ~ ($label ~~ Str && $label.chars ?? "（{$label}）" !! '');
     RakuPM::Distribution.new:
         :name(self!meta-str(%row, 'name', $src, :required)),
         :version(self!meta-str(%row, 'version', $src, :required)),
@@ -318,7 +318,7 @@ method auth-of-row(%row --> Str) {
 # 统一在这里归一，避免 Ecosystem / from-meta-file 各写一遍各漏一半。
 method phase-depends-from(%meta, Str $phase --> Hash) {
     my $top = %meta{ $phase ~ '-depends' };
-    my $empty = !$top.defined
+    my $empty := !$top.defined
              || ($top ~~ Positional && !$top.elems)
              || ($top ~~ Hash       && !$top.elems);
     # depends 也可能是【数组】（"depends": ["Foo","Bar"] 这种平铺写法很常见），
@@ -351,7 +351,7 @@ method !normalize-build-depends($d --> Hash) {
     my $v = $d;
     if $d ~~ Hash && ($d<build> ~~ Hash || $d<runtime> ~~ Hash) {
         # 分阶段结构：build 相优先，没有就退回 runtime 相
-        my $phase = $d<build> ~~ Hash ?? $d<build> !! $d<runtime>;
+        my $phase := $d<build> ~~ Hash ?? $d<build> !! $d<runtime>;
         $v = $phase<requires> // [];
     }
     self!normalize-depends($v)[0]
@@ -362,7 +362,7 @@ method !normalize-build-depends($d --> Hash) {
 # 【公开】与 normalize-dependencies 同性质：给「原始 META6 的 provides 字段」，
 # 归一化成模块名清单。from-meta-file 用它；生产侧（RakuPM::Author.refresh）
 # 也要用它来对比「声明里有什么 vs 磁盘上有什么」，所以不能再是 private。
-method normalize-provides($p --> List) {
+method normalize-provides(Mu $p --> List) {
     return () unless $p.defined;
     return $p.keys.List if $p ~~ Hash;
     return @$p.List    if $p ~~ Positional;
@@ -428,7 +428,7 @@ method !normalize-depends($d --> List) {
     my %h;
     for @reqs -> $req {
         if $req ~~ Hash {
-            my $raw = $req<name> // $req<module>;
+            my $raw := $req<name> // $req<module>;
             # name 字段本身又是一层平台条件结构（File::Which 1.0.4 就是这个形态）
             if $raw ~~ Hash {
                 self!collect-by-distro($raw, %h, @external);
@@ -529,7 +529,7 @@ method !collect-by-distro(Hash $spec, %h, @external --> Bool) {
     for @keys -> $pair {
         my $key = $pair[0];
         my $cur = $pair[1].Str;
-        my $m = $spec{$key} // next;
+        my $m := $spec{$key} // next;
         next unless $m ~~ Hash;
         $hit = True;
         my $pick = $m{$cur}:exists ?? $m{$cur}
@@ -625,8 +625,8 @@ method !parse-req-str(Str $s --> List) {
                 # 多 phaser 串（Foo:ver<1.0>:from<native>）后续冒号也不能覆盖名字。
                 $name = $s.substr(0, $i) unless $name-set;
                 $name-set = True;
-                my $open  = $s.substr($p, 1);
-                my $close = $open eq '<' ?? '>' !! ')';
+                my $open  := $s.substr($p, 1);
+                my $close := $open eq '<' ?? '>' !! ')';
                 # 闭合括号定位统一走 RakuPM::Spec.close-bracket-index：裸 index('>')
                 # 会把「大于」运算符 `>=` / `>` 自带的 `>` 当闭合，把约束截成空串
                 # （`Foo:ver<>=1.0>` 静默退化成"任意版本"）。查询侧 Spec.parse 同一份。
@@ -659,14 +659,14 @@ method !parse-req-str(Str $s --> List) {
 # 的情况下，直接把生态索引里的 depends 字段归一化成标准 Hash。
 # 只返回 raku 依赖（隐藏 native-libs 的存在）；如果调用方需要原生库列表，
 # 用 normalize-dependencies-and-native-libs。
-method normalize-dependencies($d --> Hash) {
+method normalize-dependencies(Mu $d --> Hash) {
     return self!normalize-depends($d)[0]
 }
 
 # 同时返回 raku 依赖、本地库列表与 git URL 依赖。
 # Ecosystem 等生产代码应使用此方法（返回 4 元组；只需要模块依赖时
 # 取 [0] 即可，多余元素在列表解构中被自然忽略）。
-method normalize-dependencies-and-native-libs($d --> List) {
+method normalize-dependencies-and-native-libs(Mu $d --> List) {
     self!normalize-depends($d)
 }
 
@@ -728,7 +728,7 @@ method provides-with-paths(IO::Path $root, @modules --> Hash) {
         my @parts = $mod.split('::');
         for @MODULE-EXTS -> $ext {
             my @seg  = 'lib', |@parts[0..*-2], @parts[*-1] ~ $ext;
-            my $rel  = @seg.join('/');           # 统一正斜杠：Windows 的 \ 会让 Distribution::Path 拼错路径
+            my $rel  := @seg.join('/');           # 统一正斜杠：Windows 的 \ 会让 Distribution::Path 拼错路径
             if $lib.add(@seg[1..*].join('/')).e {
                 %h{$mod} = $rel;
                 last;
@@ -785,12 +785,12 @@ method provides-from-disk(IO::Path $root, @declared --> Hash) {
 
 # 路径的【任何一级】是否以 `.` 开头（$root 自己不计）。
 method !dot-segment(IO::Path $p, IO::Path $root --> Bool) {
-    my $root-abs = $root.absolute.Str;
+    my $root-abs := $root.absolute.Str;
     my $cur = $p;
     loop {
         last if $cur.absolute.Str eq $root-abs;   # 到 root 即停
         return True if $cur.basename.starts-with('.');
-        my $up = $cur.parent;
+        my $up := $cur.parent;
         last if $up eq $cur;                      # 已到文件系统根
         $cur = $up;
     }
@@ -806,7 +806,7 @@ method has-files-under-lib(IO::Path $root --> Bool) {
     my $lib = $root.add('lib');
     return False unless $lib.d;
     my @all = walk-files($lib);
-    so @all.grep(-> $f { my $dot = self!dot-segment($f, $lib); !$dot }).elems
+    so @all.grep(-> $f { my $dot := self!dot-segment($f, $lib); !$dot }).elems
 }
 
 # 递归收集目录下的模块源文件，跳过以 `.` 开头的路径段。
@@ -822,7 +822,7 @@ method !walk-source-files(IO::Path $dir --> List) {
     # 注意：块里不能用 `return`（在 Raku 里会从外层方法返回），写成表达式。
     walk-files($dir).grep(-> $f {
         my $b   = $f.basename.lc;
-        my $dot = self!dot-segment($f, $dir);
+        my $dot := self!dot-segment($f, $dir);
         !$dot && so @MODULE-EXTS.first({ $b.ends-with($_) })
     }).List
 }

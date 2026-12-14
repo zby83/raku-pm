@@ -1,7 +1,6 @@
 # RakuPM::Client::Git — role（从 RakuPM::Client 拆出）
 
 use RakuPM::Distribution;
-use RakuPM::Version;
 use RakuPM::Fs;
 use RakuPM::InstallOptions;
 use RakuPM::Net;
@@ -131,7 +130,7 @@ method !install-local-dist(RakuPM::Distribution $dist, IO::Path $source, Str $ta
 
     say "将安装 {@order.elems} 个发行版（自底向上，依赖优先）：";
     for @order -> $d {
-        my $t = $d === $dist ?? $tag !! '';
+        my $t := $d === $dist ?? $tag !! '';
         say "  · {$d.identity()}{$t}";
     }
 
@@ -303,7 +302,7 @@ method !distribution-from-git(Str $url, IO::Path $cache-dir,
 
     my $sha = self!git-short-sha($cache-dir);
     my $dist = RakuPM::Distribution.from-meta6-file($meta6);
-    my $host = self!host-of($url);
+    my $host := self!host-of($url);
 
     # 升级 raku-pm 自己：保留 META6.json 里的真版本与 auth。
     # 用 clone-with() 而不是手工挑字段 —— 手工挑字段曾在这里漏掉
@@ -330,7 +329,7 @@ method !in-git-repo(Str $dir --> Bool) {
     my $p = $dir.IO;
     for ^20 {
         return True if $p.add('.git').d || $p.add('.git').e;
-        my $up = $p.parent;
+        my $up := $p.parent;
         last if $up eq $p;
         $p = $up;
     }
@@ -375,7 +374,7 @@ method !fetch-source(Str $spec, Str :$to = '.', Str :$version = '',
                      Str :$constraint = '' --> Hash) {
     # 精确版本优先于约束串（与 install 的优先级一致）。这条归一化只写在这里，
     # 定位逻辑（Client.!resolve-dist-for-spec）只管接一个算好的约束。
-    my $eff = $version.trim.chars        ?? "= {$version.trim}"
+    my $eff := $version.trim.chars        ?? "= {$version.trim}"
             !! $constraint.trim.chars    ?? $constraint.trim
             !! '';
 
@@ -384,11 +383,11 @@ method !fetch-source(Str $spec, Str :$to = '.', Str :$version = '',
     my $ver  = %got<version>;
     # 【0.87.0】名字/版本来自索引行或 META6.json（发布者可控），要当路径分量用
     # 必须净化 —— 否则 `fetch --to=<目录>` 会把源码树写到该目录之外。
-    my $safe = path-component(%got<name>, :what('发行版名'));
-    my $vseg = path-component($ver, :what('版本号'));
+    my $safe := path-component(%got<name>, :what('发行版名'));
+    my $vseg := path-component($ver, :what('版本号'));
 
     # 生态仓库会在这一步下载 tar 包并解包（带缓存，重复取不重复下载）
-    my $src = self!source-dir-for($dist);
+    my $src := self!source-dir-for($dist);
 
     my $dest-root = $to.IO;
     mkdir-p($dest-root);
@@ -441,7 +440,7 @@ method look(Str $spec, Str :$version = '', Str :$constraint = '',
     say "==> 源码：{%r<name>} {%r<version>}";
     say "    {$dest.absolute}";
 
-    my $interactive = $*IN.t;
+    my $interactive := $*IN.t;
     if $shell && !$interactive {
         say "  （--shell 已忽略：当前不是交互终端，起了也是一直等输入）";
     }
@@ -454,7 +453,7 @@ method look(Str $spec, Str :$version = '', Str :$constraint = '',
 
     # 平台差异只在 RakuPM::Platform 判（t/platform-centralized.t 强制）：
     # Windows 用 COMSPEC（cmd.exe），类 Unix 用 $SHELL 兜 /bin/sh。
-    my $sh = is-windows() ?? (%*ENV<COMSPEC> // 'cmd.exe')
+    my $sh := is-windows() ?? (%*ENV<COMSPEC> // 'cmd.exe')
                           !! (%*ENV<SHELL> // '/bin/sh');
     say "==> 进入 {$sh}（exit 退出后回到原目录）";
     # 不带 :out/:err → 子进程继承本进程的标准流，交互才能真正可用。

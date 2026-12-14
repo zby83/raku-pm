@@ -30,7 +30,7 @@ sub rmrf(IO::Path $p) {
 # 在目录里递归找一个内容等于 $content 的文件（证明资源物理落到了安装前缀）。
 # 「未找到」必须返回【确定的实例】而不是 IO::Path 类型对象 —— 类型对象调 .e
 # 直接抛「Invocant must be an object instance」（WSL 上递归未命中时就炸过）。
-my $NOT-FOUND = IO::Path.new('___rakupm-not-found___');
+my $NOT-FOUND := IO::Path.new('___rakupm-not-found___');
 sub find-file-with(IO::Path $dir, Str $content --> IO::Path) {
     return $NOT-FOUND unless $dir.d;
     for $dir.dir -> $p {
@@ -60,8 +60,8 @@ $src.add('lib').add('ResDemo.rakumod').spurt(
     'sub txt-content()    is export { %?RESOURCES<data.txt>.slurp }' ~ "\n" ~
     'sub nested-content() is export { %?RESOURCES<native/libres.bin>.slurp }' ~ "\n");
 
-my $txt = 'hello-resources';
-my $bin = 'BINARY-PAYLOAD';
+my $txt := 'hello-resources';
+my $bin := 'BINARY-PAYLOAD';
 $src.add('resources').add('data.txt').spurt($txt);
 $src.add('resources').add('native').add('libres.bin').spurt($bin);
 
@@ -78,7 +78,7 @@ my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
 is $dist.resources.sort.join(','), 'data.txt,native/libres.bin',
    '解析出的资源清单与 META6.json 一致';
 
-my $target = $tmp.add('target');
+my $target := $tmp.add('target');
 my $store  = RakuPM::Store.new(:root($tmp.add('store')));
 my $inst   = RakuPM::Installer.new(:target($target), :store($store));
 
@@ -116,7 +116,7 @@ sub resource-report(--> Str) {
     $proc.out.slurp(:close).trim
 }
 
-my $report = resource-report;
+my $report := resource-report;
 is $report, $txt ~ '|' ~ $bin,
    '装完后 %?RESOURCES 能读到 data.txt 与嵌套的 libres.bin 的内容';
 
@@ -148,7 +148,7 @@ is $inst.list-installed.elems, 0, '卸载后账本为空';
            resources => ['words.csv', 'pets.csv'],
            depends   => {} ),
     ], :sorted-keys));
-    my $url = $idx.absolute;   # 本地索引：直接传 IO::Path 绝对路径，不走网络层
+    my $url := $idx.absolute;   # 本地索引：直接传 IO::Path 绝对路径，不走网络层
     my $eco = RakuPM::Repository::Ecosystem.new(
         :name('eco-res'), :index-url($url),
         :cache-root($tmp.add('eco-cache').mkdir));

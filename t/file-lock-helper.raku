@@ -20,7 +20,7 @@ my $extra = (@*ARGS[3] // '');
 
 if ($mode // '') eq 'try' {
     my $lock = RakuPM::FileLock.new(:path($path.IO));
-    my $ok   = (try { $lock.acquire(:what('helper 试锁'), :timeout(0), :wait(False)); True }) // False;
+    my $ok   := (try { $lock.acquire(:what('helper 试锁'), :timeout(0), :wait(False)); True }) // False;
     say $ok ?? 'GOT' !! 'FAIL';
     exit 0;
 }
@@ -41,14 +41,14 @@ if ($mode // '') eq 'waittry' {
     # 让 Client 用调用方指定的锁文件（默认按 target 推导，这里显式钉死，
     # 保证子进程与父进程看的是同一个锁）。
     %*ENV<RAKUPM_LOCK_FILE> = $path;
-    my $target = ($extra.chars ?? $extra.IO !! $path.IO.parent);
+    my $target := ($extra.chars ?? $extra.IO !! $path.IO.parent);
     my $client = RakuPM::Client.new(
         :target($target), :repo-root('.'),
         :repos(RakuPM::Repository::Local.new(:root($target))),
     );
     # :timeout(0) —— 拿不到就立刻放弃，好在测试里区分「放行」与「排队」。
     # 旁路成功时根本不会走到 acquire，block 直接执行 → 打印 BYPASSED。
-    my $ok = (try {
+    my $ok := (try {
         $client.with-write-lock({ say 'BYPASSED' }, :what('helper 试锁'), :timeout(0));
         True
     }) // False;

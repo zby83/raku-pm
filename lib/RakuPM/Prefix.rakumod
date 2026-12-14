@@ -33,8 +33,8 @@ sub default-target(--> IO::Path) is export {
 # 很容易写成 `$/`（那是匹配对象变量）或 `** 2..*` 这类需要推敲的形态 ——
 # 这里用 split/grep/join，读起来没有歧义。
 my sub canon-slashes(Str $s --> Str) {
-    my $lead = $s.starts-with('/');
-    my $body = $s.split('/').grep(*.chars).join('/');
+    my $lead := $s.starts-with('/');
+    my $body := $s.split('/').grep(*.chars).join('/');
     $lead ?? "/{$body}" !! $body;
 }
 
@@ -49,7 +49,7 @@ my sub expand-tilde(Str $s --> Str) {
     return $s unless $s.starts-with('~');
     my $rest = $s.substr(1);
     return $s if $rest.chars && !($rest.starts-with('/') || $rest.starts-with("\x5C"));
-    my $home = $*HOME.absolute.Str.subst("\x5C", '/', :g);
+    my $home := $*HOME.absolute.Str.subst("\x5C", '/', :g);
     $rest = $rest.substr(1) if $rest.chars;
     $rest.chars ?? "{$home}/{$rest}" !! $home;
 }
@@ -110,11 +110,11 @@ sub is-default-target(IO::Path $target --> Bool) is export {
 # 且**不按平台门控**：Linux 上把 `C:` 当根只是让护栏更严一点（没人会把前缀
 # 命名成 `C:`），比漏掉一个真根安全得多。
 sub is-fs-root(Str $p --> Bool) is export {
-    my $raw = $p.trim.subst("\x5C", '/', :g);
+    my $raw := $p.trim.subst("\x5C", '/', :g);
     # 注意字符类要写 <[A..Za..z]> 而不是 <[a..Z]> —— 后者是**倒序区间**（a=97 > Z=90），
     # 编译期直接报 "Illegal reversed character range in regex: a..Z"。
     return True if $raw ~~ /^ <[A..Za..z]> ':' '/'? $/;
-    my $c = canonical($p);
+    my $c := canonical($p);
     return True if $c eq '' || $c eq '/';
     # 必须用 so(...) 把整个布尔表达式收成 Bool：`a || b || $x ~~ /re/` 里的
     # `~~` 求值出的是 **Match 对象**，而 `||` 返回的是「第一个真值」——

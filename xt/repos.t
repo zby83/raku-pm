@@ -23,7 +23,7 @@ sub rmrf(IO::Path $p --> Nil) {
 }
 END { rmrf($tmp) }
 
-my $cache = $tmp.add('cache');
+my $cache := $tmp.add('cache');
 my $cfg   = $tmp.add('repositories.json');
 
 # 1-3 默认配置：zef + cpan + rea 三个索引 + 本地目录（0.36.8 起默认挂多索引）
@@ -84,7 +84,7 @@ is @repos[*-1].^name, 'RakuPM::Repository::Local', '最后一个是 Local';
 is @repos.map(*.id).unique.elems, 5, '各仓库 id 唯一';
 
 # 17-18 环境变量：支持逗号分隔多个索引 + 别名混用
-my $c = RakuPM::Client.new(
+my $c := RakuPM::Client.new(
     :target($tmp.add('tgt')), :repo-root('.'),
 );
 # Client 在 TWEAK 里已按默认装配；这里直接验证 Repositories 的环境变量分支
@@ -156,14 +156,14 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
     # 本地索引：直接传 IO::Path 绝对路径（Windows 上是 C:\...），Ecosystem 识别为非
     # http(s) 就走本地文件读取；file:// URL 也支持（由 URI 解出路径再走 IO::Path）。
     # 二者都不经过 HTTP 层。
-    my $url = $idx.absolute;
+    my $url := $idx.absolute;
 
     my $cfg-u = $dir.add('repositories.json');
     $cfg-u.spurt(to-json(%( version => 1, repos => [
         %( name => 'fake-eco', type => 'ecosystem', url => $url ),
         %( name => 'local', type => 'local', path => '.' ),
     ]), :sorted-keys));
-    my $cache-u = $dir.add('cache');
+    my $cache-u := $dir.add('cache');
     my $ru = RakuPM::Repositories.new(:config-file($cfg-u), :cache-root($cache-u),
                                       :repo-root('.'));
     $ru.load;
@@ -207,7 +207,7 @@ is $eco3.name, 'zef', '未传 name 时从 URL 推出 zef';
                   depends => {} ));
     $idx.spurt(to-json(@rows, :sorted-keys));
     # 正确 file:// 形式：file:/// + 绝对路径（正斜杠）
-    my $url = 'file:///' ~ $idx.absolute.subst('\\', '/', :g);
+    my $url := 'file:///' ~ $idx.absolute.subst('\\', '/', :g);
     my $fe  = RakuPM::Repository::Ecosystem.new(
         :name('fileurl'), :index-url($url), :cache-root($dir.add('cache')));
     $fe.refresh;

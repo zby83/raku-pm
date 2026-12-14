@@ -74,12 +74,12 @@ use lib $*PROGRAM.parent.Str;
 use NamedArgCheck;                       # 具名实参静态检查（本目录下的开发工具）
 
 my IO::Path $root = $*PROGRAM.parent.parent.absolute.IO;
-my $raku = $*EXECUTABLE.Str;
+my $raku := $*EXECUTABLE.Str;
 
 # 测试一律以【工作树】的 lib/ 为准。用绝对路径而不是 `-Ilib`：后者依赖 cwd，一旦 cwd
 # 不是仓库根，链上就没有 lib/，测试会静默改用系统里**已安装**的 RakuPM —— 那正是
 # 0.49.2 在用户 Linux 机上暴露的事故（详见 tests-see-worktree 的注释）。
-my $lib-abs = $root.add('lib').absolute.Str;
+my $lib-abs := $root.add('lib').absolute.Str;
 
 my Bool $do-t    = True;
 my Bool $do-xt   = True;
@@ -92,7 +92,7 @@ my Int  $jobs    = do { my $n = try ($*KERNEL.cpu-cores // 4) // 4; min($n, 8) }
 # ---------------------------------- 参数 --------------------------------------
 my @argv = @*ARGS;
 while @argv.elems {
-    my $a = @argv.shift;
+    my $a := @argv.shift;
     if $a eq '--help' || $a eq '-h' || $a eq 'help' {
         print usage-text();
         exit 0;
@@ -119,7 +119,7 @@ $jobs max= 1;
 # --------------------------------- 小工具 -------------------------------------
 
 # ------------------------------- 计时（见文件顶注释） --------------------------
-my $script-t0 = now;            # 整个脚本的墙钟起点（含静态/文档检查）
+my $script-t0 := now;            # 整个脚本的墙钟起点（含静态/文档检查）
 my @timings;                    # 每用例：%( rel, secs, retry )
 my @phase-secs;                 # 每个测试目录的墙钟：%( label, secs )
 my @warm-secs;                  # 预热预编译：%( label, secs )
@@ -135,7 +135,7 @@ sub fmt-secs(Real $s --> Str) { sprintf('%.2f', $s) }
 sub startup-baseline(--> Num) {
     my @s;
     for ^3 {
-        my $t0 = now;
+        my $t0 := now;
         capture([$raku, '-e', '']);
         @s.push((now - $t0).Num);
     }
@@ -153,14 +153,14 @@ sub print-timings(--> Nil) {
     }
     # 注意这些统计量一律【不加类型约束】：空列表的 `.sum` 返回 Int 0，写成
     # `my Num $x` 会 "Type check failed … expected Num but got Int (0)"（实测踩过）。
-    my $sum = @real.map(*.<secs>).sum;
+    my $sum := @real.map(*.<secs>).sum;
     say "";
     say "  用例耗时合计（= 若串行跑一遍的下限）: {fmt-secs($sum)}s（{@real.elems} 个用例，"
       ~ "平均 {fmt-secs($sum / @real.elems)}s）";
     for @phase-secs -> %p {
         say "  {sprintf('%-3s', %p<label>)} 实际墙钟: {fmt-secs(%p<secs>)}s";
     }
-    my $wall = @phase-secs.map(*.<secs>).sum;
+    my $wall := @phase-secs.map(*.<secs>).sum;
     # 单个用例时"加速比"没有意义（预热/自检占比还很高），别让它误导人。
     if @real.elems > 1 && $wall > 0 {
         say "  并行加速比: {sprintf('%.2f', $sum / $wall)}x（用例合计 ÷ 墙钟；"
@@ -169,12 +169,12 @@ sub print-timings(--> Nil) {
     for @warm-secs -> %w {
         say "  ↳ 其中 {%w<label>} 预热预编译: {fmt-secs(%w<secs>)}s（已含在墙钟内）";
     }
-    my $retry-sum = @timings.grep({ .<retry> }).map(*.<secs>).sum;
+    my $retry-sum := @timings.grep({ .<retry> }).map(*.<secs>).sum;
     if $retry-sum > 0 {
         say "  ↳ 其中串行复验: {fmt-secs($retry-sum)}s"
           ~ "（{@timings.grep({ .<retry> }).elems} 个用例，已含在墙钟内）";
     }
-    my $base = startup-baseline();
+    my $base := startup-baseline();
     my Int $n = @real.elems;
     say "  raku 启动基线（min of 3 × `raku -e \"\"`）: {fmt-secs($base)}s";
     say "  → 光启动就占用例合计的 {sprintf('%.0f', 100 * $base * $n / $sum)}%"
@@ -267,18 +267,18 @@ sub test-files(Str $dir, Str $filter --> List) {
 # （「捕获 + 孙进程继承同管道」会死锁）。
 sub capture(@argv, :$cwd = $root --> Hash) {
     my $p = run(|@argv, :out, :err, :cwd($cwd));
-    my $out-p = start { $p.out.slurp(:close) };
-    my $err-p = start { $p.err.slurp(:close) };
+    my $out-p := start { $p.out.slurp(:close) };
+    my $err-p := start { $p.err.slurp(:close) };
     # 先把两个 await 落到变量里再组 Hash —— 写成 `%( out => await $a, err => await $b )`
     # 的话，`await` 是 slurpy，会把后面的 `err => …`/`code => …` 当成它自己的具名参数
     # （实测报 "Cannot resolve caller await(Promise:D, :code(Int))"）。
     my $out = await $out-p;
-    my $err = await $err-p;
+    my $err := await $err-p;
     %( out => $out, err => $err, code => $p.exitcode )
 }
 
 sub tests-see-worktree(--> Bool) {
-    my $probe = q{my $h = $*REPO.repo-chain.head; say $h.defined ?? $h.Str !! ''};
+    my $probe := q{my $h = $*REPO.repo-chain.head; say $h.defined ?? $h.Str !! ''};
     my %r = capture(test-args('-e', $probe));
     my $out = %r<out>.trim;
     return False unless %r<code> == 0;
@@ -289,11 +289,11 @@ sub tests-see-worktree(--> Bool) {
 # ------------------------------- 跑一个测试文件 -------------------------------
 sub run-one(IO::Path $f, Bool $strict --> Hash) {
     my $rel = rel-str($f);
-    my $t0 = now;
+    my $t0 := now;
     my %r = capture(test-args($rel));
     # 计时覆盖"起进程 → 退出"的整段（含 raku 启动与 precomp 检查）：这正是门禁
     # 真正付出的代价。别改成只计时测试体内的部分 —— 那会低估到失去意义（见顶注释）。
-    my Num $secs = (now - $t0).Num;
+    my Num $secs := (now - $t0).Num;
     my $out = %r<out>;
     my $err = %r<err>;
     my $code = %r<code>;
@@ -313,7 +313,7 @@ sub run-one(IO::Path $f, Bool $strict --> Hash) {
 }
 
 sub report(%r --> Nil) {
-    my Str $t = $do-timings ?? '（' ~ fmt-secs(%r<secs>) ~ 's）' !! '';
+    my Str $t := $do-timings ?? '（' ~ fmt-secs(%r<secs>) ~ 's）' !! '';
     if %r<ok> {
         say "  ok    {%r<rel>}{$t}";
         return;
@@ -340,7 +340,7 @@ sub warmup-precomp(Int $jobs --> Num) {
         .sort({ .basename });
     return 0e0 unless @mods.elems;
     say "  （预热 lib 预编译缓存：{@mods.elems} 个模块，并发 {$jobs}）";
-    my $t0 = now;
+    my $t0 := now;
     my @queue = @mods.list;
     while @queue.elems {
         my @batch = @queue.splice(0, $jobs);
@@ -424,7 +424,7 @@ sub partition-lpt(@plan, Int $lanes --> List) {
     @buckets.push([]) for ^$lanes;
     my @load = 0e0 xx $lanes;
     for @plan.sort({ -.<est> }) -> %t {
-        my Int $i = @load.minpairs.head.key;
+        my Int $i := @load.minpairs.head.key;
         @buckets[$i].push(%t);
         @load[$i] += %t<est>;
     }
@@ -523,7 +523,7 @@ sub run-plan(@plan --> List) {
         say "----- 分组小结 -----";
         for @dirs -> $d {
             my @sub = @results.grep({ .<rel>.starts-with("{$d}/") }).List;
-            my Int $bad = @sub.grep({ !.<ok> }).elems;
+            my Int $bad := @sub.grep({ !.<ok> }).elems;
             say "  {$d}/  {@sub.elems} 个：{$bad ?? "失败 {$bad} 个（见汇总）" !! '全过'}";
         }
     }
@@ -575,7 +575,7 @@ sub check-docs(--> List) {
             my @ms = $line.match(/ 'RakuPM:ver<' (<[0..9.]>+) '>' /, :g) // ();
             for @ms -> $m { @found.push(~$m[0]) }
         }
-        my $strict = %strict{$rn} // False;
+        my $strict := %strict{$rn} // False;
         if !@found.elems {
             @fails.push("{$rn} 里找不到 `RakuPM:ver<x.y.z>` 版本示例（约定：必须与 META6 同步）")
                 if $strict;
@@ -757,7 +757,7 @@ sub check-shipped-docs(--> List) {
     for walk-shipped($root).grep({ .extension.lc eq 'md' }) -> $f {
         my Str $rel = rel-str($f);
         next if $rel (elem) @public;
-        my Bool $ignored = so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
+        my Bool $ignored := so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
         next if $ignored;
         @fails.push("{$rel} 会进发布包，却不在公开文档白名单里："
             ~ "要公开就登记进 tools/run-suite.raku 的 @public，要内部就写进 .distignore");
@@ -767,8 +767,8 @@ sub check-shipped-docs(--> List) {
 
 sub check-personal-traces(--> List) {
     my @fails;
-    my $workspace = 'Work' ~ 'Buddy';   # ① 本机工作区根目录名
-    my $legacy    = 'z' ~ 'by';         # ② 历史遗留的短用户名
+    my $workspace := 'Work' ~ 'Buddy';   # ① 本机工作区根目录名
+    my $legacy    := 'z' ~ 'by';         # ② 历史遗留的短用户名
     # ③ 中性占位白名单：这些「名字」是技术示例，允许出现在路径里
     my @neutral = <user User USER username foo bar baz x X tester test me
                    example sample alice bob someone name public nobody>;
@@ -778,7 +778,7 @@ sub check-personal-traces(--> List) {
                   gitignore gitattributes distignore>;
     my @scan = walk-shipped($root).grep(-> IO::Path $f {
         my Str $rel = rel-str($f);
-        my Bool $ignored = so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
+        my Bool $ignored := so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
         !$ignored && ($f.extension (elem) @ext-ok || $f.basename eq 'Changes')
     }).List;
 
@@ -792,7 +792,7 @@ sub check-personal-traces(--> List) {
             @hit-path.push("{$rel}:{$n}") if $line.contains($workspace);
             @hit-legacy.push("{$rel}:{$n}") if $line.contains($legacy);
             for ($line.match(/ 'Users' <[\\\/]>+ (\w+) /, :g) // ()) -> $m {
-                my Str $who = ~$m[0];
+                my Str $who := ~$m[0];
                 @hit-user.push("{$rel}:{$n}（Users\\{$who}）") unless $who (elem) @neutral;
             }
         }
@@ -836,8 +836,8 @@ if $do-t || $do-xt {
         say "  （filter={$filter}）" if $filter.chars;
     }
     else {
-        my Int $n-t  = @plan.grep({ .<dir> eq 't' }).elems;
-        my Int $n-xt = @plan.grep({ .<dir> eq 'xt' }).elems;
+        my Int $n-t  := @plan.grep({ .<dir> eq 't' }).elems;
+        my Int $n-xt := @plan.grep({ .<dir> eq 'xt' }).elems;
         say "";
         if $n-t && $n-xt {
             say "===== 全量回归（t/ {$n-t} + xt/ {$n-xt} = {@plan.elems} 个用例） =====";
@@ -855,11 +855,11 @@ if $do-t || $do-xt {
         # lib/*.rakumod 触发预编译竞态假失败。合并调度后只做一次（以前每段各一次）。
         # 串行（jobs==1）无此风险；RAKUPM_NO_PRECOMP_WARMUP 可强制跳过。
         if $jobs > 1 && !(%*ENV<RAKUPM_NO_PRECOMP_WARMUP> // '').chars {
-            my Num $w = warmup-precomp($jobs);
+            my Num $w := warmup-precomp($jobs);
             @warm-secs.push(%( label => 'lib', secs => $w )) if $do-timings && $w > 0;
         }
 
-        my $suite-t0 = now;
+        my $suite-t0 := now;
         @failed.append(run-plan(@plan));
         @phase-secs.push(%( label => '全部', secs => (now - $suite-t0).Num )) if $do-timings;
         save-estimates();
@@ -926,6 +926,6 @@ if @failed.elems {
     exit 1;
 }
 say "全部通过 ✅（串行判定口径；jobs={$jobs}）";
-my Num $total = (now - $script-t0).Num;
+my Num $total := (now - $script-t0).Num;
 say "总墙钟：{fmt-secs($total)}s（本次脚本从启动到退出，含静态/文档检查）" if $do-timings;
 exit 0;

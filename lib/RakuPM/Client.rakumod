@@ -5,16 +5,12 @@
 #
 #   解析(resolve) → 构建(build) → 入存储(store) → 测试(test) → 激活(install) → 写锁(lock)
 
-use RakuPM::Repository::Local;
-use RakuPM::Repository::Ecosystem;
 use RakuPM::Repositories;
 use RakuPM::Resolver;
 use RakuPM::Store;
 use RakuPM::Installer;
 use RakuPM::Builder;
 use RakuPM::Lock;
-use RakuPM::NativeLib;
-use RakuPM::MD5;
 use RakuPM::FileLock;
 use RakuPM::Distribution;
 use RakuPM::Version;
@@ -158,7 +154,7 @@ method with-write-lock(&block, Str :$what = '写操作',
     return &block()
         if $no-lock || ?(%*ENV<RAKUPM_NO_LOCK> // '').match(/\S/);
 
-    my $lock-path = self!run-lock-path;
+    my $lock-path := self!run-lock-path;
     return &block() if RakuPM::FileLock.should-bypass($lock-path);
 
     $timeout //= (%*ENV<RAKUPM_LOCK_TIMEOUT> // 600).Int;
@@ -242,7 +238,7 @@ method install(Str $module, Str $constraint = '',
     self!assert-lock-exists($opts.locked);
 
     # 精确版本优先级高于范围约束
-    my $effective = $version.defined ?? "= $version" !! $constraint;
+    my $effective := $version.defined ?? "= $version" !! $constraint;
 
     # 目标已装且满足约束 → 不折腾（对齐 zef 的「All candidates are
     # currently installed」）。放在 resolve 之前：自装的本地包不在任何
@@ -363,7 +359,7 @@ method reinstall(Str $module, Str $constraint = '',
         # 注意 `so (...)`：Raku 的 `&&` 返回的是【操作数本身】而不是 Bool
         # （`True && 0` 得到 Int 0），直接 `my Bool $x = a && b` 会
         # "Type check failed … expected Bool but got Int (0)"。
-        my Bool $has-ver = so ($version.defined && $version.chars);
+        my Bool $has-ver := so ($version.defined && $version.chars);
         note "{$has-ver ?? "{$module}:ver<{$version}>" !! $module}"
            ~ " 当前未安装 —— 退化为一次全新安装";
         my %ver-arg = $has-ver ?? (version => $version) !! ();
@@ -413,7 +409,7 @@ method !install-chain(@order, %source-override, %build-guard,
     # 失败或进程中断，直接丢弃暂存即可，无需逐个回滚（崩溃-safe）。成功则落一个
     # 世代，可 `raku-pm rollback` 退回。事务可嵌套：最外层那次才真正开世代 /
     # 晋升 / 清理，内层复用外层事务。
-    my $outer = $!installer.transaction-depth == 0;
+    my $outer := $!installer.transaction-depth == 0;
     $!installer.begin-transaction();
     my $failure;
     {
@@ -451,7 +447,7 @@ method !install-chain(@order, %source-override, %build-guard,
 method !install-chain-inner(@order, %source-override, %build-guard,
                       RakuPM::InstallOptions $opts) {
     for @order -> $dist {
-        my $key = "{$dist.name}\0{$dist.version}";
+        my $key := "{$dist.name}\0{$dist.version}";
         next if %build-guard{$key};
         %build-guard{$key} = True;
 
@@ -460,7 +456,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         # 的新版盖住。所以默认推荐升级走 zef；自装的副本用户自己清理。
         # 用户的旧场景：~/.raku-pm/site/ 里残留旧版 RakuPM，git pull + 重装都没用，
         # 因为 RAKULIB 第一位永远是那个旧版。
-        my Bool $self-dist = $dist.name eq 'RakuPM';
+        my Bool $self-dist := $dist.name eq 'RakuPM';
         if $self-dist {
             self.warn-self-shadow($dist.version);
         }
@@ -469,7 +465,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         # zef 装过的包我们再装一遍纯属浪费：同样的下载、同样的测试。
         # 但注意只按「精确版本」判断 —— 解析挑的是满足约束的最高版本，
         # 若已装版本不同则照常装（多版本本来就是支持的）。
-        my $chain = $*REPO.repo-chain;
+        my $chain := $*REPO.repo-chain;
         if !$opts.force && self.is-installed($dist, :$chain) {
             # 已装但账本缺记（历史版本格式差异 / 安装中断 / `raku-pm installed`
             # 自愈没跑过）→ 在被跳过时顺手补记，否则 `raku-pm installed` 会
@@ -494,7 +490,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         # 以及内容被篡改（!needs-readmit 里的 verify 不通过）。后者之前
         # 会「跳过入库 → Installer 完整性校验直接 die」，用户除了手删整个
         # store 没别的办法；现在自动重新入库，从干净源码恢复。
-        my $readmit = !$opts.force && self!needs-readmit($dist);
+        my $readmit := !$opts.force && self!needs-readmit($dist);
         if $readmit {
             say "==> 存储条目需要重新入库：{$dist.name} {$dist.version}"
               ~ "（老格式或内容校验未通过，自动恢复）";
@@ -508,7 +504,7 @@ method !install-chain-inner(@order, %source-override, %build-guard,
         if $readmit || !$opts.force && $!store.has($dist.name, $dist.version) {
             # 老格式重新入库前也要先构建：老条目入库时可能还没支持 Build 阶段，
             # 生成的资源文件在源码目录上，重新入库才能把它们复制进去。
-            my $needs-build = $!builder.needs-build($source, $dist);
+            my $needs-build := $!builder.needs-build($source, $dist);
             # git URL 依赖先进场：构建脚本可能要 use 它们。
             # 【调用时机与原实现逐字一致】：只在「确实要构建」时调（--no-build
             # 跳过构建时不装 git 依赖）。
@@ -608,7 +604,7 @@ method !record-installed-to-lock(RakuPM::Distribution $dist --> Nil) {
 #      zef 装的包在 site/home/vendor 里，默认就在链上，直接读它的发行版清单。
 # :$chain 可注入（测试用），生产路径不传。
 method is-installed(RakuPM::Distribution $dist,
-                    :$chain = $*REPO.repo-chain --> Bool) {
+                    Positional :$chain = $*REPO.repo-chain --> Bool) {
     # 自己装的
     return True if $dist.version (elem) $!installer.installed-versions($dist.name);
 
@@ -616,7 +612,7 @@ method is-installed(RakuPM::Distribution $dist,
     for @$chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         for $repo.installed -> $d {
-            my $n = $d.meta<name> // '';
+            my $n := $d.meta<name> // '';
             my $v = $d.meta<version> // $d.meta<ver> // '';
             return True if $n eq $dist.name && $v eq $dist.version;
         }
@@ -714,7 +710,7 @@ method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
     @order = @order.grep({ !%build-guard{"{.name}\0{.version}"} });
     return unless @order.elems;
 
-    my $label = $phase eq 'test' ?? '测试依赖' !! '构建依赖';
+    my $label := $phase eq 'test' ?? '测试依赖' !! '构建依赖';
     say "  · 先装{$label}：{@order.map(*.name).join(', ')}";
     # 【整份 opts 透传】—— 原先这里也只挑 3 个开关抄，漏了 no-native-check
     # 与 allow-test-failure：构建/测试依赖的安装因此永远无法软通过已知平台失败、
@@ -737,15 +733,15 @@ method !ensure-phase-deps(RakuPM::Distribution $dist, %build-guard, Str $phase,
 # 「自家 site」用 prefix 比对，只补自管的发行版；zef 侧的不归我们账本管。
 # 公开方法：! 前缀会让外部调用编译报错，所以这里去掉 ! 让测试方便。
 method maybe-adopt(RakuPM::Distribution $dist,
-                   :$chain = $*REPO.repo-chain --> Nil) {
+                   Positional :$chain = $*REPO.repo-chain --> Nil) {
     # 账本已记 → nothing（避免无谓写）
     return if $dist.version (elem) $!installer.installed-versions($dist.name);
 
-    my $own-prefix = $!installer.repo-prefix.absolute;
+    my $own-prefix := $!installer.repo-prefix.absolute;
     for @$chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         # 只在自己 site 里找 —— 装进 zef 站的发行版不该出现在我们账本里
-        my $prefix = (try { $repo.prefix.absolute }) // '';
+        my $prefix := (try { $repo.prefix.absolute }) // '';
         next unless $prefix && $prefix eq $own-prefix;
         for $repo.installed -> $d {
             next unless ($d.meta<name> // '') eq $dist.name;
@@ -754,7 +750,7 @@ method maybe-adopt(RakuPM::Distribution $dist,
             my %prov = $d.meta<provides> // {};
             my @p = %prov ~~ Hash ?? %prov.keys !! @(%prov);
             say "==> 账本缺记，已从自家 site 补记：{$dist.name} {$dist.version}";
-            my $rd = RakuPM::Distribution.new(
+            my $rd := RakuPM::Distribution.new(
                 :name($dist.name), :version($v),
                 :auth(($d.meta<auth> // '').Str),
                 :provides(@p), :depends({}));
@@ -791,8 +787,8 @@ method upgrade(Str $name, Str :$version = '', Bool :$only = False, Bool :$dry = 
     my $current = $!installer.installed-version($name);
     die "$name 尚未安装" unless $current.defined;
 
-    my $target = $version.trim.chars ?? $version.trim !! self!latest-version-of($name);
-    my $cmp = RakuPM::Version.from-string($target).cmp(RakuPM::Version.from-string($current));
+    my $target := $version.trim.chars ?? $version.trim !! self!latest-version-of($name);
+    my $cmp := RakuPM::Version.from-string($target).cmp(RakuPM::Version.from-string($current));
 
     if $cmp == Same {
         say "$name 已是版本 $current";
@@ -855,7 +851,7 @@ method upgrade-all(Bool :$dry = False --> Nil) {
     my (@upgraded, @skipped, @failed);
     for @names -> $n {
         # 本地目录 / git 装的包不在任何仓库里，无从判断"最新版" —— 跳过并说明
-        my $e = @entries.first({ $_<name> eq $n });
+        my $e := @entries.first({ $_<name> eq $n });
         if $e && ($e<source> // '').chars {
             say "  · $n：源码安装（{$e<source>}），跳过";
             @skipped.push($n);
@@ -870,7 +866,7 @@ method upgrade-all(Bool :$dry = False --> Nil) {
         # 汇总永远显示「已更新 N 个」且 N 恒等于包总数。
         my $ok = try { self.upgrade($n, :$dry) };
         if $!.defined {
-            my $why = $!.Str.chars ?? $!.Str.lines[0] !! '原因未知';
+            my $why := $!.Str.chars ?? $!.Str.lines[0] !! '原因未知';
             note "  ! $n 升级失败：$why";
             @failed.push($n);
         }
@@ -908,7 +904,7 @@ method outdated(--> Nil) {
 
     my (@rows, @skipped);
     for @names -> $n {
-        my $e = @entries.first({ $_<name> eq $n });
+        my $e := @entries.first({ $_<name> eq $n });
         # 源码 / git 装的包不在任何仓库里，无从判断「最新版本」——跳过
         if $e && ($e<source> // '').chars {
             @skipped.push($n);
@@ -923,7 +919,7 @@ method outdated(--> Nil) {
             @skipped.push($n);
             next;
         }
-        my $cmp = RakuPM::Version.from-string($latest).cmp(
+        my $cmp := RakuPM::Version.from-string($latest).cmp(
                       RakuPM::Version.from-string($current));
         if $cmp == More {
             @rows.push: %(:name($n), :current($current), :latest($latest));
@@ -950,7 +946,7 @@ method outdated(--> Nil) {
 
 # 该包已装的、比 $version 更高的版本（降级时要处理的对象）
 method !installed-higher-than(Str $name, Str $version --> List) {
-    my $t = RakuPM::Version.from-string($version);
+    my $t := RakuPM::Version.from-string($version);
     $!installer.installed-versions($name).grep({
         RakuPM::Version.from-string($_).cmp($t) == More
     }).List
@@ -1342,7 +1338,7 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
     # 只在【会删光该包全部已装版本】时检查：只卸某个版本 / 范围只卸一部分时，
     # 剩余版本还在，未必会弄坏依赖方。范围（如 "<1.0"）若删掉最后一个版本，
     # 等价于整包卸载，同样要拦。
-    my $whole = do {
+    my $whole := do {
         my @all = self.installer.installed-versions($name);
         @all.elems
           && @all.grep({ RakuPM::Version.from-string($_).satisfies($ver) }).elems == @all.elems;
@@ -1393,7 +1389,7 @@ method uninstall(Str $name, Str :$version = '', Bool :$force = False,
     # 会被全部骗过，而且报的是「已卸载」，比不报还糟（用户以为干净了）。
     unless @removed.elems {
         my @have = self.installer.installed-versions($name);
-        my $msg = @have.elems
+        my $msg := @have.elems
             ?? "✗ 没有卸载 {$name}：已装版本是 {@have.join('、')}，"
              ~ "没有匹配「{$ver}」的版本。\n"
              ~ "  看这个包装了哪些版本：raku-pm installed {$name}"

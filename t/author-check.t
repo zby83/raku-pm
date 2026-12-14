@@ -17,7 +17,7 @@ END { try {
 } }
 
 # 造一个干净发行版：scaffold + refresh
-my $dist = $base.add('Clean');
+my $dist := $base.add('Clean');
 RakuPM::Author.scaffold('Clean::Mod', :into($dist), :force);
 RakuPM::Author.refresh($dist);
 

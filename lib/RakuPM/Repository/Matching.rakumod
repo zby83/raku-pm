@@ -30,7 +30,7 @@ unit role RakuPM::Repository::Matching;
 # 既支持「用模块名找发行版」（目录名 Web-App、模块 Web::App），
 # 又不会被「子串命中」放大成误匹配（`installed Web` 不该列出 `Web::App`）。
 method match-score(Str $name, @provides, Str $kw) {
-    my $lc = $kw.lc;
+    my $lc := $kw.lc;
     my $n  = $name.lc;
     if $n.chars {
         return 0 if $n eq $lc;

@@ -45,7 +45,7 @@ class RakuPM::Fmt::Source {
     sub parse-ast(Str:D $text, Str:D $name --> RakuAST::CompUnit:D) {
         # A CATCH block would run while the silenced $*ERR is still in
         # effect, so report the failure after leaving its scope.
-        my $ast = try compile-quietly($text);
+        my $ast := try compile-quietly($text);
         my $error = $!;
         forget-packages($_) with $ast;
         die "Could not parse $name:\n" ~ $error.message.indent(4) unless $ast;
@@ -96,7 +96,7 @@ class RakuPM::Fmt::Source {
     method forget-names(List:D $names --> Nil) { forget-names-core($names) }
 
     sub forget-names-core(List:D $names --> List) {
-        my $declared = $names.Set;
+        my $declared := $names.Set;
         # 【实测坑】`use`/预编译装进来的包【不在 GLOBAL::】（EVAL 的才在），
         # 原版 GLOBAL:: 导航对它们 :exists=False 静默跳过 = 从不删除。多段名
         # 走 EVAL 项拿 Stash（::() 动态查找不行、EVAL 项可以），按进程缓存
@@ -106,9 +106,9 @@ class RakuPM::Fmt::Source {
             my @parts = $name.split('::');
             my $parent;
             if @parts > 1 {
-                my $parent-name = @parts.head(*-1).join('::');
+                my $parent-name := @parts.head(*-1).join('::');
                 $parent = %stash-for{$parent-name} //= do {
-                    my $s = try { EVAL "{$parent-name}::" };
+                    my $s := try { EVAL "{$parent-name}::" };
                     $s ~~ Stash ?? $s !! Nil;
                 };
             }
@@ -187,12 +187,12 @@ class RakuPM::Fmt::Source {
         my $text := $!text;
         my int $pos = 0;
         loop {
-            my $at = $text.index('#', $pos) // last;
+            my $at := $text.index('#', $pos) // last;
             if $!literal[$at] {
                 $pos = $at + 1;
                 next;
             }
-            my $to = embedded-comment-end($text, $at)
+            my $to := embedded-comment-end($text, $at)
               // ($text.index("\n", $at) // $text.chars);
             my $line-start = @!line-starts[self.line-of($at)];
             @!comments.push: RakuPM::Fmt::Comment.new(
@@ -209,12 +209,12 @@ class RakuPM::Fmt::Source {
         return Nil unless $text.substr($at + 1, 1) eq '`';
         my constant %pairs = '(' => ')', '[' => ']', '{' => '}', '<' => '>',
           '«' => '»', '「' => '」';
-        my $open = $text.substr($at + 2, 1);
-        my $close = %pairs{$open} // return Nil;
+        my $open := $text.substr($at + 2, 1);
+        my $close := %pairs{$open} // return Nil;
         my $count = 1;
         $count++ while $text.substr($at + 2 + $count, 1) eq $open;
-        my $opener = $open x $count;
-        my $closer = $close x $count;
+        my $opener := $open x $count;
+        my $closer := $close x $count;
         my int $depth = 1;
         my int $pos = $at + 2 + $count;
         while $pos < $text.chars {
@@ -262,7 +262,7 @@ class RakuPM::Fmt::Source {
     method line-of(Int:D $pos --> Int:D) {
         my ($lo, $hi) = 0, @!line-starts.end;
         while $lo < $hi {
-            my $mid = ($lo + $hi + 1) div 2;
+            my $mid := ($lo + $hi + 1) div 2;
             if @!line-starts[$mid] <= $pos { $lo = $mid } else { $hi = $mid - 1 }
         }
         $lo

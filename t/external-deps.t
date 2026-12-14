@@ -73,8 +73,8 @@ sub split3(Str $json --> List) {
     my class Probe does RakuPM::Client::Query { }
     my $probe = Probe.new;
 
-    my $d1 = RakuPM::Distribution.new(:name<A>, :version<1>, :depends({}), :external-deps(['dot', 'definitely-not-a-real-command-xyz']));
-    my $d2 = RakuPM::Distribution.new(:name<B>, :version<1>, :depends({}), :external-deps(['dot']));
+    my $d1 := RakuPM::Distribution.new(:name<A>, :version<1>, :depends({}), :external-deps(['dot', 'definitely-not-a-real-command-xyz']));
+    my $d2 := RakuPM::Distribution.new(:name<B>, :version<1>, :depends({}), :external-deps(['dot']));
     my @need = $probe.check-external-deps(($d1, $d2));
     is @need.join(','), 'definitely-not-a-real-command-xyz,dot', 'external 依赖去重并排序后汇总';
 

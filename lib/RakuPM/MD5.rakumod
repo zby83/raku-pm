@@ -71,12 +71,12 @@ sub md5-git-name(       Blob, size_t, Blob --> Pointer) is native('libcrypto-3-x
 sub native-md5(--> Mu) {
     state $fn = do {
         my Blob $probe = 'abc'.encode('utf-8');
-        my Str  $want  = '900150983cd24fb0d6963f7d28e17f72';
+        my Str  $want  := '900150983cd24fb0d6963f7d28e17f72';
         my $found;
         for &md5-libcrypto, &md5-libcrypto-so3, &md5-libcrypto-so11, &md5-libcrypto-so,
             &md5-libcrypto-dy3, &md5-libcrypto-dy,
             &md5-git-x64, &md5-git-x86, &md5-git-name -> &f {
-            my $ok = (try {
+            my $ok := (try {
                 my $out = buf8.allocate(16);
                 f($probe, $probe.elems, $out);
                 # 注意 List.fmt(%fmt) 的默认分隔符是 ", " —— 必须显式给空串，
@@ -118,14 +118,14 @@ multi md5-hex(Blob $data --> Str) is export {
     # ---- 纯 Raku 回退（下面这条路径在任何环境都要能算出正确结果）----
     my int $n     = $data.elems;
     my int $total = (($n + 8) div 64 + 1) * 64;   # +1(0x80) + 8(长度) 对齐到 64
-    my $buf = buf8.allocate($total);
+    my $buf := buf8.allocate($total);
 
     # 拷贝原始数据
     my int $i = 0;
     while $i < $n { $buf[$i] = $data[$i]; ++$i }
     $buf[$n] = 0x80;
     # 64 位小端长度（bit 数）
-    my $bits = $n * 8;
+    my $bits := $n * 8;
     my int $t = $total - 8;
     my int $j = 0;
     while $j < 8 { $buf[$t + $j] = ($bits +> (8 * $j)) +& 0xFF; ++$j }
@@ -208,7 +208,7 @@ multi md5-hex(Str $s --> Str) is export {
 # 不受影响。
 sub slurp-bytes(IO::Path $path --> Buf) {
     my $fh = $path.open(:bin);
-    my $buf = $fh.slurp(:close);
+    my $buf := $fh.slurp(:close);
     $buf
 }
 

@@ -29,8 +29,8 @@ sub rmrf(IO::Path $p) {
     }
 }
 
-my $raku = $*EXECUTABLE.absolute;
-my $bin  = $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku').absolute;
+my $raku := $*EXECUTABLE.absolute;
+my $bin  := $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku').absolute;
 
 my $tmp = $*TMPDIR.add('rakupm-cleanfail-' ~ $*PID ~ '-' ~ now.floor);
 $tmp.mkdir;
@@ -39,7 +39,7 @@ LEAVE { rmrf($tmp) }
 sub mk-dist(Str $name, :$depends, :$module-body, :@tests) {
     my $src = $tmp.add($name).mkdir;
     $src.add('lib').mkdir;
-    my $body = $module-body.defined ?? $module-body !! "unit module $name;";
+    my $body := $module-body.defined ?? $module-body !! "unit module $name;";
     $src.add('lib').add($name ~ '.rakumod').spurt($body);
     $src.add('META6.json').spurt(to-json({
         name => $name, version => '0.1.0', auth => 'demo',
@@ -67,7 +67,7 @@ sub run-cli(IO::Path $target, IO::Path $src, *@extra --> List) {
 plan 11;
 
 # ---------- 场景 1：测试失败 → 干净消息 + 无栈 ----------
-my $srcFail = mk-dist('CleanFail',
+my $srcFail := mk-dist('CleanFail',
     tests => [ '01.rakutest' => "use Test; plan 1; ok 0, 'boom';\n" ]);
 my ($ec1, $err1) = run-cli($tmp.add('tFail'), $srcFail);
 isnt $ec1, 0, '场景1：测试失败的安装以非零退出';
@@ -80,7 +80,7 @@ ok $err1 !~~ / 'at ' .+ ' line ' \d+ /,
 # ---------- 场景 2：本地库缺失 → 放弃安装 + 无栈 ----------
 # 用一个【肯定不存在】的逻辑名（不在已知库表、且本机不可能有这个文件），
 # 走通用命名规则必判为缺失 → 在事务外就 die「放弃安装」。
-my $srcNat = mk-dist('CleanNat',
+my $srcNat := mk-dist('CleanNat',
     depends => [ 'zzz-rakupm-absent-lib:from<native>' ]);
 my ($ec2, $err2) = run-cli($tmp.add('tNat'), $srcNat, '--no-test');
 isnt $ec2, 0, '场景2：本地库缺失以非零退出';
@@ -94,7 +94,7 @@ ok $err2 !~~ / 'at ' .+ ' line ' \d+ /,
 # 模拟 Duckie 的真实失败模式：模块在源码里 is native('zzz-rakupm-absent-lib')，
 # META6 不写 :from<native>。静态检查看不到，必须靠源码扫描在跑测试前挖出来并
 # 放弃安装。验证「0.38.0 装不上」的直觉在 0.38.1+ 也成立（且更早、更干净）。
-my $srcRt = mk-dist('CleanRuntime',
+my $srcRt := mk-dist('CleanRuntime',
     module-body => q:to/EOF/,
 use NativeCall;
 my sub duck_version(Str --> int64) is native('zzz-rakupm-absent-lib') { * }

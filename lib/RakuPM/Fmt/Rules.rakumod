@@ -11,11 +11,11 @@ class RakuPM::Fmt::Rule::TrailingWhitespace does RakuPM::Fmt::Rule {
     method name(--> Str:D) { 'trailing-whitespace' }
     method description(--> Str:D) { 'strip spaces at the end of lines, except inside strings and heredocs' }
 
-    method edits($src, % --> Iterable:D) {
+    method edits(RakuPM::Fmt::Source:D $src, % --> Iterable:D) {
         my $text = $src.text;
         gather {
             for ^$src.line-count -> $line {
-                my $end = $src.line-end($line);
+                my $end := $src.line-end($line);
                 my $start = $end;
                 $start-- while $start > $src.line-start($line)
                   && $text.substr($start - 1, 1) eq ' ' | "\t";
@@ -39,7 +39,7 @@ class RakuPM::Fmt::Rule::InfixSpacing does RakuPM::Fmt::Rule {
 
     my constant @tight = '..', '^..', '..^', '^..^';
 
-    method edits($src, % --> Iterable:D) {
+    method edits(RakuPM::Fmt::Source:D $src, % --> Iterable:D) {
         my $text = $src.text;
         # One space between from and the operator at op-from, and between
         # the end of the operator and to, when only horizontal space is
@@ -72,7 +72,7 @@ class RakuPM::Fmt::Rule::InfixSpacing does RakuPM::Fmt::Rule {
             for $src.nodes-of(RakuAST::Initializer::Assign, RakuAST::Initializer::Bind) -> $init {
                 my $expression = $init.expression;
                 next unless $expression && $expression.origin;
-                my $op-from = $init.origin.from;
+                my $op-from := $init.origin.from;
                 my $op = $text.substr($op-from, 2) eq ':=' ?? ':=' !! '=';
                 my $from = $op-from;
                 $from-- while $from > 0 && $text.substr($from - 1, 1) eq ' ' | "\t";
@@ -86,7 +86,7 @@ class RakuPM::Fmt::Rule::InfixSpacing does RakuPM::Fmt::Rule {
                 next unless $default && $default.origin && $target && $target.origin;
                 my $gap = $text.substr($target.origin.to, $default.origin.from - $target.origin.to);
                 next unless $gap ~~ / ^ \h* '=' \h* $ /;
-                my $op-from = $target.origin.to + $gap.index('=');
+                my $op-from := $target.origin.to + $gap.index('=');
                 take $_ for around($target.origin.to, $op-from, '=', $default.origin.from);
             }
 
@@ -95,7 +95,7 @@ class RakuPM::Fmt::Rule::InfixSpacing does RakuPM::Fmt::Rule {
             for $src.nodes-of(RakuAST::FatArrow) -> $pair {
                 my $value = $pair.value;
                 next unless $value && $value.origin;
-                my $key-end = $pair.origin.from + $pair.key.chars;
+                my $key-end := $pair.origin.from + $pair.key.chars;
                 next unless $text.substr($pair.origin.from, $pair.key.chars) eq $pair.key;
                 my $gap = $text.substr($key-end, $value.origin.from - $key-end);
                 next unless $gap ~~ / ^ \h* '=>' \h* $ /;
@@ -109,14 +109,14 @@ class RakuPM::Fmt::Rule::InfixSpacing does RakuPM::Fmt::Rule {
 # nearby line of the same paragraph.
 sub aligned($src, Int:D $op-from, Str:D $op --> Bool:D) {
     my $text   = $src.text;
-    my $line   = $src.line-of($op-from);
-    my $column = $src.column-of($op-from);
+    my $line   := $src.line-of($op-from);
+    my $column := $src.column-of($op-from);
     for -1, 1 -> $direction {
         for 1..3 -> $distance {
-            my $l = $line + $direction * $distance;
+            my $l := $line + $direction * $distance;
             last unless 0 <= $l < $src.line-count;
             last unless $text.substr($src.line-start($l), $src.line-end($l) - $src.line-start($l)).trim;
-            my $at = $src.line-start($l) + $column;
+            my $at := $src.line-start($l) + $column;
             return True if $at < $src.line-end($l) && $text.substr($at - 1, $op.chars + 2) eq " $op ";
         }
     }
@@ -128,7 +128,7 @@ class RakuPM::Fmt::Rule::CommaSpacing does RakuPM::Fmt::Rule {
     method name(--> Str:D) { 'comma-spacing' }
     method description(--> Str:D) { 'no space before a comma and one after it, in lists, arguments and signatures' }
 
-    method edits($src, % --> Iterable:D) {
+    method edits(RakuPM::Fmt::Source:D $src, % --> Iterable:D) {
         my $text = $src.text;
         gather {
             my @lists;

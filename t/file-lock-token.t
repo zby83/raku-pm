@@ -38,8 +38,8 @@ sub rm-tree(IO::Path $p) {
 }
 LEAVE { rm-tree($dir) if $dir.e }
 
-my $lib-str = $*PROGRAM.parent.parent.add('lib').Str;
-my $helper  = $*PROGRAM.parent.parent.add('t').add('file-lock-helper.raku').Str;
+my $lib-str := $*PROGRAM.parent.parent.add('lib').Str;
+my $helper  := $*PROGRAM.parent.parent.add('t').add('file-lock-helper.raku').Str;
 
 # ---------- 1. 凭证的生命周期（走 Client —— 必须验到编排层这一层，
 #              直接拿 FileLock 测会「假绿」：那样验的是 FileLock 不设
@@ -91,7 +91,7 @@ my $holder = Proc::Async.new($*EXECUTABLE, '-I', $lib-str, $helper,
 my $ready = Promise.new;
 $holder.stdout.lines.tap({ $ready.keep if $_.starts-with('HELD') });
 $holder.stderr.lines.tap(-> $line { });       # 丢弃，避免管道缓冲把子进程堵住
-my $holder-done = $holder.start;
+my $holder-done := $holder.start;
 await $ready;                                 # 子进程已确实持锁
 
 my $real = $tf.e ?? $tf.slurp.trim !! '';

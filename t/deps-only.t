@@ -42,7 +42,7 @@ plan 7;
 
 # ---------- 1. install-from-dir --deps-only：依赖装、目标不装 ----------
 {
-    my $repo = $tmp.add('repo1').mkdir;
+    my $repo := $tmp.add('repo1').mkdir;
     make-dist($repo, 'DepLib', 'Dep', 'Dep.rakumod', {});
 
     my $app = $tmp.add('app1-src').mkdir;
@@ -61,7 +61,7 @@ plan 7;
 
 # ---------- 2. install --deps-only（仓库解析路径）：依赖装、目标不装 ----------
 {
-    my $repo = $tmp.add('repo2').mkdir;
+    my $repo := $tmp.add('repo2').mkdir;
     make-dist($repo, 'DepLib', 'Dep', 'Dep.rakumod', {});
     make-dist($repo, 'App', 'App', 'App.rakumod', %('Dep' => '1.0'));
 
@@ -78,7 +78,7 @@ plan 7;
 
 # ---------- 3. 对照组：不带 --deps-only，两个都装；explicit/dependency 落账正确 ----------
 {
-    my $repo = $tmp.add('repo3').mkdir;
+    my $repo := $tmp.add('repo3').mkdir;
     make-dist($repo, 'DepLib', 'Dep', 'Dep.rakumod', {});
 
     my $app = $tmp.add('app3-src').mkdir;

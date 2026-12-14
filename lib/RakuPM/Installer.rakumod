@@ -91,7 +91,7 @@ method pending-lib-spec(--> Str) { $!pending-spec // '' }
 # rakudo 安装时就进了用户的 PATH，所以 zef 装完命令立即能用。我们也把
 # wrapper 复制一份过去，达成同款效果。找不到 site 仓库时返回空。
 # :$chain 可注入（测试用）；生产路径不传，走进程仓库链。
-method site-bin-dir(:$chain = $*REPO.repo-chain --> IO::Path) {
+method site-bin-dir(Positional :$chain = $*REPO.repo-chain --> IO::Path) {
     for @$chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         my $prefix = (try { $repo.prefix.absolute }) // '';
@@ -118,9 +118,9 @@ method site-bin-dir(:$chain = $*REPO.repo-chain --> IO::Path) {
 # `~/.raku-pm/site/bin` —— 那个目录**不在 PATH 上**，用户永远敲不到（0.48.0 修正；
 # 此前只有从 .exe 启动、链上没有 raku-pm 的 site 时才会落到正确的全局 site/bin，
 # 所以这个偏差一直没被注意）。
-method global-site-bin-dir(:$chain = $*REPO.repo-chain --> IO::Path) {
+method global-site-bin-dir(Positional :$chain = $*REPO.repo-chain --> IO::Path) {
     my &key = -> $p { $p.Str.subst('\\', '/', :g).lc };
-    my $own = key($!target.add('site').absolute);
+    my $own := key($!target.add('site').absolute);
     for @$chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         my $prefix = (try { $repo.prefix.absolute }) // '';
@@ -147,7 +147,7 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
     die "{$dist.name} {$dist.version} 缺少 META6.json（老版本 store，请重新入库）" unless $meta.e;
 
     # Distribution::Path 会自己按 META6.json 里的 provides 把 lib/ 下的文件收进来
-    my $d6 = Distribution::Path.new($dir, :meta-file($meta));
+    my $d6 := Distribution::Path.new($dir, :meta-file($meta));
     # :force —— 重复安装同一版本时覆盖，而不是抛「已安装」。
     # :precompile(False) —— 关键：CUR::Installation.install 的预编译只把【目标
     # CUR 自身】当加载上下文，不含 rakudo core 仓库。native 包 `use NativeCall`
@@ -243,7 +243,7 @@ method pending-cur-spec(--> Str) {
 # 暂存一次（跨嵌套子链去重，避免重复晋升）。
 method install-pending(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     return unless $!store.has($dist.name, $dist.version);
-    my $key = "{$dist.name}\0{$dist.version}";
+    my $key := "{$dist.name}\0{$dist.version}";
     return if @!pending.first({ "{.<dist>.name}\0{.<dist>.version}" eq $key });
     my $dir  = $!store.path-for($dist.name, $dist.version);
     my $meta = $dir.add('META6.json');
@@ -256,7 +256,7 @@ method install-pending(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     }) -> $old {
         try $!pending.uninstall($old);
     }
-    my $d6 = Distribution::Path.new($dir, :meta-file($meta));
+    my $d6 := Distribution::Path.new($dir, :meta-file($meta));
     $!pending.install($d6, :force, :precompile(False));
     @!pending.push(%( dist => $dist, source => $source ));
 }
@@ -604,7 +604,7 @@ method !build-issues-for(Str $name, Str $v --> List) {
     # store 的 META6 里有没有 builder —— 决定「没有痕迹」算不算异常。
     # 不给每个纯 Raku 包都刷一条无意义的不一致。
     my %m6 = (try { from-json($dir.add('META6.json').slurp) }) // %();
-    my Bool $declares-builder = (%m6<builder> // '').Str.trim.chars > 0;
+    my Bool $declares-builder := (%m6<builder> // '').Str.trim.chars > 0;
 
     my $bt = $dir.add('build.json');
     unless $bt.e {
@@ -631,7 +631,7 @@ method !build-issues-for(Str $name, Str $v --> List) {
             fixable => False ));
     }
 
-    my Str $mode = (%b<mode> // '').Str;
+    my Str $mode := (%b<mode> // '').Str;
     if $mode eq 'skipped-no-build' && $declares-builder {
         @out.push(%( kind => 'build-skipped', name => $name, version => $v,
             detail => '这份是用 --no-build 装进 store 的，而包声明了 builder'
@@ -653,7 +653,7 @@ method !build-issues-for(Str $name, Str $v --> List) {
 method !resource-present(IO::Path $store-dir, Str $res --> Bool) {
     return True if $store-dir.add('resources').add($res).e;
     if $res.starts-with('libraries/') {
-        my $base = $res.substr('libraries/'.chars);
+        my $base := $res.substr('libraries/'.chars);
         my $ldir = $store-dir.add('resources').add('libraries');
         return True if $ldir.d && $ldir.dir.first({ .basename.contains($base) });
     }
@@ -661,14 +661,14 @@ method !resource-present(IO::Path $store-dir, Str $res --> Bool) {
 }
 
 # 把「CUR 有、账本没记」的条目补进账本（verify --fix）。返回补了几条。
-method adopt-from-cur(:$chain --> Int) {
+method adopt-from-cur(Positional :$chain --> Int) {
     my $n = 0;
     # 默认用【自己这个 CUR】，不要用进程的 $*REPO 链：
     # 库调用/测试场景下 $*REPO 里根本没有 inst#<target>/site（CLI 之所以能靠它，
     # 是因为 wrapper 设了 RAKULIB），拿进程链去找会认不到自己的包；更糟的是
     # 若不过滤，会把 zef 站里的发行版也补进我们的账本（实测会误补 51 条）。
     my @repos = $chain.defined ?? @$chain !! (self!repo,);
-    my $own-prefix = self.repo-prefix.absolute;
+    my $own-prefix := self.repo-prefix.absolute;
     for @repos -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         # 显式传 :$chain 时才需要按前缀筛（只认自家 site）
@@ -690,7 +690,7 @@ method adopt-from-cur(:$chain --> Int) {
                 ~ path-component($name, :what('发行版名')) ~ '-'
                 ~ path-component($v, :what('版本号')) ~ '.json');
             my $dist = do {
-                my $ok = try { $tmp.spurt(to-json($d.meta)); True };
+                my $ok := try { $tmp.spurt(to-json($d.meta)); True };
                 $ok ?? (try RakuPM::Distribution.from-meta-file($tmp)) !! Nil;
             };
             try $tmp.unlink;
@@ -737,14 +737,14 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
     # hardcode 目标绝对路径，从 store 里挑最新的 RakuPM 副本 + 设 RAKULIB。
     # 这样不管是软链还是复制品，wrapper 在 PATH 里都能跑；旧版 zef 装的
     # 断链 wrapper 也就不会干扰用户。
-    my $is-self = (%meta<name> // '') eq 'RakuPM';
+    my $is-self := (%meta<name> // '') eq 'RakuPM';
 
     for @bin -> $rel {
         my $src = $dist-dir.add($rel);
         next unless $src.e;
 
         # 目标文件名：去掉 .raku / .rakumod 后缀（POSIX 风格的可执行命令名）。
-        my $src-name = $src.IO.basename;
+        my $src-name := $src.IO.basename;
         my $base = $src-name;
         $base ~~ s/ '.' rakumod $//;
         $base ~~ s/ '.' raku    $//;
@@ -757,7 +757,7 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
         }
         else {
             # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）
-            my $linked = try {
+            my $linked := try {
                 if $dst.e && $dst.l { $dst.unlink }
                 $dst.symlink($src.absolute);
                 $dst.l
@@ -805,7 +805,7 @@ method promote-to-site-bin(IO::Path $wrapper, IO::Path :$site-bin? --> Bool) {
     my $site-bin-dir = $site-bin // self.global-site-bin-dir;
     return False unless $site-bin-dir.defined && $site-bin-dir.Str.chars;
 
-    my $ok = try {
+    my $ok := try {
         mkdir-p($site-bin-dir);
         my $dst = $site-bin-dir.add($wrapper.IO.basename);
         $wrapper.copy($dst);
@@ -863,7 +863,7 @@ method ensure-bin-entry(Str $base, IO::Path :$dir?, Str :$os = '' --> Nil) {
     return if @own.first({ $_ eq $name }).defined;
 
     # rename 到已存在的目标会直接覆盖（实测），无需先删。
-    my $bak-name = $name ~ '.zef-old';
+    my $bak-name := $name ~ '.zef-old';
     my $bak = $d.add($bak-name);
     my $done = False;
     try { $done = so $hit.rename($bak) }
@@ -903,26 +903,26 @@ method write-self-wrapper(IO::Path $dst, Str :$version = '' --> Nil) {
         # site-abs / entry-abs / target-abs / raku-abs 各自重算（带连字符的 named
         # 参数得写全：site-abs => $site-abs，不能用 :$site-abs 简写 —— 编译器不会
         # 报错但接收端拿到 undef；这一行就当文档留下）。
-        my $target-abs = $!target.absolute;
-        my $raku-abs   = $*EXECUTABLE.absolute;
-        my $site-abs   = $!target.add('site').absolute;
-        my $entry-abs  = $!target.add('store', 'RakuPM', $version, 'bin', 'raku-pm.raku').absolute;
+        my $target-abs := $!target.absolute;
+        my $raku-abs   := $*EXECUTABLE.absolute;
+        my $site-abs   := $!target.add('site').absolute;
+        my $entry-abs  := $!target.add('store', 'RakuPM', $version, 'bin', 'raku-pm.raku').absolute;
         self!write-win-wrappers($dst, :$version,
             :$target-abs, :$raku-abs,
             site-abs => $site-abs, entry-abs => $entry-abs);
     }
 }
 method !write-bash-wrapper(IO::Path $dst, Str :$version --> Nil) {
-    my $target-abs = $!target.absolute;
+    my $target-abs := $!target.absolute;
     # 三段平台 shell 模板已提到 RakuPM::Installer::ShellTemplates（纯字符串函数，
     # 不碰文件系统与 CUR，可单独单测）。这里只负责算路径、落盘、打印。
     # entry-abs：写死入口（安装时版本已知），让 bash wrapper 不必每次运行时
     # `ls | sort -V` 挑最新版 —— 那一句在 Windows/Git Bash 下要 ~0.7s。
     # version 为空时不写死（传空串），wrapper 里 [ ! -f "" ] 成立 → 自动走探测 fallback。
-    my $entry-abs = $version.chars
+    my $entry-abs := $version.chars
         ?? $!target.add('store', 'RakuPM', $version, 'bin', 'raku-pm.raku').absolute
         !! '';
-    my $body = bash-wrapper-body(
+    my $body := bash-wrapper-body(
         $target-abs,
         $!target.add('store', 'RakuPM').absolute,
         $!target.add('site').absolute,
@@ -1107,13 +1107,13 @@ method reverse-dependencies(Str $name, Str :$version = '' --> List) {
     my @out;
     my %seen;
     for @installed -> %e {
-        my $dn = %e<name> // next;
+        my $dn := %e<name> // next;
         next if $dn eq $name;                    # 自己不算（自依赖会被误判成环）
         my %dep = self!depends-of($dn, self!active-version-of(%e));
         for %dep.kv -> $module, $constraint {
             for self!dists-providing($module, @installed) -> $provider {
                 next unless $provider eq $name;
-                my $key = "$dn\0$module";
+                my $key := "$dn\0$module";
                 next if %seen{$key};
                 %seen{$key} = True;
                 @out.push(%( name       => $dn,
@@ -1135,7 +1135,7 @@ method orphaned-dependencies(--> List) {
     my @installed = self.list-installed;
     my %depended;                                # 被别人依赖的发行版集合
     for @installed -> %e {
-        my $dn = %e<name> // next;
+        my $dn := %e<name> // next;
         my %dep = self!depends-of($dn, self!active-version-of(%e));
         for %dep.keys -> $module {
             for self!dists-providing($module, @installed) -> $p {

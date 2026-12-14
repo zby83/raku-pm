@@ -12,7 +12,7 @@ use RakuPM::Message;
 #   ② die 类出口【原样】抛出传入的消息（不加前缀、不改写、不吞）；
 #   ③ msg-* 只写 stderr、且【不加任何前缀】—— 一旦加了，"逐字节不变"就不成立了。
 
-my $lib = $*PROGRAM.parent.parent.add('lib').Str;
+my $lib := $*PROGRAM.parent.parent.add('lib').Str;
 
 # ---------- ① 退出码常量 ----------
 is EXIT-OK, 0, 'EXIT-OK = 0（成功；含无参数打印帮助这种纯查询）';
@@ -77,7 +77,7 @@ sub strip-rakudo-env-noise(Str $s --> Str) {
 }
 
 {
-    my Str $noise = "Saw 1 occurrence of deprecated code.\n"
+    my Str $noise := "Saw 1 occurrence of deprecated code.\n"
                   ~ ("=" x 80) ~ "\n"
                   ~ ".pm file extension in raku library path seen at:\n"
                   ~ "  file#/home/user/raku-modules, line 0\n"
@@ -97,10 +97,10 @@ sub strip-rakudo-env-noise(Str $s --> Str) {
 # ---------- ③ msg-* 的去向与格式 ----------
 # 起真子进程，直接看真实 fd —— 比在进程内捕获更接近用户看到的实际情况。
 {
-    my $prog = 'use RakuPM::Message; msg-error "E"; msg-warn "W"; msg-hint "H";';
+    my $prog := 'use RakuPM::Message; msg-error "E"; msg-warn "W"; msg-hint "H";';
     my $p = run('raku', '-I', $lib, '-e', $prog, :out, :err);
-    my $o = $p.out.slurp(:close);
-    my $e = $p.err.slurp(:close);
+    my $o := $p.out.slurp(:close);
+    my $e := $p.err.slurp(:close);
 
     is $p.exitcode, 0, 'msg-* 不改变退出码（正常结束为 0）';
     is $o, '', 'msg-* 不写 stdout —— 正常输出流不被报错污染';
@@ -113,7 +113,7 @@ sub strip-rakudo-env-noise(Str $s --> Str) {
 # Message 只管「说什么」；上色是 UI 的事。这里钉住「Message 的输出里没有 ANSI 转义」，
 # 否则「非 TTY / NO_COLOR 自动降级」那条约束会从 Message 这里漏出去。
 {
-    my $prog = 'use RakuPM::Message; msg-error "colored?"; usage-die "boom";';
+    my $prog := 'use RakuPM::Message; msg-error "colored?"; usage-die "boom";';
     my $p = run('raku', '-I', $lib, '-e', $prog, :out, :err);
     my $all = $p.out.slurp(:close) ~ $p.err.slurp(:close);
     nok $all.contains("\e["), 'Message 的输出不含任何 ANSI 转义（上色归 RakuPM::UI 管）';

@@ -28,9 +28,9 @@ is-deeply $q.conflict-parts({ 10 => '2.0', 2 => '1.0', 0 => '1.1.4' }),
 # 真跑一遍 CLI：有跨仓库重名发行版时会走 !which-conflicts；没有时也应正常退出。
 # 只断言退出码与「不再抛 .key 异常」，不依赖本机一定存在冲突。
 my $root = $*PROGRAM.parent.parent.absolute.IO;  # .absolute 返回 Str，要 .IO 才能 .add
-my $cli  = $root.add('bin/raku-pm.raku').Str;
+my $cli  := $root.add('bin/raku-pm.raku').Str;
 my $p    = run($*EXECUTABLE.Str, "-I{$root.add('lib')}", $cli, 'which', :out, :err);
-my $out  = $p.out.slurp(:close);
-my $err  = $p.err.slurp(:close);
+my $out  := $p.out.slurp(:close);
+my $err  := $p.err.slurp(:close);
 is $p.exitcode, 0, 'raku-pm which 真跑不崩'
     or diag "STDOUT:/n$out/nSTDERR:/n$err";

@@ -39,7 +39,7 @@ sub meta-name-ver(IO::Path $dir --> List) {
 {
     my $d    = make-dist('ok');
     my $repo = $tmp.add('repo1'); $repo.mkdir;
-    my $r = RakuPM::Author.publish($d, :to($repo.absolute.Str), :quiet(True));
+    my $r := RakuPM::Author.publish($d, :to($repo.absolute.Str), :quiet(True));
     ok $r<ok>, '场景1：publish 返回 ok';
     my $drop = $repo.add('Dist-Sample-0.1.0');
     ok $drop.e && $drop.d, '场景1：落点目录 <repo>/Dist-Sample-0.1.0/ 已创建';
@@ -64,7 +64,7 @@ sub meta-name-ver(IO::Path $dir --> List) {
     my $d    = make-dist('force');
     my $repo = $tmp.add('repo3'); $repo.mkdir;
     RakuPM::Author.publish($d, :to($repo.absolute.Str), :quiet(True));
-    my $r = RakuPM::Author.publish($d, :to($repo.absolute.Str), :force, :quiet(True));
+    my $r := RakuPM::Author.publish($d, :to($repo.absolute.Str), :force, :quiet(True));
     ok $r<ok>, '场景3：--force 覆盖同版本目录，返回 ok';
     ok $repo.add('Dist-Sample-0.1.0/lib/Dist/Sample.rakumod').e,
         '场景3：覆盖后内容仍在';
@@ -74,7 +74,7 @@ sub meta-name-ver(IO::Path $dir --> List) {
 {
     my $d    = make-dist('dry');
     my $repo = $tmp.add('repo4'); $repo.mkdir;
-    my $r = RakuPM::Author.publish($d, :to($repo.absolute.Str), :dry(True), :quiet(True));
+    my $r := RakuPM::Author.publish($d, :to($repo.absolute.Str), :dry(True), :quiet(True));
     ok $r<ok> && !$repo.add('Dist-Sample-0.1.0').e,
         '场景4：--dry 返回 ok 且落点目录未创建';
 }
@@ -84,7 +84,7 @@ sub meta-name-ver(IO::Path $dir --> List) {
     my $d    = make-dist('from');
     my $tar  = RakuPM::Author.dist($d, :to($tmp.absolute.Str), :quiet(True))<file>.IO;
     my $repo = $tmp.add('repo5'); $repo.mkdir;
-    my $r = RakuPM::Author.publish($d, :from($tar.absolute.Str), :to($repo.absolute.Str), :quiet(True));
+    my $r := RakuPM::Author.publish($d, :from($tar.absolute.Str), :to($repo.absolute.Str), :quiet(True));
     ok $r<ok>, '场景5：--from 复用现成包，返回 ok';
     ok $repo.add('Dist-Sample-0.1.0/META6.json').e,
         '场景5：复用包的落点含 META6.json';

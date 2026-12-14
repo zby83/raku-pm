@@ -38,7 +38,7 @@ LEAVE { rm-tree($root) if $root.defined && $root.e }
 mkdir-p($root);
 
 # 空本地仓库：让 Client 不去读 repositories.json / 生态索引（测试必须离线）
-my $empty-repo = $root.add('empty-repo');
+my $empty-repo := $root.add('empty-repo');
 mkdir-p($empty-repo);
 
 # 跑一段代码，把 stdout/stderr 都接走 —— t/ 门禁要求输出里不得出现 ⚠ 或 [RakuPM]
@@ -136,8 +136,8 @@ sub try-use(Str $spec, Str $mod --> Hash) {
     my $p = run('raku', '-I', $spec, '-e',
                 "use {$mod}; print 'USE_OK ', {$mod}::probe();",
                 :in($in), :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     $in.close;
     %( rc => $p.exitcode, out => $out, err => $err )
 }
@@ -251,7 +251,7 @@ my @e2e =
     );
 
 for @e2e -> %c {
-    my $src = make-dist(%c<tag>, %c<meta>, %c<files>);
+    my $src := make-dist(%c<tag>, %c<meta>, %c<files>);
     my $tgt = $root.add("tgt-{%c<tag>}");
 
     my ($died, $msg) = try-catch({ quiet({ client($tgt).install-from-dir($src, :no-build, :no-test) }) });
@@ -285,7 +285,7 @@ for @e2e -> %c {
 # 这是护栏：没有它，「修好 53 个」会变成「把静默空包装成静默空包 + 更少的日志」。
 # 判定刻意放在【落盘之前】，所以拒绝时连目录都不会建。
 {
-    my $src = make-dist('GhostText',
+    my $src := make-dist('GhostText',
         %( name => 'GhostText', version => '1.0.0' ),
         %( 'lib/notes.txt' => "这不是模块\n" ));
     my $tgt = $root.add('tgt-GhostText');
@@ -303,13 +303,13 @@ for @e2e -> %c {
 # 附带钉死：失败安装不能破坏【已有】账本（事务性）
 {
     my $tgt = $root.add('tgt-tx');
-    my $good = make-dist('Good', %( name => 'Good', version => '1.0.0',
+    my $good := make-dist('Good', %( name => 'Good', version => '1.0.0',
                                     provides => %('Good' => 'lib/Good.rakumod') ),
                                  %( 'lib/Good.rakumod' => q{unit module Good;} ));
     quiet({ client($tgt).install-from-dir($good, :no-build, :no-test) });
     is ledger-entry($tgt, 'Good').elems > 0, True, '事务性先决条件：正常包已记进账本';
 
-    my $bad = make-dist('Bad', %( name => 'Bad', version => '1.0.0' ),
+    my $bad := make-dist('Bad', %( name => 'Bad', version => '1.0.0' ),
                                 %( 'lib/notes.txt' => "x\n" ));
     try-catch({ quiet({ client($tgt).install-from-dir($bad, :no-build, :no-test) }) });
     is ledger-entry($tgt, 'Good').elems > 0, True,

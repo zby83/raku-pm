@@ -19,7 +19,6 @@ use RakuPM::UI;       # 终端展示层（色彩 / 表格）—— 零依赖，�
 use RakuPM::Message;  # 用户面消息与退出码的唯一出口（warn/error/hint/fail-die）；
                       # 本报告角色里的 stderr 端提示一律走它，不再裸 note/die，
                       # 与 bin 的 CLI 校验报错保持同一套「措辞 + 退出码」出口。
-use RakuPM::InstallOptions;
 
 # `raku-pm which`（不带参数 = 冲突总览）最多列几条。
 # 放在 unit 之前 = 模块作用域常量，不随 role 实例化（role 体内的 `my` 是每实例一份）。
@@ -163,7 +162,7 @@ method show-store(Str $name = '', Str :$constraint = '', Bool :$verify = False -
         return;
     }
 
-    my $store-root = self.store-root.Str;
+    my $store-root := self.store-root.Str;
     say $name.chars
         ?? "{$name} 的缓存版本（{$store-root}）："
         !! "本地存储 {$store-root}：";
@@ -181,13 +180,13 @@ method show-store(Str $name = '', Str :$constraint = '', Bool :$verify = False -
         }
         $shown++;
         for @vs -> $v {
-            my $mark = ($active.defined && $active eq $v) ?? '*' !! ' ';
+            my $mark := ($active.defined && $active eq $v) ?? '*' !! ' ';
             # 默认不校验（见方法头注释）：只标出「有没有记过指纹」，O(1) 不读文件内容。
             my $ok = $verify
                 ?? (self.store.verify($n, $v) ?? '' !! '  [校验失败]')
                 !! (self.store.digest-of($n, $v).chars ?? '' !! '  [无指纹]');
             # 完整路径 = store 的真实磁盘目录（名称里的 :: 已换成 -，path-for 给出真相）
-            my $path = self.store.path-for($n, $v).absolute;
+            my $path := self.store.path-for($n, $v).absolute;
             say "  {$mark} {$n} {$v}{$ok}";
             say "       {$path}";
         }
@@ -209,12 +208,12 @@ method show-store(Str $name = '', Str :$constraint = '', Bool :$verify = False -
 # 历史版本格式差异、安装中断都可能造成这种不一致；不补记的话
 # installed 看不到它，用户会以为 raku-pm 把自己装的包弄丢了。
 # :$chain 可注入（测试用），生产路径默认走进程仓库链。
-method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
+method reconcile-installed(Positional :$chain = $*REPO.repo-chain --> Nil) {
     my %have = self.installer.list-installed.map({; $_<name> => True });
     for @$chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         # 只补记自己 site 里的包；zef 侧的包在 installed 里单独展示
-        my $prefix = try { $repo.prefix.absolute } // '';
+        my $prefix := try { $repo.prefix.absolute } // '';
         next unless $prefix && $prefix eq self.installer.repo-prefix.absolute;
         for $repo.installed -> $d {
             my $n = $d.meta<name> // '';
@@ -222,7 +221,7 @@ method reconcile-installed(:$chain = $*REPO.repo-chain --> Nil) {
             my %prov = $d.meta<provides> // {};
             my @p = %prov ~~ Hash ?? %prov.keys !! @(%prov);
             my $v = ($d.meta<version> // $d.meta<ver> // '0.0.0').Str;
-            my $rd = RakuPM::Distribution.new(
+            my $rd := RakuPM::Distribution.new(
                 :name($n), :version($v),
                 :auth(($d.meta<auth> // '').Str),
                 :provides(@p), :depends({}));
@@ -310,7 +309,7 @@ method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --
     }
 
     if @list.elems {
-        my Str $head = $name.chars ?? "已安装（raku-pm）：{$name}" !! "已安装（raku-pm）";
+        my Str $head := $name.chars ?? "已安装（raku-pm）：{$name}" !! "已安装（raku-pm）";
         say ui-bold($head);
         my @rows;
         for @list -> $r {
@@ -319,14 +318,14 @@ method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --
             # 版本约束（`installed 'Foo:ver<1.0>'`）：只显示满足约束的版本行
             @vs = @vs.grep({ RakuPM::Version.from-string($_).satisfies($constraint) })
                 if $constraint.chars;
-            my $top = self.installer.installed-version($r<name>);
+            my $top := self.installer.installed-version($r<name>);
             # 来源：自装/克隆的包记了目录 —— 重装或改代码时知道去哪找。
             # 长路径按显示宽度省略头部（保留目录名），免得一列把整张表撑爆。
-            my Str $src = ($r<source>.defined && $r<source>.chars)
+            my Str $src := ($r<source>.defined && $r<source>.chars)
                 ?? ui-ellipsis($r<source>.Str, 44) !! '';
             for @vs -> $v {
                 # 激活版本标绿点；非富文本（管道/重定向/测试）退化成 * 以保证纯 ASCII
-                my Str $mark = ($v eq $top)
+                my Str $mark := ($v eq $top)
                     ?? (ui-rich() ?? ui-green('●') !! '*')
                     !! '';
                 @rows.push([ $r<name>.Str, $v.Str, $mark, $src ]);
@@ -430,7 +429,7 @@ method !which-module(Str $name, @inst --> Nil) {
     for @inst.kv -> $i, $r {
         my $cu = try { $r.resolve(CompUnit::DependencySpecification.new(:short-name($name))) };
         next unless $cu.defined;
-        my $meta = (try { $cu.distribution.meta }) // %();
+        my $meta := (try { $cu.distribution.meta }) // %();
         @hits.push: %(
             :idx($i),
             :repo($r.Str),
@@ -472,13 +471,13 @@ method !which-conflicts(@inst --> Nil) {
         say "✓ 没有跨仓库冲突：每个发行版只在一个仓库里。";
         return;
     }
-    my $diff = @clash.grep({ .<variants> > 1 }).elems;
+    my $diff := @clash.grep({ .<variants> > 1 }).elems;
     say "发现 {@clash.elems} 个发行版存在于多个仓库（其中 {$diff} 个版本还不一样）：";
     say "";
     for @clash.head(MAX-SHOWN) -> $c {
         # 按仓库序号排序输出（Hash 的 kv 顺序不保证）—— 用户要按这个顺序读优先级。
         my @parts = self.conflict-parts($c<per>);
-        my $flag = $c<variants> > 1 ?? '   ← 版本不同，最危险' !! '';
+        my $flag := $c<variants> > 1 ?? '   ← 版本不同，最危险' !! '';
         say "  {$c<name>}{$flag}";
         say "      " ~ @parts.join('  ');
     }
@@ -510,8 +509,8 @@ method show-env(--> Nil) {
     say "\$env:PATH = \"$bin-path;\$env:PATH\"";
     say "";
     say "# cmd.exe：";
-    my $w = $spec.subst('\\', '\\\\', :g);
-    my $b = $bin-path.subst('\\', '\\\\', :g);
+    my $w := $spec.subst('\\', '\\\\', :g);
+    my $b := $bin-path.subst('\\', '\\\\', :g);
     say "set RAKULIB=$w";
     say "set PATH=$b;%PATH%";
     say "";
@@ -552,7 +551,7 @@ method show-env(--> Nil) {
 method shell-env(Str :$shell = '' --> Nil) {
     my $spec     = self.installer.raku-lib-spec;
     my $bin-path = self.target.add('bin').absolute;
-    my $fmt = $shell.trim.lc || self!detect-shell;
+    my $fmt := $shell.trim.lc || self!detect-shell;
     given $fmt {
         when 'fish' {
             say qq{set -gx RAKULIB "$spec"};
@@ -583,7 +582,7 @@ method !detect-shell(--> Str) {
     return 'fish'      if $shell ~~ /fish/;
     return 'pwsh'      if $shell ~~ / 'pwsh' | 'powershell' /;
     return 'bash'      if $shell ~~ / 'bash' | 'zsh' | 'sh' /;
-    my $comspec = %*ENV<COMSPEC> // '';
+    my $comspec := %*ENV<COMSPEC> // '';
     return 'pwsh'      if $comspec ~~ / 'pwsh' /;
     return 'cmd'       if $comspec ~~ / 'cmd'  /;
     return 'bash';
@@ -596,13 +595,13 @@ method !show-rakupm-on-path(--> Nil) {
     return unless @cands;
     say "PATH 中的 raku-pm 候选（按系统实际解析顺序 —— [0] 就是敲 `raku-pm` 时执行的那份）：";
     for @cands.kv -> $i, $c {
-        my $tag = $c<ours> ?? '  ← 自装的（本次）' !! '';
+        my $tag := $c<ours> ?? '  ← 自装的（本次）' !! '';
         # Raku 的 Str **没有 .pad 方法**（那是别的语言的 API）——
         # 写成 .pad 会直接 "No such method 'pad' for string" 崩掉，
         # 用户跑 `raku-pm env` 时当场炸。左对齐要用 .fmt('%-Ns')。
         # 单独存变量：插值里塞引号+格式化串很容易踩转义坑（踩过多次）。
-        my $state = $c<status>.Str.fmt('%-18s');
-        my $note  = $c<status> eq 'broken-symlink' ?? '  （断链：不会被命中，建议清理）'
+        my $state := $c<status>.Str.fmt('%-18s');
+        my $note  := $c<status> eq 'broken-symlink' ?? '  （断链：不会被命中，建议清理）'
                   !! $i == 0                        ?? '  ← 实际执行这份'
                   !!                                   '  （被前面那份遮蔽，不会被执行）';
         say "  [$i] $state {$c<path>}$tag$note";
@@ -650,7 +649,7 @@ method !show-rakupm-on-path(--> Nil) {
 method detect-bin-on-path(Str $name, :@dirs?, Str :$os = '' --> List) {
     my @out;
     my &key = -> $p { $p.absolute.Str.subst('\\', '/', :g).lc };
-    my $own-bin = key(self.target.add('bin'));
+    my $own-bin := key(self.target.add('bin'));
     my @path = @dirs.elems ?? @dirs.List !! path-dirs();
 
     for @path -> $dir {
@@ -689,7 +688,7 @@ method list-available(--> Nil) {
     my %seen;
     for self.repos -> $repo {
         # 仓库 id 对本地目录库是 `local:<绝对路径>`（很长）—— 按显示宽度省略头部
-        my Str $rid = ui-ellipsis((try { $repo.id.Str }) // '?', 40);
+        my Str $rid := ui-ellipsis((try { $repo.id.Str }) // '?', 40);
         for $repo.all-distributions -> $name {
             # 跨仓库去重：同一个发行版出现在多个索引里只列一次（先命中者胜）
             next if %seen{$name.Str}++;
@@ -777,11 +776,11 @@ method search(Str $q --> Nil) {
         # 注意：字符串里 `$tag{...}` 会被 Raku 当成对 $tag 的关联下标访问
         # （"Type Str does not support associative indexing"），
         # 所以这里必须用 `{$tag}` 显式插值块。
-        my $tag = %r<repo> ?? "[{%r<repo>}] " !! '';
+        my $tag := %r<repo> ?? "[{%r<repo>}] " !! '';
         # 仓库里有、且本地也装了 → 标注已装版本。装了很多个时只报最高 + 数量，
         # 否则一行能拖出十几屏（自装的 RakuPM 就是重灾区）。
         my @iv = @(%installed{%r<name>} // []);
-        my $have = @iv.elems
+        my $have := @iv.elems
             ?? "  （已装 " ~ (@iv.elems > 1
                                 ?? "{@iv[*-1]} 等 {@iv.elems} 个版本"
                                 !! @iv[0]) ~ "）"
@@ -791,7 +790,7 @@ method search(Str $q --> Nil) {
     }
     for @only-installed -> $n {
         my @iv = @(%installed{$n});
-        my $vs = @iv.elems > 1 ?? "{@iv[*-1]} 等 {@iv.elems} 个版本" !! (@iv[0] // '');
+        my $vs := @iv.elems > 1 ?? "{@iv[*-1]} 等 {@iv.elems} 个版本" !! (@iv[0] // '');
         say "  · [已装] $n $vs";
     }
     say "\n（[方括号] 为发行版来自哪个仓库；同名只显示最高版本；";
@@ -802,9 +801,9 @@ method search(Str $q --> Nil) {
 # 不是规格串（没拆出 ver/auth、或 ver 不是合法约束）时整串当关键词。
 method !split-query-spec(Str $q --> List) {
     my %s = RakuPM::Spec.parse($q);
-    my $kw = (%s<module> // '').trim;
+    my $kw := (%s<module> // '').trim;
     my $c  = (%s<ver>   // '').Str;
-    my $a  = (%s<auth>  // '').Str;
+    my $a  := (%s<auth>  // '').Str;
     # ver 部分不是合法约束（如 `foo@bar` 里的 bar）→ 整串当关键词，
     # 别让坏约束把所有版本筛没，行为退回与旧版一致
     if $c.chars && !RakuPM::Spec.constraint-valid($c) {
@@ -832,7 +831,7 @@ method !installed-matching(Str $q --> Hash) {
         %out{$n} = @v if @v.elems;
     }
 
-    my $own = self.installer.repo-prefix.absolute;
+    my $own := self.installer.repo-prefix.absolute;
     for $*REPO.repo-chain -> $repo {
         next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
         next if (try $repo.prefix.absolute) eq $own;
@@ -868,7 +867,7 @@ method list-generations(--> Nil) {
     say "共 {@gens.elems} 个世代（当前：{self.installer.current-generation || '—'}）：";
     say "";
     for @gens.reverse -> %g {
-        my $mark = %g<current> ?? '*' !! ' ';
+        my $mark := %g<current> ?? '*' !! ' ';
         my @ins  = @(%g<installed> // []);
         say "  {$mark} 世代 {%g<id>}  {%g<created-at>}";
         if @ins.elems {
@@ -939,7 +938,7 @@ method verify-all(Bool :$content-only = False, Bool :$fix = False --> Nil) {
         }
     }
     else {
-        my $fixable = @issues.grep({ .<fixable> }).elems;
+        my $fixable := @issues.grep({ .<fixable> }).elems;
         msg-hint "  --fix 可自动修复 {$fixable} 处（补记账本）；"
            ~ "其余需重装对应包（raku-pm install <包> --force）" if $fixable;
     }
@@ -1002,7 +1001,7 @@ method doctor(--> Nil) {
     say "";
     say "〔3/7〕残留暂存（中断的安装遗留）";
     my $stage = self.target.add('stage');
-    my $stage-kids = ($stage.e ?? try { $stage.dir.elems } !! 0) // 0;
+    my $stage-kids := ($stage.e ?? try { $stage.dir.elems } !! 0) // 0;
     if $stage-kids > 0 {
         say "  ⚠ target/stage 存在且非空（{$stage-kids} 个条目）—— 多半是上次安装中断遗留";
         say "      正常安装结束后它会自动清空；残留说明某次安装没干净收尾。";
@@ -1021,7 +1020,7 @@ method doctor(--> Nil) {
         say "  ✓ 账本与 site 里的 CUR 完全一致";
     }
     else {
-        my $f = @consistency.grep({ .<fixable> }).elems;
+        my $f := @consistency.grep({ .<fixable> }).elems;
         say "  ✗ 发现 {@consistency.elems} 处不一致（其中 {$f} 处 --fix 可自动修）";
         for @consistency.head(5) -> %i {
             say "      · {%i<name>} {%i<version>}：{%i<detail>}";
@@ -1165,12 +1164,12 @@ method !walk-deps(RakuPM::Distribution $dist, Str $indent, %seen, @need --> Nil)
         # 约束值可能是非 Str（META6 里写成 null 之类）→ 一律 .Str，否则后面
         # 传给 !dep-satisfied / 拼进字符串时会类型检查失败。
         my $cons = $pair.value.Str;
-        my $last = $i == @deps.elems - 1;
+        my $last := $i == @deps.elems - 1;
         # 树形连接符走 UI：rich=Unicode 制表符（├─ / └─ / │），非 rich=ASCII（|- / `- / |）
         # —— 与表格同一套降级口径，管道/日志里不会出现制表符。
-        my $branch = ui-tree-branch($last);
-        my $child  = $indent ~ ui-tree-child($last);
-        my $cv     = ($cons.chars && $cons ne '*') ?? " {$cons}" !! '';
+        my $branch := ui-tree-branch($last);
+        my $child  := $indent ~ ui-tree-child($last);
+        my $cv     := ($cons.chars && $cons ne '*') ?? " {$cons}" !! '';
 
         # 已装（raku-pm 装的或 zef 装的都算）→ 叶子，不再往下展开
         if self!dep-satisfied($mod, $cons) {
@@ -1191,7 +1190,7 @@ method !walk-deps(RakuPM::Distribution $dist, Str $indent, %seen, @need --> Nil)
         }
 
         my $d     = %got<dist>;
-        my $label = "{$d.name} {$d.version}";
+        my $label := "{$d.name} {$d.version}";
         if %seen{$d.name} {
             say "{$indent}{$branch}{ui-dim($label)}{$cv}  {ui-dim('★（已在上方展开）')}";
             next;
@@ -1238,16 +1237,16 @@ method !walk-rdeps(Str $name, Str $indent, %seen --> Int) {
     return 0 unless @rd.elems;
     my Int $n = 0;
     for @rd.kv -> $i, %r {
-        my $last = $i == @rd.elems - 1;
-        my $branch = ui-tree-branch($last);
-        my $child  = $indent ~ ui-tree-child($last);
+        my $last := $i == @rd.elems - 1;
+        my $branch := ui-tree-branch($last);
+        my $child  := $indent ~ ui-tree-child($last);
         my Str $nm   = (%r<name>       // '').Str;
-        my Str $nv   = (%r<version>    // '').Str;
+        my Str $nv   := (%r<version>    // '').Str;
         my Str $mod  = (%r<module>     // '').Str;
         my Str $cons = (%r<constraint> // '*').Str;
-        my Str $label = "{$nm} {$nv}";
+        my Str $label := "{$nm} {$nv}";
         # 「经由哪个模块依赖」：模块名青色，非 * 的约束用暗色附在后面。
-        my Str $via = $mod.chars
+        my Str $via := $mod.chars
             ?? ('  ' ~ ui-dim('经 ') ~ ui-cyan($mod)
                 ~ ($cons ne '*' ?? ui-dim(" {$cons}") !! ''))
             !! '';
@@ -1294,7 +1293,7 @@ method show-why(@specs is copy, :%pins --> Nil) {
     }
 
     # 逐个模块打印诊断细节（冲突模块已在上面单独展开，这里跳过避免重复）
-    my $conflict-mod = %diag<conflict><module> // '';
+    my $conflict-mod := %diag<conflict><module> // '';
     for %diag<modules>.keys.sort -> $m {
         next if $m eq $conflict-mod;
         self!format-why-module($m, %diag<modules>{$m});
@@ -1311,7 +1310,7 @@ method !format-why-detail(Str $m, %mod --> Nil) {
     if @cands.elems {
         say "  候选版本（共 {@cands.elems} 个，* = 选中）：";
         for @cands -> %c {
-            my $mark = (%ch<version> // '') eq %c<version> ?? ' *' !! '  ';
+            my $mark := (%ch<version> // '') eq %c<version> ?? ' *' !! '  ';
             my $repo = %c<repo> || '?';
             say "    {$mark} {%c<version>}   {%c<name>} @ {$repo}";
             say "         └ {%c<reason>}";
@@ -1325,8 +1324,8 @@ method !format-why-detail(Str $m, %mod --> Nil) {
     if @w.elems {
         say "  谁要求了它：";
         for @w -> %r {
-            my $req = %r<requester> || '<top-level>';
-            my $ver = %r<version>.chars ?? " {%r<version>}" !! ' *';
+            my $req := %r<requester> || '<top-level>';
+            my $ver := %r<version>.chars ?? " {%r<version>}" !! ' *';
             say "    {$req} → {$m}{$ver}";
         }
     }
@@ -1361,7 +1360,7 @@ method !format-conflict(%c, %mod --> Nil) {
     say "  最后选定的版本是 {%ex<version>}（由 {%ex<name>} 提供）";
     say "  冲突的版本要求：";
     for %c<requesters>.list -> %r {
-        my $req = %r<requester> || '<top-level>';
+        my $req := %r<requester> || '<top-level>';
         say "    {$req} → {$m} {%r<version>}";
     }
     say "";
@@ -1394,7 +1393,7 @@ method module-version(Str $name, Str :$constraint = '' --> Nil) {
                 && !RakuPM::Version.from-string($v).satisfies($constraint);
             # raku-pm site 里已列过的版本不再重复（RAKULIB 设了时自己的 site 也在链上）
             next if $v (elem) @own;
-            my $prefix = try { $repo.prefix.absolute } // '';
+            my $prefix := try { $repo.prefix.absolute } // '';
             @chain.push(%( version => $v, source => $prefix ));
         }
     }
@@ -1414,11 +1413,11 @@ method module-version(Str $name, Str :$constraint = '' --> Nil) {
     say "{$name} 的已安装版本：";
     my $active = @own.elems ?? self.installer.installed-version($name) !! @chain[0]<version>;
     for @own -> $v {
-        my $mark = ($v eq $active) ?? '   ← 激活（raku-pm site）' !! '';
+        my $mark := ($v eq $active) ?? '   ← 激活（raku-pm site）' !! '';
         say "  {$v}{$mark}";
     }
     for @chain -> $r {
-        my $mark = (!@own.elems && $r<version> eq $active)
+        my $mark := (!@own.elems && $r<version> eq $active)
             ?? '   ← 激活（仓库链第一个命中）' !! '';
         say "  {$r<version>}   （{$r<source>}）{$mark}";
     }
@@ -1580,10 +1579,10 @@ method locate(Str $module = '' --> Nil) {
     for @inst.kv -> $i, $r {
         my $cu = try { $r.resolve(CompUnit::DependencySpecification.new(:short-name($module))) };
         next unless $cu.defined;
-        my $meta = (try { $cu.distribution.meta }) // %();
+        my $meta := (try { $cu.distribution.meta }) // %();
         my $name = ($meta<name> // '?').Str;
-        my $ver  = ($meta<version> // $meta<ver> // '?').Str;
-        my $prefix = try { $r.prefix.absolute } // '';
+        my $ver  := ($meta<version> // $meta<ver> // '?').Str;
+        my $prefix := try { $r.prefix.absolute } // '';
         @hits.push: %(:idx($i), :repo($r.Str), :dist($name), :ver($ver), :prefix($prefix));
     }
     unless @hits.elems {
@@ -1593,7 +1592,7 @@ method locate(Str $module = '' --> Nil) {
     }
     say "模块 `{$module}` 实际加载：";
     my %top = @hits[0];
-    my $rel = 'lib/' ~ $module.subst('::', '/', :g);
+    my $rel := 'lib/' ~ $module.subst('::', '/', :g);
     my $file = '';
     # 扩展名口径统一走 Distribution（0.87.1 收敛成唯一一份）：.rakumod / .pm6 / .pm。
     # 这里漏了 .pm 的话，`raku-pm which` 会对一个确实装好的模块报一个空的「文件：」

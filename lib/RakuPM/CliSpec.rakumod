@@ -222,7 +222,7 @@ sub completion-script(Str $shell --> Str) is export {
     # 补全清单同时列出规范命令名与简写别名（别名表是唯一事实来源）
     my @cmds = (|%CMD_FLAGS.keys, |%CMD_ALIASES.keys).unique.sort;
     my &flag-str = -> $c {
-        my $real = %CMD_ALIASES{$c} // $c;
+        my $real := %CMD_ALIASES{$c} // $c;
         my @f = (|@COMMON, |(%CMD_FLAGS{$real} // ()).list).unique;
         @f ?? (@f.map({ "--$_" }).join(' ')) !! ''
     };
@@ -242,7 +242,7 @@ sub completion-script(Str $shell --> Str) is export {
             return @lines.join("\n") ~ "\n";
         }
         when 'pwsh' | 'powershell' {
-            my $cmds-str = @cmds.map({ "'$_'" }).join(', ');
+            my $cmds-str := @cmds.map({ "'$_'" }).join(', ');
             my @switch;
             # 每条命令的补全行模板（q:to 不插值：PowerShell 的 $ / { } / [ ] 全字面）
             my $cmd-tmpl = q:to/CMD/;
@@ -251,7 +251,7 @@ CMD
             for @cmds -> $c {
                 my $f = flag-str($c);
                 next unless $f.chars;
-                my $fq-str = $f.words.map({ "'$_'" }).join(', ');
+                my $fq-str := $f.words.map({ "'$_'" }).join(', ');
                 @switch.push: $cmd-tmpl.subst('__C__', $c).subst('__F__', $fq-str);
             }
             # q:to 不插值：PowerShell 脚本里的 $ / { } 全是字面量，避免被 Raku 当插值块

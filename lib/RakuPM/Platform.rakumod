@@ -185,18 +185,18 @@ sub native-path(Str $p --> IO::Path) is export {
     return IO::Path.new($p) unless is-windows;
 
     # 用 \x5C = 反斜杠，\x2F = 正斜杠（避免 Raku 把 / 当 regex 分界符）
-    my $BS = "\x5C";
-    my $SL = "\x2F";
+    my $BS := "\x5C";
+    my $SL := "\x2F";
 
     # MSYS / Git Bash 风格：/c/Users/foo
     if $p ~~ m{^ '/' (<[a..z]>) '/'} {
-        my $drive = $0.uc;
-        my $rest  = $p.substr(3).comb.map({ $_ eq $SL ?? $BS !! $_ }).join('');
+        my $drive := $0.uc;
+        my $rest  := $p.substr(3).comb.map({ $_ eq $SL ?? $BS !! $_ }).join('');
         return IO::Path.new: $drive ~ ':' ~ $BS ~ $rest;
     }
     # 已经是 Windows 路径：c:\foo 或 C:\foo（也容忍正斜杠）
     if $p ~~ m{^ (<[a..z A..Z]>) ':' <[\\ \x2F]>} {
-        my $clean = $p.substr(2).comb.map({ $_ eq $SL ?? $BS !! $_ }).join('');
+        my $clean := $p.substr(2).comb.map({ $_ eq $SL ?? $BS !! $_ }).join('');
         return IO::Path.new: $0.uc ~ ':' ~ $clean;
     }
     # 纯相对路径：交给 IO 抽象层

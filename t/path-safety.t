@@ -1,7 +1,6 @@
 use Test;
 use lib $*PROGRAM.parent.parent.add('lib').Str;
 use RakuPM::Fs;
-use RakuPM::Distribution;
 use RakuPM::Client;
 use RakuPM::Repository::Local;
 use RakuPM::Store;
@@ -33,7 +32,7 @@ LEAVE { rm-tree($root) if $root.defined && $root.e }
 mkdir-p($root);
 
 # 空本地仓库：让 Client 不去读 repositories.json / 生态索引（测试必须离线）
-my $empty-repo = $root.add('empty-repo');
+my $empty-repo := $root.add('empty-repo');
 mkdir-p($empty-repo);
 
 sub client(IO::Path $target) {
@@ -132,7 +131,7 @@ sub quiet(&code) {
         ('   ', '为空', '纯空白');
     for @bad -> ($in, $kw, $why) {
         my $err = '';
-        my $got = do { my $r = try { path-component($in); CATCH { default { $err = .Str } } }; $r };
+        my $got = do { my $r := try { path-component($in); CATCH { default { $err = .Str } } }; $r };
         ok !$got.defined, "拒绝「{$in.gist}」（$why）";
         ok $err.contains($kw), "  错误信息点名原因（含「{$kw}」）：{$err.lines[0]}";
     }
@@ -167,7 +166,7 @@ sub quiet(&code) {
     my %out;
     my @collide;
     for @in -> $i {
-        my $o = path-component($i);
+        my $o := path-component($i);
         if %out{$o}:exists { @collide.push("{$i} 与 {%out{$o}} 都 → {$o}") }
         else { %out{$o} = $i }
     }
@@ -181,23 +180,23 @@ sub quiet(&code) {
 {
     my $base = $root.add('contain');
     mkdir-p($base);
-    my $child = $base.add('a/b');
+    my $child := $base.add('a/b');
     mkdir-p($child);
 
-    my $ok = (try { assert-under($child, $base); True }) // False;
+    my $ok := (try { assert-under($child, $base); True }) // False;
     ok $ok, 'assert-under：子路径在根内 → 通过';
 
-    my $self = (try { assert-under($base, $base); True }) // False;
+    my $self := (try { assert-under($base, $base); True }) // False;
     ok $self, 'assert-under：等于根本身 → 通过';
 
-    my $out = (try { assert-under($base.parent.add('elsewhere'), $base); True }) // False;
+    my $out := (try { assert-under($base.parent.add('elsewhere'), $base); True }) // False;
     nok $out, 'assert-under：根之外的路径 → die';
 
     # ★ 经典陷阱：同前缀的兄弟目录 /a/bc 会被朴素的 starts-with 误判为"在 /a/b 内"。
     #   所以断言必须比对「root + 分隔符」而不是裸前缀。
-    my $sib = $root.add('contain-elsewhere');
+    my $sib := $root.add('contain-elsewhere');
     mkdir-p($sib);
-    my $sib-ok = (try { assert-under($sib, $base); True }) // False;
+    my $sib-ok := (try { assert-under($sib, $base); True }) // False;
     nok $sib-ok, 'assert-under：同前缀兄弟目录（contain-elsewhere vs contain）→ die（不能只比裸前缀）';
 }
 
@@ -218,10 +217,10 @@ sub snapshot(IO::Path $d --> List) {
     my $case = $work.add('ctl');
     my $tgt  = $case.add('tgt');
     mkdir-p($tgt);
-    my $dist   = make-dist($case, 'src', 'Legit::Mod', '1.0.0');
+    my $dist   := make-dist($case, 'src', 'Legit::Mod', '1.0.0');
     my $before = snapshot($case);        # 快照必须在造好 src 之后、安装之前
 
-    my $ok = (try { quiet({ client($tgt).install-from-dir($dist, :no-build, :no-test) }); True }) // False;
+    my $ok := (try { quiet({ client($tgt).install-from-dir($dist, :no-build, :no-test) }); True }) // False;
     ok $ok, '正控：合法 name/version（Legit::Mod 1.0.0）安装成功';
     ok $tgt.add('store/Legit-Mod/1.0.0/lib/Legit/Mod.rakumod').e,
        '正控：内容确实落进了 <target>/store/<name>/<version>（证明安装链走到了拼路径那一步）';
@@ -239,7 +238,7 @@ sub snapshot(IO::Path $d --> List) {
     my $case = $work.add('winstar');
     my $tgt  = $case.add('tgt');
     mkdir-p($tgt);
-    my $dist = make-dist($case, 'src', 'WinStar', '*');
+    my $dist := make-dist($case, 'src', 'WinStar', '*');
 
     my ($died, $msg) = try-catch({
         quiet({ client($tgt).install-from-dir($dist, :no-build, :no-test) })
@@ -281,7 +280,7 @@ sub snapshot(IO::Path $d --> List) {
     for @cases -> ($tag, $name, $version, $why, &escape-of) {
         my $case = $work.add($tag);
         mkdir-p($case);
-        my $dist = make-dist($case, 'src', $name, $version);
+        my $dist := make-dist($case, 'src', $name, $version);
         my $tgt  = $case.add('tgt');
         mkdir-p($tgt);
         my $escape = escape-of($case, $tgt);
@@ -349,7 +348,7 @@ sub snapshot(IO::Path $d --> List) {
 # `subst('::','-')` 直接拼路径正是漏洞的根源（它只处理模块分隔符）。
 # 允许出现的唯一地方是净化器自己（Fs.rakumod）。
 {
-    my $lib = $*PROGRAM.parent.parent.add('lib');
+    my $lib := $*PROGRAM.parent.parent.add('lib');
     my @bad;
     for walk-files($lib).grep({ .extension.lc eq 'rakumod' }) -> $f {
         next if $f.basename eq 'Fs.rakumod';          # 净化器的实现本体

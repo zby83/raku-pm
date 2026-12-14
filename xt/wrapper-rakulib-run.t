@@ -57,23 +57,23 @@ $entry.spurt(
     q{say 'ARGS=' ~ @*ARGS.join('|');} ~ "\n");
 
 my &fwd = -> $p { $p.absolute.Str.subst('\\', '/', :g) };
-my $site = fwd($root.add('site'));
-my $body = bash-wrapper-body(fwd($root), fwd($store), $site,
+my $site := fwd($root.add('site'));
+my $body := bash-wrapper-body(fwd($root), fwd($store), $site,
                              $*EXECUTABLE.Str.subst('\\', '/', :g),
                              fwd($entry));
 my $sh = $root.add('wrapper.sh');
 $sh.spurt($body);
 
-my $bash-x = fwd($bash);
-my $sh-x   = fwd($sh);
+my $bash-x := fwd($bash);
+my $sh-x   := fwd($sh);
 
 # 用外层 bash -c 预置环境变量：不能走 run(:env) —— **Windows 上 :env 不生效**
 # （本项目踩过：写错的测试因为 :env 被忽略而假绿）。
 sub run-wrapper(Str $pre --> List) {
-    my $script = ($pre.chars ?? "{$pre}; " !! '') ~ "'{$bash-x}' '{$sh-x}'";
+    my $script := ($pre.chars ?? "{$pre}; " !! '') ~ "'{$bash-x}' '{$sh-x}'";
     my $p = run($bash.Str, '-c', $script, :out, :err);
     my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 
@@ -81,7 +81,7 @@ sub run-wrapper(Str $pre --> List) {
 {
     my $p = run($bash.Str, '-n', $sh-x, :out, :err);
     $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $err := $p.err.slurp(:close);
     is $p.exitcode, 0, 'bash -n 通过（生成的 wrapper 语法正确）' or diag $err;
 }
 

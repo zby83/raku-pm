@@ -46,7 +46,7 @@ my $inst = RakuPM::Installer.new(
 # ---------- 场景 2：幂等 ----------
 {
     my $d = $root.add('bin1');
-    my $before = $d.dir.map(*.basename).sort.List;
+    my $before := $d.dir.map(*.basename).sort.List;
     $inst.ensure-bin-entry('raku-pm', :dir($d), :os('win32'));
     is $d.dir.map(*.basename).sort.List, $before, '场景2：重复执行幂等（不产生新文件）';
 }

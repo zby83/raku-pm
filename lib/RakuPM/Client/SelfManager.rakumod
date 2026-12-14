@@ -46,7 +46,7 @@ method self-upgrade(Str :$current = '', Bool :$dry = False,
     # 器会把它误当成真实依赖、报「缺少 foo/... 」而放弃自装，造成「永远升不上去」
     # 的死循环（旧版 self-upgrade 跑旧版扫描器，旧版扫描器又卡在全新源码的样例上）。
     # 跳过检查对 raku-pm 自身始终安全；这里统一用 True（调用方如需强制检查可改）。
-    my $skip-native = True;
+    my $skip-native := True;
 
     # ① --from-dir：直接用【本地源码目录】升级（不 clone、不联网）。
     #    这是【两阶段自举】第二阶段的入口：外层（旧版）把源码取到本地后，
@@ -90,7 +90,7 @@ method upgrade-needed(Str $name, Str $remote-ver, Str $remote-sha,
         return True;
     }
 
-    my $cmp = RakuPM::Version.from-string($remote-ver).cmp(
+    my $cmp := RakuPM::Version.from-string($remote-ver).cmp(
                   RakuPM::Version.from-string($local-ver));
 
     if $cmp == Less {
@@ -152,7 +152,7 @@ my @SOURCE-ROOTS = 'lib', 'bin', 'resources';
 method !content-diff(IO::Path $remote, IO::Path $local --> List) {
     my %r = self!content-map($remote, :roots(@SOURCE-ROOTS));
     my %l = self!content-map($local, :roots(@SOURCE-ROOTS));
-    my $n = %r.elems;
+    my $n := %r.elems;
     return (False, $n) unless $n == %l.elems;
     for %r.kv -> $rel, $sum {
         return (False, $n) unless %l{$rel}:exists && %l{$rel} eq $sum;
@@ -211,13 +211,13 @@ method !upgrade-from-remote(Str $url, Bool :$dry = False, Bool :$force = False,
     my $cache = self!ensure-git-clone($url);
     my $remote-meta = $cache.add('META6.json');
     die "git 仓库 {$url} 缺少 META6.json（不是 Raku 发行版？）" unless $remote-meta.e;
-    my $remote-ver  = RakuPM::Distribution.from-meta6-file($remote-meta).version;
-    my $remote-sha  = self!git-short-sha($cache);
+    my $remote-ver  := RakuPM::Distribution.from-meta6-file($remote-meta).version;
+    my $remote-sha  := self!git-short-sha($cache);
 
     # 升级检查：已是最新（版本一致且提交号一致，或无提交号记录时远端与已装
     # 源码逐文件比对一致）就跳过 —— upgrade-needed 内部已打印跳过原因。
     # :remote-source 把 clone 目录递过去供内容比对用（老安装没有提交号记录）。
-    my $need = self.upgrade-needed('RakuPM', $remote-ver, $remote-sha,
+    my $need := self.upgrade-needed('RakuPM', $remote-ver, $remote-sha,
                                    :$force, :remote-source($cache));
     return if !$need;
 
@@ -266,7 +266,7 @@ method !bootstrap-into(IO::Path $cache, Bool :$dry = False, Bool :$force = False
     # 外层输出压到子进程输出【之后】，看起来像「都装完了才说要做自举」，非常反直觉。
     $*OUT.flush;
     # 不捕获 stdout/stderr：让新版子进程的输出直接透到用户终端（实时可读）。
-    my $code = run(|@cmd).exitcode;
+    my $code := run(|@cmd).exitcode;
     if $code == 0 {
         say "";
         say "✓ raku-pm 已由【新版代码】完成升级。";
@@ -345,7 +345,7 @@ method !ps1-pathhelp-needed(--> Bool) {
     return False if $cur.contains('.PS1');
 
     try {
-        my $key = 'HKCU\Environment';   # Raku 字面量里 \E 是反斜杠转义符；用单引号避免
+        my $key := 'HKCU\Environment';   # Raku 字面量里 \E 是反斜杠转义符；用单引号避免
         my $val = run('reg', 'query', $key, '/v', 'PATHEXT', :out, :err);
         return False if $val.exitcode != 0;
         my $s = $val.out.slurp(:close).uc;

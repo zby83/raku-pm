@@ -86,7 +86,7 @@ sub run-bin(*@args, :$cwd = $*CWD) {
     my $stderr = '';
     $p.stdout.tap: { $stdout ~= $_ };
     $p.stderr.tap: { $stderr ~= $_ };
-    my $rc = await $p.start(:cwd($cwd));
+    my $rc := await $p.start(:cwd($cwd));
     ($rc, $stdout, $stderr)
 }
 

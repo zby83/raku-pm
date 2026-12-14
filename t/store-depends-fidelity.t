@@ -52,7 +52,7 @@ my $store = RakuPM::Store.new(:root($tmp.add('store')));
 {
     my $src = make-src('DepRuntime',
         :depends({ runtime => { requires => ['String::Utils:ver<0.0.35+>:auth<zef:lizmat>'] } }));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     $store.put($dist, $src);
 
     my %m6 = from-json($store.path-for('DepRuntime', '1.0').add('META6.json').slurp);
@@ -71,7 +71,7 @@ my $store = RakuPM::Store.new(:root($tmp.add('store')));
 {
     my $src = make-src('DepArray',
         :depends(['Foo::Bar:ver<1.2.3+>:auth<zef:x>', 'Baz:ver<0.1+>']));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     $store.put($dist, $src);
 
     my %m6 = from-json($store.path-for('DepArray', '1.0').add('META6.json').slurp);
@@ -85,7 +85,7 @@ my $store = RakuPM::Store.new(:root($tmp.add('store')));
 {
     my $src = make-src('DepBare',
         :depends({ runtime => { requires => ['String::Utils:ver<0.0.35+>:auth<zef:lizmat>'] } }));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     $store.put($dist, $src);
     my %m6 = from-json($store.path-for('DepBare', '1.0').add('META6.json').slurp);
     my $flat = %m6<depends>.raku;
@@ -97,7 +97,7 @@ my $store = RakuPM::Store.new(:root($tmp.add('store')));
 {
     my $src = make-src('DepBuild',
         :build-depends(['Distribution::Builder::MakeFromJSON:ver<0.1+>:auth<zef:lizmat>']));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     $store.put($dist, $src);
 
     my %m6 = from-json($store.path-for('DepBuild', '1.0').add('META6.json').slurp);
@@ -115,7 +115,7 @@ my $store = RakuPM::Store.new(:root($tmp.add('store')));
 {
     my $src = make-src('DepTest',
         :test-depends(['Test::META:ver<0.0.8+>:auth<zef:lizmat>']));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     $store.put($dist, $src);
 
     my %m6 = from-json($store.path-for('DepTest', '1.0').add('META6.json').slurp);
@@ -137,7 +137,7 @@ my $store = RakuPM::Store.new(:root($tmp.add('store')));
                    test    => { requires => ['Tester:ver<3.0+>:auth<zef:c>'] } }),
         :build-depends(['Maker:ver<2.0+>:auth<zef:b>']),
         :test-depends(['Tester:ver<3.0+>:auth<zef:c>']));
-    my $dist = RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
+    my $dist := RakuPM::Distribution.from-meta6-file($src.add('META6.json'));
     $store.put($dist, $src);
 
     my %m6 = from-json($store.path-for('DepAll', '1.0').add('META6.json').slurp);

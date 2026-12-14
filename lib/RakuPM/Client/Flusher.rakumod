@@ -35,7 +35,7 @@ my @KNOWN-ENTRIES = < store site git-cache cache log generations stage bin
                        installed.json raku-pm.lock >.List;
 
 # raku-pm 自写 wrapper 的**结构**标记（见 !is-our-wrapper）。
-my $WRAPPER-MARKER = 'RAKUPM_RAKU';
+my $WRAPPER-MARKER := 'RAKUPM_RAKU';
 
 # 自装入口的三个文件名（与 ShellTemplates 生成的三份一致）。
 my @WRAPPER-NAMES = < raku-pm raku-pm.bat raku-pm.ps1 >.List;
@@ -53,7 +53,7 @@ my sub fmt-size(Int $n --> Str) {
 # :$yes   真删（默认 False = 只试算）
 # :$entry-dir  自装入口所在目录（可注入，测试用；生产不传 = 全局 site/bin）
 method flush(Bool :$yes = False, IO::Path :$entry-dir? --> Nil) {
-    my $dry = !$yes;
+    my $dry := !$yes;
     # 注意别写 `my $target = self.target.absolute` —— 本版 Rakudo 上
     # IO::Path.absolute 返回的是 **Str**（见 CODEBUDDY），按 IO::Path 用会一路报类型不符。
     # 这里保持 IO::Path，需要字符串时才 .absolute。
@@ -81,7 +81,7 @@ method flush(Bool :$yes = False, IO::Path :$entry-dir? --> Nil) {
             next;
         }
         $present++;
-        my $size = $e.d ?? dir-size($e) !! ($e.f ?? $e.s !! 0);
+        my $size := $e.d ?? dir-size($e) !! ($e.f ?? $e.s !! 0);
         $total += $size;
         say "    · {$e.basename}{$e.d ?? '/' !! ''}   {fmt-size($size)}";
         unless $dry {
@@ -169,15 +169,15 @@ method flush(Bool :$yes = False, IO::Path :$entry-dir? --> Nil) {
 # 比较一律走 RakuPM::Prefix.canonical（统一分隔符、折尾斜杠、Windows 上折大小写）——
 # 自己写字符串比较很容易漏掉 `C:\Users\x\.raku-pm` 与 `c:/users/x/.raku-pm` 是同一个目录。
 method !assert-flushable(IO::Path $target --> Nil) {
-    my $has-marker = ('store', 'site', 'installed.json').first({ $target.add($_).e }).defined;
+    my $has-marker := ('store', 'site', 'installed.json').first({ $target.add($_).e }).defined;
     unless $has-marker {
         die "拒绝执行：{$target} 看起来不是 raku-pm 前缀"
           ~ "（store/ 、site/ 、installed.json 都不存在）。\n"
           ~ "  确认 --target / RAKUPM_TARGET 指对了再试 —— 这个命令会清空整个前缀。\n"
           ~ "  （如果刚刚 flush 过，这就是正常的：前缀里已经没有 raku-pm 的东西了。）";
     }
-    my $c    = canonical($target.Str);
-    my $home = canonical($*HOME.Str);
+    my $c    := canonical($target.Str);
+    my $home := canonical($*HOME.Str);
     if $c eq $home {
         die "拒绝执行：前缀指向了家目录本身（{$target}）。\n"
           ~ "  raku-pm 的前缀应当是家目录下的一个子目录（默认 ~/.raku-pm）。";
@@ -196,7 +196,7 @@ method !assert-flushable(IO::Path $target --> Nil) {
 # 读之前先看体积：万一有人把 `raku-pm` 换成了一个巨大的二进制，别去 slurp 它。
 method !is-our-wrapper(IO::Path $f --> Bool) {
     return False unless $f.f;
-    my $size = try { $f.s } // 0;
+    my $size := try { $f.s } // 0;
     return False if $size > 65536;
     my $text = try { $f.slurp } // '';
     $text.contains($WRAPPER-MARKER);

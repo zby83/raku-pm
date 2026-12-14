@@ -50,7 +50,7 @@ method current(--> Str) {
 # 所有世代（按 id 升序），每条含 id / current / created-at / label / installed
 method list(--> List) {
     return () unless $!dir.d;
-    my $cur = self.current;
+    my $cur := self.current;
     $!dir.dir.grep(*.d).map(*.basename).grep(/^ \d+ $/).sort.map(-> $id {
         my $mf = $!dir.add($id).add('meta.json');
         my %m  = $mf.e ?? ((try from-json($mf.slurp)) // {}) !! {};
@@ -103,7 +103,7 @@ method prune(Int $keep = 10 --> Nil) {
 # $before 是事务【开始前】的账本 JSON 文本（调用方负责读，没有账本时传 '[]'）。
 method begin(Str :$label = 'install', Str :$before = '[]' --> Hash) {
     mkdir-p($!dir);
-    my $id = self.next-id;
+    my $id := self.next-id;
     my %tx = (
         id      => $id,
         dir     => $!dir.add($id),

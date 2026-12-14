@@ -15,7 +15,7 @@ for @*ARGS -> $a {
     elsif $a eq '--verbose'         { $verbose = True }
 }
 
-my $root = $*PROGRAM.absolute.IO.parent.parent;
+my $root := $*PROGRAM.absolute.IO.parent.parent;
 my @findings = check-named-args($root, :@dirs);
 
 if @findings.elems == 0 {
@@ -35,7 +35,7 @@ my @names = %by-name.keys.sort({ %by-name{$^b}.elems <=> %by-name{$^a}.elems });
 for @names -> $nm {
     my @g = %by-name{$nm}.List;
     say "  :{$nm}  ×{@g.elems}";
-    my $show = $verbose ?? @g.elems !! (@g.elems min 2);
+    my $show := $verbose ?? @g.elems !! (@g.elems min 2);
     for @g.head($show) -> $x {
         say "      {$x<file>}:{$x<line>}   {$x<snippet>}";
     }

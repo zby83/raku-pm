@@ -17,7 +17,7 @@ use RakuPM::NativeLib;
 #
 # 本文件必须保持安静（t/ 是 zef install 会跑的那批）——只用 is/ok，不喷生产级警告。
 
-my $real-os = os-key();          # 本机真实平台，最后用来验收「遮蔽没有泄漏」
+my $real-os := os-key();          # 本机真实平台，最后用来验收「遮蔽没有泄漏」
 my @OS = <win32 darwin linux>;
 
 # 各平台的期望值。三列都写全，是为了让「加一个平台维度」时非改不可。
@@ -136,7 +136,7 @@ for @OS -> $os {
 #   ② 下面真起一个长睡子进程、真的杀掉它 → 当前平台那条分支是**真跑过**的。
 {
     # ① 误传 Promise 必须【立刻】抛错，而不是被 try 静默吞掉
-    my $prom = start { 1 };
+    my $prom := start { 1 };
     dies-ok { kill-tree($prom, 999999) },
         '误传 Promise（没有 .kill）立刻抛错，不会被静默吞掉';
     await $prom;
@@ -171,11 +171,11 @@ for @OS -> $os {
     # ③ 真杀一次：起一个睡 3600 秒的子进程，看 kill-tree 能否让它立刻结束。
     # 用当前平台（不遮蔽）—— 这样验的就是本机实际会走的那条分支。
     my $proc = Proc::Async.new($*EXECUTABLE.Str, '-e', 'sleep 3600');
-    my $started = $proc.start;
+    my $started := $proc.start;
     my $pid = await $proc.pid;
     ok $pid.defined, '拿到子进程 PID（kill-tree 的 Windows 分支要用）';
 
-    my $t0 = now;
+    my $t0 := now;
     kill-tree($proc, $pid);
     my $exited = await Promise.anyof($started, Promise.in(20));
     my $elapsed = now - $t0;
@@ -222,8 +222,8 @@ is os-key(), $real-os, '全部遮蔽块结束后，os-key() 回到本机真实�
         ok @s.elems > 1, 'Windows：exec-suffixes 给出多个候选';
         nok @s.first({ $_ eq '' }).defined,
             'Windows：候选里【不含】无扩展名（cmd 不会执行这种文件）';
-        my $i-exe = @s.first({ $_ eq '.exe' }, :k) // -1;
-        my $i-bat = @s.first({ $_ eq '.bat' }, :k) // -1;
+        my $i-exe := @s.first({ $_ eq '.exe' }, :k) // -1;
+        my $i-bat := @s.first({ $_ eq '.bat' }, :k) // -1;
         ok $i-exe >= 0 && $i-bat >= 0 && $i-exe < $i-bat,
            'Windows：.exe 优先于 .bat（按 PATHEXT）';
     }

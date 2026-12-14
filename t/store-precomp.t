@@ -42,7 +42,7 @@ $src.add('META6.json').spurt(q:to/META/);
     META
 
 my $store = RakuPM::Store.new(:root($base.add('store')));
-my $dist  = RakuPM::Distribution.new(
+my $dist  := RakuPM::Distribution.new(
                 :name('Foo'), :version('1.0.0'), :auth('t:me'),
                 :provides(['Foo']));
 

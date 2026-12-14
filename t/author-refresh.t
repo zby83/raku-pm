@@ -27,7 +27,7 @@ sub mk(IO::Path $p, Str $c = '') { $p.parent.mkdir; $p.spurt($c) }
 # 跑 CLI 并同时取回 stdout / stderr（两条都要读，见文件头注释）
 sub cli(*@args) {
     my $p = run('raku', $bin.absolute.Str, |@args, :out, :err);
-    my $o = $p.out ?? $p.out.slurp(:close) !! '';
+    my $o := $p.out ?? $p.out.slurp(:close) !! '';
     my $e = $p.err ?? $p.err.slurp(:close) !! '';
     ($p.exitcode, $o, $e)
 }
@@ -97,7 +97,7 @@ sub line-once(Str $out, Str $prefix --> Bool) {
 
 # ---------- 3) 无改动：不重写文件 ----------
 {
-    my $before = $dist.add('META6.json').slurp;
+    my $before := $dist.add('META6.json').slurp;
     my ($rc, $out, $err) = cli('refresh', $dist.absolute.Str);
     is $rc, 0, 'refresh（无改动）退出码 0';
     ok $out.contains('未改动文件'), '无改动时明确提示「未改动文件」';
@@ -107,7 +107,7 @@ sub line-once(Str $out, Str $prefix --> Bool) {
 # ---------- 4) --dry：只预览，不写文件 ----------
 {
     mk($dist.add('lib/Demo/New.rakumod'), "unit module Demo::New;\n");
-    my $before = $dist.add('META6.json').slurp;
+    my $before := $dist.add('META6.json').slurp;
     my ($rc, $out, $err) = cli('refresh', $dist.absolute.Str, '--dry');
     is $rc, 0, 'refresh --dry 退出码 0';
     ok $out.contains('仅预览'), '--dry 明确提示未写入';

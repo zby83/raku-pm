@@ -44,10 +44,10 @@ $led.modify('Bar', -> %e { %e<version> = '0.1'; });
 is $led.entries.elems, 2, '第二个包被追加';
 
 # ---- modify-existing：只改已存在条目 ----
-my $created = $led.modify-existing('NoSuchPkg', -> %e { %e<version> = '9.9' });
+my $created := $led.modify-existing('NoSuchPkg', -> %e { %e<version> = '9.9' });
 nok $created, 'modify-existing 对不存在的条目返回 False';
 is $led.entries.elems, 2, 'modify-existing 不会凭空造出条目';
-my $touched = $led.modify-existing('Foo', -> %e { %e<reason> = 'explicit' });
+my $touched := $led.modify-existing('Foo', -> %e { %e<reason> = 'explicit' });
 ok $touched, 'modify-existing 对已存在条目返回 True';
 is $led.entries.first({ $_<name> eq 'Foo' })<reason>, 'explicit',
    'modify-existing 的修改已落盘';

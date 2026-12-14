@@ -92,7 +92,7 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
            Bool :$quiet = False --> Bool) {
 
     my $bf = self.build-file($source);
-    my $bn = self.builder-name($dist);
+    my $bn := self.builder-name($dist);
     return True unless $bf.defined || $bn ne '';
     die "构建目标目录不存在：{$source}" unless $source.d;
 
@@ -106,8 +106,8 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
     my ($cmd, $label);
     if $bf.defined {
         # —— Legacy：require Build 文件，调 ::('Build').new.build(<dist 路径>)
-        my $esc     = self!quote($bf.absolute);
-        my $esc-src = self!quote($source.absolute);
+        my $esc     := self!quote($bf.absolute);
+        my $esc-src := self!quote($source.absolute);
         $cmd   = "require '$esc'; ::('Build').new.build('$esc-src')"
                ~ " ?? exit(0) !! exit(1);";
         $label = $bf.basename;
@@ -120,12 +120,12 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
         die "{$dist.name}：META6 声明了 builder '$bn' 但找不到 META6.json"
             unless $meta-file.e;
 
-        my $esc-src  = self!quote($source.absolute);
-        my $esc-meta = self!quote($meta-file.absolute);
+        my $esc-src  := self!quote($source.absolute);
+        my $esc-meta := self!quote($meta-file.absolute);
         # builder 名同样要转义，且别用 q|...| 做分隔符：
         # 它来自 META6.json 的 "builder" 字段，名字里含 | 就会提前闭合分隔符，
         # 后半截被当成代码拼进 -e（恶意包可注入）。统一走单引号 + !quote。
-        my $esc-bn = self!quote($bn);
+        my $esc-bn := self!quote($bn);
         $cmd = "exit((require ::('$esc-bn')).new("
                ~ ":meta(Distribution::Path.new('$esc-src'.IO,"
                ~ ":meta-file('$esc-meta'.IO)).meta.hash)"
@@ -153,7 +153,7 @@ method run(RakuPM::Distribution $dist, IO::Path $source,
         $err-text = $proc.err.slurp(:close);
         note "    ! $err-text".trim-trailing if $err-text.trim ne '';
     }
-    my $ok = $proc.exitcode == 0;
+    my $ok := $proc.exitcode == 0;
     # 失败时给一句人话提示：native 包最常见的失败原因是缺 -dev 系统包，
     # 但报错只有一行 "fatal error: libxml/tree.h: No such file or directory"，
     # 不看明白的人只会以为包坏了（用户的 LibXML 现场：缺 libxml2-dev）。
@@ -196,7 +196,7 @@ method !hint-missing-dev-deps(Str $output --> Nil) {
 #     Windows 路径必然含 \，所以这不是理论边界，是必现 bug。
 # 用 chr(39) / chr(92) 写字面量，避免源码里引号与反斜杠的嵌套地狱。
 method !quote(Str $p --> Str) {
-    my $bs = chr(92);   # \
-    my $q  = chr(39);   # '
+    my $bs := chr(92);   # \
+    my $q  := chr(39);   # '
     $p.trans([$bs, $q] => [$bs ~ $bs, $bs ~ $q])
 }

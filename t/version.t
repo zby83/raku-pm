@@ -17,7 +17,7 @@ nok RakuPM::Version.from-string("0.9.0").satisfies(">= 1.0.0"), '不满足 >=';
 ok RakuPM::Version.from-string("0.0.1").satisfies("*"), '通配符';
 
 # 版本挑选
-my $best = RakuPM::Version.new.pick-best(">= 1.0.0", <0.9.0 1.0.0 1.5.0 2.0.0>);
+my $best := RakuPM::Version.new.pick-best(">= 1.0.0", <0.9.0 1.0.0 1.5.0 2.0.0>);
 is $best, "2.0.0", 'pick-best 选最高满足版本';
 
 # --- 生态索引里的脏版本号（回归：曾把 "v0.2" 丢给 + 直接抛异常） ---

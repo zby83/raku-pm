@@ -51,7 +51,7 @@ make-dist($src-repo.add('Lib-A'), :name('Lib-A'), :version('1.0.0'),
 make-dist($src-repo.add('App-B'), :name('App-B'), :version('2.0.0'),
           :provides(['App::B']), :depends({ 'Lib::A' => '>= 1.0.0' }));
 
-my $target = $base.add('target');
+my $target := $base.add('target');
 # :repos 显式只挂源仓库 —— 这是「离线」的关键；不传就会挂上远程生态索引（见顶部说明）。
 my $client = RakuPM::Client.new(:repo-root($src-repo), :target($target),
                                 :repos([RakuPM::Repository::Local.new(:root($src-repo))]),

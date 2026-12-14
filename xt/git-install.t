@@ -24,7 +24,7 @@ class MemRepo does RakuPM::Repository {
                  .map(*<version>).unique.List
     }
     method fetch-distribution(Str $n, Str $v --> RakuPM::Distribution) {
-        my $row = self.rows.first({ .<name> eq $n && .<version> eq $v });
+        my $row := self.rows.first({ .<name> eq $n && .<version> eq $v });
         die "假仓库里找不到 $n $v" unless $row;
         RakuPM::Distribution.new:
             :name($row<name>),
@@ -95,7 +95,7 @@ my $c = client-with([MemRepo.new(:rows(@rows))]);
 # ===== Client.resolve-deps-of：git 包的依赖闭包 =====
 
 # 1) 递归到两层深（App → LibA/LibB → Deep/Helper）
-my $git1 = RakuPM::Distribution.new(
+my $git1 := RakuPM::Distribution.new(
     :name<MyGitApp>, :version<1.0>, :provides(['MyGitApp']),
     :depends({ 'App' => '*' }));
 is $c.resolve-deps-of($git1).map(*.name).sort.join(','),
@@ -115,7 +115,7 @@ is $c.resolve-deps-of($git1).map(*.name).sort.join(','),
 }
 
 # 3) 自己提供的模块不算外部依赖（有些包会把自己提供的模块也写进 depends）
-my $git2 = RakuPM::Distribution.new(
+my $git2 := RakuPM::Distribution.new(
     :name<HasHelper>, :version<1.0>, :provides(['HasHelper', 'Helper']),
     :depends({ 'Helper' => '*' }));
 is $c.resolve-deps-of($git2).elems, 0,
@@ -123,7 +123,7 @@ is $c.resolve-deps-of($git2).elems, 0,
 
 # 4) 目标包提供的模块，优先于依赖树里另一个提供同名模块的发行版。
 #    用户明确指定要装 git 上这一份，不该再装一份仓库里的 Helper。
-my $git3 = RakuPM::Distribution.new(
+my $git3 := RakuPM::Distribution.new(
     :name<GitHelper>, :version<1.0>, :provides(['GitHelper', 'Helper']),
     :depends({ 'App' => '*' }));
 my @deps3 = $c.resolve-deps-of($git3);
@@ -133,7 +133,7 @@ is @deps3.map(*.name).sort.join(','), 'App,Deep,LibA,LibB',
    '其余依赖照常解析';
 
 # 5) 装不上的依赖报「所有仓库」错误
-my $git4 = RakuPM::Distribution.new(
+my $git4 := RakuPM::Distribution.new(
     :name<NeedsGhost>, :version<1.0>, :provides(['NeedsGhost']),
     :depends({ 'Ghost::Module' => '*' }));
 {
@@ -145,12 +145,12 @@ my $git4 = RakuPM::Distribution.new(
 }
 
 # 6) 没有依赖的 git 包返回空闭包
-my $git5 = RakuPM::Distribution.new(
+my $git5 := RakuPM::Distribution.new(
     :name<Solo>, :version<1.0>, :provides(['Solo']), :depends({}));
 is $c.resolve-deps-of($git5).elems, 0, '无依赖的 git 包返回空闭包';
 
 # 7) 本地库依赖不参与 raku 依赖解析（:from<native> 已在 Distribution 层摘掉）
-my $git6 = RakuPM::Distribution.new(
+my $git6 := RakuPM::Distribution.new(
     :name<NeedsNative>, :version<1.0>, :provides(['NeedsNative']),
     :depends({ 'App' => '*' }), :native-libs(['sqlite3']));
 is $c.resolve-deps-of($git6).map(*.name).sort.join(','),

@@ -88,10 +88,10 @@ write-pkg($repo.add('BuildDepB'), 'BuildDepB',
         't/01.t'                => "use Test;\nflunk 'always fails';\ndone-testing;\n",
     )));
 
-my $repo-obj = RakuPM::Repository::Local.new(:root($repo));
+my $repo-obj := RakuPM::Repository::Local.new(:root($repo));
 
 # 目标包 TgtA：有 Build.pm（needs-build 为真）+ build-depends → BuildDepA
-my $tgtA = $tmp.add('TgtA');
+my $tgtA := $tmp.add('TgtA');
 write-pkg($tgtA, 'TgtA',
     %( provides => { 'TgtA' => 'lib/TgtA.rakumod' },
        depends  => { runtime => { requires => [] } },
@@ -102,7 +102,7 @@ write-pkg($tgtA, 'TgtA',
     )));
 
 # 目标包 TgtB：test-depends → BuildDepB
-my $tgtB = $tmp.add('TgtB');
+my $tgtB := $tmp.add('TgtB');
 write-pkg($tgtB, 'TgtB',
     %( provides => { 'TgtB' => 'lib/TgtB.rakumod' },
        depends  => { runtime => { requires => [] } },

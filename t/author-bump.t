@@ -64,7 +64,7 @@ sub changes-has(IO::Path $d, Str $h --> Bool) { $d.add('Changes').slurp.contains
 # --dry 不改文件，但返回目标版本
 {
     my $d = make-dist('dry');
-    my $r = RakuPM::Author.bump($d, :dry);
+    my $r := RakuPM::Author.bump($d, :dry);
     is ver-of($d), '0.1.0', 'dry：META6 未被改动';
     is $r<to>, '0.1.1', 'dry：返回目标版本 0.1.1';
 }

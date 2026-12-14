@@ -25,15 +25,15 @@ class FakeHTTP {
 #   my @rows = [ %( ... ) ]
 # Raku 的列表赋值会把内层 Hash 展平成它的若干 Pair，于是 @rows 里装的是
 # Pair 而非 Hash，Ecosystem 拿到的就不是「发行记录数组」了。
-my $fez    = %( name => 'fez', version => '43', provides => { Fez => 'lib/Fez.rakumod' }, depends => {} );
-my $multi1 = %( name => 'Multi', version => '1.0', provides => { Multi => 'lib/Multi.rakumod' }, depends => {} );
-my $multi2 = %( name => 'Multi', version => '2.0', provides => { Multi => 'lib/Multi.rakumod' }, depends => {} );
-my $plain  = %( name => 'Plain', version => '0.1', provides => ['PlainMod'], depends => {} );
+my $fez    := %( name => 'fez', version => '43', provides => { Fez => 'lib/Fez.rakumod' }, depends => {} );
+my $multi1 := %( name => 'Multi', version => '1.0', provides => { Multi => 'lib/Multi.rakumod' }, depends => {} );
+my $multi2 := %( name => 'Multi', version => '2.0', provides => { Multi => 'lib/Multi.rakumod' }, depends => {} );
+my $plain  := %( name => 'Plain', version => '0.1', provides => ['PlainMod'], depends => {} );
 my @rows = ( $fez, $multi1, $multi2, $plain );
 
 my $tmp = $*TMPDIR.add("rakupm-eco-mem-{+$*PID}");
 $tmp.mkdir;
-my $fake = FakeHTTP.new(:rows(@rows));
+my $fake := FakeHTTP.new(:rows(@rows));
 
 my $eco = RakuPM::Repository::Ecosystem.new(
     :index-url('https://test.example/meta.json'),

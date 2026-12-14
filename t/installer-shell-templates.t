@@ -11,7 +11,7 @@ use RakuPM::Installer::ShellTemplates;
 
 # 0.78.0 起 bash wrapper 的入口写死为【安装时已知的版本路径】；写死路径不在时才
 # 退回探测最新版本目录。给一个真实存在的入口路径，断言写死 + fallback 两段都在。
-my $entry = '/tgt/store/RakuPM/1.2.3/bin/raku-pm.raku';
+my $entry := '/tgt/store/RakuPM/1.2.3/bin/raku-pm.raku';
 my $bash = bash-wrapper-body('/tgt', '/tgt/store/RakuPM', '/tgt/site', '/opt/raku/bin/raku', $entry);
 
 ok $bash.starts-with('#!/usr/bin/env bash'), 'bash：以 shebang 开头（否则 exec 不了）';

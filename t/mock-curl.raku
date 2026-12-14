@@ -30,8 +30,8 @@ my $log-dir = do {
         $?FILE.IO.parent
     }
 };
-my $exc-f  = $log-dir.add('mock-curl-exc.txt').absolute.Str;
-my $args-f = $log-dir.add('mock-curl-args.txt').absolute.Str;
+my $exc-f  := $log-dir.add('mock-curl-exc.txt').absolute.Str;
+my $args-f := $log-dir.add('mock-curl-args.txt').absolute.Str;
 
 sub log-args() {
     my $fh = open($args-f, :a);
@@ -77,15 +77,15 @@ try {
     $cap ~= "FIELDS:\n";
     for @fields -> $f {
         if $f ~~ / ^ (.+?) '=@' (.+) $ / {
-            my $nm = ~$0;
+            my $nm := ~$0;
             my $pth = ~$1;
             # 本环境 Rakudo 的 IO::Path.basename 在 Windows 路径上返回整串，不可靠；
             # 手动取最后一段（最后一个 / 或 \ 之后的部分）。
-            my $fn = $pth ~~ / <[\\/]> (<-[\\/]>+) $ / ?? ~$0 !! $pth;
+            my $fn := $pth ~~ / <[\\/]> (<-[\\/]>+) $ / ?? ~$0 !! $pth;
             # 上传文件可能是二进制 sdist（真实 tar.gz）——按 :bin 读回再 latin-1 解码，
             # 避免默认 UTF-8 解码对二进制内容抛「Malformed UTF-8」（仅 A 的纯文本样本能过，
             # C 的真实 tar.gz 会炸）。latin-1 逐字节可逆，且对纯 ASCII 文本等价。
-            my $ct = do {
+            my $ct := do {
                 if $pth.IO.e {
                     my $b = $pth.IO.slurp(:bin);
                     try $b.decode('utf-8') // $b.decode('latin-1')
@@ -108,12 +108,12 @@ try {
         $cap ~= "  $_\n" for @json-body;
     }
 
-    my $capfile = %*ENV<RAKUPM_MOCK_CAPTURE> // ($log-dir.add('mock-cap.txt').absolute.Str);
+    my $capfile := %*ENV<RAKUPM_MOCK_CAPTURE> // ($log-dir.add('mock-cap.txt').absolute.Str);
     my $cfh = open($capfile, :a);
     $cfh.print("===CALL url=[$url]===\n" ~ $cap ~ "===END===\n");
     $cfh.close;
 
-    my $resp = ($url // '') ~~ / 'login' / ?? '{"key":"fakekey123"}' !! 'ok';
+    my $resp := ($url // '') ~~ / 'login' / ?? '{"key":"fakekey123"}' !! 'ok';
     if $body-out.defined && $body-out.chars {
         spurt $body-out, $resp;
     }

@@ -28,7 +28,7 @@ my @rows = (
     %( name => 'JSON::Fast', version => '0.19',
        auth => 'zef:x', description => 'fast json for raku' ),
 );
-my $idx = to-json(@rows);
+my $idx := to-json(@rows);
 
 my $tmp = $*SPEC.tmpdir.add('rakupm-search-test-' ~ $*PID);
 $tmp.mkdir;

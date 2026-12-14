@@ -37,7 +37,7 @@ sub capture-stdout(&body --> Str) {
     try { body() };
     $*OUT = $orig;
     $fh.flush; $fh.close;
-    my $t = $f.slurp;
+    my $t := $f.slurp;
     try $f.unlink;
     $t
 }
@@ -117,7 +117,7 @@ nok $out.contains('已更新 3 个'), '失败的包没被误算进「已更新�
         :repos([RakuPM::Repository::Local.new(:root($tmp.add('repo3').mkdir))]),
         :plan({ PkgZ => 'latest' }),
     );
-    my $o3 = capture-stdout({ $c3.upgrade-all });
+    my $o3 := capture-stdout({ $c3.upgrade-all });
     like $o3, /'已更新 0 个'/, '已是最新 → 已更新 0';
     like $o3, /'无需更新 1 个'/, '已是最新 → 无需更新 1';
 }

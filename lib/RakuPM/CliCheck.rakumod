@@ -30,13 +30,13 @@ sub check-rakulib-shadowing(:$chain = $*REPO.repo-chain --> Nil) is export {
         # 不响应 .installed 的仓库（FileSystem / NQP / Perl5 / …）一律跳过：
         # 它们要么不是安装型仓库，要么是开发期 lib，不算遮蔽来源。
         next unless $repo.defined && $repo.can('installed');
-        my $where = $repo.can('path') ?? $repo.path.Str !! $repo.Str;
+        my $where := $repo.can('path') ?? $repo.path.Str !! $repo.Str;
         for (try $repo.installed // []) -> $d {
             next unless $d.defined;
             # 先 // '' 再比较：meta 缺 name 时 `eq` 会对左操作数调 .Str 喷
             # "Use of Nil in string context"。用 // '' 兜住，语义不变、输出干净。
             next unless (($d.meta<name> // '') eq 'RakuPM');
-            my $v = ($d.meta<version> // $d.meta<ver> // 'unknown').Str;
+            my $v := ($d.meta<version> // $d.meta<ver> // 'unknown').Str;
             %repo-versions{$where}{$v} = True;
         }
     }

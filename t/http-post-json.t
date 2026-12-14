@@ -37,7 +37,7 @@ $fake.spurt: q:to/RAKU/;
     $*OUT.flush;
 RAKU
 
-my $fake-path = $fake.absolute.Str;
+my $fake-path := $fake.absolute.Str;
 %*ENV<RAKUPM_CURL>        = $fake-path;
 %*ENV<RAKUPM_FAKECURL_REC> = $rec-file.absolute.Str;
 %*ENV<RAKUPM_OFFLINE>     = '0';          # 不置离线标志 → assert-online 放行
@@ -60,7 +60,7 @@ ok @args.grep(* eq '-F').elems == 0,
 # 找到 -d 后的 JSON 体，解析并断言含 username/password
 my $d-idx = @args.first({ $_ eq '-d' }, :k);
 ok ?$d-idx.defined, '命令行含 -d（JSON 请求体）';
-my $json-body = @args[$d-idx + 1] // '';
+my $json-body := @args[$d-idx + 1] // '';
 my $parsed;
 try { $parsed = from-json($json-body) }
 ok $parsed.defined && ($parsed ~~ Associative),

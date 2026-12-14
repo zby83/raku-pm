@@ -28,10 +28,10 @@ ok $runner.slurp.lines.grep({ .trim eq '@fails.append(check-shipped-docs());' })
 
 my $p = run($*EXECUTABLE.Str, $runner.absolute.Str, '--docs-only',
             :out, :err, :cwd($root.Str));
-my $out = $p.out.slurp(:close);
-my $err = $p.err.slurp(:close);
+my $out := $p.out.slurp(:close);
+my $err := $p.err.slurp(:close);
 my $all = $out ~ $err;
-my $rc  = $p.exitcode;
+my $rc  := $p.exitcode;
 
 is $rc, 0, '文档纪律校验通过（退出码 0）';
 diag $all if $rc != 0;

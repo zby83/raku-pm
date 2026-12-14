@@ -24,6 +24,10 @@ use RakuPM::Fmt::Source;
 use RakuPM::Fmt::Rules;
 use RakuPM::SourceFiles;
 
+# fmt 的入参形状：单个路径（文件/目录）或路径列表。Raku 签名不支持联合类型
+# （实测 `Int|Str $x` / `(Int|Str) $x` 全部 Malformed parameter），用 subset 表达。
+subset FmtTarget of Mu where { $_ ~~ IO::Path || $_ ~~ Positional }
+
 # 一条规则对某个 Source 做出的编辑（Step 记录原始文本，供 --explain 类需求）。
 class Step {
     has RakuPM::Fmt::Source:D $.source is required;
@@ -60,8 +64,8 @@ has RakuPM::Fmt::Rule:D @.rules
 # ---------------------------------------------------------------------------
 method format(Str:D $text, Str:D :$name = '<input>' --> Result:D) {
     my $src = RakuPM::Fmt::Source.new(:$text, :$name);
-    my $meaning = $src.ast.DEPARSE;
-    my $fingerprint = self.fingerprint($src);
+    my $meaning := $src.ast.DEPARSE;
+    my $fingerprint := self.fingerprint($src);
     my @steps;
     # 规则集跑到不动点（上限 3 轮）：上下文相关守卫（aligned 列对齐保护）
     # 会让首轮漏改 —— 首轮的编辑移动了列号 → 守卫条件变化 → 后续轮才收敛
@@ -100,7 +104,7 @@ method format(Str:D $text, Str:D :$name = '<input>' --> Result:D) {
 method fingerprint(RakuPM::Fmt::Source:D $src --> Str:D) {
     my @out;
     my sub walk($n) {
-        my $class = $n.^name;
+        my $class := $n.^name;
         my $line = $class;
         given $class {
             when 'RakuAST::VarDeclaration::Simple' {
@@ -200,7 +204,7 @@ DRIVER
 # %(path, formatted, changed, error)。error 定义（保真失败/解析失败/子进程
 # 崩溃）→ ok=False，绝不静默吞（防假绿）。
 # ---------------------------------------------------------------------------
-method fmt($path, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
+method fmt(FmtTarget $path, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
     my @files;
     if $path ~~ Positional {
         @files = $path.map(*.absolute.IO).list;
@@ -213,7 +217,7 @@ method fmt($path, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
     $jobs = 8 unless $jobs > 0;          # 防御：batch(0) 会崩
     my @pre = $SOURCE-DIR.add('RakuPM/Fmt.rakumod').e
             ?? ('-I' ~ $SOURCE-DIR.Str) !! ();
-    my $exec = $*EXECUTABLE.Str;
+    my $exec := $*EXECUTABLE.Str;
 
     my @results;
     # 波次并行：一波 $jobs 个，await 完再起下一波（lint 同款）。
@@ -237,7 +241,7 @@ method fmt($path, Bool :$quiet = False, Int :$jobs = 8 --> Hash) {
             my $out = $j<out>.join;
             my $err = $j<err>.join;
             if $proc ~~ Proc && $proc.exitcode == 0 {
-                my $orig = $j<f>.slurp;
+                my $orig := $j<f>.slurp;
                 @results.push: %( path => $j<f>, formatted => $out,
                                   changed => $out ne $orig, error => Nil );
             }

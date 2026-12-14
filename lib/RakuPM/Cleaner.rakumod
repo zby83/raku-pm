@@ -64,7 +64,7 @@ my %KIND-LABEL =
 method plan(Bool :$all = False, Int :$older-than = 0, Str :$name = '' --> Hash) {
     my @items;
     # --older-than=N：只回收 N 天没动过的。0 = 不看时间。
-    my $cutoff = $older-than > 0
+    my $cutoff := $older-than > 0
         ?? (time - ($older-than * 86400))
         !! 0;
 
@@ -94,7 +94,7 @@ method plan(Bool :$all = False, Int :$older-than = 0, Str :$name = '' --> Hash) 
 
         next unless self!eligible($dir, $cutoff, $name, %e<name>);
         %doomed{$dir.absolute} = True;
-        my $reason = %keep{%e<name>}:exists
+        my $reason := %keep{%e<name>}:exists
             ?? '不是当前安装/锁定的版本'
             !! '该发行版已不在账本与锁文件里';
         @items.push(self!item('store', "{%e<name>} {%e<version>}", $dir, $reason));
@@ -142,7 +142,7 @@ method protected-versions(--> Hash) {
     if $own.chars {
         for $*REPO.repo-chain -> $repo {
             next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
-            my $prefix = (try { $repo.prefix.absolute }) // '';
+            my $prefix := (try { $repo.prefix.absolute }) // '';
             next unless $prefix && $prefix eq $own;
             for $repo.installed -> $d {
                 my $n = ($d.meta<name> // '').Str;
@@ -204,7 +204,7 @@ method run(Bool :$all = False, Int :$older-than = 0, Str :$name = '',
         next unless $p.e;
         # 一个删不掉不该中断整轮回收（Windows 上文件被占用很常见），
         # 记下来最后汇总。
-        my $ok = (try { self!remove($p); True }) // False;
+        my $ok := (try { self!remove($p); True }) // False;
         $ok ?? ($freed += %it<bytes>) !! @failed.push(%it);
     }
 
@@ -307,7 +307,7 @@ method !item(Str $kind, Str $label, IO::Path $path, Str $reason --> Hash) {
 method !eligible(IO::Path $p, $cutoff, Str $name, Str $entry-name = '' --> Bool) {
     return False if $name.chars && $entry-name ne $name;
     return True unless $cutoff;
-    my $m = mtime-of($p);
+    my $m := mtime-of($p);
     $m > 0 && $m < $cutoff
 }
 
@@ -325,7 +325,7 @@ sub mtime-of(IO::Path $p --> Num) {
     # 取不到，只能按序号写，见上面注释）
     my $t = (try { nqp::stat($p.Str, 7).Num }) // 0;
     return $t if $t > 1_000_000_000;          # 合理的时间戳（2001 年之后）
-    my $m = (try { $p.modified.Numeric }) // 0;
+    my $m := (try { $p.modified.Numeric }) // 0;
     return $m if $m > 1_000_000_000;
     0
 }
@@ -336,7 +336,7 @@ method !remove(IO::Path $p --> Nil) {
     my $t  = $!target.absolute.IO.resolve;
     my $pp = (try { $p.resolve }) // $p.absolute.IO;
     # 注意要带分隔符比：否则 /tmp/foo-bar 会被 /tmp/foo 误判成「在自己里面」
-    my $sep = $*SPEC.dir-sep;
+    my $sep := $*SPEC.dir-sep;
     die "拒绝删除 target 之外的路径：$p"
         unless $pp.Str eq $t.Str || $pp.Str.starts-with($t.Str ~ $sep);
     $pp.d ?? rm-tree($pp) !! $pp.unlink;

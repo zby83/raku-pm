@@ -156,8 +156,8 @@ sub path-component(Str $s, Str :$what = '路径分量' --> Str) is export {
 # 变成一条明确的错误，而不是一次静默的越界写入。
 sub assert-under(IO::Path $child, IO::Path $root, Str :$what = '路径' --> Nil) is export {
     my $c   = $child.absolute.Str;
-    my $r   = $root.absolute.Str;
-    my $sep = $*SPEC.dir-sep;
+    my $r   := $root.absolute.Str;
+    my $sep := $*SPEC.dir-sep;
     return if $c eq $r || $c.starts-with($r ~ $sep);
     die "$what 逃出根目录：{$c} 不在 {$r} 内";
 }
@@ -175,7 +175,7 @@ sub walk-files(IO::Path $path,
         return unless $dir.e && $dir.d;
         my @entries = $dir.dir;      # 急切收集
         for @entries -> $entry {
-            my $base = $entry.basename;
+            my $base := $entry.basename;
             if $entry.d {
                 next if $base (elem) @skip-dirs;
                 recurse($entry);
@@ -202,14 +202,14 @@ sub walk-files(IO::Path $path,
 # 几百层目录留在磁盘上）。这里直接拒绝，把一个难查的无限递归变成一条清晰报错。
 sub copy-tree(IO::Path $src, IO::Path $dest,
               :@skip-dirs = DEFAULT-SKIP-DIRS --> Nil) is export {
-    my $sep = $*SPEC.dir-sep;
+    my $sep := $*SPEC.dir-sep;
     die "copy-tree：目标目录不能位于源目录内部（{$dest.absolute} 在 {$src.absolute} 内）"
         if $dest.absolute.Str.starts-with($src.absolute.Str ~ $sep);
     mkdir-p($dest);
     my @entries = $src.dir;          # 急切收集
     for @entries -> $entry {
         next if $entry.basename (elem) @skip-dirs;
-        my $d = $dest.add($entry.basename);
+        my $d := $dest.add($entry.basename);
         $entry.d ?? copy-tree($entry, $d, :@skip-dirs) !! $entry.copy($d);
     }
 }

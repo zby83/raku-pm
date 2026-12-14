@@ -7,7 +7,7 @@ use JSON::Fast;
 
 plan 10;
 
-my $raku = $*EXECUTABLE.absolute;
+my $raku := $*EXECUTABLE.absolute;
 my $bin  = $*PROGRAM.parent.parent.add('bin').add('raku-pm.raku');
 ok $bin.e, "CLI 脚本存在：{$bin}";
 
@@ -22,7 +22,7 @@ sub run-check(IO::Path $d, *%env) {
     my $p = run($raku, '-Ilib', $bin, 'check', $d.absolute,
                  :out, :err, :%env);
     my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out ~ $err)
 }
 

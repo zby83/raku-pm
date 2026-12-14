@@ -179,7 +179,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     mkdir-p($dest);
 
     # 复制 lib/（$src-lib 已在上面校验过存在）
-    my $dest-lib = $dest.add('lib');
+    my $dest-lib := $dest.add('lib');
     mkdir-p($dest-lib);
     copy-tree($src-lib, $dest-lib);
 
@@ -190,7 +190,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     # 装完才暴露，属于很阴的一类 bug。
     my $src-res = $source.add('resources');
     if $src-res.d {
-        my $dest-res = $dest.add('resources');
+        my $dest-res := $dest.add('resources');
         mkdir-p($dest-res);
         copy-tree($src-res, $dest-res);
     }
@@ -201,7 +201,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     # 之后 Installer.!install-bin 从 store 里取脚本做 wrapper。
     my $src-bin = $source.add('bin');
     if $src-bin.d {
-        my $dest-bin = $dest.add('bin');
+        my $dest-bin := $dest.add('bin');
         mkdir-p($dest-bin);
         copy-tree($src-bin, $dest-bin);
     }
@@ -231,7 +231,7 @@ method put(RakuPM::Distribution $dist, IO::Path $source, :%build = %() --> Str) 
     self!write-build-trace($dest, $source, $dist, %build);
 
     # 计算并写入内容指纹（放在最后：指纹覆盖 META.json + META6.json + lib + resources 全部文件）
-    my $digest = self!fingerprint($dest);
+    my $digest := self!fingerprint($dest);
     $dest.add('.digest').spurt($digest);
     $digest
 }
@@ -435,18 +435,18 @@ method verify(Str $name, Str $version --> Bool) {
     my $dir = self.path-for($name, $version);
     my $digest-file = $dir.add('.digest');
     return False unless $digest-file.e;
-    my $stored = $digest-file.slurp.trim;
+    my $stored := $digest-file.slurp.trim;
     # 主路径：内容指纹（不含 .precomp）。包被加载后 Rakudo 会在 store 目录里
     # 重新生成 .precomp，但它只是派生产物，不该让「内容是否被篡改」误报。
     # 见下方 !fingerprint / !collect-files 对 .precomp 的排除。
-    my $fp = self!fingerprint($dir);
+    my $fp := self!fingerprint($dir);
     return True if $fp eq $stored;
     # 旧条目兼容：早期 !copy-tree 没有跳过 .precomp，那时的 .digest 是「含
     # .precomp」算出来的。若内容指纹对不上、但把 .precomp 算进去能对上，
     # 说明是旧条目而非被篡改 —— 接受，并把 .digest 重写为内容指纹完成迁移，
     # 之后就不再走这条兼容分支。
     if $dir.add('.precomp').d {
-        my $fp2 = self!fingerprint($dir, :include-precomp);
+        my $fp2 := self!fingerprint($dir, :include-precomp);
         if $fp2 eq $stored {
             try $digest-file.spurt($fp);   # 迁移：重写为内容指纹
             return True;
@@ -504,7 +504,7 @@ method !read-manifest(IO::Path $dir --> Hash) {
     return %out if %*ENV<RAKUPM_VERIFY_NOCACHE>:exists;   # 逃生门：强制全量
     my $f = self!manifest-path($dir);
     return %out unless $f.e;
-    my $obj = try { from-json($f.slurp) };
+    my $obj := try { from-json($f.slurp) };
     return %out unless $obj ~~ Hash && (($obj<v> // 0).Int == 1);
     for ($obj<files> // %()).kv -> $rel, $v {
         next unless $v ~~ Positional && $v.elems == 3;
@@ -553,11 +553,11 @@ method !fingerprint(IO::Path $dir, Bool :$include-precomp = False --> Str) {
         my Bool $dirty = False;
         for @files -> $rel {
             my $p = $dir.add($rel);
-            my Int $sz = (try $p.s) // -1;
+            my Int $sz := (try $p.s) // -1;
             # mtime 用 Num（亚秒精度，约微秒）：**别用 .Int** —— 那会截断到秒，
             # 于是「同一秒内先 verify 建清单、再改文件」会因 mtime「没变」而漏检
             # （t/store-verify.t 的篡改场景就这么失败过）。
-            my Num $mt = (try $p.modified.Num) // 0e0;
+            my Num $mt := (try $p.modified.Num) // 0e0;
             my Str $md5;
             if %cached{$rel}:exists && %cached{$rel}[0] == $sz && %cached{$rel}[1] == $mt {
                 $md5 = %cached{$rel}[2];

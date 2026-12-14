@@ -13,8 +13,8 @@ my @small = ('tar', '-czf', 'out.tar.gz', '-C', '/tmp/pkg',
 my @files = (1..800).map({ "tmp/big/d{$_}/" ~ ('a' x 40) ~ '.txt' });
 my @big   = (|@small, |@files);
 
-my $small-len = RakuPM::Author.estimate-cmdline(@small);
-my $big-len   = RakuPM::Author.estimate-cmdline(@big);
+my $small-len := RakuPM::Author.estimate-cmdline(@small);
+my $big-len   := RakuPM::Author.estimate-cmdline(@big);
 ok $small-len > 0 && $small-len < 1000, "少量参数长度合理（{$small-len}）";
 ok $big-len > 32767, "800 个长名文件超过 32767（{$big-len}）";
 is RakuPM::Author.tar-cmdline-diagnostic(@small), '', '未超限返回空串';

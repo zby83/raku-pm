@@ -23,7 +23,7 @@ $tmp.mkdir;
 # 打印 200（模拟 curl -w '%{http_code}'）。完全离线、确定性、无 socket、无代理依赖——
 # 直接验证 RakuPM::HTTP.post-form / upload-multipart / RakuPM::Author.login /
 # publish --remote 真实构造出的上传契约。
-my $mock-curl = $?FILE.IO.parent.add('mock-curl.raku').absolute.Str;
+my $mock-curl := $?FILE.IO.parent.add('mock-curl.raku').absolute.Str;
 %*ENV<RAKUPM_CURL> = $mock-curl;
 %*ENV<RAKUPM_MOCK_CAPTURE> = $tmp.add('capture.txt').absolute.Str;
 # mock 诊断输出（args/exc）随捕获文件一起落到 $tmp，由测试 LEAVE 统一清理，不污染 t/。
@@ -67,8 +67,8 @@ subtest 'upload-multipart 发出正确 wire 格式' => {
     plan 5;
     my $file = $tmp.add('sample.tar.gz');
     $file.spurt("SAMPLE-TAR-MARKER-XYZ");
-    my $r = RakuPM::HTTP.new.upload-multipart("http://mock.invalid/upload", $file, :auth('testkey'));
-    my $txt = cap;
+    my $r := RakuPM::HTTP.new.upload-multipart("http://mock.invalid/upload", $file, :auth('testkey'));
+    my $txt := cap;
     ok $r<ok>, 'upload-multipart 返回 ok（mock 回 200）';
     like $txt, / 'Authorization: Zef testkey' /, '上传请求带 Authorization: Zef <key> 头';
     like $txt, / 'name="dist"' /, 'multipart 字段名为 dist';
@@ -81,8 +81,8 @@ subtest 'upload-multipart 发出正确 wire 格式' => {
 #   JSON 体（Content-Type: application/json + -d '{...}'），不是 multipart 字段。
 subtest 'login --username/--password 联网换 key（JSON 体）' => {
     plan 5;
-    my $r = RakuPM::Author.login(:username('bob'), :password('hunter2'), :quiet(True));
-    my $txt = cap;
+    my $r := RakuPM::Author.login(:username('bob'), :password('hunter2'), :quiet(True));
+    my $txt := cap;
     ok $r<ok>, 'login --username/--password 返回 ok';
     is $r<stored>, 'api-key', 'login 已存 api-key（真实登录，非 M2 延迟路径）';
     my $cf = $tmp.add('credentials.json');
@@ -98,8 +98,8 @@ subtest 'publish --remote 真实上传' => {
     plan 4;
     %*ENV<RAKUPM_API_KEY> = 'testkey';        # 用 env key，不依赖 login
     my $d = make-dist('upload-live');
-    my $r = RakuPM::Author.publish($d, :remote, :quiet(True));
-    my $txt = cap;
+    my $r := RakuPM::Author.publish($d, :remote, :quiet(True));
+    my $txt := cap;
     ok $r<ok>, 'publish --remote 返回 ok（真实上传成功）';
     ok $r<remote>, 'publish --remote 标记为真';
     like $txt, / 'name="dist"' /, '上传请求字段为 dist';

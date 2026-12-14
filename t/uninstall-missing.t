@@ -136,7 +136,7 @@ is $client.installer.installed-versions('UnLeaf').join(','), '1.0', '……UnLea
 {
     # .absolute 在本机 Rakudo 上返回 Str（不是 IO::Path），必须 .IO 显式转一次
     my IO::Path $repo-root = $*PROGRAM.parent.parent.absolute.IO;
-    my Str $bin = $repo-root.add('bin/raku-pm.raku').Str;
+    my Str $bin := $repo-root.add('bin/raku-pm.raku').Str;
     my IO::Path $empty-in = $root.add('empty.stdin');
     $empty-in.spurt('');
     my %env = %*ENV.Hash;

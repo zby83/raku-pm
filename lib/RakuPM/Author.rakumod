@@ -64,7 +64,7 @@ method refresh(IO::Path $root, Bool :$dry = False --> Nil) {
     my %meta = $parsed;
 
     # 以磁盘为准：扫 lib/ 反推模块名 → 映射成 provides 需要的相对路径
-    my $mods         = RakuPM::Distribution.scan-provides($dir);
+    my $mods         := RakuPM::Distribution.scan-provides($dir);
     my %new-provides = RakuPM::Distribution.provides-with-paths($dir, $mods);
     my $new-mods     = %new-provides.keys.sort.List;
     my $old-mods     = RakuPM::Distribution.normalize-provides(%meta<provides>);
@@ -88,7 +88,7 @@ method refresh(IO::Path $root, Bool :$dry = False --> Nil) {
 
     # 「有没有变」看结果的 JSON，而不是只看模块名集合：模块名没变但扩展名从
     # .pm6 换成 .rakumod（路径变了）也算变。没变就不写文件（别白改 mtime）。
-    my $changed = to-json((%meta<provides> // %()), :sorted-keys)
+    my $changed := to-json((%meta<provides> // %()), :sorted-keys)
                ne to-json(%new-provides, :sorted-keys);
     unless $changed {
         say "  · 已与现有 provides 一致，未改动文件";
@@ -139,7 +139,7 @@ method scaffold(Str $name,
     my $auth-final = ($auth.defined && $auth.trim.chars)
         ?? $auth.trim
         !! (%*ENV<RAKUPM_AUTHOR_AUTH> // 'zef:skyter10086');
-    my $version-final = ($version.defined && $version.trim.chars)
+    my $version-final := ($version.defined && $version.trim.chars)
         ?? $version.trim
         !! '0.1.0';
 
@@ -154,14 +154,14 @@ method scaffold(Str $name,
 
     # 冲突：目录存在且顶层非空，没 --force 就拒（避免覆盖用户已有文件）
     if $dist-dir.e && $dist-dir.d && !$force {
-        my $has = ?$dist-dir.dir.first(*.defined);   # 顶层有内容即算非空（.dir 默认不含 . / ..）
+        my $has := ?$dist-dir.dir.first(*.defined);   # 顶层有内容即算非空（.dir 默认不含 . / ..）
         if $has {
             die "目标目录非空：{$dist-dir}（用 --force 覆盖同名脚手架文件）";
         }
     }
 
     # 主模块相对路径：lib/<段>/<段>.rakumod
-    my $mod-rel = 'lib/' ~ $name.split('::').join('/') ~ '.rakumod';
+    my $mod-rel := 'lib/' ~ $name.split('::').join('/') ~ '.rakumod';
 
     # 作者名：从 auth 的 ':' 后取（zef:skyter10086 → skyter10086）；auth 空则空数组
     my @authors = $auth-final.chars
@@ -194,7 +194,7 @@ method scaffold(Str $name,
         '.gitignore' => "# Rakudo precompiled bytecode\n.precomp/\n",
     );
     if $bin.defined && $bin.trim.chars {
-        my $bn = $bin.trim;
+        my $bn := $bin.trim;
         %plan{"bin/$bn.raku"} = "#!/usr/bin/env raku\nuse {$name};\nsay \"Hello from {$name}\";\n";
         %meta<bin> = ["bin/$bn.raku"];
     }
@@ -236,7 +236,7 @@ method scaffold(Str $name,
 #   返回结构化结果 %{ ok, errors, warnings, name, version, auth } 并打印报告
 #   （--quiet 时不打印，供单测直接调用断言）。
 method check(IO::Path $root, Bool :$remote = False, Bool :$quiet = False,
-             :$version-exists = Nil --> Hash) {
+             Mu :$version-exists = Nil --> Hash) {
     my $dir       = ($root // '.').IO.absolute.IO;
     my $meta-file = $dir.add('META6.json');
 
@@ -302,7 +302,7 @@ method check(IO::Path $root, Bool :$remote = False, Bool :$quiet = False,
         err("缺少 auth 字段（发布必须指定作者身份，如 gitee:yourname 或 github:yourname）");
     }
     elsif %*ENV<RAKUPM_AUTHOR_AUTH> ~~ Str && %*ENV<RAKUPM_AUTHOR_AUTH>.trim.chars {
-        my $expect = %*ENV<RAKUPM_AUTHOR_AUTH>.trim;
+        my $expect := %*ENV<RAKUPM_AUTHOR_AUTH>.trim;
         if $auth ne $expect {
             err("auth '{$auth}' 与 RAKUPM_AUTHOR_AUTH '{$expect}' 不一致——发布会用后者身份上传，"
               ~ "META6 的 auth 必须改成一致才能发布");
@@ -369,7 +369,7 @@ method check(IO::Path $root, Bool :$remote = False, Bool :$quiet = False,
     # ---- depends / test-depends / build-depends 形态（畸形 → 警告）----
     for <depends test-depends build-depends> -> $k {
         next unless %meta{$k}:exists;
-        my $ok = try {
+        my $ok := try {
             RakuPM::Distribution.normalize-dependencies-and-native-libs(%meta{$k});
             True
         };
@@ -381,7 +381,7 @@ method check(IO::Path $root, Bool :$remote = False, Bool :$quiet = False,
     # 这样单测可在不联网、不开 --remote 的情况下验证「已发布」分支。
     if ($remote || $version-exists ~~ Callable)
        && $name.chars && $version.chars && $version ne '*' {
-        my $exists = $version-exists ~~ Callable
+        my $exists := $version-exists ~~ Callable
             ?? $version-exists.($name, $version, $auth)
             !! self!probe-remote($name, $version, $auth);
         if $exists === True {
@@ -460,8 +460,8 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
     # 同时避开 Windows 把 `:` 当保留字符/ADS 的坑。
     # 【0.87.0】改用统一的 path-component：名字/版本来自项目自己的 META6.json，
     # 而项目可能来自 clone —— 未净化时 name 里的 `/`、`..` 会让 tar 包写到输出目录之外。
-    my $safe-name = path-component($name, :what('发行版名'));
-    my $safe-ver  = path-component($version, :what('版本号'));
+    my $safe-name := path-component($name, :what('发行版名'));
+    my $safe-ver  := path-component($version, :what('版本号'));
     my $out = $to-dir.add("{$safe-name}-{$safe-ver}.tar.gz");
 
     if $dry {
@@ -471,7 +471,7 @@ method dist(IO::Path $root, Str :$to = '', Bool :$no-build = False,
     }
 
     unless $quiet { say "==> 打包 sdist：{$out}" }
-    my $ok = self!tar-gz($dir, $out);
+    my $ok := self!tar-gz($dir, $out);
     unless $ok {
         # !tar-gz 内部已用 note 输出了精确原因（零文件 / 命令行过长 / tar 启动失败 / tar 自身错误），
         # 这里 die 只是让退出非零、引导用户回看。不再重复模糊的猜测性文案。
@@ -530,8 +530,8 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
         die "META6.json 缺少 name 或 version，无法发布";
     }
     # 【0.87.0】净化后再拼路径分量（见 !dist 里的同款说明）
-    my $safe-name = path-component($name, :what('发行版名'));
-    my $safe-ver  = path-component($version, :what('版本号'));
+    my $safe-name := path-component($name, :what('发行版名'));
+    my $safe-ver  := path-component($version, :what('版本号'));
 
     # 3) 得到 sdist：要么复用现成包，要么复用 dist 现打一份
     my $tar;
@@ -638,7 +638,7 @@ method publish(IO::Path $root, Str :$to = '', Str :$from = '',
     #    （成员是相对路径、无顶层前缀，直接落进 drop）
     mkdir-p($dest) unless $dest.e;
     mkdir-p($drop);
-    my $ok = self!tar-extract($tar, $drop);
+    my $ok := self!tar-extract($tar, $drop);
     unless $ok {
         # 解包失败清掉可能生成的半截目录，避免留下不完整的包
         try $drop.rmdir if $drop.e && !$drop.dir.elems;
@@ -694,7 +694,7 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
         }
         %meta = $parsed;
     }
-    my $cur = (%meta<version> // '').Str.trim;
+    my $cur := (%meta<version> // '').Str.trim;
     # 注意：列表赋值 `($ma,$mi,$pa) = X` 返回的是左值容器列表（恒为真），
     # 不能接 `or die` 当守卫。这里先收进 @v 再数段数。
     my @v = self!parse-ver($cur);
@@ -717,9 +717,9 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
         die "目标版本格式不对：{$new}（应为 X.Y.Z）";
     }
 
-    my $today = ($date.defined && $date.trim.chars) ?? $date.trim !! Date.today.Str;
+    my $today := ($date.defined && $date.trim.chars) ?? $date.trim !! Date.today.Str;
 
-    my Str $pkg-name = (%meta<name> // '').Str;
+    my Str $pkg-name := (%meta<name> // '').Str;
 
     if $dry {
         say "==> [dry] {$cur} → {$new}（Changes 顶部加 ## {$new} - {$today}）";
@@ -744,7 +744,7 @@ method bump(IO::Path $root, Str :$to = '', Bool :$major = False, Bool :$minor = 
 
     # 写 Changes：已有则插入新版本头（位置见 !insert-changelog-entry），没有则从标题起创建
     my $changes-file = $dir.add('Changes');
-    my $entry = "## {$new} - {$today}\n\n- Bump to {$new}.\n\n";
+    my $entry := "## {$new} - {$today}\n\n- Bump to {$new}.\n\n";
     if $changes-file.e {
         $changes-file.spurt(self!insert-changelog-entry($changes-file.slurp, $entry));
     }
@@ -784,7 +784,7 @@ method !insert-changelog-entry(Str $old, Str $entry --> Str) {
     my $m = $old.match(/^ ('#' \N* \n)/);
     return $entry ~ $old unless $m.defined;
     my Str $head = ~$m[0];
-    my Str $rest = $old.substr($head.chars).subst(/^ \n+/, '');
+    my Str $rest := $old.substr($head.chars).subst(/^ \n+/, '');
     $head ~ "\n" ~ $entry ~ $rest;
 }
 
@@ -821,7 +821,7 @@ method !sync-doc-versions(IO::Path $dir, Str $name, Str $old, Str $new,
     for self!md-files($dir) -> $f {
         my $txt = $f.slurp;
         next unless $txt.contains($from);
-        my Int $n = $txt.comb($from).elems;
+        my Int $n := $txt.comb($from).elems;
         $f.spurt($txt.subst($from, $to, :g)) unless $dry;
         @changed.push(%( file => $f.relative($dir).Str.subst('\\', '/', :g), count => $n ));
     }
@@ -975,7 +975,7 @@ method resolve-api-key(--> Str) {
 # 返回 %( ok, existed, deleted, path, error? ) 供 CLI 打印不同文案。
 method logout(--> Hash) {
     my $f = self.credentials-file;
-    my $existed = $f.e.so;
+    my $existed := $f.e.so;
     if $existed {
         try {
             $f.unlink;
@@ -1031,8 +1031,8 @@ method !emit-check-report(IO::Path $dir, @errors, @warnings --> Nil) {
     say "==> 预检 {$dir} 的发布资格";
     for @errors  -> $e { say "  [✗] {$e}" }
     for @warnings -> $w { say "  [!] {$w}" }
-    my $n-e = @errors.elems;
-    my $n-w = @warnings.elems;
+    my $n-e := @errors.elems;
+    my $n-w := @warnings.elems;
     if $n-e == 0 && $n-w == 0 {
         say "  ✓ 一切就绪，可以发布";
     }
@@ -1067,7 +1067,7 @@ method !probe-remote(Str $name, Str $version, Str $auth --> Bool) {
     for @rs -> $repo {
         # 只查远程生态索引；本地目录仓库里的「自己」不算已发布
         next unless $repo.WHAT.^name eq 'RakuPM::Repository::Ecosystem';
-        my $found = try {
+        my $found := try {
             $repo.refresh;
             $any-queried = True;
             $version (elem) $repo.available-versions($name)
@@ -1162,13 +1162,13 @@ method estimate-cmdline(@argv --> Int) {
 # 「几千个 tmp/ 测试残骸」本就不该进发布包，静默打包成功会把它们发到公开生态。
 # 让作者显式用 .distignore 排除才是正确行为，所以这里只诊断、不自动绕过。
 method tar-cmdline-diagnostic(@argv, :@files = (), Int :$limit = 32767 --> Str) {
-    my $len = RakuPM::Author.estimate-cmdline(@argv);
+    my $len := RakuPM::Author.estimate-cmdline(@argv);
     return '' if $len <= $limit;
 
     my %by-dir;
     for @files -> $f {
         my $rel = $f.Str.subst('\\', '/', :g);
-        my $top = $rel.contains('/') ?? $rel.split('/')[0] ~ '/' !! '(根目录文件)';
+        my $top := $rel.contains('/') ?? $rel.split('/')[0] ~ '/' !! '(根目录文件)';
         %by-dir{$top}++;
     }
     my @top = %by-dir.pairs.sort({ -.value }).head(3)

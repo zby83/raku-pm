@@ -68,7 +68,7 @@ make-dist($base.add('MetaPkg'), :name('MetaPkg'), :version('2.3.4'),
           :source-url('https://example.com/MetaPkg.tar.gz'),
           :support({ source => 'https://example.com/MetaPkg.git' }));
 
-my $repo = RakuPM::Repository::Local.new(:root($base));
+my $repo := RakuPM::Repository::Local.new(:root($base));
 my $client = RakuPM::Client.new(:target($base.add('target')), :repos([$repo]));
 
 plan 14;

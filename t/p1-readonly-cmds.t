@@ -10,13 +10,13 @@ sub rmrf(IO::Path $p) {
     else    { try { $p.unlink } }
 }
 
-my $raku = $*EXECUTABLE.Str;
-my $bin  = $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
+my $raku := $*EXECUTABLE.Str;
+my $bin  := $*PROGRAM.parent.parent.add('bin/raku-pm.raku').absolute.Str;
 
 sub run-cli(*@args) {
     my $p = run($raku, '-Ilib', $bin, |@args, :out, :err);
-    my $out = $p.out.slurp(:close);
-    my $err = $p.err.slurp(:close);
+    my $out := $p.out.slurp(:close);
+    my $err := $p.err.slurp(:close);
     ($p.exitcode, $out, $err)
 }
 
@@ -26,7 +26,7 @@ LEAVE { rmrf($tmp) }
 
 # ---- outdated：空前缀不报错，给出明确结论 ----
 {
-    my $tgt = $tmp.add('empty').absolute.Str;
+    my $tgt := $tmp.add('empty').absolute.Str;
     my ($code, $out, $err) = run-cli('outdated', "--target=$tgt");
     is $code, 0, 'outdated 退出码 0';
     my $all = $out ~ $err;
@@ -37,7 +37,7 @@ LEAVE { rmrf($tmp) }
 
 # ---- doctor：五个小节都出现，退出码 0 ----
 {
-    my $tgt = $tmp.add('doctor').absolute.Str;
+    my $tgt := $tmp.add('doctor').absolute.Str;
     my ($code, $out, $err) = run-cli('doctor', "--target=$tgt");
     is $code, 0, 'doctor 退出码 0';
     my $all = $out ~ $err;
@@ -86,7 +86,7 @@ LEAVE { rmrf($tmp) }
 # ---- 命令简写别名：归一化派发到规范命令（端到端） ----
 # 别名表是唯一事实来源，这里证明 `raku-pm <别名>` 与 `raku-pm <规范名>` 行为一致。
 {
-    my $tgt = $tmp.add('alias').absolute.Str;
+    my $tgt := $tmp.add('alias').absolute.Str;
 
     # e → env（只读，打印环境赋值）
     my ($e-code, $e-out, $e-err) = run-cli('e', "--target=$tgt");
