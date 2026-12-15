@@ -171,4 +171,37 @@ is $cleaner.plan(:all)<items>.map(*<kind>).sort.List, ('git', 'index'),
     ok $gstore.path-for('JSON', '1.0.0').d, '来源4 试算后 1.0.0 仍在';
 }
 
+# ---------- --site-precomp：清 zef 站（链上的 Installation 仓库）的预编译缓存 ----------
+{
+    # 假 zef 站放在 Cleaner 的 target 之外 —— 只有 --site-precomp 显式放行的
+    # 「外来根」（链上的仓库前缀）才删得到它，护栏回归点就在这里。
+    my $outer = $*TMPDIR.add("_t-clean-outer-{$*PID}-" ~ now.floor).mkdir;
+    my $site  = $outer.add('fake-zef-site').mkdir;
+    my $pc    = $site.add('precomp').mkdir;
+    $pc.add('blob').spurt('x' x 32);
+    my $repo  := CompUnit::Repository::Installation.new(:prefix($site.Str));
+    my $chain := ($repo,);
+
+    # 不带旗标：默认不碰别的工具的数据
+    nok $cleaner.plan(:repo-chain($chain))<items>.classify(*<kind>)<site-precomp>:exists,
+       '默认 clean 不扫站内预编译缓存';
+    # 带旗标：识别出来
+    my %sp = $cleaner.plan(:site-precomp, :repo-chain($chain));
+    my @sp = %sp<items>.grep(*<kind> eq 'site-precomp');
+    ok @sp.map(*<label>).first({ .contains('fake-zef-site/precomp') }).defined,
+       '--site-precomp 识别出 zef 站的 precomp';
+    ok $pc.d, '试算后 precomp 仍在（plan 不删）';
+
+    # 不带 --site-precomp 的真删：target 之外的 precomp 不能被删（护栏默认生效）
+    $cleaner.run(:dry(False), :repo-chain($chain));
+    ok $pc.d, '不带 --site-precomp：target 之外的 precomp 不被删';
+
+    # 带 --site-precomp 真删：只清 precomp，站本体与 target 之外不被误伤
+    $cleaner.run(:dry(False), :site-precomp, :repo-chain($chain));
+    nok $pc.d,   '--site-precomp 真删后 zef 站的 precomp 被清掉';
+    ok  $site.d, '只删 precomp，站本体还在';
+
+    rm-tree($outer);
+}
+
 done-testing;

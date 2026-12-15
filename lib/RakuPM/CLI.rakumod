@@ -979,12 +979,15 @@ our sub run-cli(*@args, *%early) is export {
         when 'clean' | 'gc' {
             # 回收缓存（store 历史版本 / 下载缓存 / 残骸 …）。
             # 默认只试算不删 —— 删文件不可撤销，必须显式 --yes。
+            # --site-precomp 追加回收 zef / raku-pm 各站（仓库链上的
+            # Installation 仓库）根下的 precomp/ 预编译缓存。
             guarded('clean', {
                 $client.clean(
                     :all(?%opts<all>),
                     :yes(?(%opts<yes> // %opts<force>)),
                     :older-than(%opts<older-than> ~~ Str ?? %opts<older-than>.Int !! 0),
                     :name(%opts<name> ~~ Str ?? %opts<name> !! ''),
+                    :site-precomp(?%opts<site-precomp>),
                 );
             });
         }

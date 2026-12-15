@@ -1247,12 +1247,14 @@ method smoke(*@specs, Bool :$allow-test-failure = False,
 # 剩下的 store 条目，日积月累能到几百 MB。回收判定（哪些版本还在被用）
 # 与实际的删除都交给 RakuPM::Cleaner，这里只负责把它接起来。
 method clean(Bool :$all = False, Bool :$yes = False,
-             Int :$older-than = 0, Str :$name = '' --> Nil) {
+             Int :$older-than = 0, Str :$name = '',
+             Bool :$site-precomp = False --> Nil) {
     my $cleaner = RakuPM::Cleaner.new(
         :target($!target), :store($!store),
         :installer($!installer), :lock($!lock));
     # 默认试算：删文件不可撤销，必须显式 --yes 才落盘
-    $cleaner.run(:$all, :$older-than, :$name, :dry(!$yes));
+    $cleaner.run(:$all, :$older-than, :$name, :dry(!$yes),
+                 :$site-precomp);
 }
 
 # ============ 内部 ============

@@ -232,14 +232,19 @@ which [模块名]
 TXT
 
 %CMD-HELP<clean> = q:to/TXT/;
-clean [--all] [--yes] [--older-than=N] [--name=模块]
+clean [--all] [--yes] [--older-than=N] [--name=模块] [--site-precomp]
   回收缓存（默认只试算，--yes 才真删）。回收四类：store 里的旧版本快照、入库
   中断的残骸、store 里的 .precomp 预编译产物、cache/dist 下已下载的源码包与
   解压目录。--all 才追加索引缓存（cache/index-*.json）与 git 克隆缓存（git-cache/）
   —— 这两个重建要重新下载 / 克隆，默认留着。
+  --site-precomp 追加回收 zef / raku-pm 各站（仓库链上的 Installation 仓库根）
+  下的 precomp/ 预编译缓存 —— Rakuish 等工具启动变慢的常见原因就是这个目录
+  越积越大；它纯属派生产物，删了下次 use 时按需重建。core / vendor 是发行版
+  自带的基础站，永不参与（删了要重编整套核心模块，反而更慢）。
   raku-pm clean                     试算：列出可以回收什么（默认不删任何文件）
   raku-pm clean --yes               确认后真删
   raku-pm clean --all --yes         连索引缓存与 git 克隆缓存一并回收
+  raku-pm clean --site-precomp --yes  连 zef 站的预编译缓存一并回收
   raku-pm clean --older-than=30     只回收 30 天没动过的
   raku-pm clean --name=RakuPM       只看某一个发行版
   【安全边界】只删「没有被任何地方引用」的版本。受保护三类：installed.json 账本里

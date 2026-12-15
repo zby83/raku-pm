@@ -25,6 +25,9 @@
 # --all 追加（这两个重建成本是网络/克隆，默认留着）：
 #   index     cache/index-*.json 生态索引缓存（下次自动重新拉取）
 #   git       git-cache/ 下的 clone（下次重新 clone）
+# --site-precomp 追加：zef / raku-pm 各站（仓库链上的 Installation 仓库）根下的
+#   precomp/ —— Rakudo 预编译字节码，纯派生产物，删了下次 use 时按需重建
+# （用户场景：zef 站堆积大量预编译产物后 Rakuish 等工具启动变慢）
 #
 # 默认【试算】不落盘（删文件不可撤销），要真删得显式 --yes。
 
@@ -45,13 +48,14 @@ has RakuPM::Lock      $.lock      is required;
 
 # 各回收类别的人话说明（报告用）
 my %KIND-LABEL =
-    store   => '旧版本快照',
-    orphan  => '入库残骸',
-    precomp => '预编译缓存',
-    dist    => '下载缓存',
-    tmp     => '临时文件残留',
-    index   => '索引缓存',
-    git     => 'git 克隆缓存',
+    store        => '旧版本快照',
+    orphan       => '入库残骸',
+    precomp      => '预编译缓存',
+    site-precomp => '站内预编译缓存',
+    dist         => '下载缓存',
+    tmp          => '临时文件残留',
+    index        => '索引缓存',
+    git          => 'git 克隆缓存',
 ;
 
 # ============ 计划 ============
@@ -61,7 +65,9 @@ my %KIND-LABEL =
 #         scanned => 扫到的 store 条目数 )
 #
 # 每个 item：%( kind, label, path(IO::Path), bytes(Int), reason(Str) )
-method plan(Bool :$all = False, Int :$older-than = 0, Str :$name = '' --> Hash) {
+method plan(Bool :$all = False, Int :$older-than = 0, Str :$name = '',
+            Bool :$site-precomp = False,
+            Positional :$repo-chain = $*REPO.repo-chain --> Hash) {
     my @items;
     # --older-than=N：只回收 N 天没动过的。0 = 不看时间。
     my $cutoff := $older-than > 0
@@ -108,6 +114,10 @@ method plan(Bool :$all = False, Int :$older-than = 0, Str :$name = '' --> Hash) 
         # 进程被 kill 时临时文件不会自动消失，它是纯垃圾，默认就清。
         @items.append(self!tmp-items($cutoff));
 
+        # --site-precomp：zef / raku-pm 各站的 precomp/（仓库链上的 Installation
+        # 仓库根下）。默认不扫 —— 那属于另一个工具的数据，要清得显式点名。
+        @items.append(self!site-precomp-items($cutoff, :$repo-chain)) if $site-precomp;
+
         if $all {
             @items.append(self!index-items($cutoff));
             @items.append(self!git-items($cutoff));
@@ -142,7 +152,7 @@ method protected-versions(--> Hash) {
     if $own.chars {
         for $*REPO.repo-chain -> $repo {
             next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
-            my $prefix := (try { $repo.prefix.absolute }) // '';
+            my $prefix = (try { $repo.prefix.absolute }) // '';
             next unless $prefix && $prefix eq $own;
             for $repo.installed -> $d {
                 my $n = ($d.meta<name> // '').Str;
@@ -178,8 +188,10 @@ method protected-versions(--> Hash) {
 
 # :dry 默认 True —— 只打印计划，不动文件。真正删除要显式 :!dry。
 method run(Bool :$all = False, Int :$older-than = 0, Str :$name = '',
-           Bool :$dry = True --> Nil) {
-    my %plan = self.plan(:$all, :$older-than, :$name);
+           Bool :$dry = True, Bool :$site-precomp = False,
+           Positional :$repo-chain = $*REPO.repo-chain --> Nil) {
+    my %plan = self.plan(:$all, :$older-than, :$name,
+                         :$site-precomp, :$repo-chain);
 
     say "==> 扫描缓存：$!target";
     say "";
@@ -192,19 +204,25 @@ method run(Bool :$all = False, Int :$older-than = 0, Str :$name = '',
 
     if $dry {
         say "这是【试算】，没有删除任何文件。";
-        say "确认无误后执行：raku-pm clean --yes" ~ ($all ?? ' --all' !! '');
+        say "确认无误后执行：raku-pm clean --yes"
+          ~ ($all ?? ' --all' !! '')
+          ~ ($site-precomp ?? ' --site-precomp' !! '');
         return;
     }
 
     say "";
     say "==> 删除 {%plan<items>.elems} 项……";
+    # --site-precomp 的回收目标在 $!target 之外（zef 站），把「允许的外来根」
+    # （仓库链上的 Installation 仓库前缀）显式传给 !remove，护栏据此放行——
+    # 只放行这几个根以内，路径算错仍会被拦在它们之外。
+    my @extra-roots = $site-precomp ?? self!installation-repo-prefixes(:$repo-chain) !! ();
     my ($freed, @failed);
     for @(%plan<items>) -> %it {
         my $p = %it<path>;
         next unless $p.e;
         # 一个删不掉不该中断整轮回收（Windows 上文件被占用很常见），
         # 记下来最后汇总。
-        my $ok := (try { self!remove($p); True }) // False;
+        my $ok := (try { self!remove($p, :extra-roots(@extra-roots)); True }) // False;
         $ok ?? ($freed += %it<bytes>) !! @failed.push(%it);
     }
 
@@ -295,6 +313,48 @@ method !git-items($cutoff --> List) {
     }).List
 }
 
+# 仓库链上所有 Installation 仓库的根（+ raku-pm 自家 site，未必在链上），
+# 去重。--site-precomp 的回收目标就长在这些根下面。
+# :$repo-chain 可注入（测试传假链，避免扫到用户真实的 zef 站）。
+method !installation-repo-prefixes(:$repo-chain = $*REPO.repo-chain --> List) {
+    my %seen;
+    my @out;
+    # |$repo-chain：命名参数传 List 会被再包一层（($repo,) 到方法里变成
+    # (($repo,))），不展平迭代拿到的就是 List 而不是仓库对象。
+    for |$repo-chain -> $repo {
+        next unless $repo.defined && $repo ~~ CompUnit::Repository::Installation;
+        my $p = (try { $repo.prefix.absolute.IO }) // IO::Path;
+        next unless $p.d;
+        next if %seen{$p.absolute};
+        %seen{$p.absolute} = True;
+        @out.push($p);
+    }
+    my $own = (try { $!installer.repo-prefix.absolute.IO }) // IO::Path;
+    if $own.d && !%seen{$own.absolute} {
+        @out.push($own);
+    }
+    @out
+}
+
+# 各站根下的 precomp/ —— Rakudo 预编译字节码，纯派生产物，删了下次 use 自动重建。
+# 只收「可写」的站：core / vendor 是发行版自带的基础站，删了 precomp 要在下次
+# 启动时重编整套核心模块（反而更慢）、目录通常还只读——【永不参与回收】，不管
+# 权限是否允许（Windows 上 Administrator 常对 C:\rakudo 有写权，.w 挡不住）。
+# 其余用户可写的（zef 默认站、~/.raku、raku-pm 自家 site）才是堆积重灾区。
+# （用 .w 文件测试判可写——.writable 在部分 Rakudo 上不存在。）
+method !site-precomp-items($cutoff, :$repo-chain = $*REPO.repo-chain --> List) {
+    my @out;
+    for self!installation-repo-prefixes(:$repo-chain) -> $prefix {
+        next if $prefix.basename eq 'core' || $prefix.basename eq 'vendor';
+        my $pc = $prefix.add('precomp');
+        next unless $pc.d && $pc.w;
+        next unless self!eligible($pc, $cutoff, '');
+        @out.push(self!item('site-precomp', "{$prefix.basename}/precomp", $pc,
+                            '预编译字节码，删了 Rakudo 会自动重建'));
+    }
+    @out
+}
+
 # ============ 工具 ============
 
 method !item(Str $kind, Str $label, IO::Path $path, Str $reason --> Hash) {
@@ -330,15 +390,20 @@ sub mtime-of(IO::Path $p --> Num) {
     0
 }
 
-# 删除文件/目录树。只删 $!target 以内的东西 —— 路径算错时这条护栏
-# 能把损失挡在自家目录里，而不是去删用户的别处文件。
-method !remove(IO::Path $p --> Nil) {
+# 删除文件/目录树。护栏：只删 $!target 以内，或 :extra-roots 显式放行的
+# 「外来根」以内（--site-precomp 的 zef 站根）——路径算错时损失被挡在这些
+# 根之内，而不是去删用户的别处文件。
+method !remove(IO::Path $p, :@extra-roots = () --> Nil) {
     my $t  = $!target.absolute.IO.resolve;
     my $pp = (try { $p.resolve }) // $p.absolute.IO;
     # 注意要带分隔符比：否则 /tmp/foo-bar 会被 /tmp/foo 误判成「在自己里面」
     my $sep := $*SPEC.dir-sep;
-    die "拒绝删除 target 之外的路径：$p"
-        unless $pp.Str eq $t.Str || $pp.Str.starts-with($t.Str ~ $sep);
+    my $inside-target := $pp.Str eq $t.Str || $pp.Str.starts-with($t.Str ~ $sep);
+    my $inside-extra  := @extra-roots.first({
+        my $r = .absolute.IO.resolve;
+        $pp.Str eq $r.Str || $pp.Str.starts-with($r.Str ~ $sep)
+    }).defined;
+    die "拒绝删除 target 之外的路径：$p" unless $inside-target || $inside-extra;
     $pp.d ?? rm-tree($pp) !! $pp.unlink;
 }
 
@@ -358,7 +423,7 @@ sub fmt-bytes($n is copy --> Str) {
 method !print-plan(%plan, Bool :$all = False --> Nil) {
     my @items = @(%plan<items>);
 
-    for <store orphan precomp dist tmp index git> -> $kind {
+    for <store orphan precomp site-precomp dist tmp index git> -> $kind {
         my @k = @items.grep({ $_<kind> eq $kind });
         next unless @k.elems;
         say "{%KIND-LABEL{$kind}}（{@k.elems} 项，{fmt-bytes(@k.map(*<bytes>).sum)}）：";
