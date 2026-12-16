@@ -756,17 +756,25 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
             self.write-self-wrapper($dst, :$version);
         }
         else {
-            # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）
-            my $linked := try {
-                if $dst.e && $dst.l { $dst.unlink }
-                $dst.symlink($src.absolute);
-                $dst.l
-            };
-            if $linked && $dst.l {
+            # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）。
+            # 2026.09+ 的 Failure 纪律见下方块内注释。
+            my Bool $is-link = False;
+            {
+                # ★ 2026.09+ 的 Failure 纪律（同 CLI.looks-like-path 的 ★ 注释）：
+                # IO 失败（symlink 对已存在 / 无权限目标）与「缺失路径的文件测试符」
+                # （.e/.l）返回的是未消费的 Failure；try 只吞「块的最后值」，中间
+                # 语句的 Failure 仍会在对象 DESTROY 时报警。因此这里每一步都用
+                # .Bool 显式消费（标记 handled 并转布尔），一个都不留。
+                CATCH { default { } }   # 任何 IO 异常收敛成 copy 兜底，不让 install-bin 崩
+                my $e-ok := $dst.e.Bool;         # 缺失路径 .e 可能是 Failure：.Bool 消费
+                try $dst.unlink if $e-ok;        # 旧符号链 / 旧复制品一律先清
+                $dst.symlink($src.absolute).Bool;  # symlink 的 Failure 用 .Bool 显式消费
+                $is-link = $dst.l.Bool;          # 缺失路径 .l 可能是 Failure：.Bool 消费
+            }
+            if $is-link {
                 say "==> bin/{$base} → 软链 → {$rel}";
             }
             else {
-                try $dst.unlink if $dst.e && $dst.l;
                 $src.copy($dst);
                 try $dst.chmod(0o755) if $dst.e;   # Windows 上 chmod 是 noop
                 say "==> bin/{$base} ← 复制";

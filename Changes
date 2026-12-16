@@ -1,5 +1,16 @@
 # Changes
 
+## 1.11.0 - 2026-12-16
+
+- **`install` 修复：重装时 bin 符号链的 Failure 泄漏（2026.09+ 的 DESTROY 警告）**。
+  重装场景下 `~/.raku-pm/bin/<名字>` 已存在（上一版复制的普通文件），`!install-bin` 的
+  symlink 因 "file already exists" 返回未消费的 Failure；2026.09+ 起 IO 失败与缺失路径的
+  文件测试符（`.e`/`.l`）都返回未消费 Failure，会在对象 DESTROY 时报警
+  "unhandled Failure detected in DESTROY"（`try` 只吞块的最后值，中间语句的 Failure
+  照样漏）。修复：symlink 前先清旧文件（符号链或复制品都删），且每一步（`.e` / unlink /
+  symlink / `.l`）都用 `.Bool` 显式消费并转布尔，CATCH 兜底异常收敛成 copy。带 bin 的
+  夹具经 promote-bin 路径 5/5 零警告；`t/reinstall.t` 21 条全绿。
+
 ## 1.10.0 - 2026-12-15
 
 - **`clean` 新增 `--site-precomp`：可回收 zef / raku-pm 各站的预编译缓存**。
