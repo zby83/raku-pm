@@ -146,6 +146,14 @@ raku -e 'use File::Temp; say tempfile'
 
 > 运行 `raku-pm env` 可以为当前前缀打印精确的 export 命令。
 
+> **WSL 注意（Windows 互操作 PATH）：** WSL 的 PATH 会继承 Windows 的 PATH。若
+> Windows 安装里的 raku-pm bash 包装器（如 `C:\rakudo\share\perl6\site\bin\raku-pm`）
+> 排在 Linux 的 `$HOME/.raku-pm/bin` 之前，`raku-pm` 会被解析成「Windows 前缀」的
+> 包装器——它 hardcode 的是 `C:\...` 路径，在 WSL 文件系统里不存在，直接报
+> 「store 不存在 / 被清掉了」。把 `$HOME/.raku-pm/bin` 放到 WSL PATH 最前
+> （`.bashrc` / `.profile`），让 Linux 的 raku-pm 优先；用 `which -a raku-pm`
+> 查看实际解析顺序。
+
 ---
 
 ## 4. 配置

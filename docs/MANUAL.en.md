@@ -150,6 +150,14 @@ raku -e 'use File::Temp; say tempfile'
 
 > Run `raku-pm env` to print the exact export lines for your current prefix.
 
+> **WSL note (Windows interop PATH):** WSL inherits the Windows PATH. If a
+> Windows-installed raku-pm bash wrapper (e.g. `C:\rakudo\share\perl6\site\bin\raku-pm`)
+> comes before `$HOME/.raku-pm/bin` on the WSL PATH, `raku-pm` resolves to the
+> Windows-prefix wrapper, whose hardcoded `C:\...` paths do not exist inside the
+> WSL filesystem (it reports "store missing / cleaned"). Put `$HOME/.raku-pm/bin`
+> at the front of the WSL PATH (`.bashrc` / `.profile`) so the Linux raku-pm wins;
+> check with `which -a raku-pm`.
+
 ---
 
 ## 4. Configuration

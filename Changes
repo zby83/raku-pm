@@ -1,5 +1,15 @@
 # Changes
 
+## 1.12.1 - 2026-12-16
+
+- **文档：WSL 下 `raku-pm` 被 Windows 互操作 PATH 抢走的排查与修法**。
+  WSL 继承 Windows 的 PATH；若 Windows 安装里的 raku-pm bash 包装器
+  （`C:\rakudo\share\perl6\site\bin\raku-pm`）排在 Linux 的
+  `$HOME/.raku-pm/bin` 之前，`raku-pm` 会解析成「Windows 前缀」的包装器，
+  其 hardcode 的 `C:\...` 路径在 WSL 文件系统里不存在，报「store 不存在/被
+  清掉」。修法：把 `$HOME/.raku-pm/bin` 放到 WSL PATH 最前，`which -a raku-pm`
+  可验证解析顺序。MANUAL.md / MANUAL.en.md「设置环境变量」节补了这一条。
+
 ## 1.12.0 - 2026-12-16
 
 - **`install` 给第三方发行版的 bin 生成「自带 RAKULIB 的启动器」**。
