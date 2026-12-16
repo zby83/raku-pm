@@ -60,4 +60,36 @@ ok $ps1.contains('Win32Exception'),
 ok $ps1.contains("'--target=C:/tgt'"),
     '.ps1：显式传前缀（单引号串，不做插值）';
 
+# ============ 第三方发行版 bin 的「自带 RAKULIB」启动器（1.12.0 新增） ============
+# 与自装 wrapper 的区别：不注入 --target（发行版 CLI 的参数面原样透传），
+# 入口写死为 store 里该版本的源文件（bin 属于具体版本，不做「挑最新」探测）。
+my $db = dist-bash-body('/tgt/site', '/opt/raku/bin/raku', '/tgt/store/Foo/1.2.3/bin/foo.raku', 'Foo 1.2.3');
+ok $db.starts-with('#!/usr/bin/env bash'), 'dist bash：shebang 开头';
+ok $db.contains('export RAKULIB="inst#/tgt/site"'), 'dist bash：设 RAKULIB（inst# 前缀）';
+ok $db.contains("SRC='/tgt/store/Foo/1.2.3/bin/foo.raku'"),
+    'dist bash：入口写死 store 里该版本的源文件';
+nok $db.contains('--target='), 'dist bash：不注入 --target（与自装 wrapper 的区别）';
+ok $db.contains('command -v raku'), 'dist bash：优先 PATH 上的 raku';
+ok $db.contains('/opt/raku/bin/raku'), 'dist bash：raku 不在 PATH 时兜底绝对路径';
+ok $db.contains('exec raku "$SRC" "$@"'), 'dist bash：参数原样透传（"$@"，不透传 --target）';
+nok $db.contains('sort -V'), 'dist bash：不做「挑最新版本」探测（bin 属于具体版本）';
+ok $db.contains('raku-pm launcher'), 'dist bash：可辨识的抬头注释';
+
+my $dbat = dist-win-bat-body('Foo 1.2.3', 'C:/tgt/site', 'C:/raku/bin/raku.exe', 'C:/tgt/store/Foo/1.2.3/bin/foo.raku');
+ok $dbat.contains("\r\n"), 'dist .bat：CRLF';
+ok $dbat.contains('set "RAKULIB=inst#C:/tgt/site"'), 'dist .bat：设 RAKULIB';
+ok $dbat.contains('C:/tgt/store/Foo/1.2.3/bin/foo.raku'), 'dist .bat：入口写死 store 源文件绝对路径';
+ok $dbat.contains('if not errorlevel 9009'), 'dist .bat：只在命令找不到（9009）时 fallback';
+ok $dbat.contains('exit /b %RAKUPM_EXIT%'), 'dist .bat：把子进程退出码透传（cmd 的 if 会吞 errorlevel）';
+ok $dbat.contains(':raku-done'), 'dist .bat：用 goto 而不是括号块（%errorlevel% 在块内提前展开）';
+nok $dbat.contains('--target='), 'dist .bat：不注入 --target';
+nok $dbat.contains("\r\n\r\n"), 'dist .bat：无空行（空行会拖慢 cmd 解析）';
+
+my $dps1 = dist-win-ps1-body('Foo 1.2.3', 'C:/tgt/site', 'C:/raku/bin/raku.exe', 'C:/tgt/store/Foo/1.2.3/bin/foo.raku');
+ok $dps1.contains("\r\n"), 'dist .ps1：CRLF';
+ok $dps1.contains("\$env:RAKULIB = 'inst#C:/tgt/site'"), 'dist .ps1：设 RAKULIB';
+ok $dps1.contains('@args'), 'dist .ps1：@args 透传';
+ok $dps1.contains('Win32Exception'), 'dist .ps1：raku 不在 PATH 时的 catch';
+nok $dps1.contains('--target='), 'dist .ps1：不注入 --target';
+
 done-testing;

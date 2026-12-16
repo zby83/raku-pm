@@ -710,6 +710,32 @@ method !versions-of(%e --> List) {
     self!ledger.versions-of(%e)
 }
 
+# bin 字段里的这个文件是不是「Raku 脚本」（值得为它写启动器）？
+# 判据（宽进严出，宁可不包也不要包错）：
+#   · 文件名 .raku / .rakumod —— 明确是 Raku 源码；
+#   · 否则看 shebang：`#!` 开头且含 raku / perl6（`#!/usr/bin/env raku`、
+#     `#!/usr/bin/raku`、`#!/opt/rakudo/bin/raku` 等写法都覆盖）。
+# 其余（perl / python / sh / ELF 二进制）保持老的软链/复制行为：给它们套一个
+# raku 启动器等于把命令直接弄坏。
+# 只读前 256 字节（shebang 在第一行）；非 UTF-8 内容 decode 会抛，try 吞掉。
+method !is-raku-script(IO::Path $src --> Bool) {
+    my $name = $src.IO.basename;
+    return True if $name.ends-with('.raku') || $name.ends-with('.rakumod');
+    return False unless $src.e.Bool;      # 缺失路径的 .e 可能是 Failure：.Bool 消费
+    my Str $head = '';
+    my $ok := try {
+        my $fh = $src.open(:bin);
+        my $buf := $fh.read(256);
+        try $fh.close;
+        $head = ($buf // Buf.new).decode('utf-8');
+        True;
+    };
+    return False unless $ok;
+    my $first = ($head.lines[0] // '');
+    ($first.starts-with('#!')
+        && ($first.contains('raku') || $first.contains('perl6'))).Bool;
+}
+
 # 把 META6.json bin 字段里的脚本放到 $!target/bin/ 下，去掉 .raku/.rakumod 后缀。
 #
 # 为什么不靠 CUR::Installation：Distribution::Path 的 install 语义只覆盖
@@ -754,6 +780,18 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
         if $is-self {
             my $version = (%meta<version> // '').Str;
             self.write-self-wrapper($dst, :$version);
+        }
+        elsif self!is-raku-script($src) {
+            # 其他发行版里的 **Raku 脚本** bin：写「自带 RAKULIB 的启动器」。
+            # 软链/复制到 store 源文件的问题是：模块住在 <target>/site 这个独立
+            # 仓库里，没有 RAKULIB 时脚本自己的 `use Xxx` 在**第一行就挂**——
+            # 装完敲 `reku version` 得到 "Could not find Reku::Reach"（用户现场，
+            # WSL 实测）。启动器设好 inst#<target>/site 再 exec raku，于是
+            # 「装完就能敲」不再取决于用户有没有 export RAKULIB。
+            # 非 Raku 脚本（perl / python / 二进制…）仍走下面的软链/复制 ——
+            # 启动器只对 raku 解释器有意义。
+            my $label := ("{%meta<name>} {%meta<version>}").trim;
+            self.write-dist-wrapper($dst, entry-abs => $src.absolute, :$label);
         }
         else {
             # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）。
@@ -964,6 +1002,31 @@ method !write-win-wrappers(IO::Path $dst, Str :$version, :$target-abs, :$raku-ab
     my $ps1 = $dst.IO.parent.add($dst.IO.basename ~ '.ps1');
     $ps1.spurt(win-ps1-body($version, $target-abs, $site-abs, $raku-abs, $entry-abs));
     say "==> bin/{$ps1.IO.basename} ← Windows PowerShell .ps1 wrapper（version={$version}）";
+}
+
+# 第三方发行版 bin 的「自带 RAKULIB 启动器」（bash + Windows 下 .bat/.ps1）。
+#
+# 与 write-self-wrapper 的区别：这里**不碰参数**（不注入 --target），也不探测
+# store 里「最新版本」—— bin 属于一个具体版本的发行版，入口路径在安装时就已确定。
+# :$entry-abs 是 store 里那份**源文件**的绝对路径（源文件本身保持不动；启动器只是
+# 一个转发层，store 被 clean 掉时启动器会给出人话而不是让 raku 报 No such file）。
+method write-dist-wrapper(IO::Path $dst, Str :$entry-abs!, Str :$label = '' --> Nil) {
+    my $site-abs := $!target.add('site').absolute;
+    my $raku-abs := $*EXECUTABLE.absolute;
+
+    try $dst.unlink if $dst.e.Bool;    # 覆盖旧安装留下的软链/复制品
+    $dst.spurt(dist-bash-body($site-abs, $raku-abs, $entry-abs, $label));
+    try $dst.chmod(0o755) if $dst.e.Bool;
+    say "==> bin/{$dst.IO.basename} ← 启动器（RAKULIB → inst#{$site-abs}）";
+
+    if is-windows() {
+        my $bat = $dst.IO.parent.add($dst.IO.basename ~ '.bat');
+        $bat.spurt(dist-win-bat-body($label, $site-abs, $raku-abs, $entry-abs));
+        my $ps1 = $dst.IO.parent.add($dst.IO.basename ~ '.ps1');
+        $ps1.spurt(dist-win-ps1-body($label, $site-abs, $raku-abs, $entry-abs));
+        say "==> bin/{$bat.IO.basename} ← Windows .bat 启动器";
+        say "==> bin/{$ps1.IO.basename} ← Windows PowerShell .ps1 启动器";
+    }
 }
 
 # 把仓库链上发现、但账本缺失的发行版补记进账本（自愈）。

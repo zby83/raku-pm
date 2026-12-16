@@ -1,5 +1,29 @@
 # Changes
 
+## 1.12.0 - 2026-12-16
+
+- **`install` 给第三方发行版的 bin 生成「自带 RAKULIB 的启动器」**。
+  此前 bin 直接软链/复制到 store 里的源文件，但模块装在 `<target>/site` 这个独立的
+  CUR::Installation 仓库里 —— 没有 `RAKULIB=inst#<target>/site` 时，脚本自己的
+  `use Xxx` 在**第一行就挂**（WSL 现场实测：装完 `reku version` 直接
+  "Could not find Reku::Reach"）。现在凡是 Raku 脚本形态的 bin（`.raku`/`.rakumod`，
+  或 shebang 含 raku/perl6）都写一个启动器：hardcode `inst#<target>/site` + store 里
+  源文件的绝对路径，先设好 RAKULIB 再 `exec raku`，用户不必再配全局环境变量。
+  - bash（POSIX / Git Bash / WSL 通用）+ Windows 下 `.bat`/`.ps1` 三份，放在
+    `<target>/bin/`，promote 到 rakudo site/bin 的那份是同一段内容；
+  - 与自装 wrapper 的区别：**不注入 `--target`**（发行版 CLI 的参数面原样透传），
+    也不做「挑 store 最新版本」探测（bin 属于具体版本，装哪版写哪版）；
+  - `.bat` 用 `if not errorlevel 9009 goto` 而不是 `if errorlevel 9009 (...)`：
+    括号块里 `%errorlevel%` 在块解析时提前展开，会把「fallback 成功」错写成 9009；
+    且末尾 `exit /b %RAKUPM_EXIT%` 透传子进程退出码（cmd 的 `if` 会吞 errorlevel，
+    否则 linter 类「正常失败 exit 1」的命令退出码变成 0）；
+  - `.bat` 注释一律 ASCII：cmd 按控制台 OEM 码页（简中机器 936）解析 `.bat`，UTF-8
+    中文注释的多字节序列会被当命令截断（实测 "那会把…" 不是内部或外部命令）；
+  - 非 Raku 脚本（perl / python / 二进制）仍走软链/复制，不给它们套 raku 启动器；
+  - 测试：`t/installer-shell-templates.t` +18（三段 dist 模板结构断言）、新增
+    `xt/dist-launcher-run.t` 8 条真实执行（RAKULIB 拼接、参数透传、退出码透传、
+    store 缺失给 127 + 人话）；探针包全平台端到端（bat/ps1/bash + WSL）。
+
 ## 1.11.0 - 2026-12-16
 
 - **`install` 修复：重装时 bin 符号链的 Failure 泄漏（2026.09+ 的 DESTROY 警告）**。

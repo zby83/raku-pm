@@ -160,3 +160,103 @@ sub win-ps1-body(Str $version, Str $target-abs, Str $site-abs, Str $raku-abs, St
         "\}\n";
     $lf.subst("\n", "\r\n", :g)
 }
+
+# ---- 第三方发行版的 bin「自带 RAKULIB」启动器 ----
+#
+# 【为什么需要】（用户现场，WSL 实测，Reku 1.5.0）
+# raku-pm 把模块装进 `<target>/site` —— 一个**独立的** CUR::Installation 仓库。
+# 没有 `RAKULIB=inst#<target>/site` 时，Raku 的仓库链里根本没有它，于是装完敲
+#   $ reku version
+#   ===SORRY!=== Could not find Reku::Reach in: .../site/lib ...
+# 直接挂在**脚本自己的 use 语句**上。此前第三方 bin 是「软链/复制 store 源文件」，
+# 所以「装完就能敲」这句提示只在用户手工 export 了 RAKULIB 时才成立。
+# 自装 raku-pm 从 0.48 起就用 wrapper 绕过了同一问题；本组模板把同一套做法
+# 推广到所有 Raku 脚本形态的 bin（shebang 含 raku/perl6，或 .raku/.rakumod）：
+# hardcode `inst#<target>/site` + store 里源文件的绝对路径，先设好 RAKULIB
+# 再 exec raku。<target>/bin 与 promote 到 rakudo site/bin 的那份是同一段内容，
+# 于是「PATH 上敲得到」与「模块解析得到」终于同时成立，不依赖用户在 shell 里
+# 配过什么。
+#
+# 【与自装 wrapper 的差别】
+#   · 不注入 `--target=`（这是给 raku-pm 自己 CLI 用的）；发行版 CLI 的参数面
+#     原样透传 `"$@"`。
+#   · 不做「挑 store 里最新版本」的探测：bin 属于**具体版本**的发行版，
+#     多版本共存时每一版有自己的启动器，装哪版写哪版（重装/升级会重写）。
+sub dist-bash-body(Str $site-abs, Str $raku-abs, Str $entry-abs, Str $label --> Str) is export {
+    "#!/usr/bin/env bash\n" ~
+    "# raku-pm launcher for {$label}\n" ~
+    "# 该发行版的模块住在 raku-pm 的前缀仓库（inst#<target>/site）里；没有 RAKULIB\n" ~
+    "# 时 `use <发行版模块>` 解析不到 —— 本启动器自己设好再 exec，用户不必配\n" ~
+    "# 全局环境变量。用户原有的 RAKULIB 追加在后面，不整条挤掉（同自装 wrapper）。\n" ~
+    "RAKUPM_PREV_LIB=\"\$RAKULIB\"\n" ~
+    "export RAKULIB=\"inst#{$site-abs}\"\n" ~
+    "if [ -n \"\$RAKUPM_PREV_LIB\" ]; then\n" ~
+    "    export RAKULIB=\"inst#{$site-abs},\$RAKUPM_PREV_LIB\"\n" ~
+    "    fi\n" ~
+    "SRC='{$entry-abs}'\n" ~
+    "RAKUPM_RAKU='{$raku-abs}'\n" ~
+    "# store 被 clean 清掉 / 手工删掉时给一句人话，别让 raku 报「No such file」。\n" ~
+    "if [ ! -f \"\$SRC\" ]; then\n" ~
+    "    echo \"raku-pm launcher ({$label}): \$SRC 不存在（store 被清掉了？重装即可）\" >&2\n" ~
+    "    exit 127\n" ~
+    "    fi\n" ~
+    "# PATH 里有 raku 就用 PATH 里的（自动跟系统更新走），否则用安装时的绝对路径。\n" ~
+    "if command -v raku >/dev/null 2>&1; then\n" ~
+    "    exec raku \"\$SRC\" \"\$@\"\n" ~
+    "else\n" ~
+    "    exec \"\$RAKUPM_RAKU\" \"\$SRC\" \"\$@\"\n" ~
+    "    fi\n";
+}
+
+# Windows cmd：同自装 .bat，但参数原样透传、不注入 --target。
+# fallback 用 `if errorlevel 9009`（cmd 的「命令找不到」），**不能**用 1 ——
+# 发行版 CLI 正常退出 1（例如 `reku check` 发现 lint 问题）时，errorlevel 1
+# 会让启动器把命令**再跑一遍**，带副作用的命令（fmt --write）会被执行两次。
+sub dist-win-bat-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs --> Str) is export {
+    # 注释一律 ASCII：cmd 按**控制台 OEM 码页**（简中机器上是 936）逐行解析 .bat，
+    # 而本文件是 UTF-8 写入 —— 中文注释里的多字节序列在某些码页下会截断/续行，
+    # 实测出现「'那会把…' 不是内部或外部命令」（注释中途被当成命令执行）。
+    # 同族模板（win-bat-body）是 0.48 时代写的、恰好没踩到，但这是结构性风险，
+    # 新模板从源头避开。
+    "@echo off\r\n" ~
+    "rem raku-pm launcher for {$label} (Windows cmd/PowerShell)\r\n" ~
+    "rem Modules live in the raku-pm prefix repo; this launcher sets RAKULIB then\r\n" ~
+    "rem runs the store copy, so `use <dist modules>` needs no global RAKULIB.\r\n" ~
+    "set \"RAKUPM_PREV_LIB=%RAKULIB%\"\r\n" ~
+    "set \"RAKULIB=inst#{$site-abs}\"\r\n" ~
+    "if defined RAKUPM_PREV_LIB set \"RAKULIB=inst#{$site-abs},%RAKUPM_PREV_LIB%\"\r\n" ~
+    "set \"RAKUPM_RAKU={$raku-abs}\"\r\n" ~
+    "rem Run raku from PATH first; capture its exit code right away.\r\n" ~
+    "raku \"{$entry-abs}\" %*\r\n" ~
+    "set \"RAKUPM_EXIT=%errorlevel%\"\r\n" ~
+    "rem Only retry when the command was NOT found (errorlevel 9009). Do NOT\r\n" ~
+    "rem retry on other exit codes: a CLI that legitimately exits 1 (e.g. a\r\n" ~
+    "rem linter reporting findings) would otherwise run twice.\r\n" ~
+    "rem (goto instead of a parenthesized if: %errorlevel% would expand when the\r\n" ~
+    "rem block is parsed, before the fallback ran, keeping the stale 9009.)\r\n" ~
+    "if not errorlevel 9009 goto raku-done\r\n" ~
+    "\"%RAKUPM_RAKU%\" \"{$entry-abs}\" %*\r\n" ~
+    "set \"RAKUPM_EXIT=%errorlevel%\"\r\n" ~
+    ":raku-done\r\n" ~
+    "exit /b %RAKUPM_EXIT%\r\n";
+}
+
+# PowerShell：`& raku ...` 直接 spawn，不经 cmd，< > & | % 不会被二次解析。
+# 与 .bat 同款语义（参数透传、不注入 --target）。
+sub dist-win-ps1-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs --> Str) is export {
+    my $lf = "# raku-pm launcher for {$label} (PowerShell, 优先于 .bat 解析)\n" ~
+        "# 模块在 raku-pm 的前缀仓库里；这里设好 RAKULIB 再跑 store 里的源文件\n" ~
+        "# （见 bash 版说明）。参数 @args 原样透传，不注入 --target。\n" ~
+        "\$env:RAKUPM_PREV_LIB = \$env:RAKULIB\n" ~
+        "\$env:RAKULIB = 'inst#{$site-abs}'\n" ~
+        "if (\$env:RAKUPM_PREV_LIB) \{ \$env:RAKULIB = 'inst#{$site-abs},' + \$env:RAKUPM_PREV_LIB \}\n" ~
+        "try \{" ~ "\n" ~
+        "    & raku '{$entry-abs}' @args\n" ~
+        "    exit \$LASTEXITCODE\n" ~
+        "\} catch [System.ComponentModel.Win32Exception] \{" ~ "\n" ~
+        "    # raku 不在 PATH 上时 & 抛 Win32Exception；用安装时的绝对路径再来一次\n" ~
+        "    & '{$raku-abs}' '{$entry-abs}' @args\n" ~
+        "    exit \$LASTEXITCODE\n" ~
+        "\}\n";
+    $lf.subst("\n", "\r\n", :g)
+}
