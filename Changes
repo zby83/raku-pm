@@ -1,5 +1,19 @@
 # Changes
 
+## 1.12.2 - 2026-12-16
+
+- **修 `!is-raku-script` 在多字节 UTF-8 截断处的漏判（launcher 变复制）**。
+  只读 bin 前 256 字节直接 `decode('utf-8')`，截断点切开多字节字符时抛
+  "Malformed termination of UTF-8 string"，`try` 吞掉后误判成「非 Raku 脚本」
+  → 走了复制路径 → Windows 上敲那个无扩展名裸脚本弹「你希望如何打开此文件？」
+  （rakuish-notebook 现场实测：shebang 后第一行中文注释，第 256 字节正好切在
+  中文字符中间）。
+  修法：只取首个 `\n` 之前的字节（shebang 恒在第一行、纯 ASCII）再 decode；
+  且用 `subbuf(0, n+1)` 而不是 `$buf[0..n]`（范围索引返回 List，List 没有
+  decode）。读宽放到 512。
+  回归：`t/install-bin-launcher.t` 新增 4 条真安装断言 —— 构造「256 字节截断点
+  落在中文字符中间」的 bin，断言生成启动器而非复制（正控文件长度 > 256）。
+
 ## 1.12.1 - 2026-12-16
 
 - **文档：WSL 下 `raku-pm` 被 Windows 互操作 PATH 抢走的排查与修法**。

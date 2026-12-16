@@ -717,21 +717,29 @@ method !versions-of(%e --> List) {
 #     `#!/usr/bin/raku`、`#!/opt/rakudo/bin/raku` 等写法都覆盖）。
 # 其余（perl / python / sh / ELF 二进制）保持老的软链/复制行为：给它们套一个
 # raku 启动器等于把命令直接弄坏。
-# 只读前 256 字节（shebang 在第一行）；非 UTF-8 内容 decode 会抛，try 吞掉。
+# 只读前 512 字节；shebang 在第一行，**按首个 \n 截取后再 decode** —— 直接
+# decode 整个前缀会在截断点切开多字节 UTF-8 抛 "Malformed termination of
+# UTF-8 string"（实测：rakuish-notebook 首 256 字节切断中文注释即炸，try 吞掉
+# 后误判成「非 Raku 脚本」走了复制，Windows 上那个裸脚本又弹「打开方式」窗）。
 method !is-raku-script(IO::Path $src --> Bool) {
     my $name = $src.IO.basename;
     return True if $name.ends-with('.raku') || $name.ends-with('.rakumod');
     return False unless $src.e.Bool;      # 缺失路径的 .e 可能是 Failure：.Bool 消费
-    my Str $head = '';
+    my Str $first = '';
     my $ok := try {
         my $fh = $src.open(:bin);
-        my $buf := $fh.read(256);
+        my $buf = $fh.read(512);
         try $fh.close;
-        $head = ($buf // Buf.new).decode('utf-8');
+        my $head = do {
+            my $n = -1;
+            for ^$buf.elems -> $j { $n = $j; last if $buf[$j] == 10; }
+            # 注意用 subbuf 而不是 $buf[0..$n]：范围索引返回 List，List 没有 decode。
+            ($n >= 0 ?? $buf.subbuf(0, $n + 1) !! $buf).decode('utf-8');
+        };
+        $first = $head.lines[0] // '';
         True;
     };
     return False unless $ok;
-    my $first = ($head.lines[0] // '');
     ($first.starts-with('#!')
         && ($first.contains('raku') || $first.contains('perl6'))).Bool;
 }
