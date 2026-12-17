@@ -98,9 +98,11 @@ sub run-wrapper(Str $pre --> List) {
     # 必须 export：外层 bash -c 里单纯赋值不会导出给子 bash。Git Bash 上该变量
     # 往往已带 export 属性才侥幸通过；WSL/Linux 上不导出，子 bash 根本收不到，
     # wrapper 的「追加原 RAKULIB」分支走不到 → 第 5 条断言假红（1.1.5 修）。
-    my ($rc, $out, $err) = run-wrapper("export RAKULIB='/tmp/user-own-repo'");
+    # 用不含路径分隔符的占位值：避免 Windows Git Bash/MSYS 启动原生 raku 时
+    # 自动把 /tmp/... 这类 POSIX 路径改写成本机路径（测试目标是追加顺序/不替换）。
+    my ($rc, $out, $err) = run-wrapper("export RAKULIB='user-own-repo'");
     is $rc, 0, '带原 RAKULIB 时正常退出' or diag $err;
-    is $out.lines[0].trim, "SEEN=inst#{$site},/tmp/user-own-repo",
+    is $out.lines[0].trim, "SEEN=inst#{$site},user-own-repo",
        '原 RAKULIB 被追加在 raku-pm 的 site 之后（不是整条替换）';
 
     # 4) 前缀必须被显式传给 CLI（0.49.0）—— 这是「前缀自洽」的执行侧证据。

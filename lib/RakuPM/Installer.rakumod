@@ -29,12 +29,14 @@ use RakuPM::Ledger;
 use RakuPM::Platform;
 use RakuPM::Installer::ShellTemplates;
 use RakuPM::Installer::Generations;
+use RakuPM::Precomp;
 use JSON::Fast;
 
 unit class RakuPM::Installer;
 
 has IO::Path $.target is required;       # 安装根目录，如 ~/.raku-pm
 has RakuPM::Store $.store is required;   # 包存储
+has Str $.precompile-mode = 'auto';      # auto / all / none（§5.1）
 has Bool $.promote-bin = False;          # 装完把 wrapper 复制进 rakudo site/bin
                                          # （zef 同款：site/bin 在 PATH 上，装完即用）。
                                          # 默认关：库调用方（测试/嵌入）不该动系统目录，
@@ -173,10 +175,31 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
     # 从 CUR 摘掉。CUR 支持多版本并存，所以摘掉新版本不会动到旧版本。
     @!tx-installed.push(%( name => $dist.name, version => $dist.version )) if $!tx-depth;
 
-    # bin 字段（CUR::Installation 不处理它，zef 也是另起一个 ExtractBin 服务）
-    self!install-bin($dir);
+    # ---- 平台预编译 bundle + manifest（T2.4；失败只警告不阻断安装）----
+    my Str $manifest-path = '';
+    try {
+        my $mfile = $dir.add('META6.json');
+        my %meta = $mfile.e ?? (from-json($mfile.slurp) // %()) !! %();
+        my @installed = ();
+        try { @installed = self!ledger.entries } if self!ledger.exists;
+        my @deps = RakuPM::Precomp::deps-list-for(%meta, @installed);
+        my %pre = RakuPM::Precomp::generate-bundle(
+            $!target, $dir, %meta,
+            mode => $!precompile-mode, deps => @deps,
+        );
+        for @(%pre<warnings> // ()) -> $w { note "  ! 预编译警告：$w"; }
+        $manifest-path = (%pre<manifest-path> // '').Str;
+        CATCH {
+            default {
+                note "  ! 预编译异常（已忽略，安装继续）：{.message}";
+            }
+        }
+    }
 
-    self!record($dist, :$source, :$reason);
+    # bin 字段（CUR::Installation 不处理它，zef 也是另起一个 ExtractBin 服务）
+    self!install-bin($dir, :$manifest-path);
+
+    self!record($dist, :$source, :$reason, :$manifest-path);
 
     # H10：装完主动读 build.json，把「构建没跑成功 / 被 --no-build 跳过 / 缺资源」
     # 这类事后才暴露、运行期才崩的问题，在【安装时就提示】出来（不再等到 verify）。
@@ -754,7 +777,7 @@ method !is-raku-script(IO::Path $src --> Bool) {
 #   · 软链：源文件改了，目标立即生效；装新版时直接换 symlink。
 #   · 复制：跨文件系统 / 无 symlink 权限时退路。
 #   都尝试，软链失败就退化到复制。
-method !install-bin(IO::Path $dist-dir --> Nil) {
+method !install-bin(IO::Path $dist-dir, Str :$manifest-path = '' --> Nil) {
     my $meta-file = $dist-dir.add('META6.json');
     return unless $meta-file.e;
     my $j = try from-json($meta-file.slurp);
@@ -799,7 +822,8 @@ method !install-bin(IO::Path $dist-dir --> Nil) {
             # 非 Raku 脚本（perl / python / 二进制…）仍走下面的软链/复制 ——
             # 启动器只对 raku 解释器有意义。
             my $label := ("{%meta<name>} {%meta<version>}").trim;
-            self.write-dist-wrapper($dst, entry-abs => $src.absolute, :$label);
+            self.write-dist-wrapper($dst, entry-abs => $src.absolute, :$label,
+                                    manifest => $manifest-path);
         }
         else {
             # 其他发行版：软链优先；不行就 copy（覆盖旧版本用的可能是更旧符号链）。
@@ -1018,20 +1042,21 @@ method !write-win-wrappers(IO::Path $dst, Str :$version, :$target-abs, :$raku-ab
 # store 里「最新版本」—— bin 属于一个具体版本的发行版，入口路径在安装时就已确定。
 # :$entry-abs 是 store 里那份**源文件**的绝对路径（源文件本身保持不动；启动器只是
 # 一个转发层，store 被 clean 掉时启动器会给出人话而不是让 raku 报 No such file）。
-method write-dist-wrapper(IO::Path $dst, Str :$entry-abs!, Str :$label = '' --> Nil) {
+method write-dist-wrapper(IO::Path $dst, Str :$entry-abs!, Str :$label = '', Str :$manifest = '' --> Nil) {
     my $site-abs := $!target.add('site').absolute;
     my $raku-abs := $*EXECUTABLE.absolute;
+    my $manifest-abs := $manifest.chars ?? $manifest.IO.absolute.Str !! '';
 
     try $dst.unlink if $dst.e.Bool;    # 覆盖旧安装留下的软链/复制品
-    $dst.spurt(dist-bash-body($site-abs, $raku-abs, $entry-abs, $label));
+    $dst.spurt(dist-bash-body($site-abs, $raku-abs, $entry-abs, $label, $manifest-abs));
     try $dst.chmod(0o755) if $dst.e.Bool;
     say "==> bin/{$dst.IO.basename} ← 启动器（RAKULIB → inst#{$site-abs}）";
 
     if is-windows() {
         my $bat = $dst.IO.parent.add($dst.IO.basename ~ '.bat');
-        $bat.spurt(dist-win-bat-body($label, $site-abs, $raku-abs, $entry-abs));
+        $bat.spurt(dist-win-bat-body($label, $site-abs, $raku-abs, $entry-abs, $manifest-abs));
         my $ps1 = $dst.IO.parent.add($dst.IO.basename ~ '.ps1');
-        $ps1.spurt(dist-win-ps1-body($label, $site-abs, $raku-abs, $entry-abs));
+        $ps1.spurt(dist-win-ps1-body($label, $site-abs, $raku-abs, $entry-abs, $manifest-abs));
         say "==> bin/{$bat.IO.basename} ← Windows .bat 启动器";
         say "==> bin/{$ps1.IO.basename} ← Windows PowerShell .ps1 启动器";
     }
@@ -1091,6 +1116,12 @@ method uninstall(Str $name, Str :$version = '',
     # 范围）。账本文件不存在就什么都不做 ——
     # 不能因为一次卸载就在 target 里凭空造出一个空账本。
     self!ledger.remove($name, :version($ver)) if self!ledger.exists;
+
+    # 工具链整合 T2.4：卸载后清理孤立预编译 bundle（按账本剩余包/版本）
+    try {
+        my @inst = self!ledger.exists ?? self!ledger.entries !! ();
+        RakuPM::Precomp::gc-bundles($!target, @inst);
+    }
 
     # 只报告【CUR 里真的摘掉了】的版本（见方法头的说明）。注意：store 快照的清理
     # 与账本更新是无条件的，所以返回空只代表「这个包在 CUR 里本来就不存在」，
@@ -1291,7 +1322,7 @@ method !repo {
 # 记录安装信息。同一包的多版本合并成一条：version 记最新，
 # versions 数组记全部——多版本共存后单看 version 是不够的。
 # 读-改-写交给 Ledger.modify（它负责「不存在则新建」与统一落盘）。
-method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '' --> Nil) {
+method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '', Str :$manifest-path = '' --> Nil) {
     self!ledger.modify($dist.name, -> %entry {
         %entry<name>         = $dist.name;
         %entry<version>      = $dist.version;
@@ -1307,6 +1338,7 @@ method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '' 
         %entry<digest> = (try { $!store.digest-of($dist.name, $dist.version) }) // '';
         %entry<installed-at> = DateTime.now.Str;
         %entry<source> = $source if $source.chars;
+        %entry<precomp-manifest> = $manifest-path if $manifest-path.chars;
 
         # reason：为什么装这个包 —— 'explicit'（用户点名要的）/'dependency'
         #（作为依赖被拉进来的）。卸载时的依赖回收【只回收】'dependency' 且已经没人

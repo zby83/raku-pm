@@ -1,5 +1,67 @@
 # Changes
 
+## 1.14.0 - 2026-12-17
+
+- **工具链整合 Phase 2/4：平台预编译 bundle + manifest + launcher 注入**
+  - `RakuPM::Platform` 新增 `precomp-platform`（raku/moar/backend/os/arch/tag，
+    Windows→win / Linux→linux / macOS→mac，x86_64→x64 等归一化；win-x64 与
+    linux-x64 tag 不同、互不命中）。
+  - 新增 `RakuPM::PrecompManifest`（schema=1）：`source_digest` / `deps_digest` /
+    `bundle_id` 可复算；`validate-manifest` 校验平台五键+tag、digest、bundle_id、
+    `precomp_ok`、`provides.precomp` 文件；manifest 原子写（tmp + rename）。
+  - 新增 `RakuPM::Precomp`：
+    - 安装期按 `<target>/precomp/<platform.tag>/<pkg>-<ver>-<src-digest8>/` 生成
+      bundle（源码副本 + Raku `.precomp` 缓存 + manifest），manifest 最后落盘并原子 rename。
+    - 预编译模式 `auto|all|none`（`--precompile=<mode>` 或 `RAKUPM_PRECOMPILE`）：
+      `auto` 在 `raku-pm.precache` 有 entry/preload 时经 Reku `reach --json` 圈定
+      启动闭包（Reku 不可用退化 preload/provides），否则 provides；`all` 全量
+      provides；`none` 只写无预编译 manifest。
+    - 同平台同摘要复用已有 bundle；预编译失败只记 warning 并写 `precomp_ok=false`
+      manifest，不阻断安装；错误平台/摘要不符一律拒绝复用。
+    - `raku-pm precomp [<包>] [--version=X] [--mode=...] [--force]` 显式重建；
+      `clean`/`gc --yes` 与卸载清理孤立 bundle / 临时目录；ledger 记录
+      `precomp-manifest` 路径。
+  - `RakuPM::Store` 在 store META6.json 保留作者可选扩展 `raku-pm.precache`。
+  - 安装时 `write-dist-wrapper` 把 manifest 绝对路径绑定进 bash/.bat/.ps1 启动器：
+    - **策略经真实 Rakuish 实测后调整：默认直跑，Precache 分派为显式 opt-in**
+      （`RAKUPM_PRECACHE=<客户端路径|1>`；未设置/`0`/`PRECACHE_DISABLE=1` 均直跑）。
+      实测脚本子进程模式 warm 约 2.0 s，直跑约 1.1 s；shim+worker spawn 子进程开销
+      大于收益，故不再默认优先 Precache；保留 opt-in 供 eval/预热场景与后续优化。
+    - 显式启用时：`RAKUPM_PRECACHE`（路径 → `<target>/bin/precache` → PATH）→
+      `precache run --manifest "$MANIFEST" -- "$SRC" "$@"`；
+    - 直跑保留 RAKULIB、store 缺失检查、raku 绝对路径回退；
+    - `.bat` 仅 `errorlevel 9009`（命令找不到）回退绝对路径 raku；`.ps1` 同步 opt-in 条件；
+    - `.bat` 保持纯 ASCII 注释 + CRLF + goto 标签（不在括号块读 `%errorlevel%`），
+      仅 errorlevel 9009 回退直跑；`exit 1/42` 不重跑；Precache 客户端返回后不二次直跑。
+    - `.ps1` 同步实现（`@args` 透传）。
+  - 测试：新增 `t/precomp-manifest.t`（65 断言：平台 tag、digest、manifest 校验、
+    原子写、bundle 生成/复用/none/编译失败/错误平台/GC）与 `t/precomp-install.t`
+    （35 断言：install→manifest→ledger→launcher 绑定→Precache 分派/开关/exit 42/
+    卸载清理）；`t/platform.t`（96）与模板测试回归通过。
+  - 顺手修复两个基线 Windows 测试可移植性问题（非本次功能引入）：
+    `xt/wrapper-rakulib-run.t` 原 RAKULIB 改用无路径分隔符占位值，避免 Git Bash/MSYS
+    路径改写误判追加顺序；`xt/bin-and-sort.t` 更新 Raku 脚本 bin 为 1.12+ 启动器断言，
+    section 7 在无前段安装 wrapper 时正确跳过（测试计数稳定 61）。
+
+## 1.13.0 - 2026-12-17
+
+- **工具链整合 Phase 0/1：静态能力委托 Reku（去重）**
+  - 新增可选 adapter `RakuPM::Reku`（CLI/JSON 子进程）：查找顺序
+    `RAKUPM_REKU` → `<prefix>/bin` → `PATH`；支持超时、非法 JSON、非零退出、
+    版本兼容探测，全部不 die（缺失时返回 `unavailable`，其他命令不受影响）。
+    不引入对 Reku 的编译期 `use` 依赖，`raku-pm install Reku` 在 Reku 缺失时仍可用。
+  - `raku-pm lint`、`raku-pm fmt`、`preflight --lint` 改为通过 adapter 调用
+    `reku lint|fmt --json`（Reku 1.6.0 契约）；保留原参数、退出码与输出要点。
+    Reku 缺失时给出明确提示 `raku-pm install Reku` 并退出 1。
+  - 删除重复实现：`RakuPM::Lint`、`RakuPM::Fmt`、`RakuPM::Fmt::Rule/Rules/Source`、
+    `RakuPM::SourceFiles`（`META6.json` provides 同步移除）；规则/格式化/可发现性
+    测试由 Reku 仓库承接。
+  - 测试：新增 `t/reku-adapter.t`（28 断言：缺失/超时/坏 JSON/非零退出/版本比较/
+    真实契约）；重写 `t/lint.t`（18）与 `t/fmt.t`（19）为适配器行为测试；
+    删除 `t/fmt-fidelity.t`（对应回归见 Reku）。
+  - 注：`raku-pm check` 是作者侧 META6 预检（`RakuPM::Author.check`），不属于
+    Reku 静态检查，保留不变。
+
 ## 1.12.2 - 2026-12-16
 
 - **修 `!is-raku-script` 在多字节 UTF-8 截断处的漏判（launcher 变复制）**。

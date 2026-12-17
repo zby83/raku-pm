@@ -388,3 +388,58 @@ sub open-url(Str $url, Str $os = '' --> Bool) is export {
     try { $proc.err.slurp(:close) } if $proc.err.?opened;
     return $proc.exitcode == 0;
 }
+
+# ============ 预编译平台 tag（工具链整合 T2.1） ============
+
+# OS 名称归一化：Windows -> win，macOS -> mac，Linux/其它 -> linux。
+sub precomp-os-name(Str $os = '' --> Str) is export {
+    given resolve-os($os) {
+        when 'win32'  { 'win'   }
+        when 'darwin' { 'mac'   }
+        default       { 'linux' }
+    }
+}
+
+# CPU 架构归一化：x86_64/amd64 -> x64；aarch64/arm64 -> arm64；x86/i386 -> x86。
+sub normalize-arch(Str $raw --> Str) is export {
+    given $raw.trim.lc {
+        when 'x86_64' | 'x64' | 'amd64' | 'x86-64' { 'x64'   }
+        when 'aarch64' | 'arm64' | 'arm64e'          { 'arm64' }
+        when 'i386' | 'i686' | 'x86' | 'ia32'        { 'x86'   }
+        default { $raw.trim.lc.subst(/<-[\w]>/, '', :g) || 'unknown' }
+    }
+}
+
+my sub strip-v(Str $s) { $s.trim.subst(/^ 'v'/, '') }
+
+# 当前平台 Hash：%(raku, moar, backend, os, arch, tag)。
+# 可传 :raku/:moar/:backend/:os/:arch 覆盖，供测试构造 win/linux 样本。
+sub precomp-platform(Str :$raku, Str :$moar, Str :$backend, Str :$os, Str :$arch --> Hash) is export {
+    my $rv = ($raku // $*RAKU.compiler.version.Str).trim;
+    $rv = 'v' ~ $rv unless $rv ~~ /^ 'v'/;
+    my Str $rver = strip-v($rv);
+    my $mv = ($moar // $*VM.version.Str).trim;
+    $mv = 'v' ~ $mv unless $mv ~~ /^ 'v'/;
+    my Str $mver = strip-v($mv);
+    my Str $be = ($backend // $*VM.name.Str).lc;
+    my Str $osn = precomp-os-name($os // '');
+    my Str $archn = normalize-arch($arch // $*KERNEL.hardware.Str);
+    my Str $tag = "raku-{$rver}_moar-{$mver}_{$be}_{$osn}-{$archn}";
+    %( raku => $rver, moar => $mver, backend => $be, os => $osn, arch => $archn, tag => $tag );
+}
+
+# 由 Hash 取 tag（兼容只传平台字段）。
+sub precomp-platform-tag(%p --> Str) is export {
+    my $tag = (%p<tag> // '').Str;
+    return $tag if $tag.chars;
+    "raku-{%p<raku> // ''}_moar-{%p<moar> // ''}_{%p<backend> // 'moar'}_{%p<os> // 'linux'}-{%p<arch> // 'x64'}";
+}
+
+# 两个平台 Hash 的校验键是否全部相等（raku/moar/backend/os/arch）。
+sub precomp-platform-matches(%a, %b --> Bool) is export {
+    for <raku moar backend os arch> -> $k {
+        return False unless ((%a{$k} // '').Str eq (%b{$k} // '').Str)
+                        && (%a{$k} // '').Str.chars;
+    }
+    True
+}

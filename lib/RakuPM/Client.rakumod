@@ -105,8 +105,11 @@ submethod TWEAK(:$repo-root) {
     # 必须放在构造 Installer 之前：Installer 只认这个布尔值。
     $!promote-bin = default-promote-bin($!target) unless $!promote-bin.defined;
 
+    my $pcmode = (%*ENV<RAKUPM_PRECOMPILE> // 'auto').trim.lc;
+    $pcmode = 'auto' unless $pcmode (elem) <auto all none>;
     $!installer = RakuPM::Installer.new(:target($!target), :store($!store),
-                                        :promote-bin($!promote-bin));
+                                        :promote-bin($!promote-bin),
+                                        :precompile-mode($pcmode));
     $!builder   = RakuPM::Builder.new;
     $!lock      = RakuPM::Lock.new(:path($!lock-path));
 }

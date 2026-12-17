@@ -254,7 +254,16 @@ TXT
 
 %CMD-HELP<gc> = q:to/TXT/;
 gc [...]
-  clean 的别名，参数同 clean。
+  clean 的别名，参数同 clean（--yes 时一并回收孤立的预编译 bundle）。
+TXT
+
+%CMD-HELP<precomp> = q:to/TXT/;
+precomp [<模块名>] [--version=X] [--mode=auto|all|none] [--force]
+  为已安装包重建平台预编译 bundle + precomp-manifest.json（§4.2/§5.1）。
+  默认按包内 META6.json 的 raku-pm.precache（entry/preload + Reku reach 启动闭包）
+  或全部 provides 预编译；--mode=all 全量、--mode=none 只写无预编译 manifest。
+  --force 忽略已有匹配 bundle 重新编译；清单位于：
+  <target>/precomp/<platform.tag>/<pkg>-<ver>-<src8>/manifest.json。
 TXT
 
 %CMD-HELP<flush> = q:to/TXT/;
@@ -299,7 +308,7 @@ TXT
 preflight [--filter=子串] [--jobs=N] [--lint]
   提交前检查（须在 raku-pm 源码仓库里跑）：文档纪律 + 具名实参 + t/ 全绿 才给出
   「可以提交了」；与预提交钩子共用同一份门禁实现。
-  --lint：套件过后追加源码级 lint 门禁（RakuPM::Lint，约 1-2 分钟）。阻断两档：
+  --lint：套件过后追加源码级 lint 门禁（由 Reku 提供，约 1-2 分钟）。阻断两档：
     · 仓库根有 lint-baseline.json → 只拦【新增】问题（存量豁免），硬错误也在内；
     · 没有基线 → 只拦 parse-error 硬错误，建议只报告（存量近千条，全量阻断会
       让门禁恒红、逼人绕过）。

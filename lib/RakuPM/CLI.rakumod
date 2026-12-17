@@ -80,6 +80,7 @@ use RakuPM::UI;         # 终端展示层（色彩 / 表格）—— 零依赖�
 use RakuPM::CliSpec;    # 命令元数据（旗标 / 别名 / 分组 / 补全）—— 唯一事实来源，零依赖
 use RakuPM::Message;    # 用户面消息与退出码（措辞 / 语义的唯一出口）—— 零依赖
 use JSON::Fast;
+use RakuPM::Precomp;
 
 # raku-pm 自己的版本号。单一事实来源是 META6.json：
 #   · 开发模式：META6.json 就在脚本旁边两级（repo 根）；
@@ -342,11 +343,19 @@ our sub run-cli(*@args, *%early) is export {
                 $jobs = $parsed if $parsed ~~ Int && $parsed > 0;
             }
             $has-bl = $root.IO.add('lint-baseline.json').f;
-            my %lint = (require RakuPM::Lint).lint($root.IO, :$jobs, :baseline($has-bl));
-            $lint-hard   = %lint<findings>.grep({ .<rule> eq 'parse-error' }).elems;
-            $lint-soft   = %lint<findings>.elems - $lint-hard;
-            $lint-exempt = %lint<baselined>;
-            $lint-fail   = $has-bl ?? !%lint<ok> !! $lint-hard > 0;
+            my $reku = (require RakuPM::Reku).new;
+            my %lint = $reku.lint($root.IO, :$jobs, :baseline($has-bl));
+            if (%lint<error> // '').Str.chars {
+                msg-error "preflight --lint 失败：{%lint<error>}";
+                msg-hint  "  --lint 需要 Reku 1.6+（raku-pm install Reku）；其他命令不受影响";
+                $lint-fail = True;
+            }
+            else {
+                $lint-hard   = %lint<findings>.grep({ .<rule> eq 'parse-error' }).elems;
+                $lint-soft   = %lint<findings>.elems - $lint-hard;
+                $lint-exempt = %lint<baselined>;
+                $lint-fail   = $has-bl ?? !%lint<ok> !! $lint-hard > 0;
+            }
             $code = 1 if $suite-code == 0 && $lint-fail;
         }
 
@@ -406,11 +415,37 @@ our sub run-cli(*@args, *%early) is export {
 
     if $cmd eq 'lint' {
         my $path = (@positional[0] // '.').IO;
-        my $r = (require RakuPM::Lint).lint($path,
+        my $reku = (require RakuPM::Reku).new;
+        my %r = $reku.lint($path,
             :baseline(?%opts<baseline>),
             :write-baseline(?%opts<write-baseline>),
             :staged(?%opts<staged>));
-        exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
+        if (%r<error> // '').Str.chars {
+            msg-error "lint 失败：{%r<error>}";
+            msg-hint  "  lint 子命令由 Reku 提供；安装：raku-pm install Reku（设置 RAKUPM_REKU 可指定路径）"
+                if %r<unavailable>;
+            exit EXIT-FAIL;
+        }
+        my @findings = @(%r<findings> // ());
+        unless %opts<quiet> {
+            for @findings -> $f {
+                say "  [$f<rule>] $f<file>:$f<line>:$f<col> $f<msg>";
+            }
+            if %opts<write-baseline> {
+                say "==> 基线已写入：{$path.IO.add('lint-baseline.json')}（{%r<baseline-written> // 0} 条）";
+            }
+            if @findings {
+                say "==> 发现 {@findings.elems} 条问题（其中 parse-error "
+                  ~ @findings.grep({ .<rule> eq 'parse-error' }).elems ~ " 条）";
+            }
+            else {
+                say "==> 未发现问题";
+            }
+            if %opts<baseline> || %opts<staged> {
+                say "  基线豁免 {%r<baselined> // 0} 条";
+            }
+        }
+        exit %r<ok> ?? EXIT-OK !! EXIT-FAIL;
     }
 
     if $cmd eq 'fmt' {
@@ -420,40 +455,46 @@ our sub run-cli(*@args, *%early) is export {
         my $jobs = %opts<jobs> ~~ Str ?? (try { +%opts<jobs> } // 8) !! 8;
         my $indent = %opts<indent> ~~ Str ?? (try { +%opts<indent> } // 4) !! 4;
         my $width  = %opts<width>  ~~ Str ?? (try { +%opts<width> } // 80) !! 80;
-        my $r = (require RakuPM::Fmt).fmt($path, :$jobs, :$indent, :$width);
+        # 子命令由 Reku 承接（CLI/JSON 契约）；目录无 --check/--write 提前拦截。
+        if !%opts<check> && !%opts<write> && $path.d {
+            msg-error "目录请用 --check（预览改动）或 --write（就地落盘）";
+            msg-hint  "  单文件可直接 fmt，成稿打到 stdout（管道友好）";
+            exit EXIT-FAIL;
+        }
+        my $reku = (require RakuPM::Reku).new;
+        my %r = $reku.fmt($path, :$jobs, :$indent, :$width,
+                          :check(?%opts<check>), :write(?%opts<write>));
+        if (%r<error> // '').Str.chars {
+            msg-error "fmt 失败：{%r<error>}";
+            msg-hint  "  fmt 子命令由 Reku 提供；安装：raku-pm install Reku（设置 RAKUPM_REKU 可指定路径）"
+                if %r<unavailable>;
+            exit EXIT-FAIL;
+        }
+        my @results = @(%r<results> // ());
         # 保真失败 / 解析失败必须报出来（防假绿）
-        for $r<results>.grep({ .<error>.defined }) -> $e {
-            msg-error "fmt {$e<path>.absolute}: {$e<error>}";
+        for @results.grep({ .<error>.defined }) -> $e {
+            msg-error "fmt {$e<path>}: {$e<error>}";
         }
         if %opts<check> {
-            my @changed = $r<results>.grep({ .<changed> });
+            my @changed = @results.grep({ .<changed> && !.<error>.defined });
             if @changed {
-                say "  会改动 {+@changed} / {$r<files>} 个文件：";
-                for @changed -> $c { say "    ~ {$c<path>.absolute}"; }
+                say "  会改动 {+@changed} / {%r<files> // 0} 个文件：";
+                for @changed -> $c { say "    ~ {$c<path>}"; }
             }
             else {
-                say "  已是格式化状态（{$r<files>} 个文件）";
+                say "  已是格式化状态（{%r<files> // 0} 个文件）";
             }
-            exit (@changed || !$r<ok>) ?? EXIT-FAIL !! EXIT-OK;
+            exit (@changed || !%r<ok>) ?? EXIT-FAIL !! EXIT-OK;
         }
         elsif %opts<write> {
-            my $n = 0;
-            for $r<results>.grep({ .<changed> && !.<error>.defined }) -> $c {
-                $c<path>.spurt($c<formatted>, :enc('utf8'));
-                $n++;
-            }
-            say "已格式化 {$n} / {$r<files>} 个文件";
-            exit $r<ok> ?? EXIT-OK !! EXIT-FAIL;
+            # Reku --write 已落盘；这里只汇总与退出码。
+            my $n = @results.grep({ .<changed> && !.<error>.defined }).elems;
+            say "已格式化 {$n} / {%r<files> // 0} 个文件";
+            exit %r<ok> ?? EXIT-OK !! EXIT-FAIL;
         }
         else {
-            # stdout 模式：单文件才允许（目录会整库刷屏）
-            if $path.d {
-                msg-error "目录请用 --check（预览改动）或 --write（就地落盘）";
-                msg-hint  "  单文件可直接 fmt，成稿打到 stdout（管道友好）";
-                exit EXIT-FAIL;
-            }
-            my $one = $r<results>[0];
-            exit EXIT-FAIL if $one<error>.defined;   # 错误上面已 msg-error
+            my $one = @results[0];
+            exit EXIT-FAIL if !$one.defined || $one<error>.defined;
             print $one<formatted>;
             exit EXIT-OK;
         }
@@ -635,6 +676,14 @@ our sub run-cli(*@args, *%early) is export {
 
     # 惰性加载模块图：version / help 在更早处已 exit，永远不走这里。
     # require 是幂等的：同进程二次 require 只返回已加载的类型对象。
+    # 预编译模式：--precompile=auto|all|none 或环境变量 RAKUPM_PRECOMPILE。
+    if %opts<precompile> ~~ Str && %opts<precompile>.chars {
+        my $m = %opts<precompile>.trim.lc;
+        usage-die "--precompile 只能是 auto / all / none（收到：{%opts<precompile>}）"
+            unless $m (elem) <auto all none>;
+        %*ENV<RAKUPM_PRECOMPILE> = $m;
+    }
+
     my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),
                                               :promote-bin($promote), :lock-path($lock-path));
 
@@ -982,13 +1031,68 @@ our sub run-cli(*@args, *%early) is export {
             # --site-precomp 追加回收 zef / raku-pm 各站（仓库链上的
             # Installation 仓库）根下的 precomp/ 预编译缓存。
             guarded('clean', {
+                my $do-yes = ?(%opts<yes> // %opts<force>);
                 $client.clean(
                     :all(?%opts<all>),
-                    :yes(?(%opts<yes> // %opts<force>)),
+                    :yes($do-yes),
                     :older-than(%opts<older-than> ~~ Str ?? %opts<older-than>.Int !! 0),
                     :name(%opts<name> ~~ Str ?? %opts<name> !! ''),
                     :site-precomp(?%opts<site-precomp>),
                 );
+                # 工具链整合 T2.4：孤立预编译 bundle 随 clean/gc 一并回收。
+                try {
+                    my @inst = $client.installer.list-installed;
+                    my @orph = RakuPM::Precomp::gc-bundles($client.target, @inst, :dry(!$do-yes));
+                    if @orph.elems {
+                        say "==> 预编译 bundle：{+@orph} 个孤立" ~ ($do-yes ?? '，已回收' !! '（--yes 时回收）');
+                        .say for @orph;
+                    }
+                }
+            });
+        }
+        when 'precomp' {
+            # 显式为已安装包重建平台预编译 bundle + manifest（§5.1/T2.4）。
+            my $pname = (@positional[0] // '').trim;
+            my $pver  = %opts<version> ~~ Str ?? %opts<version>.trim !! '';
+            my $pmode = %opts<mode> ~~ Str ?? %opts<mode>.trim.lc !! 'auto';
+            usage-die "--mode 只能是 auto / all / none（收到：{$pmode}）"
+                unless $pmode (elem) <auto all none>;
+            guarded('precomp', {
+                my @all = $client.installer.list-installed;
+                my @targets;
+                for @all -> %e {
+                    my $en = (%e<name> // '').Str;
+                    next if $pname.chars && $en ne $pname;
+                    next if !$pname.chars && !$en.chars;
+                    my @vs = @(%e<versions> // [%e<version> // '']).map(*.Str);
+                    for @vs -> $v {
+                        next if $pver.chars && $v ne $pver;
+                        next if $v eq '';
+                        @targets.push(%( name => $en, version => $v ));
+                    }
+                }
+                usage-die "没有匹配的已安装包" ~ ($pname.chars ?? "：{$pname}" ~ ($pver.chars ?? " {$pver}" !! '') !! '') unless @targets;
+                my @inst = ();
+                try { @inst = $client.installer.list-installed } ;
+                my $n-ok = 0; my $n-fail = 0;
+                for @targets -> %t {
+                    my $dir = $client.store.path-for(%t<name>, %t<version>);
+                    unless $dir.d && $dir.add('META6.json').f {
+                        note "  ! %t<name> %t<version>：store 源缺失，跳过";
+                        $n-fail++; next;
+                    }
+                    my %meta = from-json($dir.add('META6.json').slurp) // %();
+                    my @deps = RakuPM::Precomp::deps-list-for(%meta, @inst);
+                    my %r = RakuPM::Precomp::generate-bundle(
+                        $client.target, $dir, %meta,
+                        mode => $pmode, deps => @deps, force => ?%opts<force>,
+                    );
+                    for @(%r<warnings> // ()) -> $w { note "  ! {$w}"; }
+                    my $state = %r<reused> ?? '复用' !! (%r<precompiled> ?? '已编译' !! '无预编译');
+                    say "==> precomp %t<name> %t<version>：{$state} → {%r<manifest-path>}";
+                    %r<precompiled> ?? $n-ok++ !! $n-fail++;
+                }
+                say "==> precomp 完成：{$n-ok} 个可用 bundle，{$n-fail} 个无预编译/失败（不影响源码直跑）";
             });
         }
         when 'flush' {

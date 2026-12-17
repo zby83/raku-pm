@@ -182,7 +182,9 @@ sub win-ps1-body(Str $version, Str $target-abs, Str $site-abs, Str $raku-abs, St
 #     原样透传 `"$@"`。
 #   · 不做「挑 store 里最新版本」的探测：bin 属于**具体版本**的发行版，
 #     多版本共存时每一版有自己的启动器，装哪版写哪版（重装/升级会重写）。
-sub dist-bash-body(Str $site-abs, Str $raku-abs, Str $entry-abs, Str $label --> Str) is export {
+sub dist-bash-body(Str $site-abs, Str $raku-abs, Str $entry-abs, Str $label, Str $manifest = '' --> Str) is export {
+    my $mf = $manifest.subst("'", "'\\''", :g);
+    my $bin-dir = $site-abs.IO.parent.add('bin').absolute.Str;
     "#!/usr/bin/env bash\n" ~
     "# raku-pm launcher for {$label}\n" ~
     "# 该发行版的模块住在 raku-pm 的前缀仓库（inst#<target>/site）里；没有 RAKULIB\n" ~
@@ -195,10 +197,29 @@ sub dist-bash-body(Str $site-abs, Str $raku-abs, Str $entry-abs, Str $label --> 
     "    fi\n" ~
     "SRC='{$entry-abs}'\n" ~
     "RAKUPM_RAKU='{$raku-abs}'\n" ~
+    "MANIFEST='{$mf}'\n" ~
     "# store 被 clean 清掉 / 手工删掉时给一句人话，别让 raku 报「No such file」。\n" ~
     "if [ ! -f \"\$SRC\" ]; then\n" ~
     "    echo \"raku-pm launcher ({$label}): \$SRC 不存在（store 被清掉了？重装即可）\" >&2\n" ~
     "    exit 127\n" ~
+    "    fi\n" ~
+    "# Precache 分派（默认直跑：实测脚本子进程模式下 shim+worker 开销 > 收益；\n" ~
+    "# 只有显式设置 RAKUPM_PRECACHE=<客户端路径> 或 RAKUPM_PRECACHE=1 才启用）。\n" ~
+    "# G5：run --manifest 自己保证失败回退且只执行一次，本启动器不做二次试跑。\n" ~
+    "RAKUPM_PC_BIN=''\n" ~
+    "if [ -n \"\$RAKUPM_PRECACHE\" ] && [ \"\$RAKUPM_PRECACHE\" != \"0\" ] \\\n" ~
+    "   && [ \"\$PRECACHE_DISABLE\" != \"1\" ] \\\n" ~
+    "   && [ -n \"\$MANIFEST\" ] && [ -f \"\$MANIFEST\" ]; then\n" ~
+    "    if [ -n \"\$RAKUPM_PRECACHE\" ] && [ -x \"\$RAKUPM_PRECACHE\" ]; then\n" ~
+    "        RAKUPM_PC_BIN=\"\$RAKUPM_PRECACHE\"\n" ~
+    "    elif [ -x '{$bin-dir}/precache' ]; then\n" ~
+    "        RAKUPM_PC_BIN='{$bin-dir}/precache'\n" ~
+    "    elif command -v precache >/dev/null 2>&1; then\n" ~
+    "        RAKUPM_PC_BIN=\"\$(command -v precache)\"\n" ~
+    "    fi\n" ~
+    "    fi\n" ~
+    "if [ -n \"\$RAKUPM_PC_BIN\" ]; then\n" ~
+    "    exec \"\$RAKUPM_PC_BIN\" run --manifest \"\$MANIFEST\" -- \"\$SRC\" \"\$@\"\n" ~
     "    fi\n" ~
     "# PATH 里有 raku 就用 PATH 里的（自动跟系统更新走），否则用安装时的绝对路径。\n" ~
     "if command -v raku >/dev/null 2>&1; then\n" ~
@@ -212,7 +233,8 @@ sub dist-bash-body(Str $site-abs, Str $raku-abs, Str $entry-abs, Str $label --> 
 # fallback 用 `if errorlevel 9009`（cmd 的「命令找不到」），**不能**用 1 ——
 # 发行版 CLI 正常退出 1（例如 `reku check` 发现 lint 问题）时，errorlevel 1
 # 会让启动器把命令**再跑一遍**，带副作用的命令（fmt --write）会被执行两次。
-sub dist-win-bat-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs --> Str) is export {
+sub dist-win-bat-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs, Str $manifest = '' --> Str) is export {
+    my $bin-dir = $site-abs.IO.parent.add('bin').absolute.Str;
     # 注释一律 ASCII：cmd 按**控制台 OEM 码页**（简中机器上是 936）逐行解析 .bat，
     # 而本文件是 UTF-8 写入 —— 中文注释里的多字节序列在某些码页下会截断/续行，
     # 实测出现「'那会把…' 不是内部或外部命令」（注释中途被当成命令执行）。
@@ -226,6 +248,28 @@ sub dist-win-bat-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs -
     "set \"RAKULIB=inst#{$site-abs}\"\r\n" ~
     "if defined RAKUPM_PREV_LIB set \"RAKULIB=inst#{$site-abs},%RAKUPM_PREV_LIB%\"\r\n" ~
     "set \"RAKUPM_RAKU={$raku-abs}\"\r\n" ~
+    "set \"RAKUPM_ENTRY={$entry-abs}\"\r\n" ~
+    "set \"RAKUPM_MANIFEST={$manifest}\"\r\n" ~
+    "rem Precache dispatch is OPT-IN: direct by default (script mode shim overhead\r\n" ~
+    "rem outweighs gains). Set RAKUPM_PRECACHE=<client path> or 1 to enable.\r\n" ~
+    "set \"RAKUPM_PC_BIN=\"\r\n" ~
+    "if not defined RAKUPM_PRECACHE goto raku-direct\r\n" ~
+    "if \"%RAKUPM_PRECACHE%\"==\"0\" goto raku-direct\r\n" ~
+    "if \"%PRECACHE_DISABLE%\"==\"1\" goto raku-direct\r\n" ~
+    "if not defined RAKUPM_MANIFEST goto raku-direct\r\n" ~
+    "if not exist \"%RAKUPM_MANIFEST%\" goto raku-direct\r\n" ~
+    "if defined RAKUPM_PRECACHE if not \"%RAKUPM_PRECACHE%\"==\"0\" if exist \"%RAKUPM_PRECACHE%\" set \"RAKUPM_PC_BIN=%RAKUPM_PRECACHE%\"\r\n" ~
+    "if not defined RAKUPM_PC_BIN if exist \"{$bin-dir}\\precache.bat\" set \"RAKUPM_PC_BIN={$bin-dir}\\precache.bat\"\r\n" ~
+    "if not defined RAKUPM_PC_BIN if exist \"{$bin-dir}\\precache.cmd\" set \"RAKUPM_PC_BIN={$bin-dir}\\precache.cmd\"\r\n" ~
+    "if not defined RAKUPM_PC_BIN if exist \"{$bin-dir}\\precache.exe\" set \"RAKUPM_PC_BIN={$bin-dir}\\precache.exe\"\r\n" ~
+    "if not defined RAKUPM_PC_BIN for %%I in (precache.bat precache.cmd precache.exe) do if not defined RAKUPM_PC_BIN if exist \"%%~\$PATH:I\" set \"RAKUPM_PC_BIN=%%~\$PATH:I\"\r\n" ~
+    "if not defined RAKUPM_PC_BIN goto raku-direct\r\n" ~
+    "rem precache run handles G5 fallback itself; never retry a script that ran.\r\n" ~
+    "call \"%RAKUPM_PC_BIN%\" run --manifest \"%RAKUPM_MANIFEST%\" -- \"%RAKUPM_ENTRY%\" %*\r\n" ~
+    "set \"RAKUPM_EXIT=%errorlevel%\"\r\n" ~
+    "if errorlevel 9009 goto raku-direct\r\n" ~
+    "goto rakupm-done\r\n" ~
+    ":raku-direct\r\n" ~
     "rem Run raku from PATH first; capture its exit code right away.\r\n" ~
     "raku \"{$entry-abs}\" %*\r\n" ~
     "set \"RAKUPM_EXIT=%errorlevel%\"\r\n" ~
@@ -238,18 +282,35 @@ sub dist-win-bat-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs -
     "\"%RAKUPM_RAKU%\" \"{$entry-abs}\" %*\r\n" ~
     "set \"RAKUPM_EXIT=%errorlevel%\"\r\n" ~
     ":raku-done\r\n" ~
+    ":rakupm-done\r\n" ~
     "exit /b %RAKUPM_EXIT%\r\n";
 }
 
 # PowerShell：`& raku ...` 直接 spawn，不经 cmd，< > & | % 不会被二次解析。
 # 与 .bat 同款语义（参数透传、不注入 --target）。
-sub dist-win-ps1-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs --> Str) is export {
+sub dist-win-ps1-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs, Str $manifest = '' --> Str) is export {
+    my $bin-dir = $site-abs.IO.parent.add('bin').absolute.Str;
+    my $mf = $manifest.subst("'", "''", :g);
     my $lf = "# raku-pm launcher for {$label} (PowerShell, 优先于 .bat 解析)\n" ~
         "# 模块在 raku-pm 的前缀仓库里；这里设好 RAKULIB 再跑 store 里的源文件\n" ~
         "# （见 bash 版说明）。参数 @args 原样透传，不注入 --target。\n" ~
         "\$env:RAKUPM_PREV_LIB = \$env:RAKULIB\n" ~
         "\$env:RAKULIB = 'inst#{$site-abs}'\n" ~
         "if (\$env:RAKUPM_PREV_LIB) \{ \$env:RAKULIB = 'inst#{$site-abs},' + \$env:RAKUPM_PREV_LIB \}\n" ~
+        "\$RAKUPM_PC_BIN = \$null\n" ~
+        "\$RAKUPM_MANIFEST = '{$mf}'\n" ~
+        "# Precache 分派为显式 opt-in（默认直跑）：RAKUPM_PRECACHE 非空且非 '0' 才启用\n" ~
+        "if (\$env:RAKUPM_PRECACHE -and \$env:RAKUPM_PRECACHE -ne '' -and \$env:RAKUPM_PRECACHE -ne '0' -and \$env:PRECACHE_DISABLE -ne '1' -and \$RAKUPM_MANIFEST -and (Test-Path -LiteralPath \$RAKUPM_MANIFEST)) \{" ~ "\n" ~
+        "    if (\$env:RAKUPM_PRECACHE -and \$env:RAKUPM_PRECACHE -ne '0' -and (Test-Path -LiteralPath \$env:RAKUPM_PRECACHE)) \{ \$RAKUPM_PC_BIN = \$env:RAKUPM_PRECACHE \}\n" ~
+        "    elseif (Test-Path -LiteralPath '{$bin-dir}/precache.ps1') \{ \$RAKUPM_PC_BIN = '{$bin-dir}/precache.ps1' \}\n" ~
+        "    elseif (Test-Path -LiteralPath '{$bin-dir}/precache.bat') \{ \$RAKUPM_PC_BIN = '{$bin-dir}/precache.bat' \}\n" ~
+        "    elseif (Test-Path -LiteralPath '{$bin-dir}/precache.exe') \{ \$RAKUPM_PC_BIN = '{$bin-dir}/precache.exe' \}\n" ~
+        "    else \{ \$c = Get-Command precache -ErrorAction SilentlyContinue; if (\$c) \{ \$RAKUPM_PC_BIN = \$c.Source \} \}\n" ~
+        "\}\n" ~
+        "if (\$RAKUPM_PC_BIN) \{" ~ "\n" ~
+        "    & \$RAKUPM_PC_BIN run --manifest \$RAKUPM_MANIFEST -- '{$entry-abs}' @args\n" ~
+        "    exit \$LASTEXITCODE\n" ~
+        "\}\n" ~
         "try \{" ~ "\n" ~
         "    & raku '{$entry-abs}' @args\n" ~
         "    exit \$LASTEXITCODE\n" ~

@@ -292,6 +292,14 @@ method !meta6-for(RakuPM::Distribution $dist, IO::Path $root, IO::Path $source?,
     # 空值不写，免得几十个纯 Raku 包的 META6 里都挂一个没意义的空字段。
     my $b = $dist.builder;
     %m<builder> = $b if $b.defined && $b.trim.chars;
+    # 保留作者可选扩展 raku-pm（工具链整合 §4.1：precache 加速意图），
+    # 只从源 META6.json 原样带入；zef/Rakudo 忽略未知键，Store 指纹包含它。
+    if $source.defined && $source.add('META6.json').e {
+        my $src-meta = try from-json($source.add('META6.json').slurp);
+        if $src-meta ~~ Hash && $src-meta<raku-pm>.defined {
+            %m<raku-pm> = $src-meta<raku-pm>;
+        }
+    }
     %m
 }
 

@@ -1,0 +1,51 @@
+{
+  "auth": "zef:skyter10086",
+  "bins": [
+    {
+      "name": "rakuish"
+    },
+    {
+      "source": "bin/rakuish"
+    }
+  ],
+  "bundle_id": "sha1:baaedb4ac12c86165754debded7c3224eb984c05",
+  "created_at": "2026-12-17T00:00:00Z",
+  "deps_digest": "sha1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "entry": "lib/Rakuish/Tier1.rakumod",
+  "install_root": "C:/Users/user/.raku-pm/site",
+  "isolation": "auto",
+  "mode": "eval",
+  "package": "Rakuish",
+  "platform": {
+    "arch": "x64",
+    "backend": "moar",
+    "moar": "2026.11",
+    "os": "linux",
+    "raku": "2026.11",
+    "tag": "raku-2026.11_moar-2026.11_moar_linux-x64"
+  },
+  "precomp_include": "precomp/lib",
+  "precomp_ok": true,
+  "preload": [
+    "Rakuish::Audit",
+    "Rakuish::Startup",
+    "Rakuish::Tier1"
+  ],
+  "provides": {
+    "Rakuish::Audit": {
+      "precomp": "precomp/lib/Rakuish/Audit.rakumod",
+      "source": "lib/Rakuish/Audit.rakumod"
+    },
+    "Rakuish::Startup": {
+      "precomp": "precomp/lib/Rakuish/Startup.rakumod",
+      "source": "lib/Rakuish/Startup.rakumod"
+    },
+    "Rakuish::Tier1": {
+      "precomp": "precomp/lib/Rakuish/Tier1.rakumod",
+      "source": "lib/Rakuish/Tier1.rakumod"
+    }
+  },
+  "schema": 1,
+  "source_digest": "sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "version": "1.35.0"
+}

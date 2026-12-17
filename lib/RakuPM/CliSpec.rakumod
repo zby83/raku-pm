@@ -34,7 +34,8 @@ my %CMD_FLAGS =
     # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
     'install' => < locked dry no-test no-build no-test-deps no-native-check
                         force allow-test-failure test-timeout version
-                        lock-file pin deps-only >,
+                        lock-file pin deps-only precompile >,
+        'precomp' => < version mode force >,
         'upgrade'      => < dry version only >,
         'fetch'        => < to version >,
         'repos'        => < name >,
@@ -83,7 +84,7 @@ my %CMD_FLAGS =
         # 便于「只验某个用例」时不必等全量。
         'preflight' => < filter jobs lint >,
         # 源码级静态检查（RakuAST 三条规则：unused-use / missing-type / prefer-bind，
-        # 见 RakuPM::Lint 模块头注释）。路径是位置参数；--baseline 对照基线只报新增，
+        # 由 Reku 提供（RakuPM::Reku adapter））。路径是位置参数；--baseline 对照基线只报新增，
         # --write-baseline 把当前建议写入 lint-baseline.json（硬错误不入基线），
         # --staged 只查 git 暂存区（预提交钩子用，门禁同 preflight --lint 两档策略）。
         'lint' => < baseline write-baseline staged >,
@@ -168,7 +169,7 @@ sub canonical-command(Str $cmd --> Str) is export { %CMD_ALIASES{$cmd} // $cmd }
 # ---------------------------------------------------------------------------
 my %WRITES-PREFIX = < install upgrade reinstall uninstall autoremove fetch look
                       self-upgrade self-remove repos update clean gc rollback
-                      flush >.SetHash;
+                      flush precomp >.SetHash;
 
 sub writes-prefix(Str $cmd --> Bool) is export { %WRITES-PREFIX{$cmd}.so }
 
@@ -193,7 +194,7 @@ my %GROUP-OF;
                                  locate smoke installed depends rdepends rdeps why >;
 %GROUP-OF{$_} = 'repos'    for < repos update >;
 %GROUP-OF{$_} = 'env'      for < env shell which doctor verify generations gens
-                                 rollback clean gc flush store native lock >;
+                                 rollback clean gc flush store native lock precomp >;
 %GROUP-OF{$_} = 'self'     for < self-upgrade self-remove >;
 %GROUP-OF{$_} = 'meta'     for < version help completions >;
 %GROUP-OF{$_} = 'author'   for < refresh new check dist bump publish login logout >;

@@ -36,13 +36,20 @@ LEAVE { rmrf($tmp) }
 # 检测必须是纯文件系统检查：绝不能执行 bash 来探测（一执行就启动 WSL）。
 sub bash-is-wsl(--> Bool) {
     return False unless $*DISTRO.is-win;
-    for (%*ENV<PATH> // '').split(';') -> $dir {
-        next unless $dir.chars;
-        my $cand = $dir.IO.add('bash.exe');
-        next unless $cand.e;
-        return so $cand.absolute ~~ /:i 'System32'/;
+    # 直接用 uname 判断更可靠：System32 的 bash.exe 是 WSL 启动器，但第三方
+    # bash 包装器（Git Bash / winuxcmd 等）路径不一定含 System32；而 PATH 里
+    # %*ENV<PATH> 在 Windows 上可能是 Any（键名是 Path）。只要 bash 里 uname
+    # 报 Linux，就说明它是 WSL —— 生成的 Windows 路径 wrapper 不适用于它。
+    # 只有明确是 Git Bash / MSYS / Cygwin 的 bash 才允许走 Windows 路径 wrapper
+    # 的 end-to-end 段；WSL、启动失败、未知第三方 bash 一律视为不适用（跳过）。
+    my $o = '';
+    try {
+        my $p = run('bash', '-c', 'uname -s', :out, :err);
+        $o = $p.out.slurp(:close).trim.lc if $p.defined && $p ~~ Proc;
+        try $p.err.slurp(:close) if $p.defined && $p ~~ Proc;
     }
-    False
+    return False if $o.contains('mingw') || $o.contains('msys') || $o.contains('cygwin');
+    True;
 }
 
 # ---------- 1. bin 字段被处理 ----------
@@ -75,12 +82,13 @@ sub bash-is-wsl(--> Bool) {
     my $wrapper = $bin-dir.add('mytool');
     ok ($wrapper.e || $wrapper.l),
        'mytool wrapper 出现（POSIX 软链或实际文件）';
-    # 源脚本有 shebang
+    # 1.12.0+：Raku 脚本 bin 生成自带 RAKULIB 的 bash 启动器（不再软链/复制原脚本）；
+    # 启动器指向 store 快照里的源脚本，升级/清理由启动器统一处理。
     my $read-back = $wrapper.l ?? $wrapper.resolve.Str.IO.slurp !! $wrapper.slurp;
-    ok $read-back.contains('#!/usr/bin/env raku'),
-       'wrapper 内容包含 shebang（无论软链还是复制）';
-    ok $read-back.contains('say "mytool ran"'),
-       'wrapper 内容是原脚本';
+    ok $read-back.starts-with('#!/usr/bin/env bash'),
+       'wrapper 是带 shebang 的 bash 启动器（1.12+ 形态）';
+    ok $read-back.contains('raku-pm launcher') && $read-back.contains('mytool.raku'),
+       'wrapper 指向 store 里的源脚本（不复制原脚本内容）';
 
     # 没 bin 字段的发行版不应创建 wrapper 或破坏 bin/ 目录
     my $src-nobin = $tmp.add('nb-src').mkdir;
@@ -418,15 +426,15 @@ RAKUSRC
         ?? (try { run('bash', '-c', 'raku --version', :out, :err).exitcode == 0 } // False)
         !! False;
 
-    # 同 section 6：skip 不会中断代码，必须真用 if/else 包住 body
-    if $has-raku-in-bash {
-
-    # 复用 section 6 的 target（已在 store 里放了 RakuPM 0.99）
+    # 同 section 6：skip 不会中断代码，必须真用 if/else 包住 body。
+    # wrapper 来自 section 6；若 section 6 因环境跳过（如 Windows 无 bash+raku），
+    # 这里也必须跳过，否则会把「前一段没跑」误报成 wrapper 缺失。
     my $client = RakuPM::Client.new(
         :target($tmp.add('exec-target')),
         :repos([RakuPM::Repository::Local.new(:root($tmp.add('empty-repo-ex2').mkdir))]),
     );
     my $wrapper = $client.target.add('bin').add('raku-pm');
+    if $has-raku-in-bash && $wrapper.e {
     ok $wrapper.e, 'wrapper 还在（与前一段同一 target）';
 
     # fakebin/sort：凡是带 -V 就直接失败（模拟 BSD sort），否则委托真 sort
@@ -470,7 +478,7 @@ RAKUSRC
        '字典序兜底也定位到了正确的 raku-pm.raku';
     }
     else {
-        skip '环境无 bash（或 bash 是 WSL 启动器）或 bash 里找不到 raku，跳过 macOS sort 模拟', 2;
+        skip '环境无 bash（或 bash 是 WSL 启动器）或无前一段安装的 wrapper，跳过 macOS sort 模拟', 3;
     }
 }
 
