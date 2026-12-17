@@ -89,6 +89,9 @@ our sub bundle-id(%m --> Str:D) is export {
         provides       => (%m<provides> // %()).Hash,
         bins           => @(%m<bins> // ()).List,
     );
+    # profiles 仅在非空时纳入摘要：无 profiles 的旧 manifest bundle_id 保持不变。
+    my $prof = %m<profiles>;
+    %facts<profiles> = $prof.Hash if $prof ~~ Hash && $prof.elems;
     'sha1:' ~ sha1(to-json(%facts, :sorted-keys));
 }
 
@@ -97,7 +100,7 @@ our sub build-manifest(
     Str :$package!, Str :$version!, Str :$auth = 'unknown',
     Hash :$platform!, Str :$install-root!, Str :$source-digest!, Str :$deps-digest!,
     Str :$entry = '', Str :$mode = 'eval', :@preload = (), Str :$isolation = 'auto',
-    Hash :$provides = {}, :@bins = (), Str :$precomp-include = '',
+    Hash :$provides = {}, :@bins = (), Hash :$profiles = {}, Str :$precomp-include = '',
     Str :$created-at = '', Bool :$precomp-ok = True, Str :$precomp-error = ''
     --> Hash
 ) is export {
@@ -121,6 +124,7 @@ our sub build-manifest(
         created_at   => $created-at.chars ?? $created-at !! DateTime.now.Str,
     );
     %m<precomp_include> = $precomp-include if $precomp-include.chars;
+    %m<profiles> = $profiles if $profiles.elems;
     %m<precomp_ok> = $precomp-ok ?? True !! False;
     %m<precomp_error> = $precomp-error if $precomp-error.chars;
     %m<bundle_id> = bundle-id(%m);
@@ -184,6 +188,48 @@ our sub validate-manifest(
     if $deps-digest.defined && $deps-digest.chars {
         @mis.push('deps_digest 不匹配')
             unless %m<deps_digest>.Str eq $deps-digest;
+    }
+    if @mis.elems { return bad(@mis.join('；')) }
+
+    # 可选 semantic profiles（Rakuish/P0）：adapter 必须在 provides 中，match 为声明式 argv 模式
+    if (%m<profiles> // Nil).defined {
+        my $profs = %m<profiles>;
+        if !($profs ~~ Hash) {
+            @mis.push('profiles 不是对象');
+        }
+        else {
+            my %prov-keys = (%m<provides> // %()).Hash;
+            for $profs.kv -> $pn, $p {
+                unless $p ~~ Hash {
+                    @mis.push("profile {$pn} 不是对象");
+                    next;
+                }
+                my $ad = $p<adapter>;
+                if !($ad ~~ Hash && ($ad<module> // '') ~~ Str && ($ad<module> // '').chars
+                   && ($ad<handler> // '') ~~ Str && ($ad<handler> // '').match(/^ <[A..Z a..z _]> <[A..Z a..z 0..9 _ -]>* $/)) {
+                    @mis.push("profile {$pn} adapter 非法");
+                }
+                elsif !(%prov-keys{$ad<module>}:exists) {
+                    @mis.push("profile {$pn} adapter 模块 {$ad<module>} 不在 provides 中");
+                }
+                @mis.push("profile {$pn} protocol 必须为 1")
+                    unless ($p<protocol> // 1) ~~ Int && ($p<protocol> // 1) == 1;
+                my $iso = ($p<isolation> // 'auto').Str;
+                @mis.push("profile {$pn} isolation 非法：{$iso}")
+                    unless $iso (elem) <auto shared recycled isolated>;
+                my $match = $p<match>;
+                if !($match ~~ Hash && ($match<argv> // Nil) ~~ Positional && ($match<argv> // ()).elems) {
+                    @mis.push("profile {$pn} 缺 match.argv 模式");
+                }
+                else {
+                    for @($match<argv>) -> $pat {
+                        unless $pat ~~ Str || ($pat ~~ Hash && ($pat<bind> // '') ~~ Str && ($pat<bind> // '').chars) {
+                            @mis.push("profile {$pn} match.argv 元素须为字符串或 bind 描述符");
+                        }
+                    }
+                }
+            }
+        }
     }
     if @mis.elems { return bad(@mis.join('；')) }
 

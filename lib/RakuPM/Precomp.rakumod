@@ -150,11 +150,34 @@ our sub plan-precomp(IO::Path $store-dir, %meta, Str :$mode = 'auto', :$reku -->
 
     # preload 字段：作者给的优先；否则用计划模块（供 Precache 预热）
     my @manifest-preload = @preload.elems ?? @preload.unique.List !! @modules.List;
+
+    # 可选语义 profiles（Precache profile-exec）：adapter module/handler、声明式 argv match
+    my %profiles;
+    if %ext<profiles> ~~ Hash {
+        for %ext<profiles>.kv -> $pn, $p {
+            next unless $p ~~ Hash;
+            my $ad = $p<adapter>;
+            next unless $ad ~~ Hash;
+            my Str $amod = ($ad<module> // '').Str;
+            my Str $ahan = ($ad<handler> // '').Str;
+            next unless $amod ~~ /^ <[A..Z a..z _]> <[A..Z a..z 0..9 _ -]>* [ '::' <[A..Z a..z _]> <[A..Z a..z 0..9 _ -]>* ]* $/
+                     && $ahan ~~ /^ <[A..Z a..z _]> <[A..Z a..z 0..9 _ -]>* $/;
+            my @ppre = @($p<preload> // @manifest-preload).map(*.Str).List;
+            %profiles{$pn.Str} = %(
+                adapter => %( module => $amod, handler => $ahan ),
+                protocol => ($p<protocol> // 1).Int,
+                match => %($p<match> // %()),
+                preload => @ppre,
+                isolation => ($p<isolation> // $isolation).Str,
+                warm => ?($p<warm> // %ext<warm> // False),
+            );
+        }
+    }
     %(
         modules => @modules.List, entry => $entry, req-mode => $req-mode,
         isolation => $isolation, preload => @manifest-preload,
         warnings => @warnings.List, provides => %prov,
-        bins => normalize-bins(%meta),
+        bins => normalize-bins(%meta), profiles => %profiles,
     );
 }
 
@@ -219,6 +242,7 @@ our sub generate-bundle(
     my @preload = @(%plan<preload>);
     my @bins = @(%plan<bins>);
     my @modules = @(%plan<modules>);
+    my %profiles = %(%plan<profiles> // %());
 
     my %provides-out;
     for %prov.kv -> $mod, $src {
@@ -237,7 +261,7 @@ our sub generate-bundle(
         source-digest => $src-digest, deps-digest => $deps-digest,
         entry => $entry, mode => (%plan<req-mode> // 'eval').Str,
         preload => @preload, isolation => $isolation, provides => %provides-out,
-        bins => @bins, created-at => $created-at,
+        bins => @bins, profiles => %profiles, created-at => $created-at,
     );
     my $final-dir = bundle-dir($target, %tmp-manifest);
 
@@ -308,7 +332,8 @@ our sub generate-bundle(
                 source-digest => $src-digest, deps-digest => $deps-digest,
                 entry => $entry, mode => (%plan<req-mode> // 'eval').Str,
                 preload => @preload, isolation => $isolation, provides => %provides-out,
-                bins => @bins, precomp-include => $precomp-include, created-at => $created-at,
+                bins => @bins, profiles => %profiles, precomp-include => $precomp-include,
+                created-at => $created-at,
             );
         }
         else {

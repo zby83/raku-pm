@@ -205,7 +205,7 @@ sub dist-bash-body(Str $site-abs, Str $raku-abs, Str $entry-abs, Str $label, Str
     "    fi\n" ~
     "# Precache 分派（默认直跑：实测脚本子进程模式下 shim+worker 开销 > 收益；\n" ~
     "# 只有显式设置 RAKUPM_PRECACHE=<客户端路径> 或 RAKUPM_PRECACHE=1 才启用）。\n" ~
-    "# G5：run --manifest 自己保证失败回退且只执行一次，本启动器不做二次试跑。\n" ~
+    "# G5：precache exec 自己保证未命中/失败回退且只执行一次，本启动器不做二次试跑。\n" ~
     "RAKUPM_PC_BIN=''\n" ~
     "if [ -n \"\$RAKUPM_PRECACHE\" ] && [ \"\$RAKUPM_PRECACHE\" != \"0\" ] \\\n" ~
     "   && [ \"\$PRECACHE_DISABLE\" != \"1\" ] \\\n" ~
@@ -219,7 +219,7 @@ sub dist-bash-body(Str $site-abs, Str $raku-abs, Str $entry-abs, Str $label, Str
     "    fi\n" ~
     "    fi\n" ~
     "if [ -n \"\$RAKUPM_PC_BIN\" ]; then\n" ~
-    "    exec \"\$RAKUPM_PC_BIN\" run --manifest \"\$MANIFEST\" -- \"\$SRC\" \"\$@\"\n" ~
+    "    exec \"\$RAKUPM_PC_BIN\" exec --manifest \"\$MANIFEST\" --direct \"\$SRC\" -- \"\$@\"\n" ~
     "    fi\n" ~
     "# PATH 里有 raku 就用 PATH 里的（自动跟系统更新走），否则用安装时的绝对路径。\n" ~
     "if command -v raku >/dev/null 2>&1; then\n" ~
@@ -264,8 +264,8 @@ sub dist-win-bat-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs, 
     "if not defined RAKUPM_PC_BIN if exist \"{$bin-dir}\\precache.exe\" set \"RAKUPM_PC_BIN={$bin-dir}\\precache.exe\"\r\n" ~
     "if not defined RAKUPM_PC_BIN for %%I in (precache.bat precache.cmd precache.exe) do if not defined RAKUPM_PC_BIN if exist \"%%~\$PATH:I\" set \"RAKUPM_PC_BIN=%%~\$PATH:I\"\r\n" ~
     "if not defined RAKUPM_PC_BIN goto raku-direct\r\n" ~
-    "rem precache run handles G5 fallback itself; never retry a script that ran.\r\n" ~
-    "call \"%RAKUPM_PC_BIN%\" run --manifest \"%RAKUPM_MANIFEST%\" -- \"%RAKUPM_ENTRY%\" %*\r\n" ~
+    "rem precache exec handles profile matching + G5 fallback itself; never retry.\r\n" ~
+    "call \"%RAKUPM_PC_BIN%\" exec --manifest \"%RAKUPM_MANIFEST%\" --direct \"%RAKUPM_ENTRY%\" -- %*\r\n" ~
     "set \"RAKUPM_EXIT=%errorlevel%\"\r\n" ~
     "if errorlevel 9009 goto raku-direct\r\n" ~
     "goto rakupm-done\r\n" ~
@@ -308,7 +308,7 @@ sub dist-win-ps1-body(Str $label, Str $site-abs, Str $raku-abs, Str $entry-abs, 
         "    else \{ \$c = Get-Command precache -ErrorAction SilentlyContinue; if (\$c) \{ \$RAKUPM_PC_BIN = \$c.Source \} \}\n" ~
         "\}\n" ~
         "if (\$RAKUPM_PC_BIN) \{" ~ "\n" ~
-        "    & \$RAKUPM_PC_BIN run --manifest \$RAKUPM_MANIFEST -- '{$entry-abs}' @args\n" ~
+        "    & \$RAKUPM_PC_BIN exec --manifest \$RAKUPM_MANIFEST --direct '{$entry-abs}' -- @args\n" ~
         "    exit \$LASTEXITCODE\n" ~
         "\}\n" ~
         "try \{" ~ "\n" ~

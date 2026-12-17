@@ -87,9 +87,9 @@ my $ps1-txt  = $ps1.slurp(:enc('utf8'));
 ok $bash-txt.contains("MANIFEST='{$mf.absolute.Str}'"), 'bash launcher 绑定 manifest 绝对路径';
 ok $bat-txt.contains("set \"RAKUPM_MANIFEST={$mf.absolute.Str}\""), '.bat launcher 绑定 manifest';
 ok $ps1-txt.contains("RAKUPM_MANIFEST = '{$mf.absolute.Str}'"), '.ps1 launcher 绑定 manifest';
-ok $bash-txt.contains('run --manifest "$MANIFEST" -- "$SRC" "$@"'), 'bash launcher 调 precache run --manifest';
-ok $bat-txt.contains('run --manifest "%RAKUPM_MANIFEST%" -- "%RAKUPM_ENTRY%" %*'), '.bat launcher 调 precache run --manifest';
-ok $ps1-txt.contains('run --manifest $RAKUPM_MANIFEST --'), '.ps1 launcher 调 precache run --manifest';
+ok $bash-txt.contains('exec --manifest "$MANIFEST" --direct "$SRC" -- "$@"'), 'bash launcher 调 precache exec（profile 匹配 + 直跑回退）';
+ok $bat-txt.contains('exec --manifest "%RAKUPM_MANIFEST%" --direct "%RAKUPM_ENTRY%" -- %*'), '.bat launcher 调 precache exec';
+ok $ps1-txt.contains('exec --manifest $RAKUPM_MANIFEST --direct'), '.ps1 launcher 调 precache exec';
 
 # ---------- 开关：RAKUPM_PRECACHE=0 直跑，输出/退出码/参数/cwd 保持 ----------
 {
@@ -106,8 +106,8 @@ ok $ps1-txt.contains('run --manifest $RAKUPM_MANIFEST --'), '.ps1 launcher 调 p
 
 {
     my $old = %*ENV<RAKUPM_PRECACHE>;
-    # 新策略（v1.14.0）：默认直跑（未设置 RAKUPM_PRECACHE 时不隐式走 Precache），
-    # 只有显式设置 RAKUPM_PRECACHE=<客户端路径|1> 才分派 run --manifest。
+    # 新策略：默认直跑（未设置 RAKUPM_PRECACHE 时不隐式走 Precache），
+    # 只有显式设置 RAKUPM_PRECACHE=<客户端路径|1> 才分派 precache exec。
     %*ENV<RAKUPM_PRECACHE>:delete;
     my $p = run('cmd.exe', '/d', '/c', $bat.absolute.Str, 'hello', 'world', :out, :err);
     my $o = $p.out.slurp(:close);
@@ -134,7 +134,8 @@ ok $ps1-txt.contains('run --manifest $RAKUPM_MANIFEST --'), '.ps1 launcher 调 p
     unlike $o, /'EXIT:7'/, 'Precache 返回后不再执行被包装脚本（避免副作用重复）';
     ok $marker.f, '假 precache 被调用并写 marker';
     my $args = $marker.slurp(:enc('utf8'));
-    like $args, /'run --manifest'/, 'launcher 传入 run --manifest';
+    like $args, /'exec --manifest'/, 'launcher 传入 precache exec --manifest';
+    like $args, / '--direct' /, 'launcher 传入 --direct 供回退直跑';
     like $args, / '--' /, 'launcher 用 -- 分隔 manifest 与入口参数';
     like $args, / '--exit 7' /, '入口参数原样传给 precache';
     if $old.defined { %*ENV<RAKUPM_PRECACHE> = $old } else { %*ENV<RAKUPM_PRECACHE>:delete }

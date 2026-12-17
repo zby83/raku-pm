@@ -1,9 +1,11 @@
-# 工具链契约（T0.1）：预编译 manifest / launcher 分派 / `precache run`
+# 工具链契约（T0.1）：预编译 manifest / semantic profiles / launcher 分派 / `precache exec`
 
-> 状态：已实施（2026-12-17）。权威路线图：`Precache/docs/TOOLCHAIN-INTEGRATION-PLAN.md` §4。
+> 状态：已实施（2026-12-17）。权威路线图：`Precache/docs/TOOLCHAIN-INTEGRATION-PLAN.md` §4、
+> `Precache/docs/SEMANTIC-PROFILE-ROADMAP.md`。
 > 实现：RakuPM `RakuPM::PrecompManifest` / `RakuPM::Precomp` / `ShellTemplates`；
 > Reku `files`/`lint`/`fmt`/`check` 的 `--json`（Reku 1.6.0）；
-> Precache `Precache::Manifest` / `Precache::Shim` / daemon `run-manifest` op（Precache 0.9.0）。
+> Precache `Precache::Manifest` / `Precache::ProfileWorker` / `Precache::Shim` / daemon
+> `profile-exec` op（Precache 0.10.0）。
 
 ## 1. 作者扩展：`META6.json` 的 `raku-pm.precache`
 
@@ -15,7 +17,16 @@
       "mode": "eval",
       "preload": ["Rakuish::Audit", "Rakuish::Startup", "Rakuish::Tier1"],
       "isolation": "auto",
-      "warm": true
+      "warm": true,
+      "profiles": {
+        "tier1-eval": {
+          "adapter": { "module": "Rakuish::Precache", "handler": "exec-profile" },
+          "protocol": 1,
+          "match": { "argv": ["-e", { "bind": "code" }], "exact": true },
+          "isolation": "shared",
+          "warm": true
+        }
+      }
     }
   }
 }
@@ -28,6 +39,11 @@
 | `preload` | Array<Str> | `[]` | 模块名；安装后可校验但不致命 |
 | `isolation` | Str | `auto` | `auto｜shared｜recycled｜isolated`，作者提示；Precache 可降级 |
 | `warm` | Bool | `false` | 是否建议预热（记录在 manifest，不改变事实字段） |
+| `profiles` | Object | `{}` | 可选语义 profile 表（见下）；空则不写入 manifest，旧 bundle_id 不变 |
+
+每个 profile：`adapter.module/handler`（module 必须在 manifest `provides`，handler 为合法子名）、
+`protocol=1`、`match.argv`（字面量 Str 或 `{ "bind": "name" }`，可选 `match.exact`，默认 true）、
+`preload`（缺省继承顶层）、`isolation`（缺省继承顶层）、`warm`（缺省继承顶层）。
 
 RakuPM `Store` 将 `raku-pm` 原样保留进 store 的 `META6.json`；zef/Rakudo 忽略未知键。
 
@@ -41,8 +57,8 @@ RakuPM `Store` 将 `raku-pm` 原样保留进 store 的 `META6.json`；zef/Rakudo
 
 - `schema`：`1`
 - `package` / `version` / `auth`
-- `bundle_id`：`sha1:<hex>`，对 `schema/package/version/auth/platform{raku,moar,backend,os,arch,tag}/source_digest/deps_digest/entry/mode/preload/isolation/provides/bins` 的
-  `JSON::Fast to-json(:sorted-keys)` 再 sha1；可复算，不含 `created_at`
+- `bundle_id`：`sha1:<hex>`，对 `schema/package/version/auth/platform{raku,moar,backend,os,arch,tag}/source_digest/deps_digest/entry/mode/preload/isolation/provides/bins`（以及**非空**时的 `profiles`）的
+  `JSON::Fast to-json(:sorted-keys)` 再 sha1；可复算，不含 `created_at`；无 profiles 时与旧口径完全一致
 - `platform`：`raku`（去掉前缀 `v`）、`moar`（去掉 `v`）、`backend`（`moar`/`jvm`）、
   `os`（`win`/`linux`/`mac`）、`arch`（`x64`/`arm64`/`x86`）、
   `tag` = `raku-<raku>_moar-<moar>_<backend>_<os>-<arch>`
@@ -52,6 +68,7 @@ RakuPM `Store` 将 `raku-pm` 原样保留进 store 的 `META6.json`；zef/Rakudo
 - `entry` / `mode` / `preload` / `isolation`
 - `provides`：`模块名 => { source: 相对包根路径, precomp: "precomp/<source>" }`
 - `bins`：`[{ name, source }]`
+- `profiles`：可选；规范化后的 `name => { adapter:{module,handler}, protocol, match, preload, isolation, warm }`
 - `precomp_include`：可选，预编译 include 根（相对 bundle 根，如 `precomp/lib`）
 - `precomp_ok`：Bool（默认 true；编译失败/`mode=none` 写 false，Precache 必须拒绝复用并回退现场编译/直跑）
 - `precomp_error`：`precomp_ok=false` 时的原因
@@ -82,8 +99,9 @@ bundle 所在平台目录 tag 与 `platform.tag` 一致、`provides.*.precomp` �
 1. 未设置 `RAKUPM_PRECACHE`，或 `RAKUPM_PRECACHE=0`，或 `PRECACHE_DISABLE=1` → 直跑 `raku "$SRC" "$@"`；
 2. 显式启用：`RAKUPM_PRECACHE=<客户端路径>`（存在则可执行）或 `RAKUPM_PRECACHE=1`
    （按顺序找 `<target>/bin/precache(.bat/.cmd/.exe/.ps1)` → PATH `precache`）；
-3. 启用且 manifest 存在、客户端存在 → `precache run --manifest "$MANIFEST" -- "$SRC" "$@"`；
-   客户端内部负责 G5 回退，启动器不再二次直接运行（避免副作用重复）；
+3. 启用且 manifest 存在、客户端存在 → `precache exec --manifest "$MANIFEST" --direct "$SRC" -- "$@"`；
+   客户端按 manifest profiles 匹配原始 argv，命中走常驻语义 profile worker，否则/失败时
+   直跑 `--direct` 指定的原入口一次（G5）；启动器不再二次直接运行（避免副作用重复）；
 4. 否则直跑 `raku "$SRC" "$@"`。
 
 环境变量语义汇总：`RAKUPM_PRECACHE` 空/未设 = 默认直跑；`0` = 强制直跑；
@@ -95,7 +113,23 @@ Windows `.bat`：ASCII 注释、CRLF、`goto` 标签，避免括号块提前展�
 
 ## 4. Precache 接口
 
-### 4.1 `precache run`
+### 4.1 `precache exec`（语义 profile 入口，launcher opt-in 使用）
+
+```
+precache exec --manifest <path/to/precomp-manifest.json> --direct <entry-script> -- <argv...>
+```
+
+- 客户端请求 daemon op `profile-exec`（带 manifest、原始 argv、cwd、client_tty、timeout）；
+- daemon 校验 manifest → 按 `profiles.*.match.argv` 匹配原始 argv；
+- 命中：按 adapter 模块生成 bootstrap，在 worker 编译期 `use <adapter>;` 绑定 handler，
+  常驻复用；adapter 返回 `%( fallback => True, reason )` 或
+  `%( fallback => False, exit, out, err )`，daemon 以 chunk/done 帧回传 stdout/stderr/exit；
+- 未命中/校验失败/worker 启动失败/adapter fallback/daemon 不在 → 客户端只直跑
+  `--direct <entry-script>` + 原 argv 一次（G5），并记 metrics；
+- timeout/worker 异常退出 → 124/70，不重复执行；
+- status/doctor 展示 `profile_workers` 与 bundle `hits/failures/last_reason`。
+
+### 4.2 `precache run`（脚本入口，保留兼容）
 
 ```
 precache run --manifest <path/to/precomp-manifest.json> -- <entry-script> [args...]
@@ -111,7 +145,7 @@ precache run --manifest <path/to/precomp-manifest.json> -- <entry-script> [args.
 - 脚本已开始执行后超时/worker 异常退出 → 返回 124/70，不重复执行副作用；
 - status/doctor 展示 bundle 摘要：`bundle_id/package/version/platform/preload_count/hits/failures/last_reason`。
 
-### 4.2 项目运行配置 `precache.json`
+### 4.3 项目运行配置 `precache.json`
 
 ```json
 {

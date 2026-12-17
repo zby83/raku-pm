@@ -1,5 +1,19 @@
 # Changes
 
+## 1.15.0 - 2026-12-17
+
+- **语义 profile 事实层与 launcher 接线（Precache 0.10 / Rakuish tier1-eval 首个用例）**
+  - `RakuPM::Precomp`：`plan-precomp` 读取 `raku-pm.precache.profiles`，规范化
+    adapter.module/handler、protocol、match.argv、preload（缺省继承顶层）、isolation、warm
+    并写入 manifest；adapter 模块必须在 provides 中。
+  - `RakuPM::PrecompManifest`：`build-manifest` 支持 `profiles`（空则不写）；`bundle-id`
+    仅在 profiles 非空时纳入摘要（无 profiles 的旧 bundle_id 不变）；`validate-manifest`
+    校验 profiles 结构、adapter 模块位于 provides、protocol=1、isolation/match.argv 合法。
+  - `ShellTemplates`：bash/.bat/.ps1 显式 opt-in 分派从 `precache run --manifest` 改为
+    `precache exec --manifest "$MANIFEST" --direct "$SRC" -- "$@"`（默认仍直跑，G5 只回退一次）。
+  - 更新 `docs/precomp-manifest-contract.md` 与 `t/precomp-install.t`；新增
+    `t/precomp-profiles.t`（14 断言）。
+
 ## 1.14.0 - 2026-12-17
 
 - **工具链整合 Phase 2/4：平台预编译 bundle + manifest + launcher 注入**
