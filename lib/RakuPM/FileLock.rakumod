@@ -82,7 +82,7 @@ method acquire(Str :$what = 'raku-pm 操作', Int :$timeout = 600, Bool :$wait =
         last if self!try-lock($fh);
 
         if !$wait || now >= $deadline {
-            my $busy = self!owner-info;
+            my $busy := self!owner-info;
             $fh.close;
             $!acquired = False;
             die "另一个 raku-pm 正在修改 {$!path.parent.absolute}，拿不到文件锁。\n"
@@ -118,9 +118,10 @@ method acquire(Str :$what = 'raku-pm 操作', Int :$timeout = 600, Bool :$wait =
 }
 
 # 非阻塞地试一次；成功 True，被别人占着 False
-# （Rakudo 在拿不到非阻塞锁时抛 X::IO::Lock，这里统一吞成布尔值）
+# 拿不到时 lock 返回 Failure（不是抛异常）：必须用 .so/.Bool 认领，
+# 否则未处理的 Failure 会在 DESTROY 时刷 "unhandled Failure detected" 警告。
 method !try-lock(IO::Handle $fh --> Bool) {
-    (try { $fh.lock(:non-blocking); True }) // False
+    so $fh.lock(:non-blocking)
 }
 
 method !write-info(Str $what --> Nil) {
@@ -199,9 +200,9 @@ method should-bypass(IO::Path $path --> Bool) {
     my $env = %*ENV{ENV-TOKEN};
     return False unless $env.defined && $env.chars;
 
-    my $tok-path = $path.parent.add($path.basename ~ '.token');
+    my $tok-path := $path.parent.add($path.basename ~ '.token');
     return False unless $tok-path.e;
-    my $disk = ((try { $tok-path.slurp }) // '').trim;
+    my $disk := ((try { $tok-path.slurp }) // '').trim;
     return False unless $disk.chars && $disk eq $env;
 
     self.held-by-other($path)
@@ -214,7 +215,7 @@ method held-by-other(IO::Path $path --> Bool) {
     try { mkdir-p($path.parent) unless $path.parent.e }
     my $fh = (try { $path.open(:a) }) // Nil;
     return False unless $fh.defined;         # 打不开就当没人占，让调用方走正常取锁
-    my $got := ((try { $fh.lock(:non-blocking); True }) // False);
+    my $got := so $fh.lock(:non-blocking);   # Failure 经 .so 认领并折算成 False
     if $got { try { $fh.unlock } }
     try { $fh.close }
     $got ?? False !! True

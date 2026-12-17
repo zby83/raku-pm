@@ -25,8 +25,18 @@ if ($mode // '') eq 'try' {
     exit 0;
 }
 
+if ($mode // '') eq 'probe-many' {
+    # 被占的锁上连续非阻塞探测 N 次（逼出 GC）：若 lock 返回的 Failure 未处理，
+    # 退出前会刷 "unhandled Failure detected in DESTROY"（回归：t/file-lock-failure-warning.t）。
+    my $n := ($extra.chars ?? $extra.Int !! 3000);
+    my $held = 0;
+    for ^$n { $held++ if RakuPM::FileLock.held-by-other($path.IO) }
+    say "PROBED $held";
+    exit 0;
+}
+
 if ($mode // '') eq 'hold-flag' {
-    my $flag = $extra.IO;
+    my $flag := $extra.IO;
     my $lock = RakuPM::FileLock.new(:path($path.IO));
     $lock.acquire(:what('helper 持锁'), :timeout(30));
     say "HELD {$*PID}";

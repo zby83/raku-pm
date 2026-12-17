@@ -1,5 +1,19 @@
 # Changes
 
+## 1.15.1 - 2026-12-17
+
+- **修复等锁时 stderr 刷 `unhandled Failure detected in DESTROY` 警告（Windows 等平台）**
+  - 现象：另一个 raku-pm 持锁期间，等待方轮询一会儿就在终端刷
+    `Could not obtain non-blocking, exclusive lock: Failed to lock filehandle: 33`
+    及 `WARNING: unhandled Failure detected in DESTROY ...`。
+  - 根因：`FileLock!try-lock` / `held-by-other` 用 `try { $fh.lock(:non-blocking); True } // False`
+    接锁失败；但 Rakudo 在拿不到非阻塞锁时返回的是 `Failure` 而不是抛异常，
+    于是返回 `True` 的同时把未处理的 Failure 留在原地，GC 触发 DESTROY 时刷警告。
+  - 修法：两处都改为 `so $fh.lock(:non-blocking)` —— `.so` 认领 Failure 并折算成
+    `False`，成功仍为 `True`，锁语义不变。
+  - 回归：新增 `t/file-lock-failure-warning.t`（持锁子进程 + 3000 次探测 / 单次 acquire，
+    断言不再出现警告）；`t/file-lock-helper.raku` 增加 `probe-many` 模式。
+
 ## 1.15.0 - 2026-12-17
 
 - **语义 profile 事实层与 launcher 接线（Precache 0.10 / Rakuish tier1-eval 首个用例）**
