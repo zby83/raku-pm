@@ -40,6 +40,8 @@
 | `isolation` | Str | `auto` | `auto｜shared｜recycled｜isolated`，作者提示；Precache 可降级 |
 | `warm` | Bool | `false` | 是否建议预热（记录在 manifest，不改变事实字段） |
 | `profiles` | Object | `{}` | 可选语义 profile 表（见下）；空则不写入 manifest，旧 bundle_id 不变 |
+| `warmup` | Array<Str> | `[]` | 可选安装期预热模块名清单；合法模块名在安装/晋升后用 `RAKULIB=inst#<site>` 在目标 CUR 编译一遍（写入 `site/precomp`，launcher 首跑直接命中预编译缓存；非法项 warning 忽略） |
+| `warmup-code` | Str | `''` | 可选；在 `warmup` 模块 `use` 之后执行的 Raku 片段（如实例化 Session/触发懒加载闭包），失败只 warning 不阻断安装 |
 
 每个 profile：`adapter.module/handler`（module 必须在 manifest `provides`，handler 为合法子名）、
 `protocol=1`、`match.argv`（字面量 Str 或 `{ "bind": "name" }`，可选 `match.exact`，默认 true）、

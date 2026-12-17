@@ -189,6 +189,13 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
         );
         for @(%pre<warnings> // ()) -> $w { note "  ! 预编译警告：$w"; }
         $manifest-path = (%pre<manifest-path> // '').Str;
+        # 可选 warmup：在真实 CUR::Installation 预热一次（launcher 走 RAKULIB=inst# 命中）。
+        my @warmup = @(%pre<warmup> // ());
+        my Str $warmup-code = (%pre<warmup-code> // '').Str;
+        if @warmup.elems || $warmup-code.chars {
+            my %wu = RakuPM::Precomp::warmup-site($!target, @warmup, :code($warmup-code));
+            for @(%wu<warnings> // ()) -> $w { note "  ! 预编译预热警告：$w"; }
+        }
         CATCH {
             default {
                 note "  ! 预编译异常（已忽略，安装继续）：{.message}";

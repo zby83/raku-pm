@@ -173,11 +173,27 @@ our sub plan-precomp(IO::Path $store-dir, %meta, Str :$mode = 'auto', :$reku -->
             );
         }
     }
+    # 可选安装期预热模块清单（raku-pm.precache.warmup）：安装/晋升后用
+    # RAKULIB=inst#<site> 在目标 Installation 仓库里编译一遍，让 launcher
+    # 首次运行直接命中预编译缓存（不改变 manifest 事实字段/preload）。
+    my @warmup;
+    for @(%ext<warmup> // ()) -> $wm {
+        my Str $m = $wm.Str;
+        if $m ~~ /^ <[A..Z a..z _]> <[A..Z a..z 0..9 _ -]>* [ '::' <[A..Z a..z _]> <[A..Z a..z 0..9 _ -]>* ]* $/ {
+            @warmup.push($m);
+        }
+        else {
+            @warnings.push("raku-pm.precache.warmup 项非法（{$m}），已忽略");
+        }
+    }
+    @warmup = @warmup.unique.List;
+    my Str $warmup-code = (%ext<warmup-code> // '').Str;
     %(
         modules => @modules.List, entry => $entry, req-mode => $req-mode,
         isolation => $isolation, preload => @manifest-preload,
         warnings => @warnings.List, provides => %prov,
         bins => normalize-bins(%meta), profiles => %profiles,
+        warmup => @warmup, warmup-code => $warmup-code,
     );
 }
 
@@ -243,6 +259,8 @@ our sub generate-bundle(
     my @bins = @(%plan<bins>);
     my @modules = @(%plan<modules>);
     my %profiles = %(%plan<profiles> // %());
+    my @warmup = @(%plan<warmup> // ());
+    my Str $warmup-code = (%plan<warmup-code> // '').Str;
 
     my %provides-out;
     for %prov.kv -> $mod, $src {
@@ -274,7 +292,8 @@ our sub generate-bundle(
             if $v<ok> {
                 return %( manifest => $old, manifest-path => $final-dir.add('manifest.json').absolute.Str,
                           bundle-dir => $final-dir.absolute.Str, reused => True,
-                          precompiled => True, warnings => @warnings );
+                          precompiled => True, warnings => @warnings, warmup => @warmup,
+                          warmup-code => $warmup-code );
             }
         }
     }
@@ -287,7 +306,8 @@ our sub generate-bundle(
         return %( manifest => %tmp-manifest,
                   manifest-path => $final-dir.add('manifest.json').absolute.Str,
                   bundle-dir => $final-dir.absolute.Str, reused => False,
-                  precompiled => False, warnings => @warnings );
+                  precompiled => False, warnings => @warnings, warmup => @warmup,
+                  warmup-code => $warmup-code );
     }
 
     # 临时目录：<tag>/.tmp-<pkg>-<pid>-<n>
@@ -379,7 +399,31 @@ our sub generate-bundle(
     %( manifest => %tmp-manifest,
        manifest-path => $final-dir.add('manifest.json').absolute.Str,
        bundle-dir => $final-dir.absolute.Str,
-       reused => False, precompiled => $ok, warnings => @warnings.List );
+       reused => False, precompiled => $ok, warnings => @warnings.List,
+       warmup => @warmup, warmup-code => $warmup-code );
+}
+
+#| 安装期预热：把包声明的 warmup 模块（及可选 warmup-code）在目标
+#| CUR::Installation 里编译一遍，命中 launcher 的 RAKULIB=inst#<site>
+#| （首次运行不再现场编译）。失败只返回 warning，不阻断安装。
+our sub warmup-site(IO::Path $target, @modules, Str :$code = '', Int :$timeout = 180 --> Hash) is export {
+    my @mods = @modules.map(*.Str).grep(*.chars).unique.List;
+    my Str $run-code = @mods.map({ 'use ' ~ $_ ~ ';' }).join(' ');
+    $run-code ~= ' ' ~ $code if $code.chars;
+    return %( ok => True, warmed => 0, warnings => () ) unless $run-code.trim.chars;
+    my $site = $target.add('site');
+    my %env;
+    for %*ENV.kv -> $k, $v { %env{$k} = $v }
+    my Str $old = (%*ENV<RAKULIB> // '').Str;
+    %env<RAKULIB> = 'inst#' ~ $site.absolute ~ ($old.chars ?? ',' ~ $old !! '');
+    my %r = run-capture(($*EXECUTABLE.Str, '-e', $run-code), $timeout, :env(%env));
+    if %r<exit> == 0 {
+        %( ok => True, warmed => @mods.elems, warnings => () );
+    }
+    else {
+        my Str $err = (%r<err>.chars ?? one-line(%r<err>) !! "exit {%r<exit>}");
+        %( ok => False, warmed => 0, warnings => ("安装期预编译预热失败：{$err}",) );
+    }
 }
 
 #| 读到 manifest 的路径（可能为空）。

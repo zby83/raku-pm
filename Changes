@@ -1,5 +1,13 @@
 # Changes
 
+## 1.16.0 - 2026-12-17
+
+- **安装期预编译预热（`raku-pm.precache.warmup` / `warmup-code`）**
+  - `RakuPM::Precomp::plan-precomp` 读取并校验 `raku-pm.precache.warmup` 模块清单与可选 `warmup-code`；非法模块名 warning 忽略；不改变 manifest 事实字段/preload/旧 bundle_id。
+  - 新增 `RakuPM::Precomp::warmup-site`：安装/晋升后在真实目标 CUR::Installation 上以 `RAKULIB=inst#<site>` 执行一次 `use <warmup模块>` + `warmup-code`，把字节码写入 `site/precomp`，让 launcher 首次运行直接命中预编译缓存；失败只 warning 不阻断安装。
+  - `Installer::install` 在 bundle 生成后执行 warmup；Rakuish 声明 REPL/Eval 闭包（含懒 role 触发 `Session.new` + `warm-eval`），首装后首次 REPL 从约 5.6–14.8 s 降到约 1.0 s（热态约 0.9 s）。
+  - 新增 `t/precomp-warmup.t`（8 断言）；更新 `docs/precomp-manifest-contract.md`。
+
 ## 1.15.1 - 2026-12-17
 
 - **修复等锁时 stderr 刷 `unhandled Failure detected in DESTROY` 警告（Windows 等平台）**
