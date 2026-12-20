@@ -144,6 +144,7 @@ Also:
 - `META6.json` (the Raku standard) is parsed. As of 0.37.0 we no longer fall
   back to our own `META.json` — third-party packages always ship `META6.json` only
   (the store still keeps its own `META.json` for reverse-restore).
+- **`--json` machine-readable receipts (1.17.0)**: `raku-pm install ... --json` emits `raku-pm/install` v1 (target, duration, installed/installed_changed, bundles, warmup results) and `raku-pm precomp ... --json` emits `raku-pm/precomp` v1; human progress goes to stderr while stdout carries only JSON; failures also return `ok=false` JSON with exit code 1.
 - Dependencies obey `--dry` / `--no-test` / `--locked` / `--no-native-check`, and
   the lockfile records the whole chain.
 - A repo without `META6.json` is rejected with an error.
@@ -164,7 +165,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<1.16.0>:auth<zef:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<1.17.0>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path

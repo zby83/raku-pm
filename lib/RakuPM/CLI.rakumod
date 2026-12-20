@@ -292,6 +292,11 @@ our sub run-cli(*@args, *%early) is export {
     # 必须在任何 UI 输出之前调用。
     ui-set-rich(False) if %opts<no-color>;
 
+    # --json 回执（install / precomp）：人类进度统一走 stderr，stdout 只留 JSON。
+    my Bool $json-receipt = ?%opts<json> && ($cmd (elem) <install precomp>);
+    my $json-real-out = $*OUT;
+    $*OUT = $*ERR if $json-receipt;
+
     # ---- 生产侧（作者侧）命令：与安装目标无关，不构造 Client、不进写锁 ----
     # 刻意放在 Client 构造【之前】：它们只操作【当前这个发行版目录】，
     # 不该为了改一个 META6.json 去初始化整条消费侧模块图
@@ -711,77 +716,108 @@ our sub run-cli(*@args, *%early) is export {
         when 'install' {
             usage-die "请指定要安装的模块名、路径或 git URL" unless @positional;
             my $spec = @positional.shift;
-            # git URL：clone 下来当源码目录装（会递归解析依赖）
-            # git:// 开头也要认 —— 老式 Raku 生态习惯写 git://… 且未必带 .git
-            if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /^ 'git://' /
-               || ($spec ~~ /'.git' $/ && !($spec.IO.e.so)) {
-                guarded("install $spec", {
-                $client.install-from-git(
-                    $spec,
-                    :locked(?%opts<locked>),
-                    :dry(?%opts<dry>),
-                    :no-test(?%opts<no-test>),
-                    :no-build(?%opts<no-build>),
-                    :no-test-deps(?%opts<no-test-deps>),
-                    :no-native-check(?%opts<no-native-check>),
-                    :force(?%opts<force>),
-                    :deps-only(?%opts<deps-only>),
-                    :allow-test-failure(?%opts<allow-test-failure>),
-                    :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
-                    :%pins,
-                );
-                });
+            my Bool $json-out = ?%opts<json>;
+            my Instant $rec-t0 = now;
+            my DateTime $rec-start = DateTime.now;
+            my @ledger-before = ();
+            if $json-out {
+                require RakuPM::Receipt;
+                @ledger-before = RakuPM::Receipt::ledger-entries($target);
             }
-            # 本地路径：对应 zef 的 `zef install .`
-            elsif looks-like-path($spec) {
-                guarded("install $spec", {
-                $client.install-from-dir(
-                    $spec.IO,
-                    :locked(?%opts<locked>),
-                    :dry(?%opts<dry>),
-                    :no-test(?%opts<no-test>),
-                    :no-build(?%opts<no-build>),
-                    :no-test-deps(?%opts<no-test-deps>),
-                    :no-native-check(?%opts<no-native-check>),
-                    :force(?%opts<force>),
-                    :deps-only(?%opts<deps-only>),
-                    :allow-test-failure(?%opts<allow-test-failure>),
-                    :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
-                    :%pins,
-                );
-                });
+            my Bool $inst-ok = False;
+            my $inst-err;
+            my $do-install = -> {
+                # git URL：clone 下来当源码目录装（会递归解析依赖）
+                # git:// 开头也要认 —— 老式 Raku 生态习惯写 git://… 且未必带 .git
+                if $spec ~~ /^ https? '://' / || $spec ~~ /^ 'git@' / || $spec ~~ /^ 'git://' /
+                   || ($spec ~~ /'.git' $/ && !($spec.IO.e.so)) {
+                    guarded("install $spec", {
+                    $client.install-from-git(
+                        $spec,
+                        :locked(?%opts<locked>),
+                        :dry(?%opts<dry>),
+                        :no-test(?%opts<no-test>),
+                        :no-build(?%opts<no-build>),
+                        :no-test-deps(?%opts<no-test-deps>),
+                        :no-native-check(?%opts<no-native-check>),
+                        :force(?%opts<force>),
+                        :deps-only(?%opts<deps-only>),
+                        :allow-test-failure(?%opts<allow-test-failure>),
+                        :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
+                        :%pins,
+                    );
+                    });
+                }
+                # 本地路径：对应 zef 的 `zef install .`
+                elsif looks-like-path($spec) {
+                    guarded("install $spec", {
+                    $client.install-from-dir(
+                        $spec.IO,
+                        :locked(?%opts<locked>),
+                        :dry(?%opts<dry>),
+                        :no-test(?%opts<no-test>),
+                        :no-build(?%opts<no-build>),
+                        :no-test-deps(?%opts<no-test-deps>),
+                        :no-native-check(?%opts<no-native-check>),
+                        :force(?%opts<force>),
+                        :deps-only(?%opts<deps-only>),
+                        :allow-test-failure(?%opts<allow-test-failure>),
+                        :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
+                        :%pins,
+                    );
+                    });
+                }
+                else {
+                    # 解析 zef 风格规格串：Foo:ver<1.2.3>:auth<x> 或 Foo@1.2.3
+                    # 解析器在 RakuPM::Spec（顶部已 use，零依赖不拖模块图）。
+                    # 以前这里用 require RakuPM::Distribution 再调它的 parse-spec ——
+                    # 现在 parse-spec 只是委托 RakuPM::Spec 的壳，直接用 Spec。
+                    my %s = RakuPM::Spec.parse($spec);
+                    my $module = %s<module>;
+                    # 约束来源优先级：规格里的 :ver<> > 命令行位置参数
+                    my $constraint := %s<ver>.chars
+                        ?? %s<ver>
+                        !! (@positional.elems ?? @positional.join(' ') !! '');
+                    guarded("install $module", {
+                    $client.install(
+                        $module,
+                        $constraint,
+                        :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
+                        :auth(%s<auth>),
+                        :locked(?%opts<locked>),
+                        :dry(?%opts<dry>),
+                        :no-test(?%opts<no-test>),
+                        :no-build(?%opts<no-build>),
+                        :no-test-deps(?%opts<no-test-deps>),
+                        :no-native-check(?%opts<no-native-check>),
+                        :force(?%opts<force>),
+                        :deps-only(?%opts<deps-only>),
+                        :allow-test-failure(?%opts<allow-test-failure>),
+                        :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
+                        :%pins,
+                    );
+                    });
+                }
+            };
+            try {
+                $do-install();
+                $inst-ok = True;
+                CATCH { default { $inst-err = $_; } }
             }
-            else {
-                # 解析 zef 风格规格串：Foo:ver<1.2.3>:auth<x> 或 Foo@1.2.3
-                # 解析器在 RakuPM::Spec（顶部已 use，零依赖不拖模块图）。
-                # 以前这里用 require RakuPM::Distribution 再调它的 parse-spec ——
-                # 现在 parse-spec 只是委托 RakuPM::Spec 的壳，直接用 Spec。
-                my %s = RakuPM::Spec.parse($spec);
-                my $module = %s<module>;
-                # 约束来源优先级：规格里的 :ver<> > 命令行位置参数
-                my $constraint := %s<ver>.chars
-                    ?? %s<ver>
-                    !! (@positional.elems ?? @positional.join(' ') !! '');
-                guarded("install $module", {
-                $client.install(
-                    $module,
-                    $constraint,
-                    :version(%opts<version> ~~ Str ?? %opts<version> !! Str),
-                    :auth(%s<auth>),
-                    :locked(?%opts<locked>),
-                    :dry(?%opts<dry>),
-                    :no-test(?%opts<no-test>),
-                    :no-build(?%opts<no-build>),
-                    :no-test-deps(?%opts<no-test-deps>),
-                    :no-native-check(?%opts<no-native-check>),
-                    :force(?%opts<force>),
-                    :deps-only(?%opts<deps-only>),
-                    :allow-test-failure(?%opts<allow-test-failure>),
-                    :test-timeout(%opts<test-timeout> ~~ Str ?? %opts<test-timeout>.Int !! 0),
-                    :%pins,
+            if $json-out {
+                $*OUT = $json-real-out;
+                my Str $err-msg = $inst-err.defined ?? $inst-err.message.Str !! '';
+                my Str $pmode = (%*ENV<RAKUPM_PRECOMPILE> // 'auto').trim.lc;
+                my %rec = RakuPM::Receipt::install-receipt(
+                    $spec, raku-pm-version(), $target, $rec-t0, $rec-start,
+                    $inst-ok, $err-msg, @ledger-before,
+                    ?%opts<dry>, ?%opts<no-test>, $pmode,
                 );
-                });
+                say to-json(%rec, :sorted-keys);
+                note $err-msg if $err-msg.chars;
+                exit ($inst-ok ?? EXIT-OK !! EXIT-FAIL);
             }
+            $inst-err.rethrow if $inst-err.defined;
         }
         when 'version' {
             usage-die "请指定模块名，如：raku-pm version DB（查看 raku-pm 自身用 `raku-pm version`）"
@@ -1057,43 +1093,93 @@ our sub run-cli(*@args, *%early) is export {
             my $pmode = %opts<mode> ~~ Str ?? %opts<mode>.trim.lc !! 'auto';
             usage-die "--mode 只能是 auto / all / none（收到：{$pmode}）"
                 unless $pmode (elem) <auto all none>;
-            guarded('precomp', {
-                my @all = $client.installer.list-installed;
-                my @targets;
-                for @all -> %e {
-                    my $en = (%e<name> // '').Str;
-                    next if $pname.chars && $en ne $pname;
-                    next if !$pname.chars && !$en.chars;
-                    my @vs = @(%e<versions> // [%e<version> // '']).map(*.Str);
-                    for @vs -> $v {
-                        next if $pver.chars && $v ne $pver;
-                        next if $v eq '';
-                        @targets.push(%( name => $en, version => $v ));
+            my Bool $pc-json = ?%opts<json>;
+            my Instant $rec-t0 = now;
+            my DateTime $rec-start = DateTime.now;
+            if $pc-json {
+                require RakuPM::Receipt;
+            }
+            my @rec-results;
+            my Int $n-ok = 0; my Int $n-fail = 0;
+            my Bool $pc-ok = False;
+            my $pc-err;
+            my $do-precomp = -> {
+                guarded('precomp', {
+                    my @all = $client.installer.list-installed;
+                    my @targets;
+                    for @all -> %e {
+                        my $en = (%e<name> // '').Str;
+                        next if $pname.chars && $en ne $pname;
+                        next if !$pname.chars && !$en.chars;
+                        my @vs = @(%e<versions> // [%e<version> // '']).map(*.Str);
+                        for @vs -> $v {
+                            next if $pver.chars && $v ne $pver;
+                            next if $v eq '';
+                            @targets.push(%( name => $en, version => $v ));
+                        }
                     }
-                }
-                usage-die "没有匹配的已安装包" ~ ($pname.chars ?? "：{$pname}" ~ ($pver.chars ?? " {$pver}" !! '') !! '') unless @targets;
-                my @inst = ();
-                try { @inst = $client.installer.list-installed } ;
-                my $n-ok = 0; my $n-fail = 0;
-                for @targets -> %t {
-                    my $dir = $client.store.path-for(%t<name>, %t<version>);
-                    unless $dir.d && $dir.add('META6.json').f {
-                        note "  ! %t<name> %t<version>：store 源缺失，跳过";
-                        $n-fail++; next;
+                    usage-die "没有匹配的已安装包" ~ ($pname.chars ?? "：{$pname}" ~ ($pver.chars ?? " {$pver}" !! '') !! '') unless @targets;
+                    my @inst = ();
+                    try { @inst = $client.installer.list-installed } ;
+                    for @targets -> %t {
+                        my $dir = $client.store.path-for(%t<name>, %t<version>);
+                        unless $dir.d && $dir.add('META6.json').f {
+                            note "  ! %t<name> %t<version>：store 源缺失，跳过";
+                            @rec-results.push(%(
+                                name => %t<name>, version => %t<version>,
+                                ok => False, precompiled => False, reused => False,
+                                manifest_path => '', bundle_dir => '',
+                                error => 'store source missing', warnings => (),
+                                warmup => %( modules => (), code => '' ),
+                            ));
+                            $n-fail++; next;
+                        }
+                        my %meta = from-json($dir.add('META6.json').slurp) // %();
+                        my @deps = RakuPM::Precomp::deps-list-for(%meta, @inst);
+                        my %r = RakuPM::Precomp::generate-bundle(
+                            $client.target, $dir, %meta,
+                            mode => $pmode, deps => @deps, force => ?%opts<force>,
+                        );
+                        for @(%r<warnings> // ()) -> $w { note "  ! {$w}"; }
+                        my $state = %r<reused> ?? '复用' !! (%r<precompiled> ?? '已编译' !! '无预编译');
+                        say "==> precomp %t<name> %t<version>：{$state} → {%r<manifest-path>}";
+                        @rec-results.push(%(
+                            name => %t<name>, version => %t<version>,
+                            ok => ?%r<precompiled>,
+                            precompiled => ?%r<precompiled>,
+                            reused => ?%r<reused>,
+                            manifest_path => (%r<manifest-path> // '').Str,
+                            bundle_dir => (%r<bundle-dir> // '').Str,
+                            warnings => @(%r<warnings> // []).List,
+                            warmup => %(
+                                modules => @(%r<warmup> // []).List,
+                                code => (%r<warmup-code> // '').Str,
+                            ),
+                        ));
+                        %r<precompiled> ?? $n-ok++ !! $n-fail++;
                     }
-                    my %meta = from-json($dir.add('META6.json').slurp) // %();
-                    my @deps = RakuPM::Precomp::deps-list-for(%meta, @inst);
-                    my %r = RakuPM::Precomp::generate-bundle(
-                        $client.target, $dir, %meta,
-                        mode => $pmode, deps => @deps, force => ?%opts<force>,
-                    );
-                    for @(%r<warnings> // ()) -> $w { note "  ! {$w}"; }
-                    my $state = %r<reused> ?? '复用' !! (%r<precompiled> ?? '已编译' !! '无预编译');
-                    say "==> precomp %t<name> %t<version>：{$state} → {%r<manifest-path>}";
-                    %r<precompiled> ?? $n-ok++ !! $n-fail++;
-                }
-                say "==> precomp 完成：{$n-ok} 个可用 bundle，{$n-fail} 个无预编译/失败（不影响源码直跑）";
-            });
+                    say "==> precomp 完成：{$n-ok} 个可用 bundle，{$n-fail} 个无预编译/失败（不影响源码直跑）";
+                });
+            };
+            try {
+                $do-precomp();
+                $pc-ok = True;
+                CATCH { default { $pc-err = $_; } }
+            }
+            if $pc-json {
+                $*OUT = $json-real-out;
+                my Str $err-msg = $pc-err.defined ?? $pc-err.message.Str !! '';
+                my Bool $ok-final = $pc-ok && $n-fail == 0;
+                my %rec = RakuPM::Receipt::precomp-receipt(
+                    raku-pm-version(), $target, $rec-t0, $rec-start,
+                    $ok-final, $err-msg, $pmode, ?%opts<force>, $pname, $pver,
+                    @rec-results, $n-ok, $n-fail,
+                );
+                say to-json(%rec, :sorted-keys);
+                note $err-msg if $err-msg.chars;
+                exit ($ok-final ?? EXIT-OK !! EXIT-FAIL);
+            }
+            $pc-err.rethrow if $pc-err.defined;
         }
         when 'flush' {
             # 全清：清掉当前前缀里 raku-pm 装过的一切（含它自己的入口），

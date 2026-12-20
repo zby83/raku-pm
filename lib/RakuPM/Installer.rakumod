@@ -177,6 +177,8 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
 
     # ---- 平台预编译 bundle + manifest（T2.4；失败只警告不阻断安装）----
     my Str $manifest-path = '';
+    my Bool $warmup-ran = False;
+    my %warmup-result;
     try {
         my $mfile = $dir.add('META6.json');
         my %meta = $mfile.e ?? (from-json($mfile.slurp) // %()) !! %();
@@ -193,7 +195,15 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
         my @warmup = @(%pre<warmup> // ());
         my Str $warmup-code = (%pre<warmup-code> // '').Str;
         if @warmup.elems || $warmup-code.chars {
+            $warmup-ran = True;
             my %wu = RakuPM::Precomp::warmup-site($!target, @warmup, :code($warmup-code));
+            %warmup-result = %(
+                ok       => ?(%wu<ok> // False),
+                warmed   => (%wu<warmed> // 0).Int,
+                modules  => @warmup.List,
+                code     => $warmup-code,
+                warnings => @(%wu<warnings> // []).List,
+            );
             for @(%wu<warnings> // ()) -> $w { note "  ! 预编译预热警告：$w"; }
         }
         CATCH {
@@ -206,7 +216,8 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
     # bin 字段（CUR::Installation 不处理它，zef 也是另起一个 ExtractBin 服务）
     self!install-bin($dir, :$manifest-path);
 
-    self!record($dist, :$source, :$reason, :$manifest-path);
+    self!record($dist, :$source, :$reason, :$manifest-path,
+                :$warmup-ran, :warmup(%warmup-result));
 
     # H10：装完主动读 build.json，把「构建没跑成功 / 被 --no-build 跳过 / 缺资源」
     # 这类事后才暴露、运行期才崩的问题，在【安装时就提示】出来（不再等到 verify）。
@@ -1329,7 +1340,8 @@ method !repo {
 # 记录安装信息。同一包的多版本合并成一条：version 记最新，
 # versions 数组记全部——多版本共存后单看 version 是不够的。
 # 读-改-写交给 Ledger.modify（它负责「不存在则新建」与统一落盘）。
-method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '', Str :$manifest-path = '' --> Nil) {
+method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '', Str :$manifest-path = '',
+               Bool :$warmup-ran = False, :%warmup = () --> Nil) {
     self!ledger.modify($dist.name, -> %entry {
         %entry<name>         = $dist.name;
         %entry<version>      = $dist.version;
@@ -1346,6 +1358,18 @@ method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '',
         %entry<installed-at> = DateTime.now.Str;
         %entry<source> = $source if $source.chars;
         %entry<precomp-manifest> = $manifest-path if $manifest-path.chars;
+        if $warmup-ran {
+            %entry<warmup> = %(
+                ok       => ?(%warmup<ok> // False),
+                warmed   => (%warmup<warmed> // 0).Int,
+                modules  => @(%warmup<modules> // []).map(*.Str).List,
+                code     => (%warmup<code> // '').Str,
+                warnings => @(%warmup<warnings> // []).List,
+            );
+        }
+        else {
+            %entry<warmup>:delete;
+        }
 
         # reason：为什么装这个包 —— 'explicit'（用户点名要的）/'dependency'
         #（作为依赖被拉进来的）。卸载时的依赖回收【只回收】'dependency' 且已经没人

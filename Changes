@@ -1,5 +1,16 @@
 # Changes
 
+## 1.17.0 - 2026-12-21
+
+- **`install --json` / `precomp --json` 机器可读回执（RakuPM × Datum 契约补录）**
+  - 新增 `RakuPM::Receipt`（`raku-pm/install`、`raku-pm/precomp` v1）：
+    - `install` 回执：`schema`/`schema_version`/`command`/`ok`/`exit_code`/`error`/`tool`/`spec`/`target`/`started_at`/`finished_at`/`duration_s`/`dry_run`/`no_test`/`precomp_mode`/`installed`/`installed_changed`/`bundles`/`warmup`
+    - `precomp` 回执：`schema`/`schema_version`/`command`/`ok`/`exit_code`/`error`/`tool`/`target`/`started_at`/`finished_at`/`duration_s`/`mode`/`force`/`filter`/`ok_count`/`failed_count`/`results`/`bundles`/`warmup`
+  - `Installer` 在 warmup 执行后把结果（`ok`/`warmed`/`modules`/`code`/`warnings`）写入 `installed.json` 的对应条目（`warmup` 字段；未执行 warmup 的安装清除旧字段），回执可据此汇报预热结果
+  - CLI：`install` / `precomp` 增加 `--json`（`CliSpec`/`Help` 同步）；`--json` 模式下人类进度统一走 stderr、stdout 仅输出 JSON；安装失败/预编译失败返回 `ok=false` 的结构化回执与退出码 1；`--dry`、`--no-test`、`--mode`、`--force` 等选项写入回执
+  - 新增 `RakuPM::Receipt` 到 META6 provides；版本同步 `1.17.0`
+  - 测试：新增 `t/receipt-json.t`（71 断言）：install 成功/热预热回执/ledger warmup 字段/precomp --json/dry-run/失败 JSON；`t/cli-flags.t`、`t/cli-spec.t`、`t/help.t`、`t/precomp-warmup.t`、`t/precomp-install.t`、`t/ledger.t` 保持通过
+
 ## 1.16.0 - 2026-12-17
 
 - **安装期预编译预热（`raku-pm.precache.warmup` / `warmup-code`）**

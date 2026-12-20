@@ -34,8 +34,8 @@ my %CMD_FLAGS =
     # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
     'install' => < locked dry no-test no-build no-test-deps no-native-check
                         force allow-test-failure test-timeout version
-                        lock-file pin deps-only precompile >,
-        'precomp' => < version mode force >,
+                        lock-file pin deps-only precompile json >,
+        'precomp' => < version mode force json >,
         'upgrade'      => < dry version only >,
         'fetch'        => < to version >,
         'repos'        => < name >,

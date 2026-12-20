@@ -38,7 +38,8 @@ TXT
 %CMD-HELP<install> = q:to/TXT/;
 install <模块> [约束] [--version=X] [--pin=Mod@ver] [--locked]
         [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry]
-        [--allow-test-failure] [--test-timeout=N] [--lock-file=路径] [--deps-only]
+        [--allow-test-failure] [--test-timeout=N] [--lock-file=路径] [--deps-only] [--json]
+  --json 输出 raku-pm/install v1 机器回执（人类日志走 stderr）
   安装模块及依赖。默认从已配置的仓库按模块名解析、下载 tar 包、递归解析依赖，
   自底向上【构建 → 跑测试 → 入库 → 装进 site/】。多个索引的候选会合并，取满足
   约束的最高版本。锁默认写到当前目录 raku-pm.lock（可随项目提交）。
@@ -258,7 +259,8 @@ gc [...]
 TXT
 
 %CMD-HELP<precomp> = q:to/TXT/;
-precomp [<模块名>] [--version=X] [--mode=auto|all|none] [--force]
+precomp [<模块名>] [--version=X] [--mode=auto|all|none] [--force] [--json]
+  --json 输出 raku-pm/precomp v1 机器回执（人类日志走 stderr）
   为已安装包重建平台预编译 bundle + precomp-manifest.json（§4.2/§5.1）。
   默认按包内 META6.json 的 raku-pm.precache（entry/preload + Reku reach 启动闭包）
   或全部 provides 预编译；--mode=all 全量、--mode=none 只写无预编译 manifest。

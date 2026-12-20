@@ -60,6 +60,7 @@
     "RakuPM::Spec": "lib/RakuPM/Spec.rakumod",
     "RakuPM::Reku": "lib/RakuPM/Reku.rakumod",
     "RakuPM::Precomp": "lib/RakuPM/Precomp.rakumod",
+    "RakuPM::Receipt": "lib/RakuPM/Receipt.rakumod",
     "RakuPM::PrecompManifest": "lib/RakuPM/PrecompManifest.rakumod",
     "RakuPM::Store": "lib/RakuPM/Store.rakumod",
     "RakuPM::UI": "lib/RakuPM/UI.rakumod",
@@ -84,5 +85,5 @@
   "test-depends": [
     "Test"
   ],
-  "version": "1.16.0"
+  "version": "1.17.0"
 }
