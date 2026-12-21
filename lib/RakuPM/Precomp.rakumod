@@ -313,10 +313,11 @@ our sub generate-bundle(
     # 临时目录：<tag>/.tmp-<pkg>-<pid>-<n>
     my $tag-dir = $target.add('precomp').add($platform<tag>);
     mkdir-p($tag-dir);
-    my $tmp = $tag-dir.add(".tmp-{$name}-{$*PID}-" ~ (now * 1000000).Int);
-    mkdir-p($tmp);
+    my $tmp = $tag-dir.add(".tmp-{path-component($name, what => 'package name')}-{$*PID}-" ~ (now * 1000000).Int);
     my $ok-cleanup = False;
     try {
+        mkdir-p($tmp);
+        die "precomp temp dir was not created: {$tmp.absolute}" unless $tmp.d;
         my $comp-root = $tmp.add('precomp');
         mkdir-p($comp-root);
         for <lib resources bin> -> $sub {

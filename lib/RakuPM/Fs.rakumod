@@ -60,7 +60,10 @@ sub mkdir-p(IO::Path $p --> IO::Path) is export {
         @missing.push($cur);
         $cur = $parent;
     }
-    for @missing.reverse { try { $_.mkdir } }
+    for @missing.reverse {
+        my $r = try { $_.mkdir };
+        my $ok = $r.defined;   # handle Failure so DESTROY does not warn
+    }
     $p
 }
 
@@ -206,11 +209,20 @@ sub copy-tree(IO::Path $src, IO::Path $dest,
     die "copy-tree：目标目录不能位于源目录内部（{$dest.absolute} 在 {$src.absolute} 内）"
         if $dest.absolute.Str.starts-with($src.absolute.Str ~ $sep);
     mkdir-p($dest);
+    die "copy-tree: cannot create destination directory {$dest.absolute}"
+        unless $dest.d;
     my @entries = $src.dir;          # 急切收集
     for @entries -> $entry {
         next if $entry.basename (elem) @skip-dirs;
         my $d := $dest.add($entry.basename);
-        $entry.d ?? copy-tree($entry, $d, :@skip-dirs) !! $entry.copy($d);
+        if $entry.d {
+            copy-tree($entry, $d, :@skip-dirs);
+        }
+        else {
+            my $copied = try $entry.copy($d);
+            die "copy-tree: failed to copy {$entry.absolute} -> {$d.absolute}"
+                unless $copied.defined && $d.f;
+        }
     }
 }
 

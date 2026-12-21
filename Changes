@@ -1,5 +1,13 @@
 # Changes
 
+## 1.17.1 - 2026-12-21
+
+- **修复 Windows 上预编译 bundle 临时目录名包含 `::` 导致写入失败的问题**
+  - `RakuPM::Precomp::generate-bundle` 的 `.tmp-<pkg>-<pid>-<n>` 临时目录改用 `path-component` 规范化包名，`Foo::Bar` 等含 `::` 的发行版不再创建非法路径（Windows 上 `:` 触发 `Failed to mkdir: invalid argument`）
+  - `RakuPM::Fs::copy-tree` 在目标目录创建失败或文件复制失败时抛出明确错误，不再泄漏未处理的 Failure；`RakuPM::Fs::mkdir-p` 显式处理 `mkdir` 返回的 Failure，消除 `unhandled Failure detected in DESTROY` 刷屏
+  - 临时目录创建纳入 `generate-bundle` 的异常处理并校验创建结果，失败时按既有路径写 `precomp_ok=false` manifest 并继续安装
+  - 测试：新增 `t/precomp-package-colon.t`（10 断言），覆盖含 `::` 包名的 bundle 生成、无残留 `.tmp-*` 目录与 `copy-tree` 明确报错
+
 ## 1.17.0 - 2026-12-21
 
 - **`install --json` / `precomp --json` 机器可读回执（RakuPM × Datum 契约补录）**
