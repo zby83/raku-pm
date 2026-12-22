@@ -124,6 +124,7 @@ clone 目录这一项。
 - 依赖同样受 `--dry` / `--no-test` / `--locked` / `--no-native-check` 控制，锁文件记录整条链。
 - **`--json` 机器可读回执（1.17.0）**：`raku-pm install ... --json` 输出 `raku-pm/install` v1（目标/耗时/installed/installed_changed/bundles/warmup 预热结果），`raku-pm precomp ... --json` 输出 `raku-pm/precomp` v1；人类进度走 stderr，stdout 仅 JSON；失败也返回 `ok=false` JSON 与退出码 1。
 - **`precomp plan` 只读计划（1.18.0）**：`raku-pm precomp plan [<目录>|<已安装包>] [--version=X] [--mode=auto|all|none] [--from-suggest=<suggest.json>] --json` 输出 `raku-pm/precomp-plan` v1（字段冻结，契约见 `docs/precomp-plan-contract.md`），供 Precache P4 / Datum 消费；不修改项目 `META6.json`、不写 target、不生成 bundle；`--from-suggest` 只读消费 `precache-suggest-1` 草稿并在内存中叠加计划。
+- **冷安装与 warmup 语义（1.18.0）**：`--precompile=none` 不再运行 `warmup-site`（不写入 `site/precomp`）；新增 `--no-warmup`（`install`/`reinstall`/`upgrade`/`self-upgrade`，或环境变量 `RAKUPM_NO_WARMUP=1`）在 auto/all 下也跳过预热；`install --json` 的 `warmup` 摘要新增 `declared`/`skipped`/`skip_reason`/`skipped_packages`，默认 warm 路径不变。
 - **`--deps-only` 只装依赖、不装目标包本身**（对应 zef 的 `--deps-only`）：三个入口都支持，
   `install Foo --deps-only` / `install <git-url> --deps-only` / `install . --deps-only`。
   典型用法是给当前项目先铺依赖环境（`install . --deps-only`），目标包留到之后手动装。

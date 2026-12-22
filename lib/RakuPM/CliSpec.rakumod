@@ -34,18 +34,18 @@ my %CMD_FLAGS =
     # 安装三入口共用同一组（git / 本地目录没有 --version，但多给一个不报错）
     'install' => < locked dry no-test no-build no-test-deps no-native-check
                         force allow-test-failure test-timeout version
-                        lock-file pin deps-only precompile json >,
+                        lock-file pin deps-only precompile json no-warmup >,
         'precomp' => < version mode force json from-suggest >,
-        'upgrade'      => < dry version only >,
+        'upgrade'      => < dry version only no-warmup >,
         'fetch'        => < to version >,
         'repos'        => < name >,
         'update'       => (),   # 顶层别名：刷新仓库索引（= repos update；无参刷新全部）
         'uninstall'    => < version force recursive keep-store >,
         'reinstall'    => < version force recursive dry no-test no-build
                             no-test-deps no-native-check allow-test-failure
-                            test-timeout pin >,
+                            test-timeout pin no-warmup >,
         'autoremove'   => < dry >,
-        'self-upgrade' => < from from-dir dry force no-test lock-file >,
+        'self-upgrade' => < from from-dir dry force no-test lock-file no-warmup >,
         'self-remove'  => < dry >,
         'clean'        => < all yes force older-than name site-precomp >,
         'gc'           => < all yes force older-than name site-precomp >,

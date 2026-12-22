@@ -146,6 +146,7 @@ Also:
   (the store still keeps its own `META.json` for reverse-restore).
 - **`--json` machine-readable receipts (1.17.0)**: `raku-pm install ... --json` emits `raku-pm/install` v1 (target, duration, installed/installed_changed, bundles, warmup results) and `raku-pm precomp ... --json` emits `raku-pm/precomp` v1; human progress goes to stderr while stdout carries only JSON; failures also return `ok=false` JSON with exit code 1.
 - **Read-only `precomp plan` (1.18.0)**: `raku-pm precomp plan [<dir>|<installed-pkg>] [--version=X] [--mode=auto|all|none] [--from-suggest=<suggest.json>] --json` emits `raku-pm/precomp-plan` v1 (frozen fields; contract in `docs/precomp-plan-contract.md`) for Precache P4 / Datum; it never rewrites project `META6.json`, never writes target, and never generates bundles; `--from-suggest` consumes a `precache-suggest-1` draft read-only and overlays it on the plan in memory.
+- **Cold-install and warmup semantics (1.18.0)**: `--precompile=none` no longer runs `warmup-site` (nothing is written to `site/precomp`); a new `--no-warmup` (`install`/`reinstall`/`upgrade`/`self-upgrade`, or env `RAKUPM_NO_WARMUP=1`) skips warmup even under auto/all; the `warmup` summary in `install --json` gains `declared`/`skipped`/`skip_reason`/`skipped_packages`, while the default warm path is unchanged.
 - Dependencies obey `--dry` / `--no-test` / `--locked` / `--no-native-check`, and
   the lockfile records the whole chain.
 - A repo without `META6.json` is rejected with an error.

@@ -65,7 +65,18 @@ our sub bundle-summaries(IO::Path $target --> List) is export {
 
 our sub warmup-summary(@entries --> Hash) is export {
     my @pkgs;
+    my @skipped;
     for @entries -> %e {
+        if %e<warmup-skipped> ~~ Hash {
+            my %s = %e<warmup-skipped>.Hash;
+            @skipped.push(%(
+                name    => (%e<name> // '').Str,
+                version => (%e<version> // '').Str,
+                reason  => (%s<reason> // '').Str,
+                modules => @(%s<modules> // []).map(*.Str).List,
+                code    => (%s<code> // '').Str,
+            ));
+        }
         next unless %e<warmup> ~~ Hash;
         my %w = %e<warmup>.Hash;
         @pkgs.push(%(
@@ -82,11 +93,20 @@ our sub warmup-summary(@entries --> Hash) is export {
     for @pkgs -> %p {
         for @(%p<warnings> // ()) -> $w { @warnings.push($w.Str) }
     }
+    my Str $skip-reason = @skipped.elems
+        ?? @skipped.map(-> %s { %s<reason> }).grep(*.chars).unique.sort.join(',')
+        !! '';
     %(
-        requested => @pkgs.elems > 0,
-        ok        => @pkgs.grep({ !.<ok> }).elems == 0,
-        packages  => @pkgs.List,
-        warnings  => @warnings.List,
+        requested        => @pkgs.elems > 0,
+        ok               => @pkgs.grep({ !.<ok> }).elems == 0,
+        packages         => @pkgs.List,
+        warnings         => @warnings.List,
+        # 1.18.0 追加（字段冻结内只增不改）：声明了 warmup 但被显式跳过
+        # （--precompile=none 或 --no-warmup）时 requested 仍为 false，skipped 为 true。
+        declared         => (@pkgs.elems + @skipped.elems) > 0,
+        skipped          => @skipped.elems > 0,
+        skip_reason      => $skip-reason,
+        skipped_packages => @skipped.List,
     );
 }
 

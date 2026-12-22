@@ -180,3 +180,31 @@ precache run --manifest <path/to/precomp-manifest.json> -- <entry-script> [args.
 
 RakuPM adapter 查找顺序：`RAKUPM_REKU`（显式路径；不存在/空 = 禁用并返回 unavailable）→
 `<target>/bin` → PATH；RakuPM 不 `use Reku`/`use Precache` 作为编译依赖。
+
+## 6. 安装期 warmup 语义与 `install --json` 回执（1.18.0）
+
+- **默认**：`raku-pm.precache.warmup` / `warmup-code` 非空时，安装/晋升后在目标 CUR::Installation
+  上执行 `warmup-site`，写入 `site/precomp`（行为与 1.16.0 相同）。
+- **`--precompile=none`**：视为「完全不预编译」，安装期 **不执行** `warmup-site`，`site/precomp`
+  不产生新文件；`skip_reason = "precomp-mode-none"`。
+- **`--no-warmup`**（`install`/`reinstall`/`upgrade`/`self-upgrade`）或环境变量
+  `RAKUPM_NO_WARMUP=1`：即使 `--precompile=auto|all` 也跳过安装期预热；
+  `skip_reason = "no-warmup-flag"`。两者同时成立时 `precomp-mode-none` 优先。
+- **ledger**：实际预热写条目 `warmup`（`ok`/`warmed`/`modules`/`code`/`warnings`）；
+  声明了 warmup 但被跳过写 `warmup-skipped`（`declared`/`reason`/`modules`/`code`），
+  并清除旧 `warmup`。人类日志打印 `跳过安装期预热（<reason>）`。
+- **`raku-pm/install` 回执的 `warmup` 摘要**（既有字段 `requested`/`ok`/`packages`/`warnings` 不变）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `requested` | bool | 本次变更条目中是否有实际执行过预热的包；跳过时为 `false` |
+| `ok` | bool | 实际预热项是否全部成功；没有实际预热时为 `true` |
+| `packages` | array<object> | 实际预热的包（`name`/`version`/`ok`/`warmed`/`modules`/`code`/`warnings`） |
+| `warnings` | array<string> | 所有实际预热项的告警合并 |
+| `declared` | bool | 变更条目中是否声明了 warmup（含被跳过项） |
+| `skipped` | bool | 是否存在被显式跳过的 warmup |
+| `skip_reason` | string | 跳过的原因（`precomp-mode-none` / `no-warmup-flag`，多个用逗号连接）；无跳过为 `""` |
+| `skipped_packages` | array<object> | 被跳过的包（`name`/`version`/`reason`/`modules`/`code`） |
+
+Datum 的冷装/热装观测可继续读取 `precomp_mode` 与 `warmup.requested`/`warmup.ok`/`warmup.packages`；
+新增字段只增不改，便于区分「未声明 warmup」与「已声明但被跳过」。

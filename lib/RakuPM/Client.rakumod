@@ -107,9 +107,12 @@ submethod TWEAK(:$repo-root) {
 
     my $pcmode = (%*ENV<RAKUPM_PRECOMPILE> // 'auto').trim.lc;
     $pcmode = 'auto' unless $pcmode (elem) <auto all none>;
+    my Str $nowarm = (%*ENV<RAKUPM_NO_WARMUP> // '').trim.lc;
+    my Bool $no-warmup = $nowarm eq '1' || $nowarm eq 'true' || $nowarm eq 'yes' || $nowarm eq 'on';
     $!installer = RakuPM::Installer.new(:target($!target), :store($!store),
                                         :promote-bin($!promote-bin),
-                                        :precompile-mode($pcmode));
+                                        :precompile-mode($pcmode),
+                                        :no-warmup($no-warmup));
     $!builder   = RakuPM::Builder.new;
     $!lock      = RakuPM::Lock.new(:path($!lock-path));
 }

@@ -39,7 +39,12 @@ TXT
 install <模块> [约束] [--version=X] [--pin=Mod@ver] [--locked]
         [--no-test] [--no-build] [--no-test-deps] [--no-native-check] [--dry]
         [--allow-test-failure] [--test-timeout=N] [--lock-file=路径] [--deps-only] [--json]
+        [--precompile=auto|all|none] [--no-warmup]
   --json 输出 raku-pm/install v1 机器回执（人类日志走 stderr）
+  --precompile=none 完全不预编译：不生成预编译 bundle，也跳过安装期 warmup（不写
+  site/precomp）；--no-warmup 在 auto/all 下也跳过安装期 warmup（等价
+  RAKUPM_NO_WARMUP=1）。回执里 warmup.requested=false、warmup.skipped=true、
+  warmup.skip_reason=precomp-mode-none|no-warmup-flag。
   安装模块及依赖。默认从已配置的仓库按模块名解析、下载 tar 包、递归解析依赖，
   自底向上【构建 → 跑测试 → 入库 → 装进 site/】。多个索引的候选会合并，取满足
   约束的最高版本。锁默认写到当前目录 raku-pm.lock（可随项目提交）。

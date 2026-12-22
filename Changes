@@ -2,12 +2,18 @@
 
 ## 1.18.0 - 2026-12-22
 
-- **Wave 1 M1：`raku-pm precomp plan` 只读计划（契约 `raku-pm/precomp-plan` v1）**（`lib/RakuPM/PrecompPlan.rakumod`）：复用 `plan-precomp` 计算计划，只读叠加 `precache-suggest-1` 草稿；输出字段冻结的 v1 信封：`schema`/`schema_version`/`command`/`ok`/`exit_code`/`error`/`tool`/`source`/`request`/`plan`/`suggestions`/`writes`/`started_at`/`finished_at`/`duration_s`。
+- **Wave 1 M1：`raku-pm precomp plan` 只读计划（契约 `raku-pm/precomp-plan` v1）**
+  - 新增 `RakuPM::PrecompPlan`（`lib/RakuPM/PrecompPlan.rakumod`）：复用 `plan-precomp` 计算计划，只读叠加 `precache-suggest-1` 草稿；输出字段冻结的 v1 信封：`schema`/`schema_version`/`command`/`ok`/`exit_code`/`error`/`tool`/`source`/`request`/`plan`/`suggestions`/`writes`/`started_at`/`finished_at`/`duration_s`。
   - CLI：`raku-pm precomp plan [<目录>|<已安装包>] [--version=X] [--mode=auto|all|none] [--from-suggest=<suggest.json>] [--json]`；来源支持本地发行版目录（默认 `.`）或按名/版本从 `--target` ledger + store 只读定位；`--from-suggest` 只读消费 `precache-suggest-1`（`meta6_draft.raku-pm.precache` 合并草稿，既有 warmup 等未覆盖字段保留；`provides` 合并草稿新增项）。`--json` 失败也输出完整 v1 信封（`ok=false`、退出码 1）。
   - **无副作用**：不构造 Client、不进写锁、不写 target、不生成 bundle，不修改项目 `META6.json` 或写任何文件；`writes` 恒为 `[]`；计划中的 draft entry/provides 仅内存叠加。
   - 契约文档 `docs/precomp-plan-contract.md`（字段表、类型、来源/模式语义、suggest 消费规则、错误语义、Precache P4 / Datum 消费说明）；`tools/run-suite.raku` 公共文档白名单同步。
   - CLI 元数据/帮助同步（`CliSpec` precomp 增加 `plan`/`from-suggest`；`Help` precomp 章节）；`META6.json` provides 加入 `RakuPM::PrecompPlan`。
   - 测试：新增 `t/precomp-plan.t`（100 断言）：字段冻结（顶层/source/request/plan/suggestions/draft/tool）、目录与已安装包来源、默认 cwd、`--mode=none`、`--from-suggest` 合并与 applied_fields、坏 schema/缺文件/缺 META6/未知包错误信封、项目 META6 字节与文件集合不变、target 不创建/不变。
+- **Wave 1 M2：冷安装与 warmup 语义修正**
+  - **`--precompile=none` ⇒ 安装期 warmup 自动跳过**：`Installer::install` 在 `precompile-mode eq 'none'` 时不再调用 `warmup-site`（不写 `site/precomp`）；同时新增显式 `--no-warmup`（`install`/`reinstall`/`upgrade`/`self-upgrade`，`CliSpec`/`Help` 同步）与环境变量 `RAKUPM_NO_WARMUP=1`（`Client` 传给 `Installer.no-warmup`），在 auto/all 下也跳过预热。优先级：`precomp-mode-none` > `no-warmup-flag`。
+  - ledger 条目新增 `warmup-skipped`（`declared`/`reason`/`modules`/`code`），跳过时清除旧 `warmup` 字段；`Receipt::warmup-summary` 的 `warmup` 摘要字段冻结内只增不改：新增 `declared`、`skipped`、`skip_reason`、`skipped_packages`；`requested` 仍仅在真实预热时 `true`（`ok` 仍为 `true`，`packages` 为空）。人类日志输出「跳过安装期预热（<reason>）」。
+  - 默认 warm 路径不变（auto/all + 声明 warmup 仍预热并写 `site/precomp`）；Datum `t/14`、`t/16` 读取的字段与语义保持兼容（冷装无 warmup 声明时 `requested=false`，warm 装 `requested=true`/`ok=true`）。
+  - 测试：新增 `t/warmup-semantics.t`（44 断言）：none 跳过/无 site precomp 文件/ledger 记录、`--no-warmup`、环境变量、默认 warm 回归、none 优先级、回执字段冻结；`t/receipt-json.t`、`t/precomp-warmup.t` 保持通过。
 - 版本同步 `1.18.0`（`META6.json`、README / README.en、HANDOFF）。
 
 ## 1.17.1 - 2026-12-21

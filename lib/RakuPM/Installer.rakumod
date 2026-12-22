@@ -37,6 +37,8 @@ unit class RakuPM::Installer;
 has IO::Path $.target is required;       # 安装根目录，如 ~/.raku-pm
 has RakuPM::Store $.store is required;   # 包存储
 has Str $.precompile-mode = 'auto';      # auto / all / none（§5.1）
+has Bool $.no-warmup = False;            # 显式关闭安装期预热（--no-warmup）；
+                                         # 注意 --precompile=none 本身就会跳过 warmup。
 has Bool $.promote-bin = False;          # 装完把 wrapper 复制进 rakudo site/bin
                                          # （zef 同款：site/bin 在 PATH 上，装完即用）。
                                          # 默认关：库调用方（测试/嵌入）不该动系统目录，
@@ -192,9 +194,29 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
         for @(%pre<warnings> // ()) -> $w { note "  ! 预编译警告：$w"; }
         $manifest-path = (%pre<manifest-path> // '').Str;
         # 可选 warmup：在真实 CUR::Installation 预热一次（launcher 走 RAKULIB=inst# 命中）。
+        # 语义（1.18.0）：
+        #   · --precompile=none：完全不预编译，安装期预热也不跑（不写 site/precomp）；
+        #   · --no-warmup / RAKUPM_NO_WARMUP=1：即使 auto/all 也跳过预热；
+        #   · 其余情况：META6 声明了 warmup/warmup-code 就照旧预热（原有 warm 路径不变）。
         my @warmup = @(%pre<warmup> // ());
         my Str $warmup-code = (%pre<warmup-code> // '').Str;
-        if @warmup.elems || $warmup-code.chars {
+        my Bool $warmup-declared = (@warmup.elems || $warmup-code.chars).Bool;
+        my Str $warmup-skip = '';
+        if $warmup-declared {
+            $warmup-skip = 'precomp-mode-none' if $!precompile-mode eq 'none';
+            $warmup-skip = 'no-warmup-flag' if !$warmup-skip.chars && $!no-warmup;
+        }
+        if $warmup-declared && $warmup-skip.chars {
+            %warmup-result = %(
+                skipped  => True,
+                reason   => $warmup-skip,
+                declared => True,
+                modules  => @warmup.List,
+                code     => $warmup-code,
+            );
+            note "  · 跳过安装期预热（{$warmup-skip}）：不写入 site/precomp";
+        }
+        elsif $warmup-declared {
             $warmup-ran = True;
             my %wu = RakuPM::Precomp::warmup-site($!target, @warmup, :code($warmup-code));
             %warmup-result = %(
@@ -217,7 +239,8 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
     self!install-bin($dir, :$manifest-path);
 
     self!record($dist, :$source, :$reason, :$manifest-path,
-                :$warmup-ran, :warmup(%warmup-result));
+                :$warmup-ran, :warmup(%warmup-result),
+                :warmup-skipped(%warmup-result<skipped> ?? %warmup-result !! %()));
 
     # H10：装完主动读 build.json，把「构建没跑成功 / 被 --no-build 跳过 / 缺资源」
     # 这类事后才暴露、运行期才崩的问题，在【安装时就提示】出来（不再等到 verify）。
@@ -1341,7 +1364,7 @@ method !repo {
 # versions 数组记全部——多版本共存后单看 version 是不够的。
 # 读-改-写交给 Ledger.modify（它负责「不存在则新建」与统一落盘）。
 method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '', Str :$manifest-path = '',
-               Bool :$warmup-ran = False, :%warmup = () --> Nil) {
+               Bool :$warmup-ran = False, :%warmup = %(), :%warmup-skipped = %() --> Nil) {
     self!ledger.modify($dist.name, -> %entry {
         %entry<name>         = $dist.name;
         %entry<version>      = $dist.version;
@@ -1366,9 +1389,20 @@ method !record(RakuPM::Distribution $dist, Str :$source = '', Str :$reason = '',
                 code     => (%warmup<code> // '').Str,
                 warnings => @(%warmup<warnings> // []).List,
             );
+            %entry<warmup-skipped>:delete;
+        }
+        elsif %warmup-skipped.elems {
+            %entry<warmup>:delete;
+            %entry<warmup-skipped> = %(
+                declared => True,
+                reason   => (%warmup-skipped<reason> // '').Str,
+                modules  => @(%warmup-skipped<modules> // []).map(*.Str).List,
+                code     => (%warmup-skipped<code> // '').Str,
+            );
         }
         else {
             %entry<warmup>:delete;
+            %entry<warmup-skipped>:delete;
         }
 
         # reason：为什么装这个包 —— 'explicit'（用户点名要的）/'dependency'

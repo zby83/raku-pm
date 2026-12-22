@@ -691,6 +691,9 @@ our sub run-cli(*@args, *%early) is export {
         %*ENV<RAKUPM_PRECOMPILE> = $m;
     }
 
+    # 安装期预热显式开关：--no-warmup 或环境变量 RAKUPM_NO_WARMUP=1。
+    %*ENV<RAKUPM_NO_WARMUP> = '1' if %opts<no-warmup>;
+
     # ---- precomp plan：只读计划（契约 raku-pm/precomp-plan v1）----
     # 约束：不构造 Client、不进写锁、不写 META6、不生成 bundle、不跑 warmup-site。
     if $is-precomp-plan {

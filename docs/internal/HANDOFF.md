@@ -3,7 +3,8 @@
 ## 0. Wave 1 快照（1.18.0，2026-12-22）
 
 - **M1 `raku-pm precomp plan`**：只读计划/建议接口，输出 `raku-pm/precomp-plan` v1（字段冻结）；契约见 `docs/precomp-plan-contract.md`；实现 `RakuPM::PrecompPlan` + CLI `precomp plan`（目录或已安装包、`--mode`、`--from-suggest`、`--json`）；不写 META6/target/bundle，`writes` 恒空；测试 `t/precomp-plan.t`。
-- 契约消费方：Precache P4 读 `suggestions.draft`/`applied_fields`/`plan`；Datum 读 `source`/`request.mode`/`plan.modules`/`plan.warmup`。
+- **M2 冷安装与 warmup 语义**：`--precompile=none` 自动跳过 `warmup-site`（不写 `site/precomp`）；新增 `--no-warmup`（install/reinstall/upgrade/self-upgrade）与 `RAKUPM_NO_WARMUP=1`；`install --json` 的 `warmup` 摘要新增 `declared`/`skipped`/`skip_reason`/`skipped_packages`（既有字段不变）；测试 `t/warmup-semantics.t`；默认 warm 路径与 Datum `t/14`、`t/16` 兼容。
+- 契约消费方：Precache P4 读 `suggestions.draft`/`applied_fields`/`plan`，Datum 读 `source`/`request.mode`/`plan.modules`/`plan.warmup` 与 install 回执 `warmup.*`。
 
 > 面向接手的新开发者 / 新 AI Agent。写于 2026-10-15。
 > **详细文档已有**：`docs/internal/CODEBUDDY.md`（含全部未结事项清单，
