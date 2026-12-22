@@ -75,7 +75,7 @@ raku-pm precomp plan [<目录>|<已安装包名>] [--version=X]
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `entry` | string | 入口模块 / 入口声明（`raku-pm.precache.entry` 或推导值；无则 `""`） |
+| `entry` | string | 入口**文件路径**（项目根相对，如 `lib/MyProj/CLI.rakumod` / `bin/app`；须命中 `provides` 的 value 或 `bin` 的 source，**不是模块名**；来自 `raku-pm.precache.entry` 或草稿覆盖，无效/无则 `""`） |
 | `req_mode` | string | 作者在 `raku-pm.precache.mode` 里写的模式（无则 `""`） |
 | `isolation` | string | 隔离设置（无则 `""`） |
 | `modules` | array\<string\> | 本次计划要预编译的模块顺序列表（由 mode + entry/preload + Reku reach 得出） |
@@ -86,6 +86,10 @@ raku-pm precomp plan [<目录>|<已安装包名>] [--version=X]
 | `warmup` | array\<string\> | 作者声明的 warmup 模块（安装期预热用；计划本身不执行） |
 | `warmup_code` | string | 作者声明的 `warmup-code`（无则 `""`） |
 | `warnings` | array\<string\> | `plan-precomp` 的告警（非法项、fallback 等） |
+
+`entry` 的取值是项目根相对的文件路径（源码模块文件或 `bin` 脚本），**不是**模块名；实现会在
+计划阶段校验它必须存在且命中 `provides` 的 value 或 `bin` 的 source，否则告警（`warnings`）
+并置为 `""`。
 
 失败时 `plan` 仍保留全部键，列表为空、字符串为空、对象为空。
 
@@ -129,7 +133,7 @@ raku-pm precomp plan [<目录>|<已安装包名>] [--version=X]
   },
   "request": { "mode": "auto", "version": "", "from_suggest": "C:/work/suggest.json" },
   "plan": {
-    "entry": "MyProj::CLI",
+    "entry": "lib/MyProj/CLI.rakumod",
     "req_mode": "auto",
     "isolation": "auto",
     "modules": ["MyProj::CLI", "MyProj::Core"],
@@ -149,7 +153,7 @@ raku-pm precomp plan [<目录>|<已安装包名>] [--version=X]
     "draft": {
       "write_ready": true,
       "provides": { "MyProj::Adapter": "lib/MyProj/Adapter.rakumod" },
-      "precache": { "entry": "MyProj::CLI", "preload": ["MyProj::Adapter"] }
+      "precache": { "entry": "lib/MyProj/CLI.rakumod", "preload": ["MyProj::Adapter"] }
     },
     "applied_fields": ["provides.MyProj::Adapter", "raku-pm.precache.preload"],
     "warnings": []

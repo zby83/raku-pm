@@ -78,7 +78,7 @@ raku-pm precomp plan . --from-suggest=s.json --json | raku tools/check-precomp-p
 | `tool.name`, `tool.version` | 诊断/日志用（`RakuPM` / 版本号） |
 | `source.kind` | `"directory"`（源目录）或 `"installed"`（ledger+store）；`name`/`version`/`auth`/`path` |
 | `request.mode` | `auto` / `all` / `none`；`request.from_suggest` 回显传入路径（含无效路径） |
-| `plan.entry` | 有效入口（消费 suggest 时可用草稿覆盖；否则来自 META6 `raku-pm.precache`） |
+| `plan.entry` | 有效入口**文件路径**（项目根相对，如 `lib/MyProj/CLI.rakumod` / `bin/app`，**不是模块名**；须命中 `provides` 的 value 或 `bin` 的 source，否则告警并置空；消费 suggest 时可用草稿覆盖，否则来自 META6 `raku-pm.precache`） |
 | `plan.req_mode` | 有效模式 |
 | `plan.isolation` | `auto` / `none` / `process`（空串 = 未声明） |
 | `plan.provides` | 模块 → 源文件映射（已合并草稿**新增**的 provides） |
