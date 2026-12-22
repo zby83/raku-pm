@@ -266,6 +266,14 @@ precomp [<模块名>] [--version=X] [--mode=auto|all|none] [--force] [--json]
   或全部 provides 预编译；--mode=all 全量、--mode=none 只写无预编译 manifest。
   --force 忽略已有匹配 bundle 重新编译；清单位于：
   <target>/precomp/<platform.tag>/<pkg>-<ver>-<src8>/manifest.json。
+
+precomp plan [<目录>|<已安装包名>] [--version=X] [--mode=auto|all|none]
+             [--from-suggest=<precache-suggest JSON>] [--json]
+  只读计划（默认目录 = 当前目录）：读 META6.json（及可选 Precache 建议草稿），
+  按 plan-precomp 同一套规则算出「将要预编译什么」，输出 raku-pm/precomp-plan v1。
+  不写 META6、不写 target/precomp、不生成 bundle、不跑 warmup —— 没有任何副作用。
+  --from-suggest 只把建议草稿叠加到内存副本上算计划并在回执里列出 applied_fields；
+  不会把草稿写回项目 META6。契约见 docs/precomp-plan-contract.md。
 TXT
 
 %CMD-HELP<flush> = q:to/TXT/;

@@ -652,7 +652,9 @@ our sub run-cli(*@args, *%early) is export {
 
     # 自定义前缀时明确说清「这次不碰全局」，并给出该配什么 —— 否则用户以为
     # 装完敲不到命令是自己装错了。只对【会写前缀】的命令提示，读命令保持干净。
-    if writes-prefix($cmd) && !$promote && !%opts<no-promote-bin> {
+    # precomp plan 是只读计划：不写前缀，不打印「只写入这里」的误导提示。
+    my Bool $is-precomp-plan = $cmd eq 'precomp' && @positional && @positional[0] eq 'plan';
+    if writes-prefix($cmd) && !$promote && !%opts<no-promote-bin> && !$is-precomp-plan {
         say "==> 前缀：{$target.absolute}（非默认）—— 装包只写入这里，不动全局 site/bin";
         say "    用之前把 {$target.add('bin').absolute} 放到 PATH 最前并设 RAKULIB"
           ~ "（`raku-pm env` 会打印这两行）";
@@ -687,6 +689,139 @@ our sub run-cli(*@args, *%early) is export {
         usage-die "--precompile 只能是 auto / all / none（收到：{%opts<precompile>}）"
             unless $m (elem) <auto all none>;
         %*ENV<RAKUPM_PRECOMPILE> = $m;
+    }
+
+    # ---- precomp plan：只读计划（契约 raku-pm/precomp-plan v1）----
+    # 约束：不构造 Client、不进写锁、不写 META6、不生成 bundle、不跑 warmup-site。
+    if $is-precomp-plan {
+        @positional.shift;
+        require RakuPM::PrecompPlan;
+        my Str $parg = (@positional[0] // '.').trim;
+        $parg = '.' unless $parg.chars;
+        my Str $pmode = %opts<mode> ~~ Str ?? %opts<mode>.trim.lc !! 'auto';
+        usage-die "--mode 只能是 auto / all / none（收到：{$pmode}）"
+            unless $pmode (elem) <auto all none>;
+        my Str $want-ver = %opts<version> ~~ Str ?? %opts<version>.trim !! '';
+        my Bool $plan-json = ?%opts<json>;
+        my Bool $plan-ok = True;
+        my Str $plan-err = '';
+        my Str $plan-kind = 'directory';
+        my IO::Path $dist = $*CWD.IO;
+        my %meta = %();
+        my Str $suggest-src = '';
+        my %suggest = %();
+        my Instant $plan-t0 = now;
+        my DateTime $plan-start = DateTime.now;
+
+        my $cand = $parg.IO;
+        if $cand.d {
+            $dist = $cand.absolute.IO;
+            $plan-kind = 'directory';
+        }
+        else {
+            my @entries = ();
+            try {
+                require RakuPM::Receipt;
+                @entries = RakuPM::Receipt::ledger-entries($target).List;
+            }
+            my @matches = @entries.grep({ (($_.Hash<name> // '').Str) eq $parg });
+            if !@matches {
+                $plan-ok = False;
+                $plan-err = "找不到目录或已安装包：{$parg}（目录需存在且含 META6.json）";
+            }
+            else {
+                my %e = @matches[0].Hash;
+                my @vs = @(%e<versions> // [%e<version> // '']).map(*.Str).grep(*.chars).List;
+                my Str $pver = $want-ver.chars ?? $want-ver !! (%e<version> // '').Str;
+                if $want-ver.chars && $pver ne '' && !($pver (elem) @vs) {
+                    $plan-ok = False;
+                    $plan-err = "已安装包 {$parg} 没有版本 {$pver}（已装：{@vs.join(', ')}）";
+                }
+                else {
+                    require RakuPM::Store;
+                    my $store = ::('RakuPM::Store').new(:root($target.add('store')));
+                    $dist = $store.path-for($parg, $pver).absolute.IO;
+                    $plan-kind = 'installed';
+                }
+            }
+        }
+        if $plan-ok {
+            my $mf = $dist.add('META6.json');
+            if !$mf.f {
+                $plan-ok = False;
+                $plan-err = $plan-kind eq 'installed'
+                    ?? "已安装包 {$parg} 的 store 源缺失：{$mf.absolute}"
+                    !! "目录里没有 META6.json：{$dist.absolute}";
+            }
+            else {
+                my $parsed = try { from-json($mf.slurp(:enc('utf8'))) };
+                if $parsed.defined && $parsed ~~ Hash {
+                    %meta = %$parsed;
+                }
+                else {
+                    $plan-ok = False;
+                    $plan-err = "META6.json 无法解析：{$mf.absolute}";
+                }
+            }
+        }
+        if $plan-ok && %opts<from-suggest> ~~ Str && %opts<from-suggest>.trim.chars {
+            my Str $sp = %opts<from-suggest>.trim;
+            my $sfile = $sp.IO;
+            $suggest-src = $sfile.absolute.Str;
+            if !$sfile.f {
+                $plan-ok = False;
+                $plan-err = "--from-suggest 文件不存在：{$sp}";
+            }
+            else {
+                my $sj = try { from-json($sfile.slurp(:enc('utf8'))) };
+                if $sj.defined && $sj ~~ Hash {
+                    %suggest = %$sj;
+                }
+                else {
+                    $plan-ok = False;
+                    $plan-err = "--from-suggest 不是合法 JSON 对象：{$sp}";
+                }
+            }
+        }
+
+        my %rec = RakuPM::PrecompPlan::plan-receipt(
+            $dist, %meta, %suggest,
+            :tool-version(raku-pm-version()), :mode($pmode), :source-kind($plan-kind),
+            :version-filter($want-ver), :suggest-source($suggest-src),
+            :t0($plan-t0), :started-at($plan-start),
+            :ok($plan-ok), :error($plan-err),
+        );
+        if $plan-json {
+            $*OUT = $json-real-out;
+            say to-json(%rec, :sorted-keys);
+            note $plan-err if $plan-err.chars;
+            exit (%rec<ok> ?? EXIT-OK !! EXIT-FAIL);
+        }
+        if !%rec<ok> {
+            msg-error %rec<error>.Str;
+            exit EXIT-FAIL;
+        }
+        my %src = %rec<source>.Hash;
+        my %pl = %rec<plan>.Hash;
+        say "==> precomp plan：{%src<name>} {%src<version>}（{%src<kind>}：{%src<path>}）";
+        say "    mode={%rec<request><mode>} entry={%pl<entry> // '-'}"
+          ~ " req_mode={%pl<req_mode> // '-'} isolation={%pl<isolation> // '-'}";
+        say "    precomp 模块（{@(%pl<modules>).elems}）：{@(%pl<modules>).join(', ') || '（无）'}";
+        say "    preload：{@(%pl<preload>).join(', ') || '（无）'}";
+        my Str $wcode = (%pl<warmup_code> // '').Str;
+        say "    warmup：{@(%pl<warmup>).join(', ') || '（无）'}"
+          ~ ($wcode.chars ?? " + code：{$wcode}" !! '');
+        say "    profiles（{%pl<profiles>.elems}）：{%pl<profiles>.keys.sort.join(', ') || '（无）'}";
+        if %rec<suggestions><consumed> {
+            say "    suggest 草稿：{%rec<suggestions><source>}"
+              ~ "（schema {%rec<suggestions><schema>}，confidence {%rec<suggestions><confidence> // '?'}）";
+            my @af = @(%rec<suggestions><applied_fields> // ());
+            say "    将改动字段（{@af.elems}）：{@af.join(', ') || '（无）'}";
+            say "    未写入任何文件（只读计划）。";
+        }
+        for @(%pl<warnings> // ()) -> $w { note "  ! {$w}" }
+        for @(%rec<suggestions><warnings> // ()) -> $w { note "  ! suggest: {$w}" }
+        exit EXIT-OK;
     }
 
     my $client = (require RakuPM::Client).new(:repo-root($repo-root), :target($target),

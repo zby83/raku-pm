@@ -1,5 +1,10 @@
 # raku-pm 交接摘要
 
+## 0. Wave 1 快照（1.18.0，2026-12-22）
+
+- **M1 `raku-pm precomp plan`**：只读计划/建议接口，输出 `raku-pm/precomp-plan` v1（字段冻结）；契约见 `docs/precomp-plan-contract.md`；实现 `RakuPM::PrecompPlan` + CLI `precomp plan`（目录或已安装包、`--mode`、`--from-suggest`、`--json`）；不写 META6/target/bundle，`writes` 恒空；测试 `t/precomp-plan.t`。
+- 契约消费方：Precache P4 读 `suggestions.draft`/`applied_fields`/`plan`；Datum 读 `source`/`request.mode`/`plan.modules`/`plan.warmup`。
+
 > 面向接手的新开发者 / 新 AI Agent。写于 2026-10-15。
 > **详细文档已有**：`docs/internal/CODEBUDDY.md`（含全部未结事项清单，
 > 是本项目的权威交接材料）。本文只补充它没有覆盖的「当前快照」。
@@ -13,7 +18,7 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.1.3（以 META6.json 为唯一事实来源）
+版本：1.18.0（以 META6.json 为唯一事实来源）
 测试：t/ 99 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```

@@ -145,6 +145,7 @@ Also:
   back to our own `META.json` — third-party packages always ship `META6.json` only
   (the store still keeps its own `META.json` for reverse-restore).
 - **`--json` machine-readable receipts (1.17.0)**: `raku-pm install ... --json` emits `raku-pm/install` v1 (target, duration, installed/installed_changed, bundles, warmup results) and `raku-pm precomp ... --json` emits `raku-pm/precomp` v1; human progress goes to stderr while stdout carries only JSON; failures also return `ok=false` JSON with exit code 1.
+- **Read-only `precomp plan` (1.18.0)**: `raku-pm precomp plan [<dir>|<installed-pkg>] [--version=X] [--mode=auto|all|none] [--from-suggest=<suggest.json>] --json` emits `raku-pm/precomp-plan` v1 (frozen fields; contract in `docs/precomp-plan-contract.md`) for Precache P4 / Datum; it never rewrites project `META6.json`, never writes target, and never generates bundles; `--from-suggest` consumes a `precache-suggest-1` draft read-only and overlays it on the plan in memory.
 - Dependencies obey `--dry` / `--no-test` / `--locked` / `--no-native-check`, and
   the lockfile records the whole chain.
 - A repo without `META6.json` is rejected with an error.
@@ -165,7 +166,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<1.17.1>:auth<zef:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<1.18.0>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path

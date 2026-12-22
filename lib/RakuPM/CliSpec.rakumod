@@ -35,7 +35,7 @@ my %CMD_FLAGS =
     'install' => < locked dry no-test no-build no-test-deps no-native-check
                         force allow-test-failure test-timeout version
                         lock-file pin deps-only precompile json >,
-        'precomp' => < version mode force json >,
+        'precomp' => < version mode force json from-suggest >,
         'upgrade'      => < dry version only >,
         'fetch'        => < to version >,
         'repos'        => < name >,
