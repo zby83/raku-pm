@@ -25,7 +25,7 @@ sub with-reku(&block, Str $path) {
     my $saved = %*ENV<RAKUPM_REKU>;
     my $had = %*ENV<RAKUPM_REKU>:exists;
     %*ENV<RAKUPM_REKU> = $path;
-    my $out = block();
+    my $out := block();
     if $had { %*ENV<RAKUPM_REKU> = $saved } else { %*ENV<RAKUPM_REKU>:delete }
     $out
 }
@@ -39,7 +39,7 @@ is RakuPM::Reku.new.compatible-version(''), False, '空版本不兼容';
 
 # ---------- 缺失 ----------
 {
-    my $r = with-reku({ RakuPM::Reku.new.lint($base) }, $base.add('nope').absolute.Str);
+    my $r := with-reku({ RakuPM::Reku.new.lint($base) }, $base.add('nope').absolute.Str);
     ok $r<unavailable>, '不存在路径 → unavailable=True';
     ok $r<error>.defined, '返回 error 说明';
     nok $r<ok>, 'ok=False';
@@ -95,12 +95,59 @@ is RakuPM::Reku.new.compatible-version(''), False, '空版本不兼容';
     my $slow = mk('slow.raku', q:to/RAKU/);
     sleep 30;
     RAKU
-    my $t0 = now;
+    my $t0 := now;
     my %r = with-reku({ RakuPM::Reku.new(:timeout(1)).lint($base) }, $slow.absolute.Str);
-    my $dt = now - $t0;
+    my $dt := now - $t0;
     nok %r<ok>, '超时 → ok=False';
     like %r<error>, /'超时'/, '错误说明指出超时';
     ok $dt < 8, "超时在限定时间内返回（实测 {$dt.Int}s）";
+}
+
+# ---------- .bat 启动器：拆包时必须把 RAKULIB 一起搬（Reku 1.24 现场，2026-12-22） ----------
+# 背景：raku-pm 生成的 .bat 启动器会 `set "RAKULIB=inst#<前缀>/site"`，模块的预编译件
+# 只在那个 Installation 仓库里。argv-for 为了绕过 cmd 直接拿当前 raku 跑包装的 .raku，
+# 若不把 RAKULIB 补回去，子进程只剩 store 里的散装源码（`use Reku::AST::Stats` 编译失败）
+# → 版本探测空串 → 被误判成「Reku 1.6+ 不可用」。下面两个断言就是那条链路的阴性对照：
+# 探针只在 RAKULIB 正确时打印版本，没搬过来就 exit 3（bug 存在时这两条必红）。
+{
+    my $d = $base.add('bat-launcher');
+    $d.mkdir;
+    my $site := 'inst#/tmp/rakupm-fake-site';
+    my $probe = $d.add('probe.raku');
+    $probe.spurt(q:to/RAKU/.subst(/ '@SITE@' /, $site, :g), :enc('utf8'));
+        my $want = @*ARGS[0] // '';
+        my Str $lib = (%*ENV<RAKULIB> // '').Str;
+        my Str $site = '@SITE@';
+        if $want eq 'version' {
+            say 'reku 1.7.0' and exit 0 if $lib eq $site;
+            say 'reku 1.7.1' and exit 0 if $lib eq $site ~ ',userlib';
+            note 'RAKULIB 没搬过来：[' ~ $lib ~ ']';
+            exit 3;
+        }
+        exit 3;
+        RAKU
+    # 与 raku-pm 生成的启动器同构：先存旧 RAKULIB，再写死自己的 site，旧值非空则追加。
+    my $bat = $d.add('probe.bat');
+    $bat.spurt(q:to/BAT/.subst(/ '@PROBE@' /, $probe.absolute.Str, :g).subst(/ '@SITE@' /, $site, :g), :enc('utf8'));
+        @echo off
+        set "RAKUPM_PREV_LIB=%RAKULIB%"
+        set "RAKULIB=@SITE@"
+        if defined RAKUPM_PREV_LIB set "RAKULIB=@SITE@,%RAKUPM_PREV_LIB%"
+        set "RAKUPM_RAKU=C:\\rakudo\\bin\\raku.exe"
+        raku "@PROBE@" %*
+        exit /b %RAKUPM_EXIT%
+        BAT
+    my $had = %*ENV<RAKULIB>:exists;
+    my $saved = %*ENV<RAKULIB>;
+    %*ENV<RAKULIB>:delete;
+    my $v1 := RakuPM::Reku.new(:path($bat.absolute.Str)).version;
+    is $v1, '1.7.0', '.bat 启动器拆包时搬运 RAKULIB（否则子进程找不到已装模块）';
+    %*ENV<RAKULIB> = 'userlib';
+    my $v2 := RakuPM::Reku.new(:path($bat.absolute.Str)).version;
+    is $v2, '1.7.1', '父进程已有 RAKULIB 时按启动器语义追加在自己的 site 之后';
+    if $had { %*ENV<RAKULIB> = $saved } else { %*ENV<RAKULIB>:delete }
+    is (%*ENV<RAKULIB> // '<unset>'), ($had ?? ($saved // '<unset>') !! '<unset>'),
+        '调用后父进程 RAKULIB 原样还原（不污染后续调用）';
 }
 
 # ---------- 真实 Reku 契约（同工作区 Reku 1.6+ 或 PATH 上的 reku） ----------
@@ -112,7 +159,7 @@ is RakuPM::Reku.new.compatible-version(''), False, '空版本不兼容';
         $reku = $local.f ?? $local.absolute.Str !! 'reku';
     }
     my $a = RakuPM::Reku.new(:path($reku));
-    my $v = $a.version;
+    my $v := $a.version;
     if $a.compatible-version($v) {
         my $d = $base.add('real');
         $d.add('lib').mkdir(:parents);

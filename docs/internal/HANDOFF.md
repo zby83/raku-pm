@@ -19,7 +19,7 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.18.0（以 META6.json 为唯一事实来源）
+版本：1.18.1（以 META6.json 为唯一事实来源）
 测试：t/ 99 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```

@@ -48,7 +48,7 @@ method !resolve-explicit(Str $raw --> IO::Path) {
         # Windows 下无后缀显式路径也试 PATHEXT 常见后缀
         if is-windows() && !$s.contains('.') {
             for <exe bat cmd raku> -> $ext {
-                my $q = "$s.$ext".IO;
+                my $q := "$s.$ext".IO;
                 return $q if $q.f;
             }
         }
@@ -73,14 +73,14 @@ method client-path(--> IO::Path) {
         return $!cached-path = self!resolve-explicit($!explicit);
     }
     if %*ENV<RAKUPM_REKU>:exists {
-        my $raw = (%*ENV<RAKUPM_REKU> // '').Str;
+        my $raw := (%*ENV<RAKUPM_REKU> // '').Str;
         # 显式设成空串 / 不存在路径 = 明确禁用，不再回退 PATH（测试与部署开关）
         return $!cached-path = self!resolve-explicit($raw);
     }
 
     my $target = (%*ENV<RAKUPM_TARGET> // '').Str;
     if !$target.chars {
-        my $home = %*ENV<HOME> // %*ENV<USERPROFILE> // '';
+        my $home := %*ENV<HOME> // %*ENV<USERPROFILE> // '';
         $target = "$home/.raku-pm" if $home.chars;
     }
     if $target.chars {
@@ -96,9 +96,51 @@ method client-path(--> IO::Path) {
 
 method available(--> Bool) { self.client-path.defined }
 
+#| 从 .bat/.cmd 启动器里解析它对子进程设置的环境变量（如 RAKULIB）。
+#| 【为什么要有它】argv-for 对 raku-pm 生成的 .bat 启动器做了「拆包」优化：绕过
+#| cmd，直接拿当前 raku 跑它包装的 .raku。但启动器的价值不只是一条命令行 ——
+#| 它还会 `set "RAKULIB=inst#<前缀>/site"`，那正是 rakudo 找到已安装模块的入口。
+#| 只拆命令行不搬环境变量，子进程就只剩 store 里的散装源码：Reku 1.24 现场
+#| （2026-12-22）表现为 `use Reku::AST::Stats` 编译失败（New type Stash for
+#| Scalar is not a mixin type）→ 版本探测拿到空串 → 当成「Reku 1.6+ 不可用」。
+#| 这里只取「字面量赋值」；值里带 % 的是运行时展开（RAKUPM_PREV_LIB 那种），
+#| 归下面的 `if defined X set "VAR=base,%X%"` 分支处理：别名指向的父进程变量
+#| 非空时把原值追加在后面（与 cmd 的展开语义一致）。
+method !launcher-env(IO::Path $p --> Hash) {
+    my %env;
+    my %alias;                       # 启动器内部别名 → 父进程变量名（set "X=%Y%"）
+    return %env unless $p.defined && $p.f;
+    my $ext := ($p.extension // '').lc;
+    return %env unless $ext eq 'bat' || $ext eq 'cmd';
+    my $txt = '';
+    try { $txt = $p.slurp(:enc('utf8')) };
+    return %env unless $txt.chars;
+    for $txt.lines -> $line {
+        my $s = $line.trim;
+        if $s ~~ /:i ^ 'set "' (<[A..Z a..z]> <[A..Z a..z 0..9 _]>*) '=' '%' (<[A..Z a..z]> <[A..Z a..z 0..9 _]>*) '%' '"' $/ {
+            %alias{~$0.uc} = ~$1.uc;
+        }
+        elsif $s ~~ /:i ^ 'set "' (<[A..Z a..z]> <[A..Z a..z 0..9 _]>*) '=' (<-[% "]>+) '"' $/ {
+            my $name := ~$0.uc;
+            %env{$name} = ~$1 unless $name.starts-with('RAKUPM_');
+        }
+        elsif $s ~~ /:i ^ 'if defined ' (\S+) ' set "' (<[A..Z a..z]> <[A..Z a..z 0..9 _]>*) '=' (<-[% "]>+) ',%' (\S+) '%' '"' $/ {
+            my $cond := ~$0.uc;
+            my $name := ~$1.uc;
+            my $base := ~$2;
+            my $ref  := ~$3.uc;
+            next if $name.starts-with('RAKUPM_') || $cond ne $ref;
+            my $src = %alias{$ref};
+            my $parent := $src.defined ?? (%*ENV{$src} // '').Str !! '';
+            %env{$name} = $parent.chars ?? $base ~ ',' ~ $parent !! $base;
+        }
+    }
+    %env;
+}
+
 #| 构造实际 exec 前缀（按候选文件类型）。
 method !argv-for(IO::Path $p, @args --> List) {
-    my $ext = ($p.extension // '').lc;
+    my $ext := ($p.extension // '').lc;
     my $s = $p.absolute;
     if $ext eq 'raku' {
         return ($*EXECUTABLE.Str, $s, |@args).List;
@@ -122,7 +164,7 @@ method !argv-for(IO::Path $p, @args --> List) {
     if $ext eq 'bat' || $ext eq 'cmd' {
         # cmd /c 对"首尾引号"有特殊剥离规则：整条命令串用外层双引号包住。
         my sub q(Str $x) { '"' ~ $x.subst('"', '""', :g) ~ '"' }
-        my $line = '"' ~ q($s) ~ ' ' ~ @args.map({ q($_.Str) }).join(' ') ~ '"';
+        my $line := '"' ~ q($s) ~ ' ' ~ @args.map({ q($_.Str) }).join(' ') ~ '"';
         return ('cmd.exe', '/d', '/s', '/c', $line).List;
     }
     if $ext eq 'ps1' {
@@ -156,7 +198,20 @@ method run(@args, Int :$timeout = 0 --> Hash) {
                  path => '' );
     }
     my @argv = self!argv-for($p, @args>>.Str.List);
-    my Int $secs = $timeout > 0 ?? $timeout !! $!timeout;
+    # 启动器设置的环境变量（RAKULIB 等）要跟着 argv 一起搬（理由见 launcher-env）。
+    # Proc::Async 的 :env 在 Windows 不生效（CODEBUDDY 坑清单），只能临时改 %*ENV：
+    # 子进程在 start 时快照父进程环境，所以 start 之后 LEAVE 里还原即可。
+    my %saved-env;
+    for self!launcher-env($p).kv -> $k, $v {
+        %saved-env{$k} = %*ENV{$k};
+        %*ENV{$k} = $v;
+    }
+    LEAVE {
+        for %saved-env.kv -> $k, $v {
+            if $v.defined { %*ENV{$k} = $v } else { %*ENV{$k}:delete }
+        }
+    }
+    my Int $secs := $timeout > 0 ?? $timeout !! $!timeout;
     my @out; my @err;
     my $proc;
     try {
@@ -178,16 +233,19 @@ method run(@args, Int :$timeout = 0 --> Hash) {
                  reason => "timeout>{$secs}s", timeout => True, path => $p.absolute );
     }
     my $res = try { await $start };
-    my Int $code = ($res.defined && $res ~~ Proc) ?? $res.exitcode !! -1;
+    my Int $code := ($res.defined && $res ~~ Proc) ?? $res.exitcode !! -1;
     %( ok => $code == 0, exit => $code, out => @out.join, err => @err.join,
        reason => '', path => $p.absolute );
 }
 
 #| 版本探测：返回 Str（失败返回 ''）。
+#| 超时给 30s：Reku 启动要编译/加载整套模块，本机实测 5–20s（机器一忙就顶到 10s
+#| 上限）；10s 的超时会让版本探测偶发拿到空串 → 被误判成「Reku 1.6+ 不可用」
+#| → precomp 退化成无模块计划（t/receipt-json.t 2026-12-22 的失败现象之一）。
 method version(--> Str) {
-    my %r = self.run(('version',), :timeout(10));
+    my %r = self.run(('version',), :timeout(30));
     return '' unless %r<out>.defined;
-    my $out = %r<out>.Str.trim;
+    my $out := %r<out>.Str.trim;
     return '' unless $out ~~ /^ 'reku ' (<[0..9]>+ '.' <[0..9]>+ '.' <[0..9]>+)/;
     ~$0
 }
@@ -215,12 +273,12 @@ method !parse-json-or-error(%r, Str $what --> Hash) {
                   findings => [], files => 0, baselined => 0, baseline-written => 0,
                   results => [], changed => 0 );
     }
-    my $j = try from-json(%r<out>);
+    my $j := try from-json(%r<out>);
     if $j.defined && $j ~~ Hash {
         return $j;
     }
-    my $detail = (%r<err>.lines.first(*.chars) // %r<out>.lines.first(*.chars) // '').trim;
-    my $snip = $detail.chars > 120 ?? $detail.substr(0, 120) ~ '...' !! $detail;
+    my $detail := (%r<err>.lines.first(*.chars) // %r<out>.lines.first(*.chars) // '').trim;
+    my $snip := $detail.chars > 120 ?? $detail.substr(0, 120) ~ '...' !! $detail;
     return %( ok => False, error => "reku {$what} 失败（exit {%r<exit>}）：输出不是合法 JSON"
                  ~ ($snip.chars ?? "（{$snip}）" !! ''),
               findings => [], files => 0, baselined => 0, baseline-written => 0,
@@ -270,7 +328,7 @@ method reach(IO::Path $root, Str :$entry!, Str :$mode = 'eval', Int :$timeout = 
     if %r<unavailable> || %r<timeout> {
         return %( ok => False, error => (%r<reason> // 'reku unavailable') );
     }
-    my $j = try from-json(%r<out>);
+    my $j := try from-json(%r<out>);
     return %( ok => False, error => 'reku reach 输出不是合法 JSON' )
         unless $j.defined && $j ~~ Hash;
     $j;

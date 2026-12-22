@@ -1,5 +1,15 @@
 # Changes
 
+## 1.18.1 - 2026-12-22
+
+- **修复：`.bat` 启动器拆包丢失 `RAKULIB`，Reku 1.24 下版本探测失败（`t/receipt-json.t` precomp 子测试假红的真因）**
+  - 现象：`RakuPM::Reku` 调 `reku version` 恒得空串（`compatible-version` 判否 → precomp 计划退化成无模块），而 `~/.raku-pm/bin/reku.bat version` 直接跑正常（5s 出 `reku 1.24.0`）——**不是全局环境坏**，是仓库适配器的 latent bug。
+  - 原因：Windows 上 `RakuPM::Reku!argv-for` 为绕开 cmd 直接拿当前 raku 跑 `.bat` 包装的 `.raku`，把启动器的 `set "RAKULIB=inst#<前缀>/site"` 一起丢了；模块预编译件只在该 Installation 仓库里，子进程只剩 `store/` 散装源码 → `use Reku::AST::Stats` 编译失败（`New type Stash for Scalar is not a mixin type`，exit 1）。
+  - 修复：新增 `RakuPM::Reku!launcher-env` 解析 `.bat`/`.cmd` 中 `set "NAME=value"`、`set "ALIAS=%VAR%"` 与 `if defined X set "VAR=base,%X%"`（父进程已有值则追加，与 cmd 展开一致），跳过 `RAKUPM_*` 内部变量；`run` 在 `start` 前临时写入 `%*ENV`、`LEAVE` 中还原（`Proc::Async` 的 `:env` 在 Windows 不生效）。
+  - `version()` 探测超时 10s → 30s：Reku 1.24 冷启动本机实测 5–20s，10s 上限在机器繁忙时会把版本探测打成空串（同一条误判链）。
+  - 测试：`t/reku-adapter.t` 新增 3 断言（`.bat` 拆包搬运 RAKULIB、父进程已有 RAKULIB 时追加、调用后 `%*ENV` 原样还原；探针缺 RAKULIB 即 `exit 3`，修前必红），31 断言全过；`t/receipt-json.t`（71 断言）恢复全绿。
+  - 版本同步 `1.18.1`（`META6.json`、README / README.en、HANDOFF）；`docs/internal/CODEBUDDY.md` 坑清单补录该条。
+
 ## 1.18.0 - 2026-12-22
 
 - **Wave 1 M1：`raku-pm precomp plan` 只读计划（契约 `raku-pm/precomp-plan` v1）**
