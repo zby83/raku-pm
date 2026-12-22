@@ -102,7 +102,12 @@ raku-pm precomp plan [<目录>|<已安装包名>] [--version=X]
 | `warnings` | array\<string\> | suggest 顶层 `warnings` 透传 |
 
 `applied_fields` 是「如果现在把草稿写回 META6，会动哪些键」的精确清单；本命令只报告、
-不落盘。空数组表示草稿与当前 META6 一致。
+不落盘。空数组表示草稿与当前 META6 一致。排序是**跨分组全局字典序**（不是先分组再排）。
+
+可执行定义：`tools/PrecompPlanContract.rakumod`（校验器，`validate-receipt` /
+`validate-suggest`）、`tools/check-precomp-plan.raku`（CLI 校验器，可对文件/stdin 运行，
+不合契约非零退出）、`t/precomp-plan-contract.t`（契约级测试）。消费方对接说明与示例见
+[`docs/precomp-plan-consumer-guide.md`](precomp-plan-consumer-guide.md)。
 
 ## 示例（成功 + 消费 suggest 草稿）
 

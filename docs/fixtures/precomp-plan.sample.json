@@ -1,0 +1,259 @@
+{
+  "command": "precomp plan",
+  "duration_s": 0.142,
+  "error": "",
+  "exit_code": 0,
+  "finished_at": "2026-12-22T13:08:01.648074+08:00",
+  "ok": true,
+  "plan": {
+    "bins": [
+      {
+        "name": "fixture-app",
+        "source": "bin/fixture-app"
+      }
+    ],
+    "entry": "bin/fixture-app",
+    "isolation": "auto",
+    "modules": [
+      "Fixture::CLI"
+    ],
+    "preload": [
+      "Fixture::CLI",
+      "Fixture::Core"
+    ],
+    "profiles": {
+      "eval": {
+        "adapter": {
+          "handler": "exec-profile",
+          "module": "Fixture::Adapter"
+        },
+        "isolation": "auto",
+        "match": {
+          "argv": [
+            "-e",
+            {
+              "bind": "code"
+            }
+          ],
+          "exact": true
+        },
+        "preload": [
+          "Fixture::CLI",
+          "Fixture::Core"
+        ],
+        "protocol": 1,
+        "warm": true
+      },
+      "script-run": {
+        "adapter": {
+          "handler": "exec-profile",
+          "module": "Fixture::Adapter"
+        },
+        "isolation": "auto",
+        "match": {
+          "argv": [
+            {
+              "bind": "script"
+            }
+          ],
+          "exact": false
+        },
+        "preload": [
+          "Fixture::CLI",
+          "Fixture::Core"
+        ],
+        "protocol": 1,
+        "warm": true
+      },
+      "subcommand": {
+        "adapter": {
+          "handler": "exec-profile",
+          "module": "Fixture::Adapter"
+        },
+        "isolation": "auto",
+        "match": {
+          "argv": [
+            {
+              "bind": "subcommand"
+            }
+          ],
+          "exact": false
+        },
+        "preload": [
+          "Fixture::CLI",
+          "Fixture::Core"
+        ],
+        "protocol": 1,
+        "warm": true
+      },
+      "version": {
+        "adapter": {
+          "handler": "exec-profile",
+          "module": "Fixture::Adapter"
+        },
+        "isolation": "auto",
+        "match": {
+          "argv": [
+            "--version"
+          ],
+          "exact": true
+        },
+        "preload": [
+          "Fixture::CLI",
+          "Fixture::Core"
+        ],
+        "protocol": 1,
+        "warm": true
+      }
+    },
+    "provides": {
+      "Fixture::Adapter": "lib/Fixture/Adapter.rakumod",
+      "Fixture::CLI": "lib/Fixture/CLI.rakumod",
+      "Fixture::Core": "lib/Fixture/Core.rakumod"
+    },
+    "req_mode": "eval",
+    "warmup": [
+    ],
+    "warmup_code": "",
+    "warnings": [
+    ]
+  },
+  "request": {
+    "from_suggest": "C:/work/fixture-suggest.json",
+    "mode": "auto",
+    "version": ""
+  },
+  "schema": "raku-pm/precomp-plan",
+  "schema_version": 1,
+  "source": {
+    "auth": "demo:fixture",
+    "kind": "directory",
+    "name": "FixtureProj",
+    "path": "C:/work/FixtureProj",
+    "version": "0.3.0"
+  },
+  "started_at": "2026-12-22T13:07:50.208512+08:00",
+  "suggestions": {
+    "applied_fields": [
+      "provides.Fixture::Adapter",
+      "raku-pm.precache.isolation",
+      "raku-pm.precache.preload",
+      "raku-pm.precache.profiles",
+      "raku-pm.precache.warm"
+    ],
+    "confidence": "certain",
+    "consumed": true,
+    "draft": {
+      "precache": {
+        "entry": "bin/fixture-app",
+        "isolation": "auto",
+        "mode": "eval",
+        "preload": [
+          "Fixture::CLI",
+          "Fixture::Core"
+        ],
+        "profiles": {
+          "eval": {
+            "adapter": {
+              "handler": "exec-profile",
+              "module": "Fixture::Adapter"
+            },
+            "isolation": "auto",
+            "match": {
+              "argv": [
+                "-e",
+                {
+                  "bind": "code"
+                }
+              ],
+              "exact": true
+            },
+            "preload": [
+              "Fixture::CLI",
+              "Fixture::Core"
+            ],
+            "protocol": 1,
+            "warm": true
+          },
+          "script-run": {
+            "adapter": {
+              "handler": "exec-profile",
+              "module": "Fixture::Adapter"
+            },
+            "isolation": "auto",
+            "match": {
+              "argv": [
+                {
+                  "bind": "script"
+                }
+              ],
+              "exact": false
+            },
+            "preload": [
+              "Fixture::CLI",
+              "Fixture::Core"
+            ],
+            "protocol": 1,
+            "warm": true
+          },
+          "subcommand": {
+            "adapter": {
+              "handler": "exec-profile",
+              "module": "Fixture::Adapter"
+            },
+            "isolation": "auto",
+            "match": {
+              "argv": [
+                {
+                  "bind": "subcommand"
+                }
+              ],
+              "exact": false
+            },
+            "preload": [
+              "Fixture::CLI",
+              "Fixture::Core"
+            ],
+            "protocol": 1,
+            "warm": true
+          },
+          "version": {
+            "adapter": {
+              "handler": "exec-profile",
+              "module": "Fixture::Adapter"
+            },
+            "isolation": "auto",
+            "match": {
+              "argv": [
+                "--version"
+              ],
+              "exact": true
+            },
+            "preload": [
+              "Fixture::CLI",
+              "Fixture::Core"
+            ],
+            "protocol": 1,
+            "warm": true
+          }
+        },
+        "warm": true
+      },
+      "provides": {
+        "Fixture::Adapter": "lib/Fixture/Adapter.rakumod"
+      },
+      "write_ready": true
+    },
+    "schema": "precache-suggest-1",
+    "source": "C:/work/fixture-suggest.json",
+    "warnings": [
+      "存在运行期 lazy require（可按 argv/子命令分支延迟加载）：preload 仅覆盖 eager 闭包；lazy 边界见 lazy_requires/lazy_reachable_modules"
+    ]
+  },
+  "tool": {
+    "name": "RakuPM",
+    "version": "1.18.2"
+  },
+  "writes": [
+  ]
+}

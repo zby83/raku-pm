@@ -1,5 +1,15 @@
 # Changes
 
+## 1.18.2 - 2026-12-22
+
+- **Wave 2 M4：`precomp plan` v1 契约固化 + Precache C3 消费对接**
+  - 新增契约校验器 `tools/PrecompPlanContract.rakumod`（`validate-receipt` / `validate-suggest`）与独立 CLI `tools/check-precomp-plan.raku`（文件或 stdin，`--json`，不合契约非零退出）：机器校验字段冻结（顶层及嵌套多/少字段）、类型、必填、`schema_version==1`、`writes` 恒为 `[]`、`ok`/`exit_code`/`error` 与错误信封空壳、`source.kind`/`request.mode` 枚举、时间戳、`applied_fields` 字典序与格式。
+  - **修复**：`suggestions.applied_fields` 排序改为跨分组全局字典序（此前只在 `raku-pm.precache.*` 与 `provides.*` 各自组内排序，与契约/示例不符；校验器首跑即发现）。版本 patch `1.18.2`。
+  - 新增契约级测试 `t/precomp-plan-contract.t`（154 断言）：样例夹具、真实 `precache-suggest-1` 喂 `--from-suggest` 的完整回执、只读快照、`--mode=none`、六类错误信封、校验器正反例、20 项变异负向测试（每项都必须被校验器抓住并指出原因）。
+  - 新增夹具 `docs/fixtures/precache-suggest.sample.json`（`precache-suggest-1` 形态）与 `docs/fixtures/precomp-plan.sample.json`（v1 成功回执）。
+  - 新增消费方指南 `docs/precomp-plan-consumer-guide.md`（调用方式、字段读法、一键写 META6/文件、差分基准、错误速查、v1 冻结约定）；契约文档补链接与排序说明；`tools/run-suite.raku` 公共文档白名单加入该指南。
+  - 兼容性：只读复跑 Datum `t/14-startup-matrix.t`、`t/16-install-warmup.t` 全绿，install JSON / warmup 语义未破；未改 Datum / Precache 任何文件。
+
 ## 1.18.1 - 2026-12-22
 
 - **修复：`.bat` 启动器拆包丢失 `RAKULIB`，Reku 1.24 下版本探测失败（`t/receipt-json.t` precomp 子测试假红的真因）**

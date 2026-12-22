@@ -87,7 +87,7 @@ my Bool $do-docs = True;
 my Bool $do-static = True;               # 具名实参静态检查（秒级，预提交也跑）
 my Bool $do-timings = True;              # 每用例耗时 + 最慢排行（见文件顶注释）
 my Str  $filter  = '';
-my Int  $jobs    = do { my $n = try ($*KERNEL.cpu-cores // 4) // 4; min($n, 8) }; # 默认按 CPU 核数并行，上限 8
+my Int  $jobs    = do { my $n := try ($*KERNEL.cpu-cores // 4) // 4; min($n, 8) }; # 默认按 CPU 核数并行，上限 8
 
 # ---------------------------------- 参数 --------------------------------------
 my @argv = @*ARGS;
@@ -175,7 +175,7 @@ sub print-timings(--> Nil) {
           ~ "（{@timings.grep({ .<retry> }).elems} 个用例，已含在墙钟内）";
     }
     my $base := startup-baseline();
-    my Int $n = @real.elems;
+    my Int $n := @real.elems;
     say "  raku 启动基线（min of 3 × `raku -e \"\"`）: {fmt-secs($base)}s";
     say "  → 光启动就占用例合计的 {sprintf('%.0f', 100 * $base * $n / $sum)}%"
       ~ "（{$n} × {fmt-secs($base)}s = {fmt-secs($base * $n)}s）"
@@ -288,7 +288,7 @@ sub tests-see-worktree(--> Bool) {
 
 # ------------------------------- 跑一个测试文件 -------------------------------
 sub run-one(IO::Path $f, Bool $strict --> Hash) {
-    my $rel = rel-str($f);
+    my $rel := rel-str($f);
     my $t0 := now;
     my %r = capture(test-args($rel));
     # 计时覆盖"起进程 → 退出"的整段（含 raku 启动与 precomp 检查）：这正是门禁
@@ -407,7 +407,7 @@ sub default-est(Str $dir --> Num) { $dir eq 'xt' ?? 20e0 !! 6e0 }
 sub plan-entries(Str $dir, Bool $strict --> List) {
     my @out;
     for test-files($dir, $filter) -> $f {
-        my Str $rel = rel-str($f);
+        my Str $rel := rel-str($f);
         @out.push(%(
             rel    => $rel,
             dir    => $dir,
@@ -534,7 +534,7 @@ sub run-plan(@plan --> List) {
 sub check-docs(--> List) {
     my @fails;
 
-    my $meta-path = $root.add('META6.json');
+    my $meta-path := $root.add('META6.json');
     if !$meta-path.f {
         return ("META6.json 不存在",).List;
     }
@@ -548,7 +548,7 @@ sub check-docs(--> List) {
         return ("META6.json 顶层必须是对象（Associative），实为 {$meta.WHAT.raku}",).List;
     }
 
-    my $version = ($meta<version> // '').Str;
+    my $version := ($meta<version> // '').Str;
     @fails.push("META6.json 缺 version 字段") unless $version.chars;
 
     # 1) 版本号示例一致性（RakuPM:ver<x.y.z>）
@@ -598,8 +598,8 @@ sub check-docs(--> List) {
             @fails.push("Changes 里找不到 `## X.Y.Z` 形式的版本标题");
         }
         else {
-            my $m = $first.match(/ '## ' (<[0..9.]>+) /);
-            my $cv = $m.defined ?? ~$m[0] !! '';
+            my $m := $first.match(/ '## ' (<[0..9.]>+) /);
+            my $cv := $m.defined ?? ~$m[0] !! '';
             @fails.push("Changes 最新条目 {$cv} 与 META6 的 {$version} 不一致")
                 if $cv.chars && $cv ne $version;
         }
@@ -750,6 +750,7 @@ sub check-shipped-docs(--> List) {
         docs/nav-map.md
         docs/precomp-manifest-contract.md
         docs/precomp-plan-contract.md
+        docs/precomp-plan-consumer-guide.md
     >;
     for @public -> $rn {
         @fails.push("公开文档白名单里的 {$rn} 不存在（白名单过期）")
@@ -757,7 +758,7 @@ sub check-shipped-docs(--> List) {
     }
     my @ignores = dist-ignored-entries();
     for walk-shipped($root).grep({ .extension.lc eq 'md' }) -> $f {
-        my Str $rel = rel-str($f);
+        my Str $rel := rel-str($f);
         next if $rel (elem) @public;
         my Bool $ignored := so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
         next if $ignored;
@@ -779,7 +780,7 @@ sub check-personal-traces(--> List) {
     my @ext-ok = <md rakumod raku t json yml yaml txt pm ps1 bat sh
                   gitignore gitattributes distignore>;
     my @scan = walk-shipped($root).grep(-> IO::Path $f {
-        my Str $rel = rel-str($f);
+        my Str $rel := rel-str($f);
         my Bool $ignored := so @ignores.first({ $rel eq $_ || $rel.starts-with("{$_}/") });
         !$ignored && ($f.extension (elem) @ext-ok || $f.basename eq 'Changes')
     }).List;
@@ -788,9 +789,9 @@ sub check-personal-traces(--> List) {
     for @scan -> $f {
         my Str $text = (try { $f.slurp } // '');
         next unless $text.chars;
-        my Str $rel = rel-str($f);
+        my Str $rel := rel-str($f);
         for $text.lines.kv -> $i, $line {
-            my Int $n = $i + 1;
+            my Int $n := $i + 1;
             @hit-path.push("{$rel}:{$n}") if $line.contains($workspace);
             @hit-legacy.push("{$rel}:{$n}") if $line.contains($legacy);
             for ($line.match(/ 'Users' <[\\\/]>+ (\w+) /, :g) // ()) -> $m {

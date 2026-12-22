@@ -19,13 +19,13 @@ use RakuPM::Precomp;
 # 稳定序列化（用于比较草稿与现值的差异；JSON 往返后键序无关）。
 sub canon($v --> Str) {
     return '' unless $v.defined;
-    my $s = try { to-json($v, :sorted-keys) };
+    my $s := try { to-json($v, :sorted-keys) };
     $s.defined ?? $s.Str !! $v.Str;
 }
 
 #| 校验 Precache 的 precache-suggest-1 JSON。返回 {ok, error}。
 our sub validate-suggest(%s --> Hash) is export {
-    my Str $schema = (%s<schema> // '').Str;
+    my Str $schema := (%s<schema> // '').Str;
     return %( ok => False, error => "不支持的 suggest schema：{$schema}（需要 precache-suggest-1）" )
         unless $schema eq 'precache-suggest-1';
     return %( ok => False, error => 'suggest JSON 报告失败：' ~ (%s<error> // '').Str )
@@ -61,7 +61,8 @@ our sub draft-changes(%meta, %draft --> List) is export {
                 unless $ov.defined && $ov.Str eq ($dprov{$k} // '').Str;
         }
     }
-    @out.List;
+    # 契约要求：按字典序排序（跨分组也要排；不能只靠组内排序）。
+    @out.sort.List;
 }
 
 #| 把 suggest 草稿的 raku-pm.precache 与 provides 叠加到 META6 的副本上（只用于计划计算）。
@@ -99,7 +100,7 @@ our sub plan-receipt(
     my Str $eff = $mode.trim.lc;
     $eff = 'auto' unless $eff (elem) <auto all none>;
 
-    my Bool $consumed = %suggest.elems > 0;
+    my Bool $consumed := %suggest.elems > 0;
     my @applied;
     my @suggest-warnings;
     my %merged = %meta.elems ?? %(from-json(to-json(%meta))) !! %();
@@ -159,8 +160,8 @@ our sub plan-receipt(
         %draft-view = %( write_ready => False, provides => %(), precache => %() );
     }
 
-    my Instant $t1 = now;
-    my DateTime $finished = DateTime.now;
+    my Instant $t1 := now;
+    my DateTime $finished := DateTime.now;
     %(
         schema         => 'raku-pm/precomp-plan',
         schema_version => 1,

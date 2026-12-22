@@ -6,6 +6,12 @@
 - **M2 冷安装与 warmup 语义**：`--precompile=none` 自动跳过 `warmup-site`（不写 `site/precomp`）；新增 `--no-warmup`（install/reinstall/upgrade/self-upgrade）与 `RAKUPM_NO_WARMUP=1`；`install --json` 的 `warmup` 摘要新增 `declared`/`skipped`/`skip_reason`/`skipped_packages`（既有字段不变）；测试 `t/warmup-semantics.t`；默认 warm 路径与 Datum `t/14`、`t/16` 兼容。
 - 契约消费方：Precache P4 读 `suggestions.draft`/`applied_fields`/`plan`，Datum 读 `source`/`request.mode`/`plan.modules`/`plan.warmup` 与 install 回执 `warmup.*`。
 
+## 0b. Wave 2 快照（1.18.2，2026-12-22）
+
+- **M4 `precomp plan` 契约固化 + Precache C3 对接**：契约可执行定义 `tools/PrecompPlanContract.rakumod`（`validate-receipt` / `validate-suggest`）+ CLI `tools/check-precomp-plan.raku`（文件/stdin，`--json`，非零退出）；契约级测试 `t/precomp-plan-contract.t`（154 断言，含 20 项变异负向校验）；样例夹具 `docs/fixtures/precache-suggest.sample.json`、`docs/fixtures/precomp-plan.sample.json`；消费方指南 `docs/precomp-plan-consumer-guide.md`。
+- **修复**：`suggestions.applied_fields` 改为跨分组全局字典序（此前只组内排序，与契约不符）。
+- Precache / Datum 均未改动；Datum `t/14`、`t/16` 只读复跑通过。
+
 > 面向接手的新开发者 / 新 AI Agent。写于 2026-10-15。
 > **详细文档已有**：`docs/internal/CODEBUDDY.md`（含全部未结事项清单，
 > 是本项目的权威交接材料）。本文只补充它没有覆盖的「当前快照」。
@@ -19,7 +25,7 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.18.1（以 META6.json 为唯一事实来源）
+版本：1.18.2（以 META6.json 为唯一事实来源）
 测试：t/ 99 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```
