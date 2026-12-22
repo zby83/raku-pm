@@ -12,6 +12,11 @@
 - **修复**：`suggestions.applied_fields` 改为跨分组全局字典序（此前只组内排序，与契约不符）。
 - Precache / Datum 均未改动；Datum `t/14`、`t/16` 只读复跑通过。
 
+## 0c. 文档快照（1.18.3，2026-12-22）
+
+- README / README.en 顶部导航加入《Raku 工具链使用手册》入口：<https://gitee.com/skyter10086/datum/blob/main/docs/TOOLCHAIN-MANUAL.md>（Datum 维护，串起 Datum / Rakuish / RakuBench / Prof / Precache / raku-pm / Reku 七仓的协作方式与本仓命令）。
+- 仅文档 + 版本号变更（1.18.3），无行为变化。
+
 > 面向接手的新开发者 / 新 AI Agent。写于 2026-10-15。
 > **详细文档已有**：`docs/internal/CODEBUDDY.md`（含全部未结事项清单，
 > 是本项目的权威交接材料）。本文只补充它没有覆盖的「当前快照」。
@@ -25,8 +30,8 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.18.2（以 META6.json 为唯一事实来源）
-测试：t/ 99 个 + xt/
+版本：1.18.3（以 META6.json 为唯一事实来源）
+测试：t/ 116 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```
 

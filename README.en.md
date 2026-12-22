@@ -1,7 +1,7 @@
 # raku-pm — a teaching Raku package manager
 
 [简体中文](README.md) | English
-[Architecture & deep dive](docs/architecture.en.md) · [Quick start](docs/quickstart.en.md)
+[Architecture & deep dive](docs/architecture.en.md) · [Quick start](docs/quickstart.en.md) · [Raku toolchain manual](https://gitee.com/skyter10086/datum/blob/main/docs/TOOLCHAIN-MANUAL.md)
 
 A minimum viable package manager in ~3700 lines of Raku (19 modules + 1 CLI,
 excluding blank lines and comments), modelled on the layered, pluggable
@@ -167,7 +167,7 @@ Also:
 `META6.json` is a distribution's identity card in the Raku world — it's how zef
 learns the name, the modules, and the dependencies. This project declares:
 
-- `name/version/auth/api` → the Identity `RakuPM:ver<1.18.2>:auth<zef:skyter10086>:api<1>`,
+- `name/version/auth/api` → the Identity `RakuPM:ver<1.18.3>:auth<zef:skyter10086>:api<1>`,
   a package manager's primary key
 - `provides` → module name → file mapping; zef uses it to place `.rakumod` files
   on the module search path

@@ -1,5 +1,11 @@
 # Changes
 
+## 1.18.3 - 2026-12-22
+
+- **文档：README 加入《Raku 工具链使用手册》入口（跨 7 仓：Datum / Rakuish / RakuBench / Prof / Precache / raku-pm / Reku）**
+  - `README.md` / `README.en.md` 顶部导航新增手册链接（<https://gitee.com/skyter10086/datum/blob/main/docs/TOOLCHAIN-MANUAL.md>）；`docs/internal/HANDOFF.md` 同步入口。
+  - 版本同步 `1.18.3`（`META6.json`、README / README.en、HANDOFF）；HANDOFF 的 `t/` 用例数更正为实测 116。无行为变化。
+
 ## 1.18.2 - 2026-12-22
 
 - **Wave 2 M4：`precomp plan` v1 契约固化 + Precache C3 消费对接**
