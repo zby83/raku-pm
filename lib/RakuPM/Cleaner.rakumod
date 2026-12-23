@@ -56,6 +56,7 @@ my %KIND-LABEL =
     tmp          => '临时文件残留',
     index        => '索引缓存',
     git          => 'git 克隆缓存',
+    launcher     => '悬空启动器',
 ;
 
 # ============ 计划 ============
@@ -104,6 +105,15 @@ method plan(Bool :$all = False, Int :$older-than = 0, Str :$name = '',
             ?? '不是当前安装/锁定的版本'
             !! '该发行版已不在账本与锁文件里';
         @items.push(self!item('store', "{%e<name>} {%e<version>}", $dir, $reason));
+        # 这个条目被回收后，指向它的 launcher 会悬空 —— 一并回收
+        # （Rakuish 1.38.0 事故：clean 清了 store，~/.../bin/rakuish 与
+        # rakudo site/bin 的 launcher 还硬编码指向它，一敲命令就 No such file）。
+        for $!installer.launcher-files-for(%e<name>, %e<version>) -> $lf {
+            @items.push(self!item('launcher',
+                                  $lf.IO.basename,
+                                  $lf,
+                                  '指向被回收的 store 条目的启动器'));
+        }
     }
 
     # ---- 下面的类别跟具体包无关，--name 时跳过（只清 store 部分）----
@@ -364,7 +374,13 @@ method !item(Str $kind, Str $label, IO::Path $path, Str $reason --> Hash) {
 
 # --name 只过滤 store 相关条目；$cutoff 为 0 表示不看时间。
 # 拿不到真实 mtime 时按「不老」处理 —— 宁可少删，不能错删。
-method !eligible(IO::Path $p, $cutoff, Str $name, Str $entry-name = '' --> Bool) {
+method !eligible(
+    IO::Path $p,
+    $cutoff,
+    Str $name,
+    Str $entry-name = '',
+    --> Bool
+) {
     return False if $name.chars && $entry-name ne $name;
     return True unless $cutoff;
     my $m := mtime-of($p);
@@ -423,7 +439,7 @@ sub fmt-bytes($n is copy --> Str) {
 method !print-plan(%plan, Bool :$all = False --> Nil) {
     my @items = @(%plan<items>);
 
-    for <store orphan precomp site-precomp dist tmp index git> -> $kind {
+    for <store orphan precomp site-precomp dist tmp index git launcher> -> $kind {
         my @k = @items.grep({ $_<kind> eq $kind });
         next unless @k.elems;
         say "{%KIND-LABEL{$kind}}（{@k.elems} 项，{fmt-bytes(@k.map(*<bytes>).sum)}）：";

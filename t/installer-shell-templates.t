@@ -82,14 +82,18 @@ ok $dbat.contains('C:/tgt/store/Foo/1.2.3/bin/foo.raku'), 'dist .bat：入口写
 ok $dbat.contains('if not errorlevel 9009'), 'dist .bat：只在命令找不到（9009）时 fallback';
 ok $dbat.contains('exit /b %RAKUPM_EXIT%'), 'dist .bat：把子进程退出码透传（cmd 的 if 会吞 errorlevel）';
 ok $dbat.contains(':raku-done'), 'dist .bat：用 goto 而不是括号块（%errorlevel% 在块内提前展开）';
+ok $dbat.contains('if not exist "%RAKUPM_ENTRY%"'), 'dist .bat：入口缺失时给守卫检查（store 被清不报裸 No such file）';
+ok $dbat.contains('exit /b 127'), 'dist .bat：入口缺失退出码 127（与 bash 版一致）';
 nok $dbat.contains('--target='), 'dist .bat：不注入 --target';
 nok $dbat.contains("\r\n\r\n"), 'dist .bat：无空行（空行会拖慢 cmd 解析）';
 
-my $dps1 = dist-win-ps1-body('Foo 1.2.3', 'C:/tgt/site', 'C:/raku/bin/raku.exe', 'C:/tgt/store/Foo/1.2.3/bin/foo.raku');
+my $dps1 := dist-win-ps1-body('Foo 1.2.3', 'C:/tgt/site', 'C:/raku/bin/raku.exe', 'C:/tgt/store/Foo/1.2.3/bin/foo.raku');
 ok $dps1.contains("\r\n"), 'dist .ps1：CRLF';
 ok $dps1.contains("\$env:RAKULIB = 'inst#C:/tgt/site'"), 'dist .ps1：设 RAKULIB';
 ok $dps1.contains('@args'), 'dist .ps1：@args 透传';
 ok $dps1.contains('Win32Exception'), 'dist .ps1：raku 不在 PATH 时的 catch';
+ok $dps1.contains('Test-Path -LiteralPath $RAKUPM_ENTRY'), 'dist .ps1：入口缺失给守卫检查（store 被清不报裸 No such file）';
+ok $dps1.contains('exit 127'), 'dist .ps1：入口缺失退出码 127';
 nok $dps1.contains('--target='), 'dist .ps1：不注入 --target';
 
 done-testing;

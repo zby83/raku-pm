@@ -17,6 +17,14 @@
 - README / README.en 顶部导航加入《Raku 工具链使用手册》入口：<https://gitee.com/skyter10086/datum/blob/main/docs/TOOLCHAIN-MANUAL.md>（Datum 维护，串起 Datum / Rakuish / RakuBench / Prof / Precache / raku-pm / Reku 七仓的协作方式与本仓命令）。
 - 仅文档 + 版本号变更（1.18.3），无行为变化。
 
+## 0d. 修复快照（1.18.4，2026-12-23）
+
+- **launcher 悬空引用修复（Rakuish 1.38.0 事故现场）**：`clean` / `uninstall`
+  删除 store 条目时，现在连坐删除指向它的 raku-pm launcher（bash/.bat/.ps1 三份），
+  并给 `.bat`/`.ps1` 模板补入口缺失守卫（store 被清时人话提示 + exit 127）。
+  新增 `t/launcher-recycle.t`；`Installer` 新增 `launcher-files-for` /
+  `remove-dist-wrappers`；`Cleaner` 新增 `launcher` 回收类别。
+
 > 面向接手的新开发者 / 新 AI Agent。写于 2026-10-15。
 > **详细文档已有**：`docs/internal/CODEBUDDY.md`（含全部未结事项清单，
 > 是本项目的权威交接材料）。本文只补充它没有覆盖的「当前快照」。
@@ -30,8 +38,8 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.18.3（以 META6.json 为唯一事实来源）
-测试：t/ 116 个 + xt/
+版本：1.18.4（以 META6.json 为唯一事实来源）
+测试：t/ 120 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```
 

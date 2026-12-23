@@ -1,5 +1,24 @@
 # Changes
 
+## 1.18.4 - 2026-12-23
+
+- **修复（Rakuish 1.38.0 事故）：clean/uninstall 删除 store 条目时连坐删除指向它的 launcher**
+  - 根因：launcher（bash/.bat/.ps1 三份「自带 RAKULIB 启动器」）把入口硬编码为
+    `store\<名>\<版本>\bin\<命令>`；`raku-pm clean` 回收 store 条目时从不处理这些
+    launcher，store 一删 launcher 就悬空，用户一敲命令报 `Failed to stat file`
+    （实测现场：Rakuish 1.38.0 被 clean 清掉后 `rakuish` 直接崩）。
+  - 修法：`RakuPM::Installer` 新增 `launcher-files-for` / `remove-dist-wrappers`
+    —— 只认内容含 `raku-pm launcher` / `raku-pm wrapper` 抬头注释、且文本里含
+    `<store-root>\<名>\<版本>\` 路径段的文件（bash/.bat/.ps1，正反斜杠都认），
+    绝不碰用户自写脚本；`Cleaner.plan` 把悬空 launcher 作为新类别 `launcher`
+    纳入回收计划（与 store 条目同生共死，受保护版本的不动），`uninstall`
+    删 store 快照时连坐删除。
+  - 配套：`dist-win-bat-body` / `dist-win-ps1-body` 模板补入口缺失守卫
+    （`if not exist` / `Test-Path`），store 被清时给一句人话 + exit 127，
+    不再让 raku 报裸 `Failed to stat file`（bash 版原本就有）。
+  - 测试：`t/launcher-recycle.t`（16 断言）、`t/clean.t` 新增 launcher 连坐
+    隔离场景（6 断言）、`t/installer-shell-templates.t` 新增守卫断言（4 条）。
+
 ## 1.18.3 - 2026-12-22
 
 - **文档：README 加入《Raku 工具链使用手册》入口（跨 7 仓：Datum / Rakuish / RakuBench / Prof / Precache / raku-pm / Reku）**

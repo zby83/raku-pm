@@ -34,17 +34,17 @@ use JSON::Fast;
 
 unit class RakuPM::Installer;
 
-has IO::Path $.target is required;       # 安装根目录，如 ~/.raku-pm
-has RakuPM::Store $.store is required;   # 包存储
-has Str $.precompile-mode = 'auto';      # auto / all / none（§5.1）
-has Bool $.no-warmup = False;            # 显式关闭安装期预热（--no-warmup）；
+has IO::Path $.target is required;      # 安装根目录，如 ~/.raku-pm
+has RakuPM::Store $.store is required;  # 包存储
+has Str $.precompile-mode = 'auto';     # auto / all / none（§5.1）
+has Bool $.no-warmup = False;           # 显式关闭安装期预热（--no-warmup）；
                                          # 注意 --precompile=none 本身就会跳过 warmup。
 has Bool $.promote-bin = False;          # 装完把 wrapper 复制进 rakudo site/bin
                                          # （zef 同款：site/bin 在 PATH 上，装完即用）。
                                          # 默认关：库调用方（测试/嵌入）不该动系统目录，
                                          # 只有 CLI（bin/raku-pm.raku）显式开启。
-has $!cur;                               # CompUnit::Repository::Installation（惰性创建）
-has $!ledger;                            # RakuPM::Ledger（installed.json 的唯一读写入口，惰性创建）
+has $!cur;     # CompUnit::Repository::Installation（惰性创建）
+has $!ledger;  # RakuPM::Ledger（installed.json 的唯一读写入口，惰性创建）
                                          # 原先账本读写逻辑在本类与 Client/Cleaner 三处各写一遍
                                          # （6 个样板块），格式演进要同步 6 处 —— 收敛见 Ledger 注释。
 has $!gens;                              # RakuPM::Installer::Generations（<target>/generations/ 的读写）
@@ -52,19 +52,19 @@ has $!gens;                              # RakuPM::Installer::Generations（<tar
 # ---- P6：原子安装 + 世代回滚 ----
 # 事务是可嵌套的：install-chain 里装 git 依赖时会递归回到 install-chain，
 # 只有最外层那一次真正开世代 / 提交 / 回滚。
-has Int  $!tx-depth = 0;     # 嵌套深度（>1 表示内层复用外层事务）
-has      %!tx;               # 当前事务：{ id, dir, label, before(账本快照) }
-has      @!tx-installed;     # 本次事务装进 CUR 的 { name, version }
-has      @!tx-bins;          # 本次事务新建的 bin 文件（回滚时删掉）
+has Int  $!tx-depth = 0;  # 嵌套深度（>1 表示内层复用外层事务）
+has      %!tx;            # 当前事务：{ id, dir, label, before(账本快照) }
+has      @!tx-installed;  # 本次事务装进 CUR 的 { name, version }
+has      @!tx-bins;       # 本次事务新建的 bin 文件（回滚时删掉）
 
 # ---- 整树事务化：单一整树暂存 CUR（target/stage/pending）----
 # 安装链期间，所有包先装进这一个【共享】暂存 CUR，测试也在这里跑；
 # 整条链全过之后，才由 promote-pending 原子晋升到真实 CUR（target/site）。
 # 这样：① 测试失败 / 进程中断时，真实 CUR 与账本【自始未被触碰】，无需逐个回滚；
 #        ② 晋升只在「全部通过」后发生，天然全有或全无。
-has $!pending;          # 暂存 CUR（惰性创建）
-has Str $!pending-spec; # 暂存 CUR 的 inst# 前缀串
-has @!pending;          # 暂存清单：%( dist => RakuPM::Distribution, source => Str )
+has $!pending;           # 暂存 CUR（惰性创建）
+has Str $!pending-spec;  # 暂存 CUR 的 inst# 前缀串
+has @!pending;           # 暂存清单：%( dist => RakuPM::Distribution, source => Str )
 
 # ============ 对外接口 ============
 
@@ -166,7 +166,7 @@ method install(RakuPM::Distribution $dist, Str :$source = '',
     # .../site/dist/<id>"。install(:force) 并不总能覆盖干净这种残缺状态，
     # 所以显式先摘后装，保证这一版是干净写进去的（同版本，不影响多版本共存）。
     for self!repo.installed.grep({
-            (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
+        (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
     }) -> $old {
         try self!repo.uninstall($old);
     }
@@ -316,7 +316,7 @@ method install-pending(RakuPM::Distribution $dist, Str :$source = '' --> Nil) {
     my $cur = self.pending-cur-spec;
     # 同版本重暂存前先摘掉暂存 CUR 里的旧条目（--force 重装场景）
     for $!pending.installed.grep({
-            (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
+        (.meta<name> // '') eq $dist.name && (.meta<version> // '') eq $dist.version
     }) -> $old {
         try $!pending.uninstall($old);
     }
@@ -876,11 +876,11 @@ method !install-bin(IO::Path $dist-dir, Str :$manifest-path = '' --> Nil) {
                 # （.e/.l）返回的是未消费的 Failure；try 只吞「块的最后值」，中间
                 # 语句的 Failure 仍会在对象 DESTROY 时报警。因此这里每一步都用
                 # .Bool 显式消费（标记 handled 并转布尔），一个都不留。
-                CATCH { default { } }   # 任何 IO 异常收敛成 copy 兜底，不让 install-bin 崩
-                my $e-ok := $dst.e.Bool;         # 缺失路径 .e 可能是 Failure：.Bool 消费
-                try $dst.unlink if $e-ok;        # 旧符号链 / 旧复制品一律先清
+                CATCH { default { } }              # 任何 IO 异常收敛成 copy 兜底，不让 install-bin 崩
+                my $e-ok := $dst.e.Bool;           # 缺失路径 .e 可能是 Failure：.Bool 消费
+                try $dst.unlink if $e-ok;          # 旧符号链 / 旧复制品一律先清
                 $dst.symlink($src.absolute).Bool;  # symlink 的 Failure 用 .Bool 显式消费
-                $is-link = $dst.l.Bool;          # 缺失路径 .l 可能是 Failure：.Bool 消费
+                $is-link = $dst.l.Bool;            # 缺失路径 .l 可能是 Failure：.Bool 消费
             }
             if $is-link {
                 say "==> bin/{$base} → 软链 → {$rel}";
@@ -1064,7 +1064,15 @@ method !write-bash-wrapper(IO::Path $dst, Str :$version --> Nil) {
 #       把 .PS1 加进 PATHEXT（PowerShell 默认 PATHEXT 不含 .PS1）。
 # 写两个并存：cmd 用户用 .bat（并接受 < > 撞墙的现实），PowerShell 用户
 # 把 PATHEXT 加上 .PS1 后就会优先选 .ps1。
-method !write-win-wrappers(IO::Path $dst, Str :$version, :$target-abs, :$raku-abs, :$site-abs, :$entry-abs --> Nil) {
+method !write-win-wrappers(
+    IO::Path $dst,
+    Str :$version,
+    :$target-abs,
+    :$raku-abs,
+    :$site-abs,
+    :$entry-abs,
+    --> Nil
+) {
     # 模板在 RakuPM::Installer::ShellTemplates（.ps1 的 LF->CRLF 也在那边做）。
     # 三段模板都要拿到 target-abs：wrapper 会把前缀显式传给 CLI（--target），
     # 这样「敲哪个前缀的 wrapper 就在哪个前缀里干活」（见 ShellTemplates 顶部说明）。
@@ -1083,7 +1091,13 @@ method !write-win-wrappers(IO::Path $dst, Str :$version, :$target-abs, :$raku-ab
 # store 里「最新版本」—— bin 属于一个具体版本的发行版，入口路径在安装时就已确定。
 # :$entry-abs 是 store 里那份**源文件**的绝对路径（源文件本身保持不动；启动器只是
 # 一个转发层，store 被 clean 掉时启动器会给出人话而不是让 raku 报 No such file）。
-method write-dist-wrapper(IO::Path $dst, Str :$entry-abs!, Str :$label = '', Str :$manifest = '' --> Nil) {
+method write-dist-wrapper(
+    IO::Path $dst,
+    Str :$entry-abs!,
+    Str :$label = '',
+    Str :$manifest = '',
+    --> Nil
+) {
     my $site-abs := $!target.add('site').absolute;
     my $raku-abs := $*EXECUTABLE.absolute;
     my $manifest-abs := $manifest.chars ?? $manifest.IO.absolute.Str !! '';
@@ -1100,6 +1114,66 @@ method write-dist-wrapper(IO::Path $dst, Str :$entry-abs!, Str :$label = '', Str
         $ps1.spurt(dist-win-ps1-body($label, $site-abs, $raku-abs, $entry-abs, $manifest-abs));
         say "==> bin/{$bat.IO.basename} ← Windows .bat 启动器";
         say "==> bin/{$ps1.IO.basename} ← Windows PowerShell .ps1 启动器";
+    }
+}
+
+# 找出所有引用 store 里某个发行版条目（name/version）的 raku-pm launcher。
+#
+# launcher 是安装时写的「自带 RAKULIB 启动器」（bash/.bat/.ps1 三份，见
+# write-dist-wrapper），入口**硬编码**指向 store 里的源文件：
+#   SRC='<store-root>\<name>\<version>\bin\<cmd>'（bash）
+#   RAKUPM_ENTRY=<...>（.bat）/ '<...>'（.ps1）
+# store 条目被 clean / uninstall 删掉后，这些 launcher 变成悬空引用 —— 用户
+# 一敲命令就报 "Failed to stat file"（Rakuish 1.38.0 事故现场：clean 清了
+# store，launcher 却留着）。本方法负责把「确实指向该条目」的 launcher 找出来，
+# 供删除方（Cleaner / uninstall）连坐清理。
+#
+# 判据（宁少勿多，误删别人的文件不可逆）：
+#   1. 文件内容是 raku-pm 生成的（含 "raku-pm launcher" / "raku-pm wrapper"
+#      抬头注释）——【绝不】碰用户自己写的脚本；
+#   2. 文本里含 <store-root><sep><safe-name><sep><version><sep> 这一整段路径
+#      （正反斜杠两种变体都认），即它确实指向目标条目。
+# 候选目录：<target>/bin 与 promote 出去的全局 site/bin（不在 PATH 上的不算，
+# 用户敲不到，留着无害）。
+method launcher-files-for(Str $name, Str $version, :@extra-dirs = () --> List) {
+    my @dirs;
+    my $bin-dir = $!target.add('bin');
+    @dirs.push($bin-dir) if $bin-dir.d;
+    my $site := self.global-site-bin-dir;
+    @dirs.push($site) if $site.defined && $site.Str.chars && $site.d;
+    @dirs.append(@extra-dirs.grep({ .defined && .d }));
+    return () unless @dirs.elems;
+
+    my $store-root := $!store.root.absolute;
+    my $safe := path-component($name, :what('发行版名'));
+    my $ver  := path-component($version, :what('版本号'));
+    my @needles = (
+        $store-root ~ '/'  ~ $safe ~ '/'  ~ $ver ~ '/',
+        $store-root ~ '\\' ~ $safe ~ '\\' ~ $ver ~ '\\',
+    );
+
+    my @out;
+    my %seen;
+    for @dirs -> $d {
+        for $d.dir -> $f {
+            next unless $f.f;
+            next if %seen{$f.absolute};
+            next unless $f.s < 64 * 1024;   # launcher 只有几 KB 文本，绝不碰大文件
+            my $txt := (try { $f.slurp }) // '';
+            next unless $txt.contains('raku-pm launcher')
+                     || $txt.contains('raku-pm wrapper');
+            next unless @needles.first({ $txt.contains($_) }).defined;
+            %seen{$f.absolute} = True;
+            @out.push($f);
+        }
+    }
+    @out
+}
+
+# 删除指向某 store 条目的 launcher（store 条目被删后调用，best-effort）。
+method remove-dist-wrappers(Str $name, Str $version --> Nil) {
+    for self.launcher-files-for($name, $version) -> $f {
+        try { $f.unlink if $f.e }
     }
 }
 
@@ -1121,7 +1195,7 @@ method record-entry(RakuPM::Distribution $dist --> Nil) {
 # 以 CUR 为准（而不是账本）：CUR 才是「装没装」的事实来源。
 method uninstall(Str $name, Str :$version = '',
                   RakuPM::InstallOptions :$opts, Bool :$keep-store = False --> List) {
-    my $ver = $version.trim;
+    my $ver := $version.trim;
     # 兼容两种入口：Client 的 uninstall 走 :$opts（含 keep-store 字段），测试 / 内部回滚仍可用
     # 裸 :$keep-store。统一进 $o 后只认这一个载体（Issue 9 收口）。
     my $o = $opts // RakuPM::InstallOptions.new(:$keep-store);
@@ -1150,6 +1224,9 @@ method uninstall(Str $name, Str :$version = '',
             !! self.installed-versions($name);
         for @store-versions.grep(*.chars) -> $v {
             try $!store.remove($name, $v) if $!store.has($name, $v);
+            # store 快照删了，指向它的 launcher 会悬空 —— 连坐删掉
+            # （与 clean 同源：Rakuish 事故证明 launcher 硬编码 store 路径）。
+            self.remove-dist-wrappers($name, $v);
         }
     }
 

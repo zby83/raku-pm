@@ -128,6 +128,44 @@ nok $tmp.add('cache/dist/zef').d, '下载缓存被清掉';
 ok  $tmp.add('cache/index-zef.json').e, '索引缓存默认保留（没被顺手删了）';
 ok  $git.d, 'git 克隆缓存默认保留';
 
+# ---------- launcher 连坐：store 条目被回收时，指向它的 launcher 一并清 ----------
+# Rakuish 1.38.0 事故：clean 清了 store，~/.../bin/rakuish 与 rakudo site/bin 的
+# launcher 还硬编码指向它，一敲命令就报 "Failed to stat file"。
+{
+    # 独立隔离场景：store 里只有无人认领的 JSON 1.0.0，plan 应把它连同伴生的
+    # launcher 一起收进回收列表。不干扰上面主流程的 2.0.0/3.0.0。
+    my $t = $*TMPDIR.add("_t-clean-lnch-{$*PID}-" ~ now.floor);
+    my $s = RakuPM::Store.new(:root($t.add('store')));
+    my $i := RakuPM::Installer.new(:target($t), :store($s));
+    my $l := RakuPM::Lock.new(:path($t.add('raku-pm.lock')));
+    $s.put(json-dist('1.0.0'), $src);
+    # 受保护对照组：锁文件锁定的 3.0.0（launcher 指向它就不该回收）
+    $l.write((json-dist('3.0.0'),), :store($s));
+
+    my $bin = $t.add('bin'); $bin.mkdir;
+    my $needle := $s.root.absolute ~ '/' ~ 'JSON' ~ '/' ~ '1.0.0' ~ '/';
+    $bin.add('json').spurt("#!/usr/bin/env bash\n# raku-pm launcher for JSON 1.0.0\nSRC='{$needle}bin/json.raku'\n");
+    $bin.add('json.bat').spurt("@echo off\r\nrem raku-pm launcher for JSON 1.0.0\r\nset \"RAKUPM_ENTRY={$needle}bin/json.raku\"\r\n");
+    my $n2 := $s.root.absolute ~ '/' ~ 'JSON' ~ '/' ~ '3.0.0' ~ '/';
+    $bin.add('json3').spurt("#!/usr/bin/env bash\n# raku-pm launcher for JSON 3.0.0\nSRC='{$n2}bin/json.raku'\n");
+
+    my $c = RakuPM::Cleaner.new(:target($t), :store($s),
+                                :installer($i), :lock($l));
+    my %plan = $c.plan;
+    my @l = %plan<items>.grep(*<kind> eq 'launcher');
+    is @l.elems, 2, '计划里识别出 2 个悬空 launcher（1.0.0 的 bash+.bat）';
+    nok @l.map(*<label>).grep({ $_ eq 'json3' }).elems,
+        '指向受保护版本 3.0.0 的 launcher 不进回收列表';
+    ok %plan<items>.classify(*<kind>)<launcher>:exists,
+        '计划分类含 launcher 类别';
+
+    $c.run(:dry(False));
+    nok $bin.add('json').e, '真删后 1.0.0 的 launcher 被清';
+    nok $bin.add('json.bat').e, '真删后 1.0.0 的 .bat launcher 被清';
+    ok  $bin.add('json3').e, '受保护版本 3.0.0 的 launcher 保留';
+    rm-tree($t);
+}
+
 # ---------- 收尾：再算一次应当没有可回收的了 ----------
 is $cleaner.plan<items>.elems, 0, '回收完再算：默认范围内没有可删的了';
 is $cleaner.plan(:all)<items>.map(*<kind>).sort.List, ('git', 'index'),
@@ -198,7 +236,7 @@ is $cleaner.plan(:all)<items>.map(*<kind>).sort.List, ('git', 'index'),
 
     # 带 --site-precomp 真删：只清 precomp，站本体与 target 之外不被误伤
     $cleaner.run(:dry(False), :site-precomp, :repo-chain($chain));
-    nok $pc.d,   '--site-precomp 真删后 zef 站的 precomp 被清掉';
+    nok $pc.d, '--site-precomp 真删后 zef 站的 precomp 被清掉';
     ok  $site.d, '只删 precomp，站本体还在';
 
     rm-tree($outer);
