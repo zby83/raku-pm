@@ -17,6 +17,17 @@
 - README / README.en 顶部导航加入《Raku 工具链使用手册》入口：<https://gitee.com/skyter10086/datum/blob/main/docs/TOOLCHAIN-MANUAL.md>（Datum 维护，串起 Datum / Rakuish / RakuBench / Prof / Precache / raku-pm / Reku 七仓的协作方式与本仓命令）。
 - 仅文档 + 版本号变更（1.18.3），无行为变化。
 
+## 0e. 修复快照（1.18.5，2026-12-24）
+
+- **native 误报修复：Windows 系统自带 DLL 裸名（kernel32 等）不再拦截 Linux/macOS 安装**。
+  Rakuish 1.38.2 在 Windows 专属模块（Sys/WinJob、Sys/Term、Sys/Console、
+  Snapshot）里声明 `is native('kernel32')`，`runtime-native-libs` 无差别扫出裸名
+  `kernel32`，而 `normalize` 的「平台专属扩展名」规则只拦带 `.dll/.so/.dylib` 尾巴
+  的名字，裸名漏网 → Linux/WSL 误报缺 `libkernel32.so` → 整链回滚。
+  - 新增 `%WIN-SYSTEM-LIBS`（kernel32/user32/gdi32/… 约 30 个纯 Windows 系统 DLL 裸名），
+    `normalize` 在非 win32 平台直接丢弃；win32 上保留（系统自带，无需安装）。
+  - 测试 `t/native-normalize.t` 新增三平台 + 大小写变体 4 个断言（plan 8→12）。
+
 ## 0d. 修复快照（1.18.4，2026-12-23）
 
 - **launcher 悬空引用修复（Rakuish 1.38.0 事故现场）**：`clean` / `uninstall`
@@ -38,7 +49,7 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.18.4（以 META6.json 为唯一事实来源）
+版本：1.18.5（以 META6.json 为唯一事实来源）
 测试：t/ 120 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```

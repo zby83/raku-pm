@@ -263,6 +263,29 @@ my %LIBS =
     ),
 ;
 
+# ============ Windows 系统自带 DLL（裸名）============
+#
+# 生态里大量包（Rakuish 的 Sys/WinJob、Sys/Term、Sys/Console、
+# Snapshot…）在【Windows 专属模块】里写 `is native('kernel32')` 声明
+# NativeCall 系统调用。这些库：
+#   · Windows 上必然存在（System32 / SysWOW64 里），无需安装命令；
+#   · 其他平台【根本不存在】——Linux 上找 libkernel32.so 纯属误报。
+#
+# 为什么不能只靠 normalize 现成的「带平台专属扩展名的候选丢弃」规则：
+# 那条规则只拦「带 .dll / .so / .dylib 尾巴」的名字（kernel32.dll 会被丢），
+# 而 kernel32 这种【裸名】不走那条分支，会按通用命名规则变成 Linux 上的
+# libkernel32.so 硬依赖 → 安装被误杀（Rakuish 1.38.2 在 Linux/WSL 安装
+# 失败的根因）。
+#
+# 只收【裸名不带扩展名】且【纯粹是 Windows 系统自带】的库；带 .dll 尾巴的
+# 交给上面的扩展名规则处理。比较时统一小写（DLL 名大小写不敏感，生态里
+# 也有人写 KERNEL32）。
+my %WIN-SYSTEM-LIBS =
+    set <kernel32 user32 gdi32 advapi32 ntdll shell32 ole32 oleaut32
+         ws2_32 msvcrt ucrtbase bcrypt crypt32 shlwapi winmm version
+         secur32 iphlpapi psapi userenv netapi32 setupapi comdlg32
+         comctl32 winspool dbghelp wtsapi32 powrprof dxva2>;
+
 # Linux 发行版族（debian/rhel/arch/alpine/suse）的识别表与算法已上移到
 # RakuPM::Platform（%FAMILY + linux-family）—— 「哪个发行版算哪个包管理器族」
 # 本身就是平台知识，且只有放在那边才能被 t/platform.t 用 `my $*DISTRO` 遮蔽验证。
@@ -446,6 +469,18 @@ method normalize(@raw --> List) {
     my $os := self.os-key;
     my @out;
     for @raw.unique -> $n {
+        # Windows 系统自带 DLL 的裸名（kernel32 / user32 / …）：只要不在
+        # Windows 上就根本不存在，不是「缺库」，直接丢弃。Rakuish 在 Linux
+        # 上因 is native('kernel32') 被误报缺 kernel32 而安装失败的根因。
+        # 带 .dll 尾巴的已由下面的扩展名分支处理，这里只碰裸名。
+        # 注意：Raku 不支持行首二元运算符续行（&& / and 都要放行尾），
+        # 用嵌套 if 保证三个条件是与关系且可读。
+        if $os ne 'win32' {
+            unless $n.contains('.') {
+                next if %WIN-SYSTEM-LIBS{$n.lc}:exists;
+            }
+        }
+
         # 平台专属扩展名且不匹配当前平台 → 丢弃（别的平台的候选，不算缺失）
         next if $n ~~ /\.dylib/ && $os ne 'darwin';
         next if $n ~~ /\.dll/   && $os ne 'win32';

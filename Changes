@@ -1,5 +1,25 @@
 # Changes
 
+## 1.18.5 - 2026-12-24
+
+- **修复（native 误报）：Windows 系统自带 DLL 裸名不再拦截 Linux/macOS 安装**
+  - 现场：Linux/WSL 上 `raku-pm install Rakuish` 报「缺少 1 个本地库：kernel32，
+    放弃安装，回滚」。Rakuish 在 Windows 专属模块（Sys/WinJob、Sys/Term、
+    Sys/Console、Snapshot）里 `is native('kernel32')` 声明 Windows 系统调用；
+    `runtime-native-libs` 无差别收进裸名 `kernel32`，而 `normalize` 的
+    「平台专属扩展名」规则只拦带 `.dll/.so/.dylib` 尾巴的名字，裸名漏网
+    → Linux 上找 `libkernel32.so` → 找不到 → 整链回滚。
+  - 修法：`RakuPM::NativeLib` 新增 `%WIN-SYSTEM-LIBS`（kernel32 / user32 / gdi32 /
+    advapi32 / ntdll / shell32 / ole32 / oleaut32 / ws2_32 / msvcrt / ucrtbase /
+    bcrypt / crypt32 / shlwapi / winmm / version / secur32 / iphlpapi / psapi /
+    userenv / netapi32 / setupapi / comdlg32 / comctl32 / winspool / dbghelp /
+    wtsapi32 / powrprof / dxva2 约 30 个纯 Windows 系统自带 DLL 裸名），
+    `normalize` 在非 win32 平台直接丢弃（大小写不敏感）；win32 上保留
+    （系统自带，无需安装命令，也不该报缺）。
+  - 测试：`t/native-normalize.t` 新增三平台 + 大小写变体 4 个断言（plan 8→12）；
+    端到端验证真实 Rakuish 源码：Linux/macOS 归一后只剩 `sqlite3`，win32
+    保留 `kernel32, sqlite3`。
+
 ## 1.18.4 - 2026-12-23
 
 - **修复（Rakuish 1.38.0 事故）：clean/uninstall 删除 store 条目时连坐删除指向它的 launcher**
