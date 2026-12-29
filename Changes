@@ -1,5 +1,29 @@
 # Changes
 
+## 1.18.7 - 2026-12-24
+
+- **修复（补 1.18.6）：启动器脚本 `ShellTemplates` 的路径分隔符也统一**
+  - 复查 1.18.6 生成的启动器（自装 wrapper 与分发「自带 RAKULIB」启动器共 6 份）：
+    生产生成的 `.bat` / `.ps1` 路径**已全反斜杠**；但发现三处仍会混分隔符 / 不设防：
+    1. `ShellTemplates` 分发 bash 启动器的 precache 路径写死 `{$bin-dir}/precache`，
+       Windows 上生成 `C:\…\bin/precache`（混合）；
+    2. 自装 bash wrapper 的 fallback 运行时拼接 `$STORE/$LATEST/bin/raku-pm.raku`，
+       Windows 上 `$STORE` 是 `C:\…\store\RakuPM` → 拼出混合路径；
+    3. `.bat` / `.ps1` 模板对调用方传入的 `C:/…` 不设防（生产调用已 `.absolute`
+       为反斜杠，但测试夹具 / 手写 / 旧路径仍会漏正斜杠）。
+  - 修法：
+    - `ShellTemplates` 新增 `win-path`：四个 Windows 模板
+      （`win-bat-body` / `win-ps1-body` / `dist-win-bat-body` / `dist-win-ps1-body`）
+      的路径参数统一反斜杠（`$label` 显示名不转）；
+    - 三平台模板的 precache 路径统一用 `IO::Path.add` 拼（与 `$bin-dir` 同分隔符）；
+      分发 bash 模板（`dist-bash-body`）的 `precache` 改为同款；
+    - 自装 bash wrapper 的 fallback 用脚本变量 `SEP`（`SEP='\'` / `SEP='/'`）拼接，
+      跟随 `$STORE` 的分隔符；`${SEP}` 用单引号串写入，避免 bash 双引号里 `\$` 转义。
+  - 测试：`t/installer-shell-templates.t`（62 断言，新增 SEP / win-path / 三平台
+    precache 不混断言）、`t/wrapper-rakulib.t`（15 断言）、`xt/bin-and-sort.t`
+    （fallback 改 `${SEP}` + 平台分隔符断言）；端到端重装假包与自装包验证 6 份
+    生成物无混合分隔符，`.bat` / `.ps1` / Git Bash 实际执行通过（含 `bash -n`）。
+
 ## 1.18.6 - 2026-12-24
 
 - **修复（输出统一）：Windows 输出路径统一为反斜杠（全局排查）**

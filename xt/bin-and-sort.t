@@ -204,8 +204,13 @@ sub bash-is-wsl(--> Bool) {
        'wrapper hardcode 了 target 绝对路径（TARGET=...）';
     ok $body.contains("STORE='"),
        'wrapper hardcode 了 store 绝对路径（STORE=...，由 IO::Path 生成）';
-    ok $body.contains("\$STORE/\$LATEST/bin/raku-pm.raku"),
-       'wrapper 从 store 里挑最新版的 RakuPM 跑（STORE 前缀 + 运行时版本目录）';
+    ok $body.contains('SRC="$STORE${SEP}$LATEST${SEP}bin${SEP}raku-pm.raku"'),
+       'wrapper 从 store 里挑最新版的 RakuPM 跑（STORE + 运行时版本目录，用 ${SEP} 拼接）';
+    # fallback 的分隔符跟随 STORE（Windows 反斜杠 / Unix 正斜杠），不再写死 `/`：
+    # 旧写法在 Windows 上拼出 `C:\…\store\RakuPM/0.99/bin/raku-pm.raku` 混合形态。
+    my $want-sep := $*DISTRO.is-win ?? "SEP='\\'" !! "SEP='/'";
+    ok $body.contains($want-sep),
+       'wrapper fallback 的分隔符跟随 STORE（不混分隔符）';
     ok $body.contains('sort -V 2>/dev/null'),
        'wrapper 优先 GNU sort -V（semver）';
     ok $body.contains('| sort | tail -1'),

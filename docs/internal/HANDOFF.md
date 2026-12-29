@@ -17,6 +17,19 @@
 - README / README.en 顶部导航加入《Raku 工具链使用手册》入口：<https://gitee.com/skyter10086/datum/blob/main/docs/TOOLCHAIN-MANUAL.md>（Datum 维护，串起 Datum / Rakuish / RakuBench / Prof / Precache / raku-pm / Reku 七仓的协作方式与本仓命令）。
 - 仅文档 + 版本号变更（1.18.3），无行为变化。
 
+## 0g. 修复快照（1.18.7，2026-12-24）
+
+- **补 1.18.6：启动器脚本路径同样统一**。复查生成的 6 份启动器（自装 wrapper /
+  分发 launcher × bash/.bat/.ps1）：`.bat` / `.ps1` 生产产物已全反斜杠；补掉三处：
+  - 分发 bash 启动器 `{$bin-dir}/precache` 混合 → 三平台模板的 precache 统一用
+    `IO::Path.add` 拼（与 `$bin-dir` 同分隔符）；
+  - 自装 bash wrapper fallback `$STORE/$LATEST/bin/...` 混合 → 用 `SEP` 变量
+    （Windows `\` / Unix `/`）拼接；
+  - `.bat` / `.ps1` 模板对 `C:/…` 输入不设防 → 新增 `win-path`，四个 Windows 模板
+    的路径参数统一反斜杠（`$label` 不动）。
+  - 测试：`t/installer-shell-templates.t`（62）、`t/wrapper-rakulib.t`（15）、
+    `xt/bin-and-sort.t`；端到端实际执行 `.bat`/`.ps1`/Git Bash 均通过。
+
 ## 0f. 修复快照（1.18.6，2026-12-24）
 
 - **Windows 输出路径全局统一反斜杠**：
@@ -70,7 +83,7 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.18.6（以 META6.json 为唯一事实来源）
+版本：1.18.7（以 META6.json 为唯一事实来源）
 测试：t/ 120 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```
