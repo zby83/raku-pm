@@ -32,8 +32,11 @@ my %EX =
         which    => 'where',
         path-in  => '/c/Users/foo',
         path-out => "C:\\Users\\foo",
-        # Windows 找 DLL 的第一条就是 rakudo 的 bin 目录
-        in-paths => 'C:/Windows/System32',
+        # Windows 找 DLL 的第一条就是 rakudo 的 bin 目录。
+        # 系统目录/内置候选必须是【反斜杠】原生形态：搜索命中的路径会被原样打印
+        # （`✓ kernel32  已在 <path>`），写正斜杠会与 PATH / rakudo/bin 的
+        # `C:\…` 混成两种分隔符。
+        in-paths => 'C:\Windows\System32',
     ),
     darwin => %(
         label    => 'macOS',
@@ -93,6 +96,16 @@ for @OS -> $os {
     # 路径形态：只有 Windows 才做 MSYS 转换
     is native-path(%e<path-in>).Str, %e<path-out>,
        "[$os] native-path()（Windows 转 MSYS，Unix 原样保留）";
+    # 盘符 + 正斜杠（外部工具常写 C:/…）在 Windows 上也要归一成反斜杠；
+    # 非 Windows 上 C:/… 是普通相对路径，不能篡改。
+    if %e<win> {
+        is native-path('C:/Users/foo').Str, "C:\\Users\\foo",
+           "[$os] native-path 把 C:/… 归一成反斜杠";
+    }
+    else {
+        is native-path('C:/Users/foo').Str, 'C:/Users/foo',
+           "[$os] 非 Windows 不篡改 C:/…";
+    }
 
     # 库搜索路径
     my @sp = library-search-paths();
@@ -102,6 +115,17 @@ for @OS -> $os {
     # 这条断言被变异验证抓过一次，别改回去。
     ok @sp.grep({ $_ eq %e<in-paths> }).elems > 0,
        "[$os] 搜索路径含 %e<in-paths>（完全相等）";
+    # 内置的 Windows 候选（系统目录 / vcpkg）必须统一用反斜杠：这些路径会被
+    # find 拼成 <目录>\<文件> 原样打印，混正斜杠就会出现
+    # `C:/Windows/System32/kernel32.dll` 与 `C:\rakudo\bin\sqlite3.dll` 同屏。
+    # 只看内置候选，不检查 PATH 条目 —— 用户自己在 PATH 里写 `C:/…` 是用户的事。
+    if %e<win> {
+        my @builtin = 'C:\Windows\System32', 'C:\Windows\SysWOW64',
+                      'C:\vcpkg\installed\x64-windows\bin',
+                      'C:\vcpkg\installed\x86-windows\bin';
+        my @absent = @builtin.grep(-> $b { !@sp.first({ $_ eq $b }).defined });
+        is @absent.join(', '), '', "[$os] 内置 Windows 搜索路径全部为反斜杠原生形态";
+    }
     is @sp.grep({ .chars <= 1 }).elems, 0, "[$os] 搜索路径无垃圾条目";
     is @sp.elems, @sp.unique.elems, "[$os] 搜索路径已去重";
     is @sp.grep({ $_ ~~ / <[\\\/]> $ / }).elems, 0, "[$os] 搜索路径已去尾部斜杠";
@@ -113,6 +137,29 @@ for @OS -> $os {
     is $nl.candidates('demo'), %e<libs>.List,
        "[$os] NativeLib.candidates 用该平台的命名规则";
     ok $nl.search-paths().elems > 0, "[$os] NativeLib.search-paths 非空";
+}
+
+# ---------- 4b. 环境变量里的目录：Windows 统一反斜杠 ----------
+# PATH / *_LIBRARY_PATH 的条目常被外部工具写成 `C:/…`，Git Bash 注入的则是
+# `/c/…`。不统一的话，raku-pm 打印命中的路径（native / env / --paths）会与
+# rakudo/bin 之类的反斜杠混在同一屏。`/usr/bin` 这类非盘符形态不能被篡改。
+{
+    # 注意 Unix 的 PATH 分隔符就是 `:`（盘符 C: 会被当成分隔符），所以 Unix
+    # 那一侧只放 Unix 形态的条目（`/c/…` 是合法绝对路径，绝不能被篡改）。
+    temp %*ENV<RAKUPM_TEST_PATHS_WIN>  = 'C:/Program Files/Git/cmd;/c/Users/foo;/usr/bin';
+    temp %*ENV<RAKUPM_TEST_PATHS_UNIX> = '/c/Users/foo:/usr/bin';
+    {
+        my $*DISTRO = Distro.new(:name('win32'));
+        is env-dirs('RAKUPM_TEST_PATHS_WIN').List,
+           ('C:\Program Files\Git\cmd', 'C:\Users\foo', '/usr/bin').List,
+           'win32：env-dirs 把 C:/… 与 /c/… 统一成反斜杠（/usr/bin 原样）';
+    }
+    {
+        my $*DISTRO = Distro.new(:name('linux'));
+        is env-dirs('RAKUPM_TEST_PATHS_UNIX').List,
+           ('/c/Users/foo', '/usr/bin').List,
+           'linux：env-dirs 原样保留（不篡改 /c/…）';
+    }
 }
 
 # ---------- 5. 显式 --os 覆盖：不受遮蔽影响 ----------

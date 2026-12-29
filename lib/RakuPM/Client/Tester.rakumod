@@ -196,8 +196,10 @@ method !run-tests(RakuPM::Distribution $dist, IO::Path $source,
     # 设 RAKUPM_TEST_LOG_DIR 可把日志根改到全局位置（如 ~/.raku-pm），便于跨
     # target 集中查看测试日志。每个测试文件的完整输出都落盘（重装覆盖），
     # 前台只显示成败与失败首行（嵌套编译错误例外，见 !failure-lines）。
+    # RAKUPM_TEST_LOG_DIR 同样走 native-path：用户写成 C:/… 时日志目录与
+    # 「完整日志在：<目录>」的打印统一成反斜杠原生形态。
     my $log-root = (%*ENV<RAKUPM_TEST_LOG_DIR> // '').chars
-        ?? %*ENV<RAKUPM_TEST_LOG_DIR>.IO
+        ?? native-path(%*ENV<RAKUPM_TEST_LOG_DIR>.trim)
         !! self.target;
     # 【0.87.0】名字与版本都要净化：它们来自包自己的 META6.json（发布者可控），
     # 直接当路径分量会出现 `log/<name>/<version>` 的路径穿越（与 store 同一类问题）。

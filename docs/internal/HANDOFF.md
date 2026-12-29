@@ -17,6 +17,27 @@
 - README / README.en 顶部导航加入《Raku 工具链使用手册》入口：<https://gitee.com/skyter10086/datum/blob/main/docs/TOOLCHAIN-MANUAL.md>（Datum 维护，串起 Datum / Rakuish / RakuBench / Prof / Precache / raku-pm / Reku 七仓的协作方式与本仓命令）。
 - 仅文档 + 版本号变更（1.18.3），无行为变化。
 
+## 0f. 修复快照（1.18.6，2026-12-24）
+
+- **Windows 输出路径全局统一反斜杠**：
+  - 现场：本地库检查里 `C:/Windows/System32/kernel32.dll` 与
+    `C:\rakudo\bin\sqlite3.dll` 同屏。`Platform.library-search-paths` 的 win32
+    内置候选（System32 / SysWOW64 / vcpkg）原写成正斜杠，已改反斜杠原生形态。
+  - 环境变量：`Platform.env-dirs` / `path-dirs` 在 Windows 上把条目经
+    `native-path` 统一（`C:/…` 与 Git Bash `/c/…` 都归一，`/usr/bin` 原样）；
+    `native-path` 新增可选 `$os` 参数。`native --paths`、`env` 的 PATH 候选随之统一。
+  - 入口字符串：`Author.credentials-file` / `!probe-remote`（`RAKUPM_TARGET`）、
+    `Tester`（`RAKUPM_TEST_LOG_DIR`）、`CLI lint --write-baseline`、
+    `CLI precomp plan --from-suggest`、installed「来源」列、`Repositories`
+    读配置 / `repos add|remove` / `RAKUPM_REPO` 的本地仓库路径（`repos list`
+    与 `local:<路径>` id）统一走 `native-path` 或 `.absolute`；
+    `Repository::Local` 构造 root 时也走 `native-path`。
+  - 生成物：`ShellTemplates` 的分发 `.ps1` precache 路径与 `.bat` 一致改反斜杠；
+    `Repository::Ecosystem!tar-exe` 的 Git tar 候选改反斜杠。
+  - 测试：`t/platform.t`（内置搜索路径 / `native-path('C:/…')` / `env-dirs`
+    三平台）、`t/repositories-default.t`（本地仓库路径载入与 `describe`）、
+    `t/installer-shell-templates.t`（`.ps1` precache 路径分隔符）。
+
 ## 0e. 修复快照（1.18.5，2026-12-24）
 
 - **native 误报修复：Windows 系统自带 DLL 裸名（kernel32 等）不再拦截 Linux/macOS 安装**。
@@ -49,7 +70,7 @@
 ```
 位置：本仓库（raku-pm）
 远端：git@gitee.com:skyter10086/raku-pm.git  （master）
-版本：1.18.5（以 META6.json 为唯一事实来源）
+版本：1.18.6（以 META6.json 为唯一事实来源）
 测试：t/ 120 个 + xt/
 规模：约 1 万行 Raku（lib/），30 个模块 + 1 个 CLI
 ```

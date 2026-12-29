@@ -5,11 +5,20 @@
 
 use RakuPM::Distribution;
 use RakuPM::Repository;
+use RakuPM::Platform;                 # native-path：root 统一成平台路径形态
 use JSON::Fast;
 
 unit class RakuPM::Repository::Local does RakuPM::Repository;
 
 has IO::Path $.root is required;
+
+submethod TWEAK() {
+    # root 统一成当前平台的路径形态（Windows 上反斜杠）：仓库 id 是
+    # `local:<路径>`，会出现在 list / search / 冲突诊断里；直接构造的
+    # Local（不经 Repositories）也要保证 `C:/…` 不会原样漏到输出。
+    # 相对路径（如 `local:.`）原样保留（native-path 不碰相对路径）。
+    $!root = native-path($!root.Str).IO;
+}
 # 仓库名（配置里给的）。多本地仓库时 search 结果靠它区分来自哪个仓库；
 # 缺省 'local' 对应那条内置的 local:. 目录仓库。
 has Str $.name = 'local';

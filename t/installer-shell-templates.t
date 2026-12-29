@@ -96,4 +96,11 @@ ok $dps1.contains('Test-Path -LiteralPath $RAKUPM_ENTRY'), 'dist .ps1：入口�
 ok $dps1.contains('exit 127'), 'dist .ps1：入口缺失退出码 127';
 nok $dps1.contains('--target='), 'dist .ps1：不注入 --target';
 
+# 分发 .ps1 里的 precache 路径必须与 $bin-dir 同分隔符：旧模板拼的是
+# `{$bin-dir}/precache.ps1`，在 Windows 上产出 `C:\…\bin/precache.ps1`（混合）。
+# .bat 模板早已用反斜杠（`{$bin-dir}\precache.bat`），两者应一致。
+my $dps1-bin := 'C:/tgt/site'.IO.parent.add('bin').absolute.Str;
+nok $dps1.contains("{$dps1-bin}/precache.ps1"),
+    'dist .ps1：precache 路径不混 /（与 $bin-dir 同分隔符，同 .bat）';
+
 done-testing;

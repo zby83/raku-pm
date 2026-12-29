@@ -583,9 +583,11 @@ method !find-source(IO::Path $dir --> IO::Path) {
 # 找一个可用的 tar 可执行文件（Windows 上优先用 Git 自带的 GNU tar）
 method !tar-exe(--> Str) {
     return 'tar' if %*ENV<RAKUPM_TAR>.defined;     # 允许用户显式指定
+    # Windows 原生路径统一反斜杠（与其它输出/配置文件里的 Windows 路径一致；
+    # 探测存在性与 run 都不挑分隔符，反斜杠是原生形态）
     for 'tar',
-        'C:/Program Files/Git/usr/bin/tar.exe',
-        'C:/Program Files (x86)/Git/usr/bin/tar.exe' -> $c {
+        'C:\Program Files\Git\usr\bin\tar.exe',
+        'C:\Program Files (x86)\Git\usr\bin\tar.exe' -> $c {
         return $c if $c eq 'tar' || $c.IO.e;
     }
     'tar'

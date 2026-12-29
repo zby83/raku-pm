@@ -359,9 +359,11 @@ sub dist-win-ps1-body(
         "# Precache 分派为显式 opt-in（默认直跑）：RAKUPM_PRECACHE 非空且非 '0' 才启用\n" ~
         "if (\$env:RAKUPM_PRECACHE -and \$env:RAKUPM_PRECACHE -ne '' -and \$env:RAKUPM_PRECACHE -ne '0' -and \$env:PRECACHE_DISABLE -ne '1' -and \$RAKUPM_MANIFEST -and (Test-Path -LiteralPath \$RAKUPM_MANIFEST)) \{" ~ "\n" ~
         "    if (\$env:RAKUPM_PRECACHE -and \$env:RAKUPM_PRECACHE -ne '0' -and (Test-Path -LiteralPath \$env:RAKUPM_PRECACHE)) \{ \$RAKUPM_PC_BIN = \$env:RAKUPM_PRECACHE \}\n" ~
-        "    elseif (Test-Path -LiteralPath '{$bin-dir}/precache.ps1') \{ \$RAKUPM_PC_BIN = '{$bin-dir}/precache.ps1' \}\n" ~
-        "    elseif (Test-Path -LiteralPath '{$bin-dir}/precache.bat') \{ \$RAKUPM_PC_BIN = '{$bin-dir}/precache.bat' \}\n" ~
-        "    elseif (Test-Path -LiteralPath '{$bin-dir}/precache.exe') \{ \$RAKUPM_PC_BIN = '{$bin-dir}/precache.exe' \}\n" ~
+        # 与 .bat 模板同款：Windows 路径统一反斜杠（$bin-dir 已是绝对路径，
+        # 混 `/` 会让生成的 .ps1 里出现 `C:\...\bin/precache.ps1` 这类混合形态）
+        "    elseif (Test-Path -LiteralPath '{$bin-dir}\\precache.ps1') \{ \$RAKUPM_PC_BIN = '{$bin-dir}\\precache.ps1' \}\n" ~
+        "    elseif (Test-Path -LiteralPath '{$bin-dir}\\precache.bat') \{ \$RAKUPM_PC_BIN = '{$bin-dir}\\precache.bat' \}\n" ~
+        "    elseif (Test-Path -LiteralPath '{$bin-dir}\\precache.exe') \{ \$RAKUPM_PC_BIN = '{$bin-dir}\\precache.exe' \}\n" ~
         "    else \{ \$c = Get-Command precache -ErrorAction SilentlyContinue; if (\$c) \{ \$RAKUPM_PC_BIN = \$c.Source \} \}\n" ~
         "\}\n" ~
         "if (\$RAKUPM_PC_BIN) \{" ~ "\n" ~

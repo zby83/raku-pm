@@ -321,8 +321,10 @@ method list-installed(Str :$name = '', Str :$constraint = '', Str :$auth = '' --
             my $top := self.installer.installed-version($r<name>);
             # 来源：自装/克隆的包记了目录 —— 重装或改代码时知道去哪找。
             # 长路径按显示宽度省略头部（保留目录名），免得一列把整张表撑爆。
+            # native-path：老账本 / 手改账本里的 source 可能是 `C:/…`，显示前统一
+            # 成当前平台形态（Windows 反斜杠），再按显示宽度省略头部。
             my Str $src := ($r<source>.defined && $r<source>.chars)
-                ?? ui-ellipsis($r<source>.Str, 44) !! '';
+                ?? ui-ellipsis(native-path($r<source>.Str).Str, 44) !! '';
             for @vs -> $v {
                 # 激活版本标绿点；非富文本（管道/重定向/测试）退化成 * 以保证纯 ASCII
                 my Str $mark := ($v eq $top)

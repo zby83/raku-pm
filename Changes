@@ -1,5 +1,39 @@
 # Changes
 
+## 1.18.6 - 2026-12-24
+
+- **修复（输出统一）：Windows 输出路径统一为反斜杠（全局排查）**
+  - 现场：`raku-pm install .` 装 Rakuish 时，本地库检查同屏出现
+    `✓ sqlite3  已在 C:\rakudo\bin\sqlite3.dll`（反斜杠）与
+    `✓ kernel32  已在 C:/Windows/System32/kernel32.dll`（正斜杠）—— slash 没统一。
+  - 根因一（内置候选）：`RakuPM::Platform.library-search-paths` 的 win32 内置候选
+    （`C:/Windows/System32`、`C:/Windows/SysWOW64`、vcpkg 的 x64/x86 两条）写成
+    正斜杠；`NativeLib.find` 用 `<目录>.add(<文件>)` 拼路径，命中的路径又原样打印
+    （`!report-native` / `native <库>`）。修法：内置候选改成反斜杠原生形态
+    （`C:\Windows\System32`、`C:\Windows\SysWOW64`、`C:\vcpkg\installed\...\bin`）。
+  - 根因二（环境与入口里的字符串路径）：
+    - `Platform.native-path` 新增可选 `$os`（显式指定平台，默认跟随 `$*DISTRO`）。
+    - `Platform.env-dirs` / `path-dirs`：Windows 上把环境变量条目经 `native-path`
+      统一成反斜杠 —— 外部工具写的 `C:/…` 与 Git Bash 注入的 `/c/…` 都归一；
+      Unix 形态条目（`/usr/bin`）与非 Windows 宿主原样不动。`library-search-paths`
+      的 PATH 条目、`raku-pm native --paths`、`env` 的 PATH 候选随之统一。
+    - `Author.credentials-file` / `!probe-remote` 的 `RAKUPM_TARGET`、
+      `Tester` 的 `RAKUPM_TEST_LOG_DIR`、`CLI lint --write-baseline` 的输出、
+      `CLI precomp plan --from-suggest` 的读文件与报错、已装列表（installed）的
+      「来源」列（账本 `source`）、`Repositories` 读配置 / `repos add` /
+      `repos remove` / `RAKUPM_REPO` 的本地仓库路径（`repos list` 与
+      `local:<路径>` id）全部走 `native-path` 或 `.absolute` 统一；
+      `Repository::Local` 构造时也对 root 走 `native-path`（直接构造不经
+      `Repositories` 时 `local:<路径>` id 同样不混正斜杠）。
+    - `ShellTemplates` 的分发 `.ps1` 启动器里 precache 路径与 `.bat` 一致改反斜杠
+      （旧模板混合成 `C:\…\bin/precache.ps1`）。
+    - `Repository::Ecosystem!tar-exe` 的 Git tar 候选路径改反斜杠。
+  - 测试：`t/platform.t` 的 win32 `in-paths` 期望值改为反斜杠，并新增断言
+    「内置 Windows 搜索路径全部为反斜杠原生形态」、`native-path('C:/…')` 三平台、
+    `env-dirs` 三平台统一；`t/repositories-default.t` 新增本地仓库路径载入 /
+    `describe` 在 win32 归一、linux 原样断言；`t/installer-shell-templates.t`
+    新增 `.ps1` precache 路径与 `$bin-dir` 同分隔符断言。
+
 ## 1.18.5 - 2026-12-24
 
 - **修复（native 误报）：Windows 系统自带 DLL 裸名不再拦截 Linux/macOS 安装**

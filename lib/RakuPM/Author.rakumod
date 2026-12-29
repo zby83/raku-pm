@@ -878,10 +878,12 @@ method login(Str :$api-key = '', Str :$username = '', Str :$password = '',
 # 凭据文件路径：~/.raku-pm/credentials.json（RAKUPM_TARGET 优先，与安装前缀同根）。
 method credentials-file(--> IO::Path) {
     my $target = do {
-        my $t = %*ENV<RAKUPM_TARGET>.defined && %*ENV<RAKUPM_TARGET>.trim.chars
+        my $t := %*ENV<RAKUPM_TARGET>.defined && %*ENV<RAKUPM_TARGET>.trim.chars
             ?? %*ENV<RAKUPM_TARGET>.trim
             !! '';
-        $t.chars ?? $t.IO !! ($*HOME.add('.raku-pm')).IO;
+        # 走 native-path：RAKUPM_TARGET 若写成 C:/… 或 Git Bash /c/… 形态，
+        # 凭据/仓库配置路径与打印出来的位置统一成反斜杠原生形态。
+        $t.chars ?? native-path($t) !! ($*HOME.add('.raku-pm')).IO;
     };
     return $target.add('credentials.json');
 }
@@ -1047,10 +1049,12 @@ method !emit-check-report(IO::Path $dir, @errors, @warnings --> Nil) {
 # 仅 --remote 时调用；懒加载 RakuPM::Repositories（重图），默认不拖。
 method !probe-remote(Str $name, Str $version, Str $auth --> Bool) {
     my $target = do {
-        my $t = %*ENV<RAKUPM_TARGET>.defined && %*ENV<RAKUPM_TARGET>.trim.chars
+        my $t := %*ENV<RAKUPM_TARGET>.defined && %*ENV<RAKUPM_TARGET>.trim.chars
             ?? %*ENV<RAKUPM_TARGET>.trim
             !! '';
-        $t.chars ?? $t.IO !! ($*HOME.add('.raku-pm')).IO;
+        # 走 native-path：RAKUPM_TARGET 若写成 C:/… 或 Git Bash /c/… 形态，
+        # 凭据/仓库配置路径与打印出来的位置统一成反斜杠原生形态。
+        $t.chars ?? native-path($t) !! ($*HOME.add('.raku-pm')).IO;
     };
     my $repos = try {
         (require RakuPM::Repositories).new(
@@ -1340,7 +1344,7 @@ method !dist-ignores(IO::Path $dir --> List) {
 # （BSD libarchive tar）收 C:/…、Git Bash（GNU tar）收 /c/…，两种 tar 一致。
 # 返回 True/False（失败原因已 note，由调用方决定 die）。
 method !tar-extract(IO::Path $tar, IO::Path $dest --> Bool) {
-    my $t = %*ENV<RAKUPM_TAR> // 'tar';
+    my $t := %*ENV<RAKUPM_TAR> // 'tar';
     my $p = run($t, '-xzf', self!tar-path($tar.absolute.Str),
                 '-C', self!tar-path($dest.absolute.Str),
                 :out, :err);

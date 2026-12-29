@@ -102,16 +102,25 @@ sub path-list-sep(Str $os = '' --> Str) is export {
 }
 
 # 读某个环境变量并按平台分隔符拆成目录列表（PATH / LD_LIBRARY_PATH / …）。
+#
+# Windows 上每个条目还要统一成反斜杠原生形态：外部工具常把 PATH 写成正斜杠
+# （`C:/Program Files/…`），Git Bash 注入的条目则是 MSYS 形态（`/c/…`）。
+# 不统一的话，raku-pm 打印命中的路径（`raku-pm native` 的「已在 <path>」、
+# `native --paths` 的搜索路径、`env` 的 PATH 候选）就会同屏混两种分隔符。
+# 走 native-path 而不是无脑替换 `/`→`\`：Linux 风格条目（`/usr/bin`）不能被
+# 篡改成 `\usr\bin`。
 sub env-dirs(Str $name, Str $os = '' --> List) is export {
     my $v = %*ENV{$name};
     return () unless $v.defined && $v.chars;
-    $v.split(path-list-sep($os)).grep(*.chars).List
+    my @ds = $v.split(path-list-sep($os)).grep(*.chars).List;
+    is-windows($os) ?? @ds.map({ native-path($_, $os).Str }).List !! @ds
 }
 
 # PATH 在不同平台/宿主里大小写不一（Windows 常见是 `Path`）。
 sub path-dirs(--> List) is export {
     my $v = (%*ENV<PATH> // %*ENV<Path> // %*ENV<path> // '').Str;
-    $v.split(path-list-sep()).grep(*.chars).List
+    my @ds = $v.split(path-list-sep()).grep(*.chars).List;
+    is-windows() ?? @ds.map({ native-path($_).Str }).List !! @ds
 }
 
 # ============ 可执行文件 ============
@@ -181,8 +190,10 @@ sub has-executable(Str $cmd --> Bool) is export {
 # 【必须按平台门控】：在 Linux 上 `/c/foo` 是一个合法的绝对路径，
 # 无条件转换会把它篡改成 C:\foo —— 旧实现没门控，就是这个隐患。
 # PowerShell / CMD 直接传 C:\... 时不触发。
-sub native-path(Str $p --> IO::Path) is export {
-    return IO::Path.new($p) unless is-windows;
+# $os 可选：显式指定平台（`--os=win32` 在别的宿主上查 Windows 路径时用），
+# 不传 = 跟随当前 $*DISTRO。
+sub native-path(Str $p, Str $os = '' --> IO::Path) is export {
+    return IO::Path.new($p) unless is-windows($os);
 
     # 用 \x5C = 反斜杠，\x2F = 正斜杠（避免 Raku 把 / 当 regex 分界符）
     my $BS := "\x5C";
@@ -294,11 +305,17 @@ sub library-search-paths(Str $os = '' --> List) is export {
         when 'win32' {
             # Windows 找 DLL 的顺序：① 可执行文件所在目录 ② 系统目录 ③ PATH …
             # ① 就是 rakudo 的 bin 目录，必须放在 PATH 之前（见上面注释）。
+            #
+            # 内置候选一律写成【反斜杠】的 Windows 原生形态：`raku-pm native` 与
+            # 安装期的本地库检查会把命中的路径原样打印（find 拼出 <目录>\<文件>），
+            # 若这里写正斜杠，System32 / vcpkg 的库会显示成
+            # `C:/Windows/System32/kernel32.dll`，与 PATH、rakudo/bin 给出的
+            # `C:\…\sqlite3.dll` 混成两种分隔符 —— 同一屏里 slash 不统一。
             ( rakudo-bin-dirs(),
-              'C:/Windows/System32', 'C:/Windows/SysWOW64',
+              'C:\Windows\System32', 'C:\Windows\SysWOW64',
               env-dirs('PATH', 'win32'),
-              'C:/vcpkg/installed/x64-windows/bin',
-              'C:/vcpkg/installed/x86-windows/bin',
+              'C:\vcpkg\installed\x64-windows\bin',
+              'C:\vcpkg\installed\x86-windows\bin',
             ).flat
         }
         when 'darwin' {

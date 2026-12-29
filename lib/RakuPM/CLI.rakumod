@@ -437,7 +437,8 @@ our sub run-cli(*@args, *%early) is export {
                 say "  [$f<rule>] $f<file>:$f<line>:$f<col> $f<msg>";
             }
             if %opts<write-baseline> {
-                say "==> 基线已写入：{$path.IO.add('lint-baseline.json')}（{%r<baseline-written> // 0} 条）";
+                # .absolute：用户传 C:/… 时输出统一成反斜杠（与其它路径一致）
+                say "==> 基线已写入：{$path.absolute.IO.add('lint-baseline.json')}（{%r<baseline-written> // 0} 条）";
             }
             if @findings {
                 say "==> 发现 {@findings.elems} 条问题（其中 parse-error "
@@ -768,12 +769,14 @@ our sub run-cli(*@args, *%early) is export {
             }
         }
         if $plan-ok && %opts<from-suggest> ~~ Str && %opts<from-suggest>.trim.chars {
-            my Str $sp = %opts<from-suggest>.trim;
-            my $sfile = $sp.IO;
+            my Str $sp := %opts<from-suggest>.trim;
+            # native-path：用户可能写 C:/… 或 Git Bash 的 /c/…；统一后再读文件，
+            # 报错/回执里的路径也跟着统一成反斜杠形态。
+            my $sfile = native-path($sp);
             $suggest-src = $sfile.absolute.Str;
             if !$sfile.f {
                 $plan-ok = False;
-                $plan-err = "--from-suggest 文件不存在：{$sp}";
+                $plan-err = "--from-suggest 文件不存在：{$sfile.absolute}";
             }
             else {
                 my $sj = try { from-json($sfile.slurp(:enc('utf8'))) };
@@ -782,7 +785,7 @@ our sub run-cli(*@args, *%early) is export {
                 }
                 else {
                     $plan-ok = False;
-                    $plan-err = "--from-suggest 不是合法 JSON 对象：{$sp}";
+                    $plan-err = "--from-suggest 不是合法 JSON 对象：{$sfile.absolute}";
                 }
             }
         }

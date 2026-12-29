@@ -18,6 +18,7 @@
 #   3. 默认：zef + cpan + rea 三个索引 + 本地 $RAKUPM_REPO 目录
 
 use JSON::Fast;
+use RakuPM::Platform;                 # native-path：本地仓库路径统一成平台形态
 use RakuPM::Repository::Local;
 use RakuPM::Repository::Ecosystem;
 
@@ -57,11 +58,27 @@ method load(--> Nil) {
         if $data.defined && $data<repos> ~~ Positional {
             @!entries = |$data<repos>;
             self!apply-env-overrides;
+            self!normalize-local-paths;
             return;
         }
         note "⚠ 仓库配置文件解析失败，改用默认配置：{$!config-file}";
     }
     @!entries = self!entries-from-env;
+    self!normalize-local-paths;
+}
+
+# 本地仓库路径统一成当前平台的形态（Windows 上反斜杠）：
+# 配置可能被手写成 `C:/…`，环境变量（RAKUPM_REPO）也可能来自 Git Bash 的
+# `/c/…`。不统一的话，`repos list` 与该仓库的 `local:<路径>` id（search /
+# list 结果）会与其它路径混两种分隔符。`local:.` 这类相对路径原样保留
+# （native-path 不碰相对路径）。
+method !normalize-local-paths(--> Nil) {
+    $!repo-root = native-path($!repo-root).Str;
+    for @!entries -> %e {
+        next unless (%e<type> // '') eq 'local';
+        next unless %e<path>.defined;
+        %e<path> = native-path(%e<path>.Str).Str;
+    }
 }
 
 # $RAKUPM_REPO 是【调用级】设置（等价于「这次在哪个目录找本地包」），即使配置
@@ -74,11 +91,12 @@ method !apply-env-overrides(--> Nil) {
     my $repo = %*ENV<RAKUPM_REPO>;
     return unless $repo.defined && $repo.trim;
     my $i = @!entries.first({ .<type> eq 'local' }, :k);
+    my $path = native-path($repo.trim).Str;
     if $i.defined {
-        @!entries[$i]<path> = $repo.trim;
+        @!entries[$i]<path> = $path;
     }
     else {
-        @!entries.push(%( name => 'local', type => 'local', path => $repo.trim ));
+        @!entries.push(%( name => 'local', type => 'local', :$path ));
     }
 }
 
@@ -182,7 +200,9 @@ method add(Str $spec, Str :$name = '' --> Str) {
     # 先 .e 再 .d 且都 .so：路径不存在时 .e 已为 False，短路后不会调用 .d，
     # 从而不会产生 2026.09 下「缺失路径 .d 返回未处理 Failure」的 DESTROY 警告。
     if ($spec.IO.e.so && $spec.IO.d.so) {
-        my $path  = $spec.IO.absolute;
+        # native-path：用户可能写 C:/… 或 Git Bash 的 /c/…，存盘与打印都统一成
+        # 当前平台的形态（Windows 上反斜杠）
+        my $path  = native-path($spec).absolute.Str;
         my $lname := $name.trim || $path.IO.basename || 'local';
         if @!entries.first({ .<type> eq 'local' && (.<path> // '') eq $path }) {
             return "本地仓库 '$lname' 已在列表中（$path）";
@@ -217,7 +237,8 @@ method remove(Str $spec --> Str) {
         (.<name> // '').lc eq $lc
         || (.<url>  // '').lc eq $lc
         || (.<path> // '').lc eq $lc
-        || (.<path>.defined && ($spec.IO.e.so && $spec.IO.d.so) && (.<path> // '') eq $spec.IO.absolute)
+        || (.<path>.defined && ($spec.IO.e.so && $spec.IO.d.so)
+            && (.<path> // '') eq native-path($spec).absolute.Str)
     }, :k);
     return "未找到仓库 '$spec'" unless $idx.defined;
     my %gone = @!entries.splice($idx, 1)[0];
