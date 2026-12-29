@@ -109,17 +109,30 @@ sub path-list-sep(Str $os = '' --> Str) is export {
 # `native --paths` 的搜索路径、`env` 的 PATH 候选）就会同屏混两种分隔符。
 # 走 native-path 而不是无脑替换 `/`→`\`：Linux 风格条目（`/usr/bin`）不能被
 # 篡改成 `\usr\bin`。
+# 读环境变量的原始值：Windows 上变量名大小写会被规范成 `Path` 这类混合形态，
+# 而 %*ENV 在 MoarVM 里是【大小写敏感】的哈希 —— `%*ENV<PATH>` 直接是 Nil，
+# 于是 library-search-paths 的 win32 分支拿不到 PATH，装在 PATH 里的 DLL
+# （Strawberry Perl 的 zlib1.dll 之类）一律被判「未找到」。
+# 这里统一做一次大小写不敏感回退（值本身不动）。
+sub env-raw(Str $name --> Str) {
+    my $v := %*ENV{$name};
+    return $v.Str if $v.defined;
+    my $lc := $name.lc;
+    for %*ENV.keys -> $k {
+        return %*ENV{$k}.Str if $k.lc eq $lc;
+    }
+    ''
+}
+
 sub env-dirs(Str $name, Str $os = '' --> List) is export {
-    my $v = %*ENV{$name};
-    return () unless $v.defined && $v.chars;
-    my @ds = $v.split(path-list-sep($os)).grep(*.chars).List;
+    return () unless env-raw($name).chars;
+    my @ds = env-raw($name).split(path-list-sep($os)).grep(*.chars).List;
     is-windows($os) ?? @ds.map({ native-path($_, $os).Str }).List !! @ds
 }
 
 # PATH 在不同平台/宿主里大小写不一（Windows 常见是 `Path`）。
 sub path-dirs(--> List) is export {
-    my $v = (%*ENV<PATH> // %*ENV<Path> // %*ENV<path> // '').Str;
-    my @ds = $v.split(path-list-sep()).grep(*.chars).List;
+    my @ds = env-raw('PATH').split(path-list-sep()).grep(*.chars).List;
     is-windows() ?? @ds.map({ native-path($_).Str }).List !! @ds
 }
 

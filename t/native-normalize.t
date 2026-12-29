@@ -10,7 +10,7 @@ use RakuPM::NativeLib;
 # 用 NativeLib.new(:os<...>) 强制平台，让三条平台分支在同一台机器上都被覆盖
 # （os-key 尊重 $.os，绕过本机真实 $*DISTRO）。
 
-plan 12;
+plan 17;
 
 # ---- Linux：crypto 多平台候选应归并成 'crypto'，且非 Linux 候选被丢弃 ----
 {
@@ -92,4 +92,30 @@ plan 12;
     my $nl = RakuPM::NativeLib.new(:os<linux>);
     my @got = $nl.normalize(<KERNEL32 Kernel32 kernel32>);
     is @got.join(','), '', 'Linux：KERNEL32 大小写变体也被丢弃（DLL 名不分大小写）';
+}
+# ---- 别名：POSIX 链接名 `z` → 逻辑名 `zlib`（`is native('z')` 是 Raku 的惯用写法）----
+# 现场（fire-fly, 2026-12-29）：`raku-pm install .` 因源码里 `is native('z')` 被判
+# 「缺库 z」而回滚，可这台 Windows 上明明有 zlib1.dll（Strawberry Perl，PATH 上）。
+# 两处都要能过：别名归一 + PATH 目录真被搜到（Windows 的变量名是 `Path` 不是 `PATH`）。
+{
+    my $nl = RakuPM::NativeLib.new(:os<win32>);
+    is $nl.normalize((<z>,)).join(','), 'zlib', 'Windows：is native(z) 归并到逻辑名 zlib';
+    my $nll = RakuPM::NativeLib.new(:os<linux>);
+    is $nll.normalize((<z>,)).join(','), 'zlib', 'Linux：同样归并到 zlib';
+    ok $nl.candidates('z').grep(*.ends-with('.dll')).elems > 0,
+       'Windows：z 的候选文件名来自 zlib 条目（*.dll），而不是瞎猜 z.dll';
+    like $nl.install-hint('z'), /'zlib'/, 'z 的安装提示走 zlib 条目';
+}
+
+# ---- env 读取大小写不敏感：Windows 上 PATH 的实际键名是 `Path` ----
+{
+    use RakuPM::Platform;
+    my $orig := %*ENV<PATH>;
+    %*ENV<PATH>:delete;
+    %*ENV<Path> = '/tmp/raku-pm-path-probe';
+    my @dirs = env-dirs('PATH', 'linux');
+    ok @dirs.elems == 1 && @dirs[0] eq '/tmp/raku-pm-path-probe',
+       'env-dirs 在变量名大小写不同时仍能读到值（Path vs PATH）';
+    %*ENV<PATH> = $orig if $orig.defined;
+    %*ENV<Path>:delete;
 }

@@ -101,6 +101,12 @@ unit class RakuPM::NativeLib;
 #   pkgs.<系统或发行版族> = 安装命令
 #
 # 只收录生态里真正常见的库；不在表里的走下面的通用命名规则。
+# 已知库的「别名」：POSIX 链接名 / 惯用写法 → %LIBS 的逻辑名（键用小写）。
+# 目前只有 zlib 需要：`is native('z')` 是 Raku 调 zlib 的标准写法，而逻辑名是 'zlib'。
+my %LIB-ALIAS = (
+    'z' => 'zlib',
+);
+
 my %LIBS =
     'sqlite3' => %(
         files => %( win32  => ['sqlite3.dll'],
@@ -328,6 +334,8 @@ method candidates(Str $lib --> List) {
     # 已经带了扩展名的（有人直接写 libfoo.so），原样用，别再加前缀后缀
     return ($key,) if $key ~~ /\.(so|dll|dylib)($|\.\d)/;
 
+    # 别名（z → zlib）也走已知库表，否则 is native('z') 会被当成未知库去猜 z.dll
+    $key = self!logical-name($key);
     my $t = %LIBS{$key};
     if $t && $t<files>{self.os-key} -> @known {
         return @known.List;
@@ -389,7 +397,7 @@ method installed(Str $lib --> Bool) { self.find($lib).defined }
 
 # 本系统的安装命令；表里没有的库给一句通用提示
 method install-hint(Str $lib --> Str) {
-    my $key = $lib.trim;
+    my $key = self!logical-name($lib);
     my $t   = %LIBS{$key};
     if $t && $t<pkgs> -> %pkgs {
         my $k := self.package-key;
@@ -438,6 +446,14 @@ method check(@libs --> List) {
 
 # 已知库表里的全部逻辑名（供文档/自测用）
 method known-libs(--> List) { %LIBS.keys.sort.List }
+
+# 原始名 → 逻辑名（只认别名表；查不到就原样返回）。
+# 让 candidates / install-hint 这些「只按名字查表」的地方，也能认出
+# `is native('z')` 这种 POSIX 链接名写法（别名表见 %LIB-ALIAS）。
+method !logical-name(Str $lib --> Str) {
+    my $k := $lib.trim;
+    %LIB-ALIAS{$k.lc} // $k
+}
 
 # 把源码扫描得到的 is native('...') 原始名，归并成本系统的「逻辑库名」并去重。
 #
@@ -501,6 +517,11 @@ method normalize(@raw --> List) {
 
 # 把单个原始名归并到逻辑库名：命中返回逻辑名，未命中返回 ''。
 method !logical-of(Str $n, %rev --> Str) {
+    # POSIX 链接名 ≠ 逻辑名的常见别名：`is native('z')` 是 Raku 里调 zlib 的标准
+    # 写法（NativeCall 会去找 libz.so / z.dll），而本表里 zlib 条目的逻辑名是
+    # 'zlib' —— 不设别名就会把 z 当成「未收录的未知库」，在只有 zlib1.dll 的
+    # Windows 上直接判缺失（fire-fly 实测：raku-pm install . 因此回滚）。
+    return %LIB-ALIAS{$n.lc} if %LIB-ALIAS{$n.lc}:exists;
     return %rev{$n} if %rev{$n}:exists;
     # 裸名补常见扩展名（libcrypto → libcrypto.so 命中）
     for <so dylib dll> -> $e {
